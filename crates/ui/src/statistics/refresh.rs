@@ -23,6 +23,7 @@ pub(super) struct Snapshot {
     next_day_at: i64,
     stats: Statistics,
     forecast: Vec<usize>,
+    forecast_done_today: usize,
     totals: DeckStats,
     collection_start: i64,
 }
@@ -53,11 +54,13 @@ fn read_snapshot(store: &dyn Store, timing: &Timing, now: i64) -> BuildResult {
     let history = store.review_history().map_err(|e| e.to_string())?;
     let offset = store.local_utc_offset(now).unwrap_or_default();
     let stats = build_statistics_timed(&history, timing, offset);
+    let forecast = store.due_forecast(FORECAST_DAYS, now).unwrap_or_default();
     Ok(Snapshot {
         modified,
         next_day_at: timing.next_day_at,
         stats,
-        forecast: store.due_forecast(FORECAST_DAYS, now).unwrap_or_default(),
+        forecast: forecast.counts,
+        forecast_done_today: forecast.done_today,
         totals: store.stats(None, now).unwrap_or_default(),
         collection_start: store.collection_created().unwrap_or(0),
     })
@@ -79,6 +82,7 @@ fn commit(state: &mut AppState, snapshot: Snapshot) {
     let cache = &mut state.statistics;
     cache.stats = snapshot.stats;
     cache.forecast = snapshot.forecast;
+    cache.forecast_done_today = snapshot.forecast_done_today;
     cache.totals = snapshot.totals;
     cache.collection_start = snapshot.collection_start;
     cache.built_at = snapshot.modified;
@@ -105,10 +109,12 @@ pub fn refresh(state: &mut AppState, tx: &mut Tx) {
         .store
         .collection_created()
         .unwrap_or(state.statistics.collection_start);
-    state.statistics.forecast = state
+    let forecast = state
         .store
         .due_forecast(FORECAST_DAYS, now)
         .unwrap_or_default();
+    state.statistics.forecast = forecast.counts;
+    state.statistics.forecast_done_today = forecast.done_today;
     state.statistics.totals = state.store.stats(None, now).unwrap_or_default();
 
     let slot = Arc::clone(&state.statistics.result);

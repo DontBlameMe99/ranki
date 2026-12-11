@@ -332,6 +332,7 @@ mod tests {
     use ranki_model::DeckStats;
     use ranki_model::DeckSteps;
     use ranki_model::DeckTotals;
+    use ranki_model::DueForecast;
     use ranki_model::Id;
     use ranki_model::NewNote;
     use ranki_model::Note;
@@ -528,7 +529,7 @@ mod tests {
             &self,
             days: usize,
             now_secs: i64,
-        ) -> Result<Vec<usize>, StoreError> {
+        ) -> Result<DueForecast, StoreError> {
             self.inner.due_forecast(days, now_secs)
         }
         fn stats(

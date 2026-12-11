@@ -49,6 +49,7 @@ pub struct State {
     pub collection_start: i64,
     pub stats: Statistics,
     pub forecast: Vec<usize>,
+    pub forecast_done_today: usize,
     pub totals: DeckStats,
     pub error: Option<String>,
     pub hover: Option<i64>,

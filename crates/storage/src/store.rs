@@ -86,6 +86,7 @@ use ranki_model::DeckSettings;
 use ranki_model::DeckStats;
 use ranki_model::DeckSteps;
 use ranki_model::DeckTotals;
+use ranki_model::DueForecast;
 use ranki_model::ExamPlan;
 use ranki_model::ExamStatus;
 use ranki_model::FilteredDeck;
@@ -1149,10 +1150,13 @@ impl Store for Collection {
         &self,
         days: usize,
         now_secs: i64,
-    ) -> Result<Vec<usize>, StoreError> {
+    ) -> Result<DueForecast, StoreError> {
         let mut counts = vec![0_usize; days];
         if days == 0 {
-            return Ok(counts);
+            return Ok(DueForecast {
+                counts,
+                done_today: 0,
+            });
         }
         let timing = self.timing(now_secs)?;
         let today = i64::from(timing.days_elapsed);
@@ -1176,7 +1180,21 @@ impl Store for Collection {
                 .unwrap_or(usize::MAX);
             record_forecast_count(&mut counts, offset, count);
         }
-        Ok(counts)
+        let day_start_ms = timing
+            .next_day_at
+            .saturating_sub(86_400)
+            .saturating_mul(1_000);
+        let done_count: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(DISTINCT cid) FROM revlog \
+             WHERE id > ?1 AND type NOT IN (4, 5)",
+                [day_start_ms],
+                |row| row.get(0),
+            )
+            .map_err(backend)?;
+        let done_today = usize::try_from(done_count).unwrap_or(usize::MAX);
+        Ok(DueForecast { counts, done_today })
     }
 
     fn deck_stats(&self, now_secs: i64) -> Result<DeckTotals, StoreError> {

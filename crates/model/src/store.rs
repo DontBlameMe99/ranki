@@ -112,6 +112,17 @@ fn unsupported<T>(message: impl Into<String>) -> Result<T, StoreError> {
     Err(StoreError::Unsupported(message.into()))
 }
 
+/// Cards due over the next days, plus the distinct cards already answered today.
+///
+/// `done_today` counts each answered card once. Manual and rescheduled log
+/// rows are not studies and never count. A learning card answered today can
+/// still be due today, so `done_today` can overlap the first count.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DueForecast {
+    pub counts: Vec<usize>,
+    pub done_today: usize,
+}
+
 /// Synchronous collection access. Implementations must be atomic per call.
 pub trait Store {
     /// Lists the decks shown to the user. An empty default deck with no
@@ -1135,7 +1146,7 @@ pub trait Store {
         &self,
         _days: usize,
         _now_secs: i64,
-    ) -> Result<Vec<usize>, StoreError> {
+    ) -> Result<DueForecast, StoreError> {
         unsupported("due_forecast is not supported by this store".to_owned())
     }
 

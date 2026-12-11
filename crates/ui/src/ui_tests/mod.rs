@@ -21,9 +21,9 @@ use crate::{
     review::start,
 };
 use ranki_model::{
-    BrowseCard, Card, CardWithNote, Deck, DeckStats, DeckSteps, DeckTotals, Id,
-    NewNote, Note, NoteModel, ReviewDecision, StockModelKind, Store,
-    StoreError, Timing,
+    BrowseCard, Card, CardWithNote, Deck, DeckStats, DeckSteps, DeckTotals,
+    DueForecast, Id, NewNote, Note, NoteModel, ReviewDecision, StockModelKind,
+    Store, StoreError, Timing,
 };
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime};
 use std::collections::HashMap;
@@ -230,7 +230,7 @@ impl Store for CountingStore {
         &self,
         days: usize,
         now_secs: i64,
-    ) -> Result<Vec<usize>, StoreError> {
+    ) -> Result<DueForecast, StoreError> {
         self.inner.due_forecast(days, now_secs)
     }
 

@@ -73,6 +73,7 @@ pub use stock::StockModelKind;
 pub use stock::stock_models;
 pub use store::AddNoteOptions;
 pub use store::BrowseCard;
+pub use store::DueForecast;
 pub use store::DuplicateScope;
 pub use store::RemovedCards;
 pub use store::Store;
