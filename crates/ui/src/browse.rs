@@ -55,6 +55,10 @@ pub struct QueryResult {
 
 type PendingResult = Arc<Mutex<Option<QueryResult>>>;
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "bury and suspend directions are independent menu choices"
+)]
 #[derive(Clone, Debug)]
 struct CardMenu {
     id: Id,
@@ -63,6 +67,9 @@ struct CardMenu {
     /// Whether every card the menu can act on is already buried, so the
     /// menu offers Unbury instead of Bury.
     unbury: bool,
+    /// Whether every card the menu can act on is already suspended, so
+    /// the menu offers Unsuspend instead of Suspend.
+    unsuspend: bool,
     /// The cards the menu acts on.
     ids: Vec<Id>,
     at: PointerPress,

@@ -615,6 +615,64 @@ fn browse_card_menu_on_a_due_card_in_a_mixed_selection_offers_bury()
 }
 
 #[test]
+fn browse_card_menu_shows_only_the_suspend_contrary_action()
+-> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    let (first, id) = (f.cards[0], f.cards[1]);
+    let card =
+        f.rt.state
+            .store
+            .card(id)
+            .map_err(|error| error.to_string())?
+            .ok_or("no seeded card")?;
+    f.rt.state
+        .store
+        .suspend_card(&card)
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    click_key(&mut f.rt, &format!("browse-row-{first}"))?;
+    click_key_with(
+        &mut f.rt,
+        &format!("browse-row-{id}"),
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    )?;
+
+    // Mixed selections offer Suspend whichever card opened the menu.
+    for opened in [first, id] {
+        click_key(&mut f.rt, &format!("browse-menu-{opened}"))?;
+        assert!(
+            f.rt.find("browse-suspend").is_some(),
+            "a mixed selection offers Suspend"
+        );
+        assert!(
+            f.rt.find("browse-unsuspend").is_none(),
+            "a mixed selection does not also offer Unsuspend"
+        );
+        f.rt.update(|state, _| state.browse.close_menu());
+        f.rt.frame(STEP);
+    }
+
+    click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
+    click_key(&mut f.rt, "browse-suspend")?;
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
+    assert!(
+        f.rt.find("browse-unsuspend").is_some(),
+        "an all-suspended selection offers Unsuspend"
+    );
+    assert!(
+        f.rt.find("browse-suspend").is_none(),
+        "an all-suspended selection does not also offer Suspend"
+    );
+    Ok(())
+}
+
+#[test]
 fn browse_edit_tags_opens_with_existing_tags_and_saves_the_edited_list()
 -> Result<(), String> {
     let mut f = seed(3, no_save())?;

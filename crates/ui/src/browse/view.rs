@@ -391,8 +391,7 @@ impl super::State {
         }
         let _ = card_menu
             .separator()
-            .item(suspend_item(ids.clone(), true))
-            .item(suspend_item(ids.clone(), false))
+            .item(suspend_item(ids.clone(), !menu.unsuspend))
             .item(bury_item(ids.clone(), !menu.unbury))
             .separator()
             .item(tags_item(ids.clone()))

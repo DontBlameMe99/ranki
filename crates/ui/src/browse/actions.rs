@@ -305,7 +305,9 @@ pub(super) fn open_selection_menu(
     if !ids.contains(&id) || !state.browse.rows.contains_key(&id) {
         return;
     }
-    let unbury = selection_unbury(state, &ids);
+    let queues = selection_queues(state, &ids);
+    let unbury = queues.is_some_and(|q| q.buried && !q.due);
+    let unsuspend = queues.is_some_and(|q| q.suspended && !q.other);
     let Some(row) = state.browse.rows.get(&id) else {
         return;
     };
@@ -320,45 +322,74 @@ pub(super) fn open_selection_menu(
         note_id: row.note.id,
         front,
         unbury,
+        unsuspend,
         ids,
         at,
     });
 }
 
-/// Whether the selection holds buried cards and no due ones, so the menu
-/// offers Unbury. A mixed selection offers Bury, which sets every due
-/// card buried and leaves the buried ones as they are. The clicked card
-/// never decides this, the way a bulk action bar never takes the first
-/// row's value for a disagreeing selection. Cards whose queue cannot be
-/// read fail safe to Bury, and queues are read without loading full rows
-/// once both kinds have been seen.
-fn selection_unbury(state: &AppState, ids: &[Id]) -> bool {
-    let mut buried = false;
-    let mut due = false;
+/// Which queue kinds the selection holds, for the bury and suspend
+/// items. The clicked card never decides these, the way a bulk action
+/// bar never takes the first row's value for a disagreeing selection.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent queue kind the selection holds"
+)]
+#[derive(Clone, Copy, Default)]
+struct SelectionQueues {
+    buried: bool,
+    due: bool,
+    suspended: bool,
+    other: bool,
+}
+
+impl SelectionQueues {
+    fn mark(&mut self, queue: CardQueue) {
+        self.buried |= is_buried(queue);
+        self.due |= queue.is_due();
+        self.suspended |= queue == CardQueue::Suspended;
+        self.other |= queue != CardQueue::Suspended;
+    }
+
+    /// Whether both items are settled on the forward verbs. A due card
+    /// settles bury, and as a non-suspended card it settles suspend too.
+    const fn settled(self) -> bool {
+        self.due
+    }
+}
+
+/// The queue kinds across `ids`, from cached rows first and then chunked
+/// store reads for the rest, without loading full rows. Nothing when a
+/// queue cannot be read, so both items fail safe to the forward action.
+#[expect(
+    clippy::excessive_nesting,
+    reason = "the scan settles inside the cached loop and the chunk loop"
+)]
+fn selection_queues(state: &AppState, ids: &[Id]) -> Option<SelectionQueues> {
+    let mut queues = SelectionQueues::default();
     let mut missing = Vec::new();
     for id in ids {
         match state.browse.rows.get(id) {
-            Some(row) if is_buried(row.queue) => buried = true,
-            Some(row) if row.queue.is_due() => due = true,
-            Some(_) => {}
+            Some(row) => queues.mark(row.queue),
             None => missing.push(*id),
         }
-        if buried && due {
-            return false;
+        if queues.settled() {
+            return Some(queues);
         }
     }
     for chunk in missing.chunks(256) {
         let loaded = match state.store.cards_with_notes(chunk) {
             Ok(loaded) if loaded.len() == chunk.len() => loaded,
-            _ => return false,
+            _ => return None,
         };
-        buried |= loaded.iter().any(|(card, _)| is_buried(card.queue));
-        due |= loaded.iter().any(|(card, _)| card.queue.is_due());
-        if buried && due {
-            return false;
+        for (card, _) in loaded {
+            queues.mark(card.queue);
+            if queues.settled() {
+                return Some(queues);
+            }
         }
     }
-    buried && !due
+    Some(queues)
 }
 
 /// Changes the note type of every note behind `ids`, carrying fields over by
@@ -552,10 +583,30 @@ fn show_deck(state: &mut AppState, ids: &[Id], deck: &str) {
 
 /// Suspends the cards, or restores them when they are suspended.
 pub(super) fn suspend_cards(state: &mut AppState, ids: &[Id], suspend: bool) {
+    show_suspended(state, ids, suspend);
     let targets = ids.to_vec();
     queue_write(state, move |store| {
         suspend_cards_in(store, &targets, suspend)
     });
+}
+
+/// Shows the suspend or unsuspend on the rows already on screen, so a
+/// menu reopened before the write lands offers the new contrary action,
+/// as `show_buried` does for bury.
+fn show_suspended(state: &mut AppState, ids: &[Id], suspend: bool) {
+    let picked = picked(ids);
+    for (id, row) in &mut state.browse.rows {
+        if !picked.contains(id) {
+            continue;
+        }
+        row.queue = match (suspend, row.queue == CardQueue::Suspended) {
+            (true, false) => CardQueue::Suspended,
+            (false, true) => CardQueue::from_code(
+                ranki_storage::restore_queue(row.card_type, row.due_raw),
+            ),
+            (_, _) => row.queue,
+        };
+    }
 }
 
 /// Suspends or restores the cards behind `ids`, as the worker writes them.
