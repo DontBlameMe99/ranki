@@ -171,3 +171,62 @@ fn deleting_a_note_type_through_the_confirmation() -> Result<(), String> {
     assert!(f.rt.state.confirmation.is_none());
     Ok(())
 }
+
+#[test]
+fn delete_unused_removes_genanki_and_cloned_types_but_keeps_stock_types()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    // A genanki type carries the "(genanki)" suffix and no stock kind, a
+    // clone of Basic keeps Basic's kind, and neither is a stock type.
+    let genanki = add_stored_type(&mut f, "Basic (genanki)")?;
+    let mut plus = StockModelKind::Basic.definition();
+    plus.name = String::from("Basic++");
+    let plus_id =
+        f.rt.state
+            .store
+            .create_model(&plus)
+            .map(|stored| stored.id)
+            .map_err(|error| error.to_string())?;
+    let spare = add_stored_type(&mut f, "Spare")?;
+    // Unused, but the stock types themselves, so they stay.
+    let _cloze =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Cloze)
+            .map_err(|error| error.to_string())?;
+    let _occlusion =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::ImageOcclusion)
+            .map_err(|error| error.to_string())?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    click_key(&mut f.rt, "note-types-delete-unused")?;
+    f.rt.frame(STEP);
+    let mut expected = vec![genanki, plus_id, spare];
+    expected.sort_unstable();
+    match &f.rt.state.confirmation {
+        Some(Confirmation::RemoveUnusedNoteTypes { ids }) => {
+            let mut found = ids.clone();
+            found.sort_unstable();
+            assert_eq!(
+                found, expected,
+                "the confirmation names the unused types"
+            );
+        }
+        other => panic!("expected a delete-unused confirmation, got {other:?}"),
+    }
+
+    click_key(&mut f.rt, "confirm-primary")?;
+    f.rt.frame(STEP);
+    let names: Vec<String> =
+        stored(&f).iter().map(|model| model.name.clone()).collect();
+    for kept in ["Basic", "Cloze", "Image Occlusion"] {
+        assert!(names.iter().any(|name| name == kept), "{kept} stays");
+    }
+    for gone in ["Basic (genanki)", "Basic++", "Spare"] {
+        assert!(!names.iter().any(|name| name == gone), "{gone} goes");
+    }
+    Ok(())
+}
