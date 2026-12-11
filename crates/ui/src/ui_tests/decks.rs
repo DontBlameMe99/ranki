@@ -90,6 +90,7 @@ type SyncCalls = Arc<Mutex<u32>>;
 /// runner counts calls instead of reaching the network.
 fn pull_seed(
     viewport: (f32, f32),
+    reduced_motion: bool,
 ) -> Result<(super::Fixture, SyncCalls), String> {
     let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
     let path = dir.path().join("collection.anki2");
@@ -99,6 +100,9 @@ fn pull_seed(
     options.paths.collection = path;
     options.sync.enabled = true;
     options.sync.auto = false;
+    if reduced_motion {
+        options.reduce_motion = Some(true);
+    }
     let mut state = super::State::launch(super::Launch {
         store: Box::new(store),
         options,
@@ -196,7 +200,7 @@ fn pull_drag_back(rt: &mut super::Rt, start: (f32, f32)) {
 
 #[test]
 fn releasing_a_phone_pull_past_the_depth_syncs() -> Result<(), String> {
-    let (mut f, calls) = pull_seed((390.0, 844.0))?;
+    let (mut f, calls) = pull_seed((390.0, 844.0), false)?;
     assert!(f.rt.find("decks-pull").is_some());
     pull_drag(&mut f.rt, (195.0, 480.0), 300.0);
     assert_eq!(await_sync_calls(&calls), 1);
@@ -205,7 +209,7 @@ fn releasing_a_phone_pull_past_the_depth_syncs() -> Result<(), String> {
 
 #[test]
 fn pulling_while_an_import_runs_does_not_sync() -> Result<(), String> {
-    let (mut f, calls) = pull_seed((390.0, 844.0))?;
+    let (mut f, calls) = pull_seed((390.0, 844.0), false)?;
     f.rt.state.import_running = true;
     pull_drag(&mut f.rt, (195.0, 480.0), 300.0);
     thread::sleep(Duration::from_millis(200));
@@ -216,7 +220,7 @@ fn pulling_while_an_import_runs_does_not_sync() -> Result<(), String> {
 #[test]
 fn dragging_back_below_the_depth_before_releasing_does_not_sync()
 -> Result<(), String> {
-    let (mut f, calls) = pull_seed((390.0, 844.0))?;
+    let (mut f, calls) = pull_seed((390.0, 844.0), false)?;
     pull_drag_back(&mut f.rt, (195.0, 480.0));
     thread::sleep(Duration::from_millis(200));
     assert_eq!(sync_calls(&calls), 0);
@@ -225,7 +229,7 @@ fn dragging_back_below_the_depth_before_releasing_does_not_sync()
 
 #[test]
 fn releasing_a_shallow_phone_pull_does_not_sync() -> Result<(), String> {
-    let (mut f, calls) = pull_seed((390.0, 844.0))?;
+    let (mut f, calls) = pull_seed((390.0, 844.0), false)?;
     pull_drag(&mut f.rt, (195.0, 480.0), 120.0);
     for _ in 0..12 {
         f.rt.frame(0.05);
@@ -237,7 +241,7 @@ fn releasing_a_shallow_phone_pull_does_not_sync() -> Result<(), String> {
 
 #[test]
 fn pulling_on_desktop_does_not_sync() -> Result<(), String> {
-    let (mut f, calls) = pull_seed((1280.0, 800.0))?;
+    let (mut f, calls) = pull_seed((1280.0, 800.0), false)?;
     assert!(f.rt.find("decks-pull").is_none());
     pull_drag(&mut f.rt, (640.0, 400.0), 300.0);
     for _ in 0..12 {
@@ -422,5 +426,14 @@ fn kit_dialogs_show_the_hand_only_on_controls() -> Result<(), String> {
         rune::Cursor::Default,
         "confirmation panel"
     );
+    Ok(())
+}
+
+#[test]
+fn releasing_a_phone_pull_with_reduced_motion_still_syncs() -> Result<(), String>
+{
+    let (mut f, calls) = pull_seed((390.0, 844.0), true)?;
+    pull_drag(&mut f.rt, (195.0, 480.0), 300.0);
+    assert_eq!(await_sync_calls(&calls), 1);
     Ok(())
 }

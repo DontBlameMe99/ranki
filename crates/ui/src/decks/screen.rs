@@ -64,7 +64,14 @@ impl State {
         // position the frame a conflict turns the pull off.
         let mut wrapped = el().w_full().h_full().min_h(0.0).child(page);
         if pull_on {
-            wrapped = wrapped.child(self.pull_indicator(state, style));
+            wrapped = wrapped
+                .on_drag_any(pull::drag(
+                    self.pull_spin.clone(),
+                    self.pull_fade.clone(),
+                    self.pull_drop.clone(),
+                    Rc::clone(&self.pull_track),
+                ))
+                .child(self.pull_indicator(state, style));
         }
         wrapped
     }

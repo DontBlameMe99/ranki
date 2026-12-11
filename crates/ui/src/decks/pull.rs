@@ -2,14 +2,17 @@
 //! spinner, and the sync it starts on release.
 //!
 //! The scroll observer holds no app state. It moves the spinner's `Live`
-//! values in the frame the finger moves them and keeps two numbers in a
-//! cell: the depth of the pull in hand, and that depth again once the finger
-//! lets go and the edge spring takes the page back. The poll reads the cell
-//! on a following frame and dispatches the sync.
+//! values in the frame the finger moves them and keeps the depth of the pull
+//! in hand in a cell, and that depth again once the finger lets go and the
+//! edge spring takes the page back. Reduced motion clamps the scroll offset
+//! to the edge before the observer runs, so the pull would never register:
+//! a drag handler tracks the same depth from finger travel when the drag
+//! starts at the top, and both share the cell. The poll reads the cell on a
+//! following frame and dispatches the sync.
 
 use std::{cell::Cell, rc::Rc};
 
-use rune::{Live, ScrollPos, ScrollSource, Tx};
+use rune::{Drag, Live, Phase, ScrollPos, ScrollSource, Tx};
 
 use crate::{
     app::{State as AppState, UiAction, View, dispatch},
@@ -31,6 +34,10 @@ const DROP_MAX: f32 = 30.0;
 /// Where the spinner rests above the page top, in points. It drops in from
 /// here as the pull deepens.
 const DROP_REST: f32 = -18.0;
+/// The rubber-band curve the scroll touch pan applies, mirrored here so a
+/// drag-tracked depth reads in the same presented points as overscroll.
+const RUBBER_COEFF: f32 = 0.55;
+const RUBBER_DIM: f32 = 300.0;
 
 /// What the scroll observer has seen since the poll last looked.
 #[derive(Clone, Copy, Default)]
@@ -39,6 +46,16 @@ pub(super) struct Track {
     peak: f32,
     /// The peak of a pull the finger has let go of, waiting for the poll.
     released: f32,
+    /// The scroll viewport stands at its top edge, so a drag starting now can
+    /// pull. Set from every observer tell, first one included.
+    at_top: bool,
+    /// The drag in hand started at the top and still counts toward the pull.
+    drag_pull: bool,
+    /// Depth tracked from drag travel while `drag_pull`, in presented points.
+    drag_depth: f32,
+    /// The drag already recorded this release. The edge spring must not
+    /// record it again once the poll has consumed it.
+    drag_released: bool,
 }
 
 /// Whether this window gets pull to refresh: a phone width with `AnkiWeb`
@@ -60,32 +77,98 @@ pub(super) fn observe(
     track: Rc<Cell<Track>>,
 ) -> impl Fn(ScrollPos) + 'static {
     move |pos: ScrollPos| {
+        let mut seen = track.get();
+        seen.at_top = pos.offset[1] >= -0.5;
         // The first tell only says where the page stands. It must not undo a
         // pull already shown.
         if pos.source == ScrollSource::None {
+            track.set(seen);
             return;
         }
-        let dist = (-pos.offset[1]).max(0.0);
-        spin.set((dist / THRESHOLD).min(MAX_TURNS) * std::f32::consts::TAU);
-        fade.set((dist / FADE_AT).clamp(0.0, 1.0));
-        drop.set([0.0, (dist * DROP_PER_POINT).min(DROP_MAX) + DROP_REST]);
-        let mut seen = track.get();
+        let dist = (-pos.offset[1]).max(0.0).max(if seen.drag_pull {
+            seen.drag_depth
+        } else {
+            0.0
+        });
+        show(&spin, &fade, &drop, dist);
         match pos.source {
             ScrollSource::Direct => {
                 // The depth in hand, not the furthest ever: dragging back
                 // below the threshold before letting go cancels the pull.
                 seen.peak = dist;
                 seen.released = 0.0;
-                track.set(seen);
+                seen.drag_released = false;
             }
             // The edge spring is bringing the page back: the finger let go.
             ScrollSource::EdgeReturn if seen.peak > 0.0 => {
-                seen.released = seen.peak;
+                if !seen.drag_released {
+                    seen.released = seen.peak;
+                }
                 seen.peak = 0.0;
-                track.set(seen);
             }
             _ => {}
         }
+        track.set(seen);
+    }
+}
+
+/// Turns, shows, and drops in the spinner for a pull at `dist` presented
+/// points past the edge.
+fn show(spin: &Live<f32>, fade: &Live<f32>, drop: &Live<[f32; 2]>, dist: f32) {
+    spin.set((dist / THRESHOLD).min(MAX_TURNS) * std::f32::consts::TAU);
+    fade.set((dist / FADE_AT).clamp(0.0, 1.0));
+    drop.set([0.0, (dist * DROP_PER_POINT).min(DROP_MAX) + DROP_REST]);
+}
+
+/// The drag handler for the decks page, tracking the pull from finger travel.
+/// Under reduced motion the scroll offset never leaves the edge, so this is
+/// the only depth source, and its release is the recorded one.
+pub(super) fn drag(
+    spin: Live<f32>,
+    fade: Live<f32>,
+    drop: Live<[f32; 2]>,
+    track: Rc<Cell<Track>>,
+) -> impl Fn(&mut Drag, &mut Tx) + 'static {
+    move |drag: &mut Drag, tx: &mut Tx| {
+        match drag.phase {
+            Phase::Down => {
+                let mut seen = track.get();
+                seen.drag_pull = seen.at_top;
+                seen.drag_depth = 0.0;
+                seen.drag_released = false;
+                track.set(seen);
+            }
+            Phase::Move => {
+                let mut seen = track.get();
+                if seen.drag_pull {
+                    let raw = drag.dy.max(0.0);
+                    seen.drag_depth = raw * RUBBER_COEFF
+                        / (1.0 + raw * RUBBER_COEFF / RUBBER_DIM);
+                    seen.peak = seen.drag_depth;
+                    show(&spin, &fade, &drop, seen.drag_depth);
+                }
+                track.set(seen);
+            }
+            Phase::Up => {
+                let mut seen = track.get();
+                if !drag.cancelled()
+                    && seen.drag_pull
+                    && seen.drag_depth >= THRESHOLD
+                {
+                    seen.released = seen.drag_depth;
+                    seen.drag_released = true;
+                }
+                seen.drag_depth = 0.0;
+                seen.drag_pull = false;
+                track.set(seen);
+                // No edge spring follows a clamped drag, so rest the spinner
+                // here. A sync the poll starts shows its own turning arc.
+                spin.set(0.0);
+                fade.set(0.0);
+                drop.set([0.0, DROP_REST]);
+            }
+        }
+        tx.live_only();
     }
 }
 
@@ -121,6 +204,7 @@ pub fn seed_for_scene(state: &mut AppState) {
     state.decks_ui.pull_track.set(Track {
         peak: THRESHOLD + 20.0,
         released: 0.0,
+        ..Track::default()
     });
     state.decks_ui.pull_armed = true;
     state.decks_ui.pull_spin.set(4.2);
