@@ -136,39 +136,41 @@ pub(super) fn topbar(state: &AppState, width: f32) -> El {
     let spring = land(animations().settle, state.animations());
     let topbar_compact = width < theme::NAV_AUTO_COMPACT_WIDTH;
     let progress_width = balanced_progress_width(width);
-    let end_button = pointer::watch::<AppState>(row())
-        .key("review-end")
-        .role("button")
-        .label("End session")
-        .h(theme::BUTTON_HEIGHT)
-        .pad_x(Space::RELATED)
-        .gap_by(Space::GROUP)
-        .items_center()
-        .rounded(Rounding::Control)
-        .fill(colors.surface0)
-        .rim(theme::alpha(colors.text, 0.0))
-        .hover_fill(colors.surface1)
-        .press_fill(pointer::press_fill(
-            colors.surface1,
-            theme::alpha(colors.text, 0.08),
-        ))
-        .focus_ring(2.0, 2.0, colors.mauve)
-        .cursor(Cursor::Pointer)
-        .motion(spring)
-        .child(components::icon(&icons::ARROW_LEFT, 18.0, colors.text))
-        .children((!topbar_compact).then(|| {
-            text("End session")
-                .font(theme::text_style(14.0, 600.0))
-                .color(colors.text)
-        }))
-        .children({
-            let hint = keymap::hint(state, Action::EndSession);
-            (!topbar_compact && !hint.is_empty())
-                .then(|| components::keycap(colors, false, hint))
-        })
-        .on_press_tx(|app: &mut AppState, tx: &mut Tx| {
-            dispatch(app, UiAction::EndSession, tx);
-        });
+    let end_button = pointer::land_press(
+        pointer::watch::<AppState>(row())
+            .key("review-end")
+            .role("button")
+            .label("End session")
+            .h(theme::BUTTON_HEIGHT)
+            .pad_x(Space::RELATED)
+            .gap_by(Space::GROUP)
+            .items_center()
+            .rounded(Rounding::Control)
+            .fill(colors.surface0)
+            .rim(theme::alpha(colors.text, 0.0))
+            .hover_fill(colors.surface1)
+            .press_fill(pointer::press_fill(
+                colors.surface1,
+                theme::alpha(colors.text, 0.08),
+            ))
+            .focus_ring(2.0, 2.0, colors.mauve)
+            .cursor(Cursor::Pointer)
+            .motion(spring)
+            .child(components::icon(&icons::ARROW_LEFT, 18.0, colors.text))
+            .children((!topbar_compact).then(|| {
+                text("End session")
+                    .font(theme::text_style(14.0, 600.0))
+                    .color(colors.text)
+            }))
+            .children({
+                let hint = keymap::hint(state, Action::EndSession);
+                (!topbar_compact && !hint.is_empty())
+                    .then(|| components::keycap(colors, false, hint))
+            })
+            .on_press_tx(|app: &mut AppState, tx: &mut Tx| {
+                dispatch(app, UiAction::EndSession, tx);
+            }),
+    );
 
     row()
         .h(theme::TOPBAR_HEIGHT)

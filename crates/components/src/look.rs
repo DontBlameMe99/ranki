@@ -1,6 +1,6 @@
 //! Shared visual language: kit theme, tooltip look, and interaction shades.
 
-use rune::{HelpLook, TextStyle};
+use rune::{Anim, HelpLook, Spring, TextStyle};
 use rune_kit as kit;
 
 use crate::theme::Space;
@@ -18,7 +18,7 @@ pub fn switch_look(kit: &kit::Kit) -> kit::SwitchLook {
 
 /// The Rune component theme for one appearance.
 #[must_use]
-pub fn kit(colors: Palette, theme: Theme) -> kit::Kit {
+pub fn kit(colors: Palette, theme: Theme, animations: bool) -> kit::Kit {
     let mut kit = kit::Kit::from_palette(kit::PaletteSeed {
         bg: colors.base,
         fg: colors.text,
@@ -82,6 +82,15 @@ pub fn kit(colors: Palette, theme: Theme) -> kit::Kit {
         ..kit::SwitchMetrics::NS_SWITCH
     });
     kit.metrics.switch_look = Some(switch_look(&kit));
+    // With animations off the kit keeps no springs of its own: switches, fields,
+    // menus, and dialogs land where they are put instead of settling there.
+    if !animations {
+        kit.motion.control = Spring::NONE;
+        kit.motion.overlay = Spring::NONE;
+        kit.motion.disclosure = Spring::NONE;
+        kit.motion.hover = Some((Anim::INSTANT, Anim::INSTANT));
+        kit.motion.press = Some((Anim::INSTANT, Anim::INSTANT));
+    }
     kit
 }
 

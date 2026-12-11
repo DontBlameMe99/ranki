@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use ranki_motion::animations;
+use ranki_motion::{animations, land};
 use rune::{Cursor, El, Tx, el, row, text};
 
 use crate::pointer;
@@ -70,15 +70,15 @@ impl<S: 'static> Segmented<S> {
     }
 
     /// The track, its pill, and its segments. The pill carries from one
-    /// segment to the next on the app's settle animation; the shell lands it
-    /// at once when animations are off.
+    /// segment to the next on the app's settle animation, or at once when
+    /// animations are off.
     #[expect(
         clippy::excessive_nesting,
         reason = "a segment is its row, its ink, and its states in one chain"
     )]
     #[must_use]
     pub fn build(self, colors: Palette) -> El {
-        let spring = animations().settle;
+        let spring = land(animations().settle, pointer::animations());
         let count = self.labels.len().max(1);
         let mut track = row()
             .key(self.key)
@@ -137,10 +137,12 @@ impl<S: 'static> Segmented<S> {
             // label never reads as the picked one.
             if !picked {
                 let hover = blend(colors.mantle, colors.surface0, 0.5);
-                segment = pointer::watch::<S>(segment).press_fill(
-                    pointer::press_fill(
-                        hover,
-                        blend(colors.mantle, colors.surface1, 0.5),
+                segment = pointer::land_press(
+                    pointer::watch::<S>(segment).press_fill(
+                        pointer::press_fill(
+                            hover,
+                            blend(colors.mantle, colors.surface1, 0.5),
+                        ),
                     ),
                 );
                 if pointer::hovers() {

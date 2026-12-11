@@ -41,6 +41,10 @@ pub enum View {
 /// Scheduler weights the auto-optimizer fitted while the window was open.
 pub type SchedulerUpdate = Arc<Mutex<Option<ranki_core::FsrsParams>>>;
 
+/// The last kit built, keyed by the appearance and animations switch it was
+/// built under: either one changed rebuilds it.
+type KitCache = Option<(theme::Theme, bool, kit::Kit)>;
+
 /// Values the window needs before the Rune state exists.
 pub struct Launch {
     pub store: Box<dyn Store>,
@@ -142,7 +146,7 @@ pub struct State {
     /// [`super::UI_WRITE_DELAY`] instead of running once per frame.
     pub save_failed: bool,
     /// The last component theme built, with the appearance it belongs to.
-    pub kit_cache: RefCell<Option<(theme::Theme, kit::Kit)>>,
+    pub kit_cache: RefCell<KitCache>,
     /// The deck and model read the first frame waits for.
     pub startup_load: StartupLoad,
     /// Weights the optimizer fitted while the window was open.
@@ -334,18 +338,21 @@ impl State {
     /// The rune-kit theme built from the Catppuccin roles.
     ///
     /// Building it solves contrast with an iterative bisection, and every screen
-    /// asks for it while it draws, so the result is kept until the appearance
-    /// changes.
+    /// asks for it while it draws, so the result is kept until the appearance or
+    /// the animations switch changes. With animations off it carries no springs.
     #[must_use]
     pub fn kit(&self) -> kit::Kit {
         let theme = self.theme();
-        if let Some((cached, kit)) = self.kit_cache.borrow().as_ref()
+        let animations = self.animations();
+        if let Some((cached, cached_animations, kit)) =
+            self.kit_cache.borrow().as_ref()
             && *cached == theme
+            && *cached_animations == animations
         {
             return kit.clone();
         }
-        let kit = components::kit(self.colors(), theme);
-        *self.kit_cache.borrow_mut() = Some((theme, kit.clone()));
+        let kit = components::kit(self.colors(), theme, animations);
+        *self.kit_cache.borrow_mut() = Some((theme, animations, kit.clone()));
         kit
     }
 
