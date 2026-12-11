@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use ranki_model::{
-    BrowseCard, Card, CardQueue, CardType, Id, Note, NoteModel, RevLog,
+    BrowseCard, Card, CardQueue, CardType, Deck, Id, Note, NoteModel, RevLog,
 };
 
 use crate::{
@@ -63,6 +63,9 @@ pub struct BrowserRow {
 #[derive(Clone, Debug)]
 pub struct BrowseGroup {
     pub path: String,
+    /// The deck this group is, or nothing for a parent the cards sit under
+    /// that has no deck of its own. The deck menu acts on it.
+    pub deck_id: Option<Id>,
     pub count: usize,
     pub has_children: bool,
     pub expanded: bool,
@@ -257,6 +260,7 @@ pub(super) fn sort_hits(
 pub(super) fn build_browse_entries(
     hits: &[BrowseHit],
     expanded: &HashSet<String>,
+    decks: &[Deck],
 ) -> Vec<BrowseEntry> {
     let mut cards_by_path: HashMap<&str, Vec<usize>> = HashMap::new();
     for (index, hit) in hits.iter().enumerate() {
@@ -299,6 +303,10 @@ pub(super) fn build_browse_entries(
     for siblings in children.values_mut() {
         siblings.sort();
     }
+    let mut deck_ids: HashMap<&str, Id> = HashMap::with_capacity(decks.len());
+    for deck in decks {
+        let _ = deck_ids.insert(deck.name.as_str(), deck.id);
+    }
     let mut entries = Vec::with_capacity(hits.len().saturating_mul(2));
     let mut stack = roots.into_iter().rev().collect::<Vec<_>>();
     while let Some(path) = stack.pop() {
@@ -310,6 +318,7 @@ pub(super) fn build_browse_entries(
         let open = expanded.contains(&path);
         entries.push(BrowseEntry::Group(BrowseGroup {
             path: path.clone(),
+            deck_id: deck_ids.get(path.as_str()).copied(),
             count: counts.get(path.as_str()).copied().unwrap_or(0),
             has_children,
             expanded: open,

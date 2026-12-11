@@ -2,7 +2,7 @@
 //! asynchronous row cache.
 
 use super::{
-    Rt, STEP, by_key, click_center, click_key, click_key_with,
+    Rt, STEP, by_key, click_center, click_key, click_key_with, click_label,
     expand_browse_decks, fields_seed, no_save, placed, press, row_count, seed,
     text, text_in,
 };
@@ -568,6 +568,123 @@ fn opening_and_closing_a_browse_deck_both_animate_their_rows()
     assert!(
         landed.opacity > 0.999 && placed(&landed),
         "opened rows land"
+    );
+    Ok(())
+}
+
+#[test]
+fn right_clicking_a_browse_deck_row_opens_the_decks_menu() -> Result<(), String>
+{
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+
+    let row = by_key(&f.rt, "browse-group-Seeded");
+    let x = row.rect[0] + row.rect[2] * 0.5;
+    let y = row.rect[1] + row.rect[3] * 0.5;
+    f.rt.secondary_down(x, y);
+    f.rt.secondary_up(x, y);
+    f.rt.frame(0.05);
+    assert!(
+        f.rt.state.decks_ui.menu.is_some(),
+        "a right click on the deck row opens the deck menu"
+    );
+    assert!(
+        f.rt.elements()
+            .iter()
+            .any(|element| element.label.as_deref() == Some("Rename")),
+        "the menu the decks screen draws is the one on screen"
+    );
+
+    click_label(&mut f.rt, "Remove")?;
+    let removed = matches!(
+        &f.rt.state.confirmation,
+        Some(Confirmation::RemoveDeck { id, .. }) if *id == f.deck
+    );
+    assert!(removed, "Remove asks before deleting the deck");
+    f.rt.update(|state, tx| dispatch(state, UiAction::Confirm, tx));
+    f.rt.frame(STEP);
+    let decks = f.rt.state.store.decks().map_err(|e| e.to_string())?;
+    assert!(
+        decks.iter().all(|deck| deck.id != f.deck),
+        "confirming removes the deck from browse"
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_deck_menu_renames_the_deck_from_the_browse_screen()
+-> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+
+    click_key(&mut f.rt, &format!("browse-deck-menu-{}-trigger", f.deck))?;
+    assert!(
+        f.rt.elements()
+            .iter()
+            .any(|element| element.label.as_deref() == Some("Rename")),
+        "the three-dot button opens the deck menu"
+    );
+    click_label(&mut f.rt, "Rename")?;
+    assert_eq!(f.rt.state.decks_ui.rename, Some(f.deck));
+    assert!(
+        f.rt.find("decks-rename-submit").is_some(),
+        "the rename dialog draws on the browse screen"
+    );
+
+    click_label(&mut f.rt, "Deck name")?;
+    for _ in 0..f.rt.state.decks_ui.rename_edit.text.len() {
+        press(&mut f.rt, Key::Backspace, Mods::default());
+    }
+    text(&mut f.rt, "Renamed");
+    click_key(&mut f.rt, "decks-rename-submit")?;
+    f.rt.frame(STEP);
+
+    let decks = f.rt.state.store.decks().map_err(|e| e.to_string())?;
+    assert!(
+        decks.iter().any(|deck| deck.name == "Renamed"),
+        "the rename landed in the collection"
+    );
+    assert!(
+        f.rt.state.browse.expanded.contains("Renamed"),
+        "the renamed deck stays open in the browse table"
+    );
+    // The reload re-queries, so the drawn entries follow once it lands.
+    for _ in 0..40 {
+        let settled = f.rt.state.browse.hits.len() == 2
+            && f.rt
+                .state
+                .browse
+                .hits
+                .iter()
+                .all(|hit| hit.deck_path == "Renamed");
+        if settled {
+            break;
+        }
+        let now = f.rt.state.clock + 0.05;
+        f.rt.update(|state, tx| {
+            browse::tick(state, now, tx);
+        });
+        f.rt.frame(0.05);
+    }
+    assert!(
+        f.rt.find("browse-group-Renamed").is_some(),
+        "the renamed deck draws in the table"
+    );
+    assert_eq!(
+        row_count(&f.rt, "browse-row-"),
+        2,
+        "the renamed deck draws open with its cards"
+    );
+    assert!(
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .all(|hit| hit.deck_path == "Renamed"),
+        "the hits carry the new deck path"
     );
     Ok(())
 }

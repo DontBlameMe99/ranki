@@ -20,7 +20,7 @@ use crate::{
 
 use super::{
     MenuState, State,
-    actions::{open_create, study, toggle_deck},
+    actions::{open_create, open_menu, study, toggle_deck},
     style::contains_lowercase,
     tree::{DeckRow, build_rows},
 };
@@ -131,11 +131,7 @@ impl State {
                         button,
                         press,
                         move |state, id, at| {
-                            state.decks_ui.menu = Some(MenuState {
-                                id,
-                                at: Some(at),
-                                lit: false,
-                            });
+                            open_menu(state, id, Some(at), false);
                         },
                     );
                 },
@@ -265,11 +261,7 @@ fn deck_row(
                       press: PointerPress,
                       _tx: &mut Tx| {
                     if let Some(id) = row_id {
-                        state.decks_ui.menu = Some(MenuState {
-                            id,
-                            at: Some(press),
-                            lit: false,
-                        });
+                        open_menu(state, id, Some(press), false);
                     }
                 },
             ),
@@ -509,7 +501,7 @@ fn row_actions(
         .justify_end()
         .gap_by(Space::INLINE);
     if let Some(id) = deck_row.id {
-        let is_open = menu.is_some_and(|menu| menu.lit && menu.id == id);
+        let is_open = menu.is_some_and(|menu| menu.lit_for(id));
         let key = format!("decks-menu-{id}-trigger");
         let shades = components::Shades {
             border: theme::alpha(colors.text, 0.0),
@@ -544,7 +536,7 @@ fn row_actions(
                 )
                 .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                     let at = tx.press_point().map(|press| press.window());
-                    state.decks_ui.menu = Some(MenuState { id, at, lit: true });
+                    open_menu(state, id, at, true);
                 })
                 // Opens on press down, like the row's right click.
                 .press_on_down(),

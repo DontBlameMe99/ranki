@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use ranki_model::Id;
 use ranki_motion::animations;
-use rune::{TextEdit, Tx};
+use rune::{PointerPress, TextEdit, Tx};
 
 use crate::app::{State as AppState, ToastKind, UiAction};
 
@@ -14,6 +14,18 @@ pub(super) fn open_create(state: &mut AppState) {
     state.decks_ui.create_open = true;
     state.decks_ui.create_edit = TextEdit::new("");
     state.decks_ui.create_error = None;
+}
+
+/// Opens the deck menu for `id`. A pointer press anchors it at that point
+/// (`lit` false). The three-dot button passes the press point it got, or
+/// nothing, and `lit` true, so the button holds its open shade.
+pub fn open_menu(
+    state: &mut AppState,
+    id: Id,
+    at: Option<PointerPress>,
+    lit: bool,
+) {
+    state.decks_ui.menu = Some(super::MenuState { id, at, lit });
 }
 
 pub(super) fn start_rename(state: &mut AppState, id: Id) {
@@ -91,17 +103,22 @@ fn rename_expanded_paths(state: &mut AppState, old: &str, new: &str) {
         return;
     }
     let prefix = format!("{old}::");
-    let mut renamed = HashSet::with_capacity(state.expanded.len());
-    for path in state.expanded.drain() {
-        if path == old {
-            let _ = renamed.insert(new.to_owned());
-        } else if let Some(rest) = path.strip_prefix(&prefix) {
-            let _ = renamed.insert(format!("{new}::{rest}"));
-        } else {
-            let _ = renamed.insert(path);
+    // The deck table and the browse table fold on separate sets. A rename
+    // from either screen carries both, so neither collapses the deck it
+    // just renamed.
+    for expanded in [&mut state.expanded, &mut state.browse.expanded] {
+        let mut renamed = HashSet::with_capacity(expanded.len());
+        for path in expanded.drain() {
+            if path == old {
+                let _ = renamed.insert(new.to_owned());
+            } else if let Some(rest) = path.strip_prefix(&prefix) {
+                let _ = renamed.insert(format!("{new}::{rest}"));
+            } else {
+                let _ = renamed.insert(path);
+            }
         }
+        *expanded = renamed;
     }
-    state.expanded = renamed;
 }
 
 /// Removes a deck after its confirmation and refreshes the screen.

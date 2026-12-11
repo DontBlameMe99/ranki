@@ -17,7 +17,7 @@ use crate::app::{
     SetAside, State as AppState, ToastKind, UiAction, View, dispatch, now_secs,
     set_aside_for_key,
 };
-use crate::{add_card, review};
+use crate::{add_card, decks, review};
 
 use super::{
     CardMenu, UndoEntry,
@@ -275,6 +275,23 @@ pub(super) fn open_card_menu(state: &mut AppState, id: Id, at: PointerPress) {
     }
     open_selection_menu(state, at);
 }
+/// Opens the deck menu the decks screen draws, for the deck at `id`. The
+/// card menu closes first, so the two never draw together. A right click
+/// anchors at the press. The three-dot button passes the press point it
+/// got, or nothing, with `lit` true.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a menu open is its deck, anchor, and button shade"
+)]
+pub(super) fn open_deck_menu(
+    state: &mut AppState,
+    id: Id,
+    at: Option<PointerPress>,
+    lit: bool,
+) {
+    state.browse.menu = None;
+    decks::open_menu(state, id, at, lit);
+}
 
 /// Opens the action menu for the current selection, anchored at `at`.
 pub(super) fn open_selection_menu(state: &mut AppState, at: PointerPress) {
@@ -289,6 +306,7 @@ pub(super) fn open_selection_menu(state: &mut AppState, at: PointerPress) {
     if full.chars().count() > 157 {
         front.push_str("...");
     }
+    state.decks_ui.menu = None;
     state.browse.menu = Some(CardMenu {
         id,
         note_id: row.note.id,

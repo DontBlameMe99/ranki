@@ -31,6 +31,14 @@ pub struct MenuState {
     pub(super) lit: bool,
 }
 
+impl MenuState {
+    /// Whether this menu was opened from `id`'s three-dot button, so the
+    /// button holds its open shade.
+    pub const fn lit_for(&self, id: Id) -> bool {
+        self.lit && self.id == id
+    }
+}
+
 /// The deck export dialog: the deck it writes and Anki's two package choices.
 #[derive(Clone, Copy)]
 pub struct Export {

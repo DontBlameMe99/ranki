@@ -13,8 +13,9 @@ use rune::{
 use rune_kit::{self as kit, Dialog};
 
 use crate::{
-    app::{Confirmation, State as AppState, on_row},
+    app::{Confirmation, State as AppState, on_deck_row, on_row},
     components::{self, Tone},
+    decks,
     icons::{
         BURY, CALENDAR_DAYS, CARD_BASIC, DECK_BOOK, ERASER, PAUSE, PENCIL,
         PLAY, REFRESH_CW, SAVE, TAG_THIN, TRASH, UNBURY, UNDO,
@@ -27,8 +28,8 @@ use super::{
     MIN_WIDE_TABLE_WIDTH, Prompt,
     actions::{
         bury_cards, change_note_types, edit_card, edit_tags, forget_cards,
-        move_cards, navigation_keys, open_card_menu, reschedule_cards,
-        set_due_cards, shortcut_keys, suspend_cards,
+        move_cards, navigation_keys, open_card_menu, open_deck_menu,
+        reschedule_cards, set_due_cards, shortcut_keys, suspend_cards,
     },
     data::{BrowseEntry, load_visible_rows},
     metrics::{
@@ -226,6 +227,13 @@ impl super::State {
             .min_w(0.0)
             .on_any_press(move |_state: &mut AppState, button, press, tx| {
                 on_row(tx, "browse-table", button, press, open_card_menu);
+                on_deck_row(
+                    tx,
+                    "browse-table",
+                    button,
+                    press,
+                    |state, id, at| open_deck_menu(state, id, Some(at), false),
+                );
             });
         if !page_scroll {
             table = table.grow(1.0).scroll(ScrollSpec::default());
@@ -273,13 +281,23 @@ impl super::State {
                     let fold_offset =
                         fold_offsets.get(index).copied().unwrap_or(0.0);
                     match entry {
-                        BrowseEntry::Group(group) => group_row(
-                            group,
-                            line_columns,
-                            colors,
-                            fold_offset,
-                            app.animations(),
-                        ),
+                        BrowseEntry::Group(group) => {
+                            let deck_id = group.deck_id;
+                            let menu_lit = deck_id.is_some_and(|id| {
+                                app.decks_ui
+                                    .menu
+                                    .is_some_and(|menu| menu.lit_for(id))
+                            });
+                            group_row(
+                                group,
+                                deck_id,
+                                menu_lit,
+                                line_columns,
+                                colors,
+                                fold_offset,
+                                app.animations(),
+                            )
+                        }
                         BrowseEntry::Card { row } => {
                             let Some(id) = app
                                 .browse
@@ -332,6 +350,11 @@ impl super::State {
         kit: &kit::Kit,
     ) {
         self.card_menu(layer, kit);
+        // The deck rows open the menu the decks screen draws, and the
+        // dialogs its Rename and Export rows open draw with it, so the
+        // menu works the same from here.
+        decks::menu_overlay(state, kit, layer);
+        decks::dialogs_overlay(state, kit, layer);
         match &self.prompt {
             Some(Prompt::Deck { ids, choice, open }) => {
                 deck_prompt(state, ids, *choice, *open, layer, kit);

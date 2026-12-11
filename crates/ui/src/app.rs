@@ -24,7 +24,7 @@ pub use hud::Hud;
 pub use keymap::{Action, display as display_key};
 pub use keys::{on_key, set_aside_for_key};
 pub use poll::poll;
-pub use press::{RowHit, on_row};
+pub use press::{DeckRowHit, RowHit, on_deck_row, on_row};
 pub use scenes::SCENES;
 pub use shell::{setup, view};
 pub use startup::{
