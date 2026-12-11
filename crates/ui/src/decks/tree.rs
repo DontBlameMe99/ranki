@@ -201,3 +201,19 @@ const FORECAST_STUB: f32 = 5.0;
 pub(super) fn forecast_height(count: usize) -> f32 {
     (count.saturating_mul(6).min(126) as f32).max(FORECAST_STUB)
 }
+
+/// Splits one bar into the height still due and the height already done today,
+/// keeping the pair summing to the bar for their total.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "forecast bar heights fit in f32"
+)]
+pub(super) fn forecast_segments(count: usize, done: usize) -> (f32, f32) {
+    let total = count.saturating_add(done);
+    if total == 0 {
+        return (FORECAST_STUB, 0.0);
+    }
+    let height = forecast_height(total);
+    let done_height = height * done as f32 / total as f32;
+    (height - done_height, done_height)
+}

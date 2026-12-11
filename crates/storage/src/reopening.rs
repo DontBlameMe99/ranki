@@ -21,6 +21,7 @@ use ranki_model::DeckSettings;
 use ranki_model::DeckStats;
 use ranki_model::DeckSteps;
 use ranki_model::DeckTotals;
+use ranki_model::DueForecast;
 use ranki_model::ExamPlan;
 use ranki_model::ExamStatus;
 use ranki_model::FilteredDeck;
@@ -219,7 +220,7 @@ impl Store for ReopeningCollection {
         card_histories(ids: &[Id], limit_per_card: usize)
             -> Result<HashMap<Id, Vec<RevLog>>, StoreError>;
         last_reviews(ids: &[Id]) -> Result<HashMap<Id, i64>, StoreError>;
-        due_forecast(days: usize, now_secs: i64) -> Result<Vec<usize>, StoreError>;
+        due_forecast(days: usize, now_secs: i64) -> Result<DueForecast, StoreError>;
         stats(deck_id: Option<Id>, now_secs: i64) -> Result<DeckStats, StoreError>;
         deck_stats(now_secs: i64) -> Result<DeckTotals, StoreError>;
         collection_created() -> Result<i64, StoreError>;

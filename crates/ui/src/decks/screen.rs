@@ -18,7 +18,7 @@ use super::{
     archive::{export_dialog, import_deck, import_dialog, open_export},
     csv_import, refresh,
     style::state_colors,
-    tree::{due_total, forecast_height},
+    tree::{due_total, forecast_segments},
 };
 
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -385,7 +385,7 @@ impl State {
             .iter()
             .fold(0usize, |sum, count| sum.saturating_add(*count));
         let mut bars =
-            row().w_full().h(168.0).items_end().gap_by(Space::RELATED);
+            row().w_full().h(172.0).items_end().gap_by(Space::RELATED);
         for (index, count) in self.forecast.iter().enumerate() {
             let day = self
                 .today
@@ -398,6 +398,14 @@ impl State {
                     .and_then(|index| WEEKDAYS.get(index))
                     .copied()
                     .unwrap_or("Sun");
+            let done = if index == 0 {
+                self.forecast_done_today
+            } else {
+                0
+            };
+            let shown = count.saturating_add(done);
+            let (remaining_height, done_height) =
+                forecast_segments(*count, done);
             bars = bars.child(
                 col()
                     .grow(1.0)
@@ -406,19 +414,26 @@ impl State {
                     .justify_end()
                     .gap_by(Space::GROUP)
                     .child(
-                        text(count.to_string())
+                        text(shown.to_string())
                             .font(theme::text_style(12.0, 600.0))
                             .color(colors.text),
                     )
                     .child(
-                        el().w_full()
-                            .h(forecast_height(*count))
+                        col()
+                            .w_full()
+                            .h(remaining_height + done_height)
                             .rounded(theme::Rounding::Chip)
-                            .fill(if *count == 0 {
-                                colors.surface0
-                            } else {
-                                colors.mauve
-                            }),
+                            .clipped(theme::Rounding::Chip)
+                            .child(el().w_full().h(remaining_height).fill(
+                                if *count == 0 {
+                                    colors.surface0
+                                } else {
+                                    colors.mauve
+                                },
+                            ))
+                            .child(
+                                el().w_full().h(done_height).fill(colors.green),
+                            ),
                     )
                     .child(
                         text(weekday)
@@ -463,7 +478,7 @@ impl State {
             )
             .child(if self.forecast.is_empty() {
                 row()
-                    .h(168.0)
+                    .h(172.0)
                     .margin_t(Space::units(5))
                     .items_center()
                     .justify_center()

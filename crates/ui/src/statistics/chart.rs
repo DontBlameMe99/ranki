@@ -1,7 +1,7 @@
 //! Shared bar-chart pieces for the statistics cards.
 
 use crate::components::Tip;
-use rune::{Color, El, el, row, text};
+use rune::{Color, El, col, el, row, text};
 
 use crate::theme::{self, Bordered, Palette, Rounding};
 use crate::theme::{Pad, Space};
@@ -112,6 +112,44 @@ pub(super) fn bar(
                 .h(bar_height(value, peak))
                 .rounded(Rounding::Mark)
                 .fill(hue)
+                .label(label),
+        )
+}
+
+/// One bar split into what is still due on top and what is already done below.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a split bar carries its key, counts, ceiling, hues, and caption"
+)]
+pub(super) fn bar_split(
+    key: String,
+    due: usize,
+    done: usize,
+    peak: usize,
+    hue: Color,
+    done_hue: Color,
+    label: String,
+) -> El {
+    let total = due.saturating_add(done);
+    let height = bar_height(total, peak);
+    let done_height = height * part(done, total) / 1_000.0;
+    row()
+        .key(format!("column-{key}"))
+        .grow(1.0)
+        .min_w(0.0)
+        .items_end()
+        .justify_center()
+        .tip(label.clone())
+        .child(
+            col()
+                .key(key)
+                .w_full()
+                .max_w(BAR_MAX)
+                .h(height)
+                .rounded(Rounding::Mark)
+                .clipped(Rounding::Mark)
+                .child(el().w_full().h(height - done_height).fill(hue))
+                .child(el().w_full().h(done_height).fill(done_hue))
                 .label(label),
         )
 }

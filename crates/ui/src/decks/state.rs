@@ -116,6 +116,7 @@ pub struct State {
     pub stats: Vec<DeckStats>,
     pub exam: Vec<ExamStatus>,
     pub forecast: Vec<usize>,
+    pub forecast_done_today: usize,
     pub totals: DeckStats,
     pub collection_start: i64,
     pub today: i64,
@@ -150,6 +151,7 @@ impl Default for State {
             stats: Vec::new(),
             exam: Vec::new(),
             forecast: Vec::new(),
+            forecast_done_today: 0,
             totals: DeckStats::default(),
             collection_start: 0,
             today: 0,
@@ -179,6 +181,7 @@ impl Default for State {
 pub struct Counts {
     pub stats: Vec<DeckStats>,
     pub forecast: Vec<usize>,
+    pub forecast_done_today: usize,
     pub totals: DeckStats,
     /// Replaced only when `exam_status` read, so a failure keeps what is shown.
     pub exam: Option<Vec<ExamStatus>>,
@@ -224,7 +227,8 @@ impl Counts {
         }
         Self {
             stats,
-            forecast,
+            forecast: forecast.counts,
+            forecast_done_today: forecast.done_today,
             totals,
             exam: store.exam_status(now).ok(),
             today: i64::from(
@@ -249,6 +253,7 @@ pub fn apply(state: &mut AppState, counts: Counts) {
     let ui = &mut state.decks_ui;
     ui.stats = counts.stats;
     ui.forecast = counts.forecast;
+    ui.forecast_done_today = counts.forecast_done_today;
     ui.totals = counts.totals;
     if let Some(exam) = counts.exam {
         ui.exam = exam;

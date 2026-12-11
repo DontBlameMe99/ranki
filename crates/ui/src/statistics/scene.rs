@@ -38,6 +38,7 @@ pub fn seed_scene(state: &mut AppState) {
         total_cards: 409,
     };
     cache.forecast = forecast();
+    cache.forecast_done_today = 9;
 }
 
 /// One log per answer, spread over the year with a day-to-day rhythm.

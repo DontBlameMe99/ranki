@@ -1431,3 +1431,56 @@ fn reschedule_rewrites_due_after_a_retention_change() {
         0
     );
 }
+
+#[test]
+fn forecast_counts_cards_done_today_once() {
+    let (_directory, path) = fixture();
+    let now = now_secs();
+    let mut store = Collection::open(&path).expect("open");
+    let done = store
+        .add_note(&note(&["done", "answer"], &[]))
+        .expect("add")[0];
+    let later = store
+        .add_note(&note(&["later", "answer"], &[]))
+        .expect("add")[0];
+    let timing = store.timing(now).expect("timing");
+    let today = i64::from(timing.days_elapsed);
+    let day_start = timing
+        .next_day_at
+        .saturating_sub(86_400)
+        .saturating_mul(1_000);
+    let conn = Connection::open(&path).expect("connection");
+    // The done card was answered twice today and rescheduled out of today. The
+    // later card is still due today and only has manual and rescheduled rows today.
+    conn.execute(
+        "UPDATE cards SET type = 2, queue = 2, due = ?1 WHERE id = ?2",
+        rusqlite::params![today.saturating_add(5), done],
+    )
+    .expect("reschedule done card");
+    conn.execute(
+        "UPDATE cards SET type = 2, queue = 2, due = ?1 WHERE id = ?2",
+        rusqlite::params![today, later],
+    )
+    .expect("leave later card due today");
+    for (id, card_id, kind) in [
+        (day_start.saturating_add(1), done, 1),
+        (day_start.saturating_add(2), done, 1),
+        (day_start.saturating_add(3), later, 4),
+        (day_start.saturating_add(4), later, 5),
+        (day_start.saturating_sub(1), later, 1),
+    ] {
+        conn.execute(
+            "INSERT INTO revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type) \
+             VALUES (?1, ?2, -1, 3, 5, 1, 2500, 100, ?3)",
+            rusqlite::params![id, card_id, kind],
+        )
+        .expect("seed review log");
+    }
+    drop(conn);
+    let forecast = store.due_forecast(7, now).expect("forecast");
+    assert_eq!(
+        forecast.done_today, 1,
+        "done card counts once, manual and rescheduled rows do not"
+    );
+    assert_eq!(forecast.counts[0], 1, "later card is still due today");
+}
