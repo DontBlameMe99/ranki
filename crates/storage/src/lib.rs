@@ -76,6 +76,7 @@ pub use records::models_from_json;
 pub use records::models_from_tables_with_prefix;
 pub use records::models_to_json;
 pub use reopening::ReopeningCollection;
+pub use scheduling::due_day_for_date;
 pub use schema::ANKI_DEFAULT_FSRS6_PARAMS_F64;
 pub use schema::schema11_default_conf;
 pub use schema::schema11_default_deck_config;

@@ -83,12 +83,9 @@ pub struct StateAnswers {
 }
 
 impl StateAnswers {
-    /// Folds one answer into this state's mix.
-    fn add(&mut self, answer: Answer) {
+    /// Folds one answer's rating into this state's mix.
+    fn add_rating(&mut self, answer: Answer) {
         bump(&mut self.ratings, answer.rating);
-        if let Some(passed) = answer.retained {
-            self.retention.add(passed);
-        }
     }
 
     /// Answers in this state.
@@ -129,6 +126,10 @@ pub struct Answer {
     pub interval: Option<usize>,
     /// Whether the card was already out of learning, and whether it stuck.
     pub retained: Option<bool>,
+    /// Young or mature for retention, by the interval before the answer.
+    /// Anki buckets every retained answer under 21 days as young, even one
+    /// whose ratings state is new.
+    pub retention_state: usize,
 }
 
 impl Slice {
@@ -140,7 +141,12 @@ impl Slice {
             self.retention.add(passed);
         }
         if let Some(state) = self.states.get_mut(answer.state) {
-            state.add(answer);
+            state.add_rating(answer);
+        }
+        if let Some(passed) = answer.retained
+            && let Some(state) = self.states.get_mut(answer.retention_state)
+        {
+            state.retention.add(passed);
         }
         if let Some(bucket) = answer
             .interval
@@ -648,7 +654,18 @@ fn tally(
     }
     let schedulable =
         matches!(log.kind, RevLogKind::Review | RevLogKind::Relearn);
-    let passed = log.ease > 1;
+    // Anki true retention: a rated answer the card was out of learning for,
+    // either a review or an answer whose previous interval was at least a
+    // day (or a learning step of at least a day). Cramming rows with no
+    // ease factor never count. Learning steps under a day stay out, so
+    // their passes do not lift the young split.
+    let cramming = log.kind == RevLogKind::Filtered && log.factor == 0;
+    let out_of_learning = log.kind == RevLogKind::Review
+        || log.last_interval <= -86_400
+        || log.last_interval >= 1;
+    let retained =
+        (log.ease >= 1 && !cramming && out_of_learning).then_some(log.ease > 1);
+    let retention_state = if log.last_interval < 21 { 1 } else { 2 };
     let answer = Answer {
         millis,
         rating,
@@ -656,7 +673,8 @@ fn tally(
         state: state_of(log),
         interval: (schedulable && log.interval > 0)
             .then(|| interval_bucket(log.interval)),
-        retained: schedulable.then_some(passed),
+        retained,
+        retention_state,
     };
     for (index, range) in Range::ALL.iter().enumerate() {
         if offset >= days_i64(range.window(days.len())) {
@@ -729,5 +747,56 @@ mod tests {
         assert_eq!(summary.slice(Range::Month).reviews, 4);
         assert_eq!(summary.streak, 2);
         assert_eq!(summary.days.last().unwrap().reviews, 3);
+    }
+
+    #[test]
+    fn true_retention_counts_only_answers_out_of_learning() {
+        #[expect(
+            clippy::too_many_arguments,
+            reason = "a test log names every field it varies"
+        )]
+        fn entry(
+            day: i64,
+            rating: Rating,
+            kind: RevLogKind,
+            last_interval: i32,
+            factor: u32,
+        ) -> RevLog {
+            RevLog {
+                id: (START + day * 86_400) * 1_000,
+                card_id: 1,
+                usn: 0,
+                ease: rating.code(),
+                interval: 1,
+                last_interval,
+                factor,
+                time_ms: 100,
+                kind,
+            }
+        }
+        let logs = [
+            // A review remembered on a young card.
+            entry(3, Rating::Good, RevLogKind::Review, 10, 2_500),
+            // A review forgotten on a mature card.
+            entry(3, Rating::Again, RevLogKind::Review, 30, 2_500),
+            // A learning step pass under a day never reaches retention.
+            entry(3, Rating::Good, RevLogKind::Learn, -60, 0),
+            // Cramming has no ease factor and never counts.
+            entry(3, Rating::Good, RevLogKind::Filtered, 10, 0),
+            // An answer whose last interval was at least a day counts,
+            // whatever queue it was answered from.
+            entry(3, Rating::Again, RevLogKind::Learn, 5, 0),
+            // A day long learning step counts as young retention too.
+            entry(3, Rating::Good, RevLogKind::Learn, -86_400, 0),
+        ];
+        let summary = build_statistics(&logs, START + 3 * 86_400 + 100, START);
+        let slice = summary.slice(Range::Month);
+        assert_eq!(slice.retention.total, 4);
+        assert_eq!(slice.retention.passed, 2);
+        assert_eq!(slice.retention.percent(), Some(50));
+        assert_eq!(slice.states[1].retention.total, 3);
+        assert_eq!(slice.states[1].retention.passed, 2);
+        assert_eq!(slice.states[2].retention.total, 1);
+        assert_eq!(slice.states[2].retention.passed, 0);
     }
 }

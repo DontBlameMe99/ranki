@@ -215,6 +215,10 @@ impl Store for ReopeningCollection {
         cards_with_notes(ids: &[Id]) -> Result<Vec<CardWithNote>, StoreError>;
         browse_cards(query: &str) -> Result<Vec<BrowseCard>, StoreError>;
         review_history() -> Result<Vec<RevLog>, StoreError>;
+        card_history(card_id: Id, limit: usize) -> Result<Vec<RevLog>, StoreError>;
+        card_histories(ids: &[Id], limit_per_card: usize)
+            -> Result<HashMap<Id, Vec<RevLog>>, StoreError>;
+        last_reviews(ids: &[Id]) -> Result<HashMap<Id, i64>, StoreError>;
         due_forecast(days: usize, now_secs: i64) -> Result<Vec<usize>, StoreError>;
         stats(deck_id: Option<Id>, now_secs: i64) -> Result<DeckStats, StoreError>;
         deck_stats(now_secs: i64) -> Result<DeckTotals, StoreError>;
@@ -276,6 +280,9 @@ impl Store for ReopeningCollection {
         apply_review(decision: &ReviewDecision) -> Result<Id, StoreError>;
         update_card(card: &Card, now_secs: i64) -> Result<(), StoreError>;
         bury_cards(ids: &[Id]) -> Result<usize, StoreError>;
+        forget_cards(ids: &[Id], reset_counts: bool) -> Result<usize, StoreError>;
+        reschedule_cards(ids: &[Id], interval_days: i32) -> Result<usize, StoreError>;
+        set_due_cards(ids: &[Id], due_day: i64) -> Result<usize, StoreError>;
         unbury_cards(ids: &[Id]) -> Result<usize, StoreError>;
         suspend_card(card: &Card) -> Result<(), StoreError>;
         bury_card(card: &Card) -> Result<(), StoreError>;

@@ -66,6 +66,9 @@ pub fn run_deck_command(
         | Command::CardSuspend { .. }
         | Command::CardUnsuspend { .. }
         | Command::CardMove { .. }
+        | Command::CardForget { .. }
+        | Command::CardReschedule { .. }
+        | Command::CardSetDueDate { .. }
         | Command::CardDelete { .. }
         | Command::NoteDelete { .. }
         | Command::AddNote { .. }

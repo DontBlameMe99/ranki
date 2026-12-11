@@ -7,8 +7,10 @@ use ranki_model::Id;
 use rune::{Align, Color, El, Span, TextStyle, Tx, el, rich, row, text};
 
 use super::{
+    BrowseSort,
     actions::{
-        edit_card, open_card_menu, press_point, select_card, toggle_group,
+        edit_card, open_card_menu, press_point, select_card, set_sort,
+        toggle_group,
     },
     data::{BrowseEntry, BrowseGroup, BrowserRow, LEECH_TAG},
     icons::{BOOK, CHEVRON_DOWN, CHEVRON_RIGHT, LAYERS, MORE},
@@ -52,10 +54,48 @@ fn header_cell(
     }
 }
 
+/// A header cell that sorts by its column on press. The active sort gains
+/// an arrow so the order reads without hovering.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a sortable header needs its key, label, width, palette, and sort state"
+)]
+fn sortable_header_cell(
+    key: &str,
+    label: &str,
+    width: Option<f32>,
+    colors: theme::Palette,
+    sort_key: BrowseSort,
+    active: BrowseSort,
+    descending: bool,
+) -> El {
+    let shown = if active == sort_key {
+        if descending {
+            format!("{label} v")
+        } else {
+            format!("{label} ^")
+        }
+    } else {
+        label.to_owned()
+    };
+    header_cell(key, &shown, width, colors)
+        .cursor(rune::Cursor::Pointer)
+        .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
+            set_sort(state, sort_key);
+        })
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::fn_params_excessive_bools,
+    reason = "the header needs its widths, palette, stickiness, and sort state"
+)]
 pub(super) fn header_row(
-    columns: (f32, f32, f32),
+    columns: (f32, f32, f32, f32, f32),
     colors: theme::Palette,
     sticky: bool,
+    sort: BrowseSort,
+    descending: bool,
 ) -> El {
     let wide = columns.0 > 0.0;
     let mut header = row()
@@ -67,7 +107,15 @@ pub(super) fn header_row(
         .gap_by(ROW_GAP)
         .items_center()
         .fill(colors.crust)
-        .child(header_cell("browse-name-header", "NAME", None, colors));
+        .child(sortable_header_cell(
+            "browse-name-header",
+            "NAME",
+            None,
+            colors,
+            BrowseSort::Field,
+            sort,
+            descending,
+        ));
     if sticky {
         header = header.sticky_top(0.0);
     }
@@ -79,14 +127,37 @@ pub(super) fn header_row(
             colors,
         ));
     }
-    header
-        .child(header_cell(
-            "browse-due-header",
-            "DUE",
-            Some(columns.1),
-            colors,
-        ))
-        .child(el().key("browse-actions-header").w(columns.2))
+    header = header.child(sortable_header_cell(
+        "browse-due-header",
+        "DUE",
+        Some(columns.1),
+        colors,
+        BrowseSort::Due,
+        sort,
+        descending,
+    ));
+    if wide {
+        header = header
+            .child(sortable_header_cell(
+                "browse-interval-header",
+                "INTERVAL",
+                Some(columns.2),
+                colors,
+                BrowseSort::Interval,
+                sort,
+                descending,
+            ))
+            .child(sortable_header_cell(
+                "browse-reps-header",
+                "REPS",
+                Some(columns.3),
+                colors,
+                BrowseSort::Reps,
+                sort,
+                descending,
+            ));
+    }
+    header.child(el().key("browse-actions-header").w(columns.4))
 }
 
 fn marker(x: f32, colors: theme::Palette) -> El {
@@ -194,7 +265,7 @@ fn row_hover_fill(fill: Color, colors: theme::Palette) -> Color {
 )]
 pub(super) fn group_row(
     group: &BrowseGroup,
-    columns: (f32, f32, f32),
+    columns: (f32, f32, f32, f32, f32),
     colors: theme::Palette,
     exit_offset: f32,
     animations: bool,
@@ -300,7 +371,11 @@ pub(super) fn group_row(
                 .align(Align::End),
         );
     }
-    line = line.child(el().w(columns.1)).child(el().w(columns.2));
+    line = line
+        .child(el().w(columns.1))
+        .child(el().w(columns.2))
+        .child(el().w(columns.3))
+        .child(el().w(columns.4));
     for level in 0..depth {
         line = line.child(marker(rule_x(wide, level), colors));
     }
@@ -351,7 +426,7 @@ pub(super) fn card_row(
     id: Id,
     row_data: &BrowserRow,
     active: bool,
-    columns: (f32, f32, f32),
+    columns: (f32, f32, f32, f32, f32),
     colors: theme::Palette,
     exit_offset: f32,
     animations: bool,
@@ -417,17 +492,41 @@ pub(super) fn card_row(
                 .tip("A card you keep forgetting, tagged leech."),
         );
     }
+    line = line.child(
+        text(row_data.due.clone())
+            .key(format!("browse-due-{id}"))
+            .font(theme::text_style(13.0, 600.0))
+            .color(if active { colors.mauve } else { colors.text })
+            .w(columns.1)
+            .align(Align::End),
+    );
+    if wide {
+        let interval = if row_data.interval > 0 {
+            theme::interval_label(row_data.interval)
+        } else {
+            String::from("-")
+        };
+        line = line
+            .child(
+                text(interval)
+                    .key(format!("browse-interval-{id}"))
+                    .font(theme::text_style(13.0, 600.0))
+                    .color(colors.text)
+                    .w(columns.2)
+                    .align(Align::End),
+            )
+            .child(
+                text(row_data.reps.to_string())
+                    .key(format!("browse-reps-{id}"))
+                    .font(theme::text_style(13.0, 600.0))
+                    .color(colors.text)
+                    .w(columns.3)
+                    .align(Align::End),
+            );
+    }
     line = line
         .child(
-            text(row_data.due.clone())
-                .key(format!("browse-due-{id}"))
-                .font(theme::text_style(13.0, 600.0))
-                .color(if active { colors.mauve } else { colors.text })
-                .w(columns.1)
-                .align(Align::End),
-        )
-        .child(
-            row().w(columns.2).child(components::pressable(
+            row().w(columns.4).child(components::pressable(
                 menu_shades,
                 row()
                     .key(format!("browse-menu-{id}"))

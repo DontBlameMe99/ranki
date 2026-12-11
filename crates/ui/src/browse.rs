@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use ranki_model::{BrowseCard, Card, Id, RemovedCards};
 use rune::{PointerPress, TextEdit, Tx};
 
-use crate::app::{State as AppState, View};
+use crate::app::{State as AppState, View, now_secs};
 use crate::selection::Selection;
 
 use self::{
@@ -38,7 +38,7 @@ const DEBOUNCE: f64 = 0.120;
 /// Card rows loaded when a search first opens, before layout reports the viewport.
 const INITIAL_ROWS: usize = 64;
 /// Minimum table width needed for the desktop row columns and card indent.
-const MIN_WIDE_TABLE_WIDTH: f32 = 420.0;
+const MIN_WIDE_TABLE_WIDTH: f32 = 520.0;
 /// How often a visible Browse screen asks to be woken while a query is in flight.
 const IN_FLIGHT_POLL_SECONDS: f64 = 0.05;
 /// How often the window asks to be woken while a write is still owed.
@@ -87,6 +87,23 @@ enum Prompt {
         ids: Vec<Id>,
         remove: bool,
     },
+    Reschedule {
+        ids: Vec<Id>,
+    },
+    SetDue {
+        ids: Vec<Id>,
+    },
+}
+
+/// The column the browse table is sorted by. The default keeps the note
+/// sort field order the table has always had.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BrowseSort {
+    #[default]
+    Field,
+    Due,
+    Interval,
+    Reps,
 }
 
 /// One browse write, kept so Ctrl Z can put it back.
@@ -110,6 +127,10 @@ pub enum UndoEntry {
 }
 
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "loading and sort direction are independent table state"
+)]
 pub struct State {
     pub search: TextEdit,
     pub hits: Vec<BrowseHit>,
@@ -140,6 +161,15 @@ pub struct State {
     prompt: Option<Prompt>,
     tag_input: TextEdit,
     tag_chips: Vec<String>,
+    schedule_input: TextEdit,
+    due_input: TextEdit,
+    /// The column the table sorts by, and whether that order is reversed.
+    sort: BrowseSort,
+    sort_descending: bool,
+    /// Collection day the cached rows were labelled on. Due labels are
+    /// relative to the day, so they expire when it rolls over.
+    day: i64,
+    day_checked_at: i64,
     /// Writes the window runs off its own thread.
     pub queue: Queue,
     /// The last write this screen made, until Ctrl Z reverses it.
@@ -155,11 +185,39 @@ pub fn refresh(state: &mut AppState) {
 /// Called from the app's poll loop. Commits a finished worker result, dispatches
 /// one query once its debounce expires, and keeps asking for wakes while that
 /// query is in flight.
+/// The collection day at `secs`, or the day the rows were labelled on
+/// when the timing cannot be read.
+pub fn current_day(state: &AppState, secs: i64) -> i64 {
+    state
+        .store
+        .timing(secs)
+        .map_or(state.browse.day, |timing| i64::from(timing.days_elapsed))
+}
+
 pub fn tick(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     if state.view != View::Browse {
         return false;
     }
     let mut changed = poll(state);
+    let now_secs = now_secs();
+    if now_secs != state.browse.day_checked_at {
+        state.browse.day_checked_at = now_secs;
+        let today = current_day(state, now_secs);
+        if state.browse.day == 0 {
+            state.browse.day = today;
+        } else if today != state.browse.day {
+            state.browse.day = today;
+            state.browse.modified = None;
+        }
+        if let Ok(timing) = state.store.timing(now_secs) {
+            let until_rollover = f64::from(
+                i32::try_from(timing.next_day_at.saturating_sub(now_secs))
+                    .unwrap_or(i32::MAX)
+                    .max(1),
+            );
+            tx.wake_at(now + until_rollover + 1.0);
+        }
+    }
     if state.browse.query_due.is_none_or(|due| now >= due) {
         state.browse.query_due = None;
         let needs_query = state.browse.query.as_deref()

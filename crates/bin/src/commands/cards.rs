@@ -180,6 +180,77 @@ pub fn unsuspend_card(
     emit_status(json, &status, &text)
 }
 
+/// Forgets a card, keeping its counts unless `reset_counts` clears them.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::fn_params_excessive_bools,
+    reason = "a card command takes its switches directly"
+)]
+pub fn forget_card(
+    collection: &mut Collection,
+    card_id: Id,
+    reset_counts: bool,
+    json: bool,
+) -> CliResult<()> {
+    load_card(collection, card_id)?;
+    collection.forget_cards(&[card_id], reset_counts)?;
+    emit_status(
+        json,
+        &json!({"action": "card-forget", "card_id": card_id, "reset_counts": reset_counts}),
+        &format!("forgot\t{card_id}"),
+    )
+}
+
+/// Reschedules a card to come due in `interval` days.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a card command takes its switches directly"
+)]
+pub fn reschedule_card(
+    collection: &mut Collection,
+    card_id: Id,
+    interval: i32,
+    json: bool,
+) -> CliResult<()> {
+    load_card(collection, card_id)?;
+    collection.reschedule_cards(&[card_id], interval)?;
+    emit_status(
+        json,
+        &json!({"action": "card-reschedule", "card_id": card_id, "interval": interval}),
+        &format!("rescheduled\t{card_id}\t{interval}"),
+    )
+}
+
+/// Turns a card into a review card due on `date` (YYYY-MM-DD).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a card command takes its switches directly"
+)]
+pub fn set_due_date(
+    collection: &mut Collection,
+    card_id: Id,
+    date: &str,
+    json: bool,
+) -> CliResult<()> {
+    load_card(collection, card_id)?;
+    let target =
+        chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").map_err(|_| {
+            CliError::Message(format!(
+                "invalid date '{date}', expected YYYY-MM-DD"
+            ))
+        })?;
+    let now = now_secs()?;
+    let timing = collection.timing(now)?;
+    let offset = collection.local_utc_offset(now)?;
+    let due_day = ranki_storage::due_day_for_date(&timing, offset, target);
+    collection.set_due_cards(&[card_id], due_day)?;
+    emit_status(
+        json,
+        &json!({"action": "card-set-due-date", "card_id": card_id, "date": date, "due_day": due_day}),
+        &format!("due\t{card_id}\t{due_day}"),
+    )
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "moving takes the card, target deck, and output mode"
@@ -259,6 +330,86 @@ mod tests {
         card.due = due;
         card.original_due = 0;
         store.update_card(&card, now_secs().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn forget_reschedule_and_set_due_write_the_expected_state() {
+        use ranki_model::{CardType, RevLogKind};
+
+        use super::{forget_card, reschedule_card, set_due_date};
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("collection.anki2");
+        let mut store = Collection::create(&path).unwrap();
+        store
+            .add_note(&NewNote {
+                model_id: ranki_model::DEFAULT_MODEL_ID,
+                deck_id: ranki_model::DEFAULT_DECK_ID,
+                fields: vec!["front".to_owned(), "back".to_owned()],
+                tags: Vec::new(),
+            })
+            .unwrap();
+        let card_id = store.find_cards("").unwrap()[0];
+
+        // Give the card review progress to clear.
+        let mut card = store.card(card_id).unwrap().unwrap();
+        card.card_type = CardType::Review;
+        card.queue = ranki_model::CardQueue::Review;
+        card.interval = 30;
+        card.factor = 2_600;
+        card.reps = 9;
+        card.lapses = 3;
+        card.due = 20_000;
+        store.update_card(&card, now_secs().unwrap()).unwrap();
+
+        forget_card(&mut store, card_id, false, true).unwrap();
+        let forgotten = store.card(card_id).unwrap().unwrap();
+        assert_eq!(forgotten.card_type, CardType::New);
+        assert_eq!(forgotten.queue, ranki_model::CardQueue::New);
+        assert_eq!(forgotten.interval, 0);
+        assert_eq!(forgotten.factor, 0);
+        // Plain forget keeps the counts. Reset progress clears them.
+        assert_eq!((forgotten.reps, forgotten.lapses), (9, 3));
+        forget_card(&mut store, card_id, true, true).unwrap();
+        let reset = store.card(card_id).unwrap().unwrap();
+        assert_eq!((reset.reps, reset.lapses), (0, 0));
+
+        let day_before =
+            i64::from(store.timing(now_secs().unwrap()).unwrap().days_elapsed);
+        reschedule_card(&mut store, card_id, 14, true).unwrap();
+        let rescheduled = store.card(card_id).unwrap().unwrap();
+        assert_eq!(rescheduled.card_type, CardType::Review);
+        assert_eq!(rescheduled.interval, 14);
+        // A day rollover between the reads moves the expected due day by one.
+        let day_after =
+            i64::from(store.timing(now_secs().unwrap()).unwrap().days_elapsed);
+        assert!(
+            rescheduled.due == day_before + 14
+                || rescheduled.due == day_after + 14,
+            "due {} for days {day_before} to {day_after}",
+            rescheduled.due
+        );
+        let today = day_after;
+
+        set_due_date(&mut store, card_id, "2999-01-01", true).unwrap();
+        let due_far = store.card(card_id).unwrap().unwrap();
+        // A review card keeps its interval when its due date moves.
+        assert_eq!(due_far.interval, 14);
+        assert!(due_far.due > today + 14);
+
+        let history = store.card_history(card_id, 10).unwrap();
+        let kinds: Vec<RevLogKind> =
+            history.iter().map(|log| log.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                RevLogKind::Manual,
+                RevLogKind::Rescheduled,
+                RevLogKind::Manual,
+                RevLogKind::Manual,
+            ]
+        );
+        assert!(history.iter().all(|log| log.ease == 0 && log.time_ms == 0));
     }
 
     #[test]

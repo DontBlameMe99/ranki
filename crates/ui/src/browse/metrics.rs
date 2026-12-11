@@ -28,6 +28,8 @@ pub(super) const ROW_PAD_RIGHT: Space = Space::GROUP;
 pub(super) const ROW_GAP: Space = Space::GROUP;
 pub(super) const CARDS_COLUMN: f32 = 88.0;
 pub(super) const DUE_COLUMN: f32 = 72.0;
+pub(super) const INTERVAL_COLUMN: f32 = 64.0;
+pub(super) const REPS_COLUMN: f32 = 56.0;
 pub(super) const ACTION_WIDTH: f32 = 48.0;
 pub(super) const MOBILE_DUE_COLUMN: f32 = 56.0;
 pub(super) const MOBILE_ACTION_WIDTH: f32 = 44.0;
@@ -61,10 +63,18 @@ pub(super) fn is_wide(viewport_width: f32) -> bool {
     viewport_width > BREAKPOINT
 }
 
-pub(super) const fn columns(wide: bool) -> (f32, f32, f32) {
+/// Column widths in table order: cards, due, interval, reps, actions. A
+/// zero width hides the column, as the cards column hides on a phone.
+pub(super) const fn columns(wide: bool) -> (f32, f32, f32, f32, f32) {
     if wide {
-        (CARDS_COLUMN, DUE_COLUMN, ACTION_WIDTH)
+        (
+            CARDS_COLUMN,
+            DUE_COLUMN,
+            INTERVAL_COLUMN,
+            REPS_COLUMN,
+            ACTION_WIDTH,
+        )
     } else {
-        (0.0, MOBILE_DUE_COLUMN, MOBILE_ACTION_WIDTH)
+        (0.0, MOBILE_DUE_COLUMN, 0.0, 0.0, MOBILE_ACTION_WIDTH)
     }
 }

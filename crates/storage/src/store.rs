@@ -10,6 +10,9 @@ use crate::TagsCache;
 use crate::anki;
 use crate::answers::bury_card;
 use crate::answers::bury_cards;
+use crate::answers::forget_cards;
+use crate::answers::reschedule_cards;
+use crate::answers::set_due_cards;
 use crate::answers::suspend_card;
 use crate::answers::unbury_cards;
 use crate::answers::write_card;
@@ -537,7 +540,7 @@ impl Store for Collection {
         let search =
             self.search_query_timed_with(query, PlainMatch::Everywhere)?;
         let sql = format!(
-            "SELECT c.id, c.did, n.sfld FROM cards c JOIN notes n ON n.id = c.nid \
+            "SELECT c.id, c.did, n.sfld, c.due, c.ivl, c.reps, CASE WHEN c.queue = 2 THEN (SELECT crt FROM col WHERE id = 1) + c.due * 86400 ELSE c.due END FROM cards c JOIN notes n ON n.id = c.nid \
              WHERE {} ORDER BY c.id",
             search.clause
         );
@@ -550,6 +553,10 @@ impl Store for Collection {
                     // `sfld` has integer affinity, so a numeric-looking sort
                     // field comes back as a number, not text.
                     sort_field: records::text(row.get::<_, SqlValue>(2)?),
+                    due: row.get(3)?,
+                    due_key: row.get(6)?,
+                    interval: row.get(4)?,
+                    reps: row.get(5)?,
                 })
             })
             .map_err(backend)?;
@@ -889,6 +896,96 @@ impl Store for Collection {
         let restored = unbury_cards(&transaction, ids)?;
         transaction.commit().map_err(backend)?;
         Ok(restored)
+    }
+
+    fn forget_cards(
+        &mut self,
+        ids: &[Id],
+        reset_counts: bool,
+    ) -> Result<usize, StoreError> {
+        let transaction = self.conn.transaction().map_err(backend)?;
+        let changed = forget_cards(&transaction, ids, reset_counts)?;
+        transaction.commit().map_err(backend)?;
+        Ok(changed)
+    }
+
+    fn reschedule_cards(
+        &mut self,
+        ids: &[Id],
+        interval_days: i32,
+    ) -> Result<usize, StoreError> {
+        let timing = self.timing(anki::now_secs()?)?;
+        let wanted = i64::from(timing.days_elapsed)
+            .saturating_add(i64::from(interval_days));
+        if wanted > i64::from(i32::MAX) {
+            return Err(invalid("reschedule due day is out of range"));
+        }
+        let due_day = timing.due_from_days(interval_days);
+        let transaction = self.conn.transaction().map_err(backend)?;
+        let changed =
+            reschedule_cards(&transaction, ids, interval_days, due_day)?;
+        transaction.commit().map_err(backend)?;
+        Ok(changed)
+    }
+
+    fn set_due_cards(
+        &mut self,
+        ids: &[Id],
+        due_day: i64,
+    ) -> Result<usize, StoreError> {
+        if due_day < 0 {
+            return Err(invalid("due day is before the collection start"));
+        }
+        let timing = self.timing(anki::now_secs()?)?;
+        let today = i64::from(timing.days_elapsed);
+        let transaction = self.conn.transaction().map_err(backend)?;
+        let changed = set_due_cards(&transaction, ids, due_day, today)?;
+        transaction.commit().map_err(backend)?;
+        Ok(changed)
+    }
+
+    fn card_history(
+        &self,
+        card_id: Id,
+        limit: usize,
+    ) -> Result<Vec<RevLog>, StoreError> {
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT id, cid, usn, ease, ivl, lastIvl, factor, time, type \
+                 FROM revlog WHERE cid = ?1 ORDER BY id DESC LIMIT ?2",
+            )
+            .map_err(backend)?;
+        let rows = statement
+            .query_map(
+                params![card_id, i64::try_from(limit).unwrap_or(i64::MAX)],
+                records::revlog_from_row,
+            )
+            .map_err(backend)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(backend)
+    }
+
+    fn last_reviews(&self, ids: &[Id]) -> Result<HashMap<Id, i64>, StoreError> {
+        let mut reviews: HashMap<Id, i64> = HashMap::new();
+        if ids.is_empty() {
+            return Ok(reviews);
+        }
+        let placeholders = placeholders(1, ids.len());
+        let sql = format!(
+            "SELECT cid, MAX(id) FROM revlog WHERE cid IN ({placeholders}) \
+             AND ease BETWEEN 1 AND 4 AND (type != 3 OR factor != 0) GROUP BY cid"
+        );
+        let mut statement = self.conn.prepare(&sql).map_err(backend)?;
+        let rows = statement
+            .query_map(params_from_iter(ids.iter()), |row| {
+                Ok((row.get::<_, Id>(0)?, row.get::<_, i64>(1)?))
+            })
+            .map_err(backend)?;
+        for row in rows {
+            let (card_id, millis) = row.map_err(backend)?;
+            let _ = reviews.insert(card_id, millis.div_euclid(1_000));
+        }
+        Ok(reviews)
     }
 
     fn remove_card(&mut self, id: Id) -> Result<(), StoreError> {

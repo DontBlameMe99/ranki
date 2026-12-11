@@ -224,6 +224,15 @@ fn review_records(history: &[RevLog]) -> Vec<ReviewRecord> {
     let mut records = Vec::with_capacity(history.len());
     let mut previous: Option<(i64, i64)> = None;
     for log in history {
+        // Manual scheduling rows (reschedule, set due date, forget) are not
+        // answers. They must not become the predecessor a later rated
+        // review measures its elapsed days from.
+        if !matches!(
+            log.kind,
+            RevLogKind::Learn | RevLogKind::Review | RevLogKind::Relearn
+        ) {
+            continue;
+        }
         let elapsed_days = previous
             .filter(|(card_id, _)| *card_id == log.card_id)
             .map_or(0, |(_, previous_id)| {

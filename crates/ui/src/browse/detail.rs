@@ -127,6 +127,48 @@ impl super::State {
                         ),
                 ),
         );
+        content.push_child(pair(
+            "Reps",
+            &card.reps.to_string(),
+            "browse-preview-reps",
+            "Lapses",
+            &card.lapses.to_string(),
+            "browse-preview-lapses",
+            colors,
+        ));
+        content.push_child(pair(
+            "Ease factor",
+            &ease_label(card.factor),
+            "browse-preview-ease",
+            "Interval",
+            &interval_text(card.interval),
+            "browse-preview-interval",
+            colors,
+        ));
+        let position = if card.card_type == ranki_model::CardType::New {
+            card.due_raw.to_string()
+        } else {
+            String::from("-")
+        };
+        let last_review = card
+            .last_review_secs
+            .map_or_else(|| String::from("-"), day_label);
+        content.push_child(pair(
+            "Position",
+            &position,
+            "browse-preview-position",
+            "Last review",
+            &last_review,
+            "browse-preview-last-review",
+            colors,
+        ));
+        if !card.history.is_empty() {
+            content.push_child(fact(
+                "Review history",
+                history_list(&card.history, colors),
+                colors,
+            ));
+        }
         if !card.tags.is_empty() {
             content.push_child(fact(
                 "Tags",
@@ -345,4 +387,108 @@ fn tag_chip(tag: &str, colors: theme::Palette) -> El {
                 .font(TextStyle::new(12.0, 500.0))
                 .color(theme::tag_ink(hue, colors)),
         )
+}
+
+/// Two labelled values side by side, as the note type and due row lays out.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a pair names both values, keys, and the palette"
+)]
+fn pair(
+    left_label: &str,
+    left_value: &str,
+    left_key: &str,
+    right_label: &str,
+    right_value: &str,
+    right_key: &str,
+    colors: theme::Palette,
+) -> El {
+    row()
+        .w_full()
+        .gap_by(PREVIEW_KV_GAP)
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .child(detail_label(left_label, colors))
+                .child(
+                    text(left_value.to_owned())
+                        .key(left_key.to_owned())
+                        .font(VALUE_STYLE)
+                        .color(colors.text),
+                ),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .child(detail_label(right_label, colors))
+                .child(
+                    text(right_value.to_owned())
+                        .key(right_key.to_owned())
+                        .font(VALUE_STYLE)
+                        .color(colors.text),
+                ),
+        )
+}
+
+fn ease_label(factor: u32) -> String {
+    if factor == 0 {
+        String::from("-")
+    } else {
+        format!("{}%", factor.div_euclid(10))
+    }
+}
+
+fn interval_text(interval: i32) -> String {
+    if interval != 0 {
+        theme::interval_label(interval)
+    } else {
+        String::from("-")
+    }
+}
+
+fn day_label(secs: i64) -> String {
+    chrono::DateTime::from_timestamp(secs, 0).map_or_else(
+        || format!("{secs}"),
+        |stamp| {
+            stamp
+                .with_timezone(&chrono::Local)
+                .format("%Y-%m-%d")
+                .to_string()
+        },
+    )
+}
+
+fn history_list(history: &[ranki_model::RevLog], colors: theme::Palette) -> El {
+    let mut list = col()
+        .key("browse-preview-history")
+        .w_full()
+        .min_w(0.0)
+        .gap_by(Space::GROUP);
+    for log in history {
+        let line = format!(
+            "{} {:?} {} {}",
+            day_label(log.id.div_euclid(1000)),
+            log.kind,
+            button_label(log.ease),
+            interval_text(log.interval),
+        );
+        list = list.child(
+            text(line)
+                .font(theme::text_style(13.0, 400.0))
+                .color(colors.text),
+        );
+    }
+    list
+}
+
+const fn button_label(ease: u8) -> &'static str {
+    match ease {
+        1 => "Again",
+        2 => "Hard",
+        3 => "Good",
+        4 => "Easy",
+        _ => "-",
+    }
 }
