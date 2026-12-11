@@ -24,7 +24,7 @@
 //! | `settle` | A small state change: a selected pill, a fill, a progress bar |
 //! | `rail` | The navigation rail collapsing or expanding |
 //! | `rail_text` | The words arriving at or leaving the full-width rail |
-//! | `fold` | Rows moving away as a list closes |
+//! | `fold` | Rows folding open or shut with their deck |
 //! | `overlay` | A dialog, menu, sheet, or popup, which closes on the frame it is dismissed |
 //! | `toast` | A notification arriving, and a card leaving a stack of them |
 //! | `stage` | The study card and its answer swapping |
@@ -139,7 +139,7 @@ impl Presence {
     }
 }
 
-/// Rows folding away as a list closes.
+/// Rows folding open or shut with their deck.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fold {
     /// The spring rows and their height changes move on.
@@ -181,7 +181,7 @@ pub struct Animations {
     pub rail: Anim,
     /// The rail's words arriving at or leaving the full-width rail.
     pub rail_text: Anim,
-    /// Rows folding away with their deck.
+    /// Rows folding open or shut with their deck.
     pub fold: Fold,
     /// Dialogs, menus, sheets, and popups.
     pub overlay: Presence,

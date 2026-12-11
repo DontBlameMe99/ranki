@@ -229,7 +229,7 @@ fn deck_row(
     style: Style,
     deck_row: &DeckRow,
     columns: Columns,
-    exit_offset: f32,
+    fold_offset: f32,
 ) -> El {
     let colors = style.colors;
     let depth = deck_row.depth;
@@ -280,7 +280,7 @@ fn deck_row(
     } else {
         line
     };
-    let mut line = components::fold::row(line, exit_offset, state.animations());
+    let mut line = components::fold::row(line, fold_offset, state.animations());
     if let Some(id) = row_id {
         line = line.data(RowHit(id));
     }

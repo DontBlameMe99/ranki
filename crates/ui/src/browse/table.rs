@@ -285,13 +285,13 @@ fn row_hover_fill(fill: Color, colors: theme::Palette) -> Color {
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "group rows need their content, columns, palette, and exit offset"
+    reason = "group rows need their content, columns, palette, and fold offset"
 )]
 pub(super) fn group_row(
     group: &BrowseGroup,
     columns: (f32, f32, f32, f32, f32),
     colors: theme::Palette,
-    exit_offset: f32,
+    fold_offset: f32,
     animations: bool,
 ) -> El {
     let wide = columns.0 > 0.0;
@@ -411,7 +411,7 @@ pub(super) fn group_row(
     for level in 0..depth {
         line = line.child(marker(rule_x(wide, level), colors));
     }
-    components::fold::row(line, exit_offset, animations)
+    components::fold::row(line, fold_offset, animations)
 }
 
 fn selected_fill(colors: theme::Palette) -> Color {
@@ -465,7 +465,7 @@ pub(super) fn card_row(
     active: bool,
     columns: (f32, f32, f32, f32, f32),
     colors: theme::Palette,
-    exit_offset: f32,
+    fold_offset: f32,
     animations: bool,
 ) -> El {
     let wide = columns.0 > 0.0;
@@ -599,11 +599,11 @@ pub(super) fn card_row(
             (0..rule_count(depth))
                 .map(|level| marker(rule_x(wide, level), colors)),
         );
-    components::fold::row(line, exit_offset, animations)
+    components::fold::row(line, fold_offset, animations)
 }
 
-/// How far each visible row travels toward its deck header when that deck
-/// closes.
+/// How far each visible row sits toward its deck header when that deck opens
+/// or closes.
 pub(super) fn row_offsets(state: &AppState) -> Vec<f32> {
     let hits = &state.browse.hits;
     components::fold::offsets(

@@ -500,6 +500,15 @@ fn by_key(rt: &Rt, key: &str) -> ElementInfo {
         .unwrap_or_else(|| panic!("no element with key {key}"))
 }
 
+/// Whether `element` sits where its layout puts it, within half a point.
+fn placed(element: &ElementInfo) -> bool {
+    element
+        .rect
+        .iter()
+        .zip(element.target.iter())
+        .all(|(now, want)| (now - want).abs() <= 0.5)
+}
+
 fn contains(outer: [f32; 4], inner: [f32; 4]) -> bool {
     let x = inner[0] + inner[2] * 0.5;
     let y = inner[1] + inner[3] * 0.5;

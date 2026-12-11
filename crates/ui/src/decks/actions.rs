@@ -134,11 +134,7 @@ pub(super) fn toggle_deck(state: &mut AppState, path: String, tx: &mut Tx) {
     state.decks_ui.menu = None;
     state.decks_ui.reflow();
     state.persist_ui();
-    if opening {
-        tx.instant();
-    } else {
-        tx.motion(animations().fold.layout);
-    }
+    tx.motion(animations().fold.layout);
 }
 
 pub(super) fn study(state: &mut AppState, id: Option<Id>, tx: &mut Tx) {
