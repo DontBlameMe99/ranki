@@ -223,17 +223,17 @@
     },
     "storage/stats": {
       "budget_ms": 20.0,
-      "median_ms": 0.037376,
+      "median_ms": 0.032920000000000005,
       "method": 1,
       "repeat": 5,
       "samples": 10,
-      "sha": "14fbd0b06cfb1503639e3b38aa825aa99eccba83",
-      "updated_at": "2026-12-05T11:37:42.101582+00:00",
+      "sha": "22c5d476029846a934f29d5e85d8e0cbbd06293a",
+      "updated_at": "2026-12-11T13:25:23.690622+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.037887
+      "worst_median_ms": 0.034202
     }
   },
-  "sha": "74d9089257cdfe9ed00ed986ab6a4a9441f51b6a",
+  "sha": "22c5d476029846a934f29d5e85d8e0cbbd06293a",
   "version": 1,
   "workload_hash": "f87ac51ef5eb9aad"
 }
