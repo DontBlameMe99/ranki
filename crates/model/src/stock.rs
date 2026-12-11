@@ -71,6 +71,19 @@ impl StockModelKind {
             .find(|kind| kind.name().eq_ignore_ascii_case(base))
     }
 
+    /// Stock kind of the stock type itself: the name matches the stock
+    /// name, ignoring case and surrounding space. A clone keeps its
+    /// origin in `originalStockKind` and a genanki type carries a
+    /// "(genanki)" suffix, so both read as a stock kind through
+    /// [`Self::of`] without being the stock type. This ignores both.
+    #[must_use]
+    pub fn from_exact_name(name: &str) -> Option<Self> {
+        let base = name.trim();
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.name().eq_ignore_ascii_case(base))
+    }
+
     /// Stock kind of a stored model. Names take priority because imported
     /// decks can set `originalStockKind` inconsistently.
     #[must_use]

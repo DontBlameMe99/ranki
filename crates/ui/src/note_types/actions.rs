@@ -115,11 +115,12 @@ pub fn ask_remove_unused(state: &mut AppState) {
             return;
         }
     };
-    // A type Anki cloned from a stock type reads as one, so it stays too.
+    // Only the stock types themselves stay. A clone or a genanki type
+    // reads as a stock kind, but it is not one, so an unused one goes.
     let mut unused: Vec<Id> = state
         .models
         .iter()
-        .filter(|model| StockModelKind::of(model).is_none())
+        .filter(|model| StockModelKind::from_exact_name(&model.name).is_none())
         .map(|model| model.id)
         .filter(|id| !used.contains(id))
         .collect();
@@ -158,7 +159,8 @@ pub fn remove_unused(state: &mut AppState, ids: &[Id], tx: &mut Tx) {
         .filter(|id| !used.contains(id))
         .filter(|id| {
             !state.models.iter().any(|model| {
-                model.id == *id && StockModelKind::of(model).is_some()
+                model.id == *id
+                    && StockModelKind::from_exact_name(&model.name).is_some()
             })
         })
         .collect();
