@@ -531,28 +531,29 @@ fn browse_card_menu_shows_only_the_bury_contrary_action() -> Result<(), String>
         },
     )?;
 
-    // The menu opens on the buried card, not the selection anchor, so it
-    // offers that card's contrary action.
-    click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
-    assert!(
-        f.rt.find("browse-unbury").is_some(),
-        "a buried card offers Unbury"
-    );
-    assert!(
-        f.rt.find("browse-bury").is_none(),
-        "a buried card does not also offer Bury"
-    );
-
-    click_key(&mut f.rt, "browse-unbury")?;
-    f.rt.frame(STEP);
+    // The selection is mixed, so it offers Bury whichever card the menu
+    // opened on. Burying sets the due card buried and leaves the buried
+    // one buried.
     click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
     assert!(
         f.rt.find("browse-bury").is_some(),
-        "an unburied card offers Bury"
+        "a mixed selection offers Bury"
     );
     assert!(
         f.rt.find("browse-unbury").is_none(),
-        "an unburied card does not also offer Unbury"
+        "a mixed selection does not also offer Unbury"
+    );
+
+    click_key(&mut f.rt, "browse-bury")?;
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
+    assert!(
+        f.rt.find("browse-unbury").is_some(),
+        "an all-buried selection offers Unbury"
+    );
+    assert!(
+        f.rt.find("browse-bury").is_none(),
+        "an all-buried selection does not also offer Bury"
     );
     Ok(())
 }
@@ -579,8 +580,9 @@ fn browse_card_menu_on_a_due_card_in_a_mixed_selection_offers_bury()
         },
     )?;
 
-    // The menu opens on the due card, not the buried anchor, so it offers
-    // Bury, and burying leaves the already buried card buried.
+    // The menu opens on the due card, but the selection rule decides: a
+    // mixed selection offers Bury, and burying leaves the already buried
+    // card buried.
     click_key(&mut f.rt, &format!("browse-menu-{due}"))?;
     assert!(
         f.rt.find("browse-bury").is_some(),

@@ -60,9 +60,9 @@ struct CardMenu {
     id: Id,
     note_id: Id,
     front: String,
-    /// Whether the card the menu opened on is buried, so the menu offers
-    /// only the contrary action.
-    buried: bool,
+    /// Whether every card the menu can act on is already buried, so the
+    /// menu offers Unbury instead of Bury.
+    unbury: bool,
     /// The cards the menu acts on.
     ids: Vec<Id>,
     at: PointerPress,

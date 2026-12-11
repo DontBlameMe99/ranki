@@ -301,9 +301,11 @@ pub(super) fn open_selection_menu(
     id: Id,
     at: PointerPress,
 ) {
-    if !state.browse.selection.contains(&id) {
+    let ids = state.browse.selection.items().to_vec();
+    if !ids.contains(&id) || !state.browse.rows.contains_key(&id) {
         return;
     }
+    let unbury = selection_unbury(state, &ids);
     let Some(row) = state.browse.rows.get(&id) else {
         return;
     };
@@ -317,10 +319,46 @@ pub(super) fn open_selection_menu(
         id,
         note_id: row.note.id,
         front,
-        buried: is_buried(row.queue),
-        ids: state.browse.selection.items().to_vec(),
+        unbury,
+        ids,
         at,
     });
+}
+
+/// Whether the selection holds buried cards and no due ones, so the menu
+/// offers Unbury. A mixed selection offers Bury, which sets every due
+/// card buried and leaves the buried ones as they are. The clicked card
+/// never decides this, the way a bulk action bar never takes the first
+/// row's value for a disagreeing selection. Cards whose queue cannot be
+/// read fail safe to Bury, and queues are read without loading full rows
+/// once both kinds have been seen.
+fn selection_unbury(state: &AppState, ids: &[Id]) -> bool {
+    let mut buried = false;
+    let mut due = false;
+    let mut missing = Vec::new();
+    for id in ids {
+        match state.browse.rows.get(id) {
+            Some(row) if is_buried(row.queue) => buried = true,
+            Some(row) if row.queue.is_due() => due = true,
+            Some(_) => {}
+            None => missing.push(*id),
+        }
+        if buried && due {
+            return false;
+        }
+    }
+    for chunk in missing.chunks(256) {
+        let loaded = match state.store.cards_with_notes(chunk) {
+            Ok(loaded) if loaded.len() == chunk.len() => loaded,
+            _ => return false,
+        };
+        buried |= loaded.iter().any(|(card, _)| is_buried(card.queue));
+        due |= loaded.iter().any(|(card, _)| card.queue.is_due());
+        if buried && due {
+            return false;
+        }
+    }
+    buried && !due
 }
 
 /// Changes the note type of every note behind `ids`, carrying fields over by

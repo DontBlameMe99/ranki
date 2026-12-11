@@ -393,7 +393,7 @@ impl super::State {
             .separator()
             .item(suspend_item(ids.clone(), true))
             .item(suspend_item(ids.clone(), false))
-            .item(bury_item(ids.clone(), !menu.buried))
+            .item(bury_item(ids.clone(), !menu.unbury))
             .separator()
             .item(tags_item(ids.clone()))
             .item(deck_item(ids.clone()))
