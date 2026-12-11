@@ -273,7 +273,7 @@ pub(super) fn open_card_menu(state: &mut AppState, id: Id, at: PointerPress) {
     if !state.browse.selection.contains(&id) {
         state.browse.selection.select(id);
     }
-    open_selection_menu(state, at);
+    open_selection_menu(state, id, at);
 }
 /// Opens the deck menu the decks screen draws, for the deck at `id`. The
 /// card menu closes first, so the two never draw together. A right click
@@ -293,11 +293,17 @@ pub(super) fn open_deck_menu(
     decks::open_menu(state, id, at, lit);
 }
 
-/// Opens the action menu for the current selection, anchored at `at`.
-pub(super) fn open_selection_menu(state: &mut AppState, at: PointerPress) {
-    let Some(id) = state.browse.selection.primary().copied() else {
+/// Opens the action menu for the current selection, anchored at `at`. The
+/// menu describes card `id`, the one it opened on, while its actions act
+/// on the whole selection.
+pub(super) fn open_selection_menu(
+    state: &mut AppState,
+    id: Id,
+    at: PointerPress,
+) {
+    if !state.browse.selection.contains(&id) {
         return;
-    };
+    }
     let Some(row) = state.browse.rows.get(&id) else {
         return;
     };
@@ -311,6 +317,7 @@ pub(super) fn open_selection_menu(state: &mut AppState, at: PointerPress) {
         id,
         note_id: row.note.id,
         front,
+        buried: is_buried(row.queue),
         ids: state.browse.selection.items().to_vec(),
         at,
     });
@@ -559,8 +566,27 @@ fn suspend_cards_in(
 
 /// Buries the cards for the rest of the day, or brings them back.
 pub(super) fn bury_cards(state: &mut AppState, ids: &[Id], bury: bool) {
+    show_buried(state, ids, bury);
     let targets = ids.to_vec();
     queue_write(state, move |store| bury_cards_in(store, &targets, bury));
+}
+
+/// Shows the bury or unbury on the rows already on screen, so a menu
+/// reopened before the write lands offers the new contrary action.
+fn show_buried(state: &mut AppState, ids: &[Id], bury: bool) {
+    let picked = picked(ids);
+    for (id, row) in &mut state.browse.rows {
+        if !picked.contains(id) {
+            continue;
+        }
+        row.queue = match (bury, row.queue.is_due(), is_buried(row.queue)) {
+            (true, true, _) => CardQueue::ManuallyBuried,
+            (false, _, true) => CardQueue::from_code(
+                ranki_storage::restore_queue(row.card_type, row.due_raw),
+            ),
+            (_, _, _) => row.queue,
+        };
+    }
 }
 
 /// Buries or brings back the cards behind `ids`, as the worker writes them.

@@ -505,6 +505,131 @@ fn browse_manage_button_opens_the_card_menu_on_press_down() -> Result<(), String
     assert!(
         f.rt.find("browse-remove").is_some(),
         "the release leaves it open"
+        "the release leaves it open"
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_card_menu_shows_only_the_bury_contrary_action() -> Result<(), String>
+{
+    let mut f = seed(2, no_save())?;
+    let (first, id) = (f.cards[0], f.cards[1]);
+    f.rt.state
+        .store
+        .bury_cards(&[id])
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    click_key(&mut f.rt, &format!("browse-row-{first}"))?;
+    click_key_with(
+        &mut f.rt,
+        &format!("browse-row-{id}"),
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    )?;
+
+    // The menu opens on the buried card, not the selection anchor, so it
+    // offers that card's contrary action.
+    click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
+    assert!(
+        f.rt.find("browse-unbury").is_some(),
+        "a buried card offers Unbury"
+    );
+    assert!(
+        f.rt.find("browse-bury").is_none(),
+        "a buried card does not also offer Bury"
+    );
+
+    click_key(&mut f.rt, "browse-unbury")?;
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
+    assert!(
+        f.rt.find("browse-bury").is_some(),
+        "an unburied card offers Bury"
+    );
+    assert!(
+        f.rt.find("browse-unbury").is_none(),
+        "an unburied card does not also offer Unbury"
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_edit_tags_opens_with_existing_tags_and_saves_the_edited_list()
+-> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    let (first, second) = (f.cards[0], f.cards[1]);
+    let mut notes = Vec::new();
+    for id in [first, second] {
+        notes.push(
+            f.rt.state
+                .store
+                .card(id)
+                .map_err(|error| error.to_string())?
+                .ok_or("no seeded card")?
+                .note_id,
+        );
+    }
+    let (note_id, other_id) = (notes[0], notes[1]);
+    for (note, tags) in [
+        (note_id, vec![String::from("old"), String::from("keep")]),
+        (other_id, vec![String::from("solo")]),
+    ] {
+        f.rt.state
+            .store
+            .edit_note_tags(&[note], &tags, &[])
+            .map_err(|error| error.to_string())?;
+    }
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    click_key(&mut f.rt, &format!("browse-row-{first}"))?;
+    click_key_with(
+        &mut f.rt,
+        &format!("browse-row-{second}"),
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    )?;
+
+    click_key(&mut f.rt, &format!("browse-menu-{first}"))?;
+    assert!(
+        f.rt.find("browse-add-tags").is_none()
+            && f.rt.find("browse-remove-tags").is_none(),
+        "the menu has one tag action"
+    );
+    click_key(&mut f.rt, "browse-edit-tags")?;
+
+    let prompt = by_key(&f.rt, "browse-tag-prompt-dialog");
+    text_in(&f.rt, "old", &prompt);
+    text_in(&f.rt, "keep", &prompt);
+    text_in(&f.rt, "solo", &prompt);
+
+    click_label(&mut f.rt, "Remove solo")?;
+    click_label(&mut f.rt, "Remove old")?;
+    click_key(&mut f.rt, "browse-tags-input")?;
+    text(&mut f.rt, "fresh ");
+    click_key(&mut f.rt, "browse-tags-save")?;
+    f.rt.frame(STEP);
+
+    let tags_of = |note_id| {
+        f.rt.state
+            .store
+            .note(note_id)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| String::from("the note is gone"))
+            .map(|note| note.tags)
+    };
+    assert_eq!(tags_of(note_id)?, ["fresh", "keep"]);
+    assert_eq!(
+        tags_of(other_id)?,
+        ["fresh"],
+        "dropping a chip removes it only where a note carries it"
     );
     Ok(())
 }
