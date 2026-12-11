@@ -113,10 +113,11 @@ impl<'a, S: 'static> SearchBar<'a, S> {
     #[must_use]
     pub fn build(self) -> El {
         let colors = self.style.colors;
+        let input_key = format!("{}-input", self.key);
         // The edit binding belongs on the field itself: Rune keeps the access
         // on the element that owns the input, not on the row around it.
         let mut field = text_input(self.input, SEARCH_TEXT)
-            .key(format!("{}-input", self.key))
+            .key(input_key.clone())
             .label("Search")
             .single_line()
             .align_y(Align::Center)
@@ -132,6 +133,9 @@ impl<'a, S: 'static> SearchBar<'a, S> {
             let hook = move |state: &mut S, tx: &mut Tx| change(state, tx);
             field = field.on_input_change(hook);
         }
+        // A press anywhere on the bar focuses the field, icon and keycap
+        // included. The field keeps its own press, so caret placement on the
+        // text itself is untouched.
         let shell = row()
             .key(self.key.clone())
             .h(BUTTON_HEIGHT)
@@ -143,6 +147,10 @@ impl<'a, S: 'static> SearchBar<'a, S> {
             .rounded(Rounding::Control)
             .fill(colors.surface0)
             .focus_within_ring(1.0, -1.0, colors.mauve)
+            .cursor(Cursor::Text)
+            .on_background_press_tx(move |_: &mut S, tx: &mut Tx| {
+                tx.focus(input_key.clone(), true);
+            })
             .child(icon(self.glyph, 18.0, colors.subtext))
             .child(field);
         if self.mobile {
