@@ -32,6 +32,7 @@ pub struct BrowseHit {
 pub struct BrowserRow {
     pub note: Note,
     pub deck: String,
+    pub queue: CardQueue,
     pub preview: String,
     pub question: String,
     pub tags: Vec<String>,
@@ -376,6 +377,7 @@ pub(super) fn browser_row(
     Some(BrowserRow {
         note: note.clone(),
         deck,
+        queue: card.queue,
         preview: question.clone(),
         question,
         tags,

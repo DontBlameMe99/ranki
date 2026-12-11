@@ -273,7 +273,7 @@ pub(super) fn open_card_menu(state: &mut AppState, id: Id, at: PointerPress) {
     if !state.browse.selection.contains(&id) {
         state.browse.selection.select(id);
     }
-    open_selection_menu(state, at);
+    open_selection_menu(state, id, at);
 }
 /// Opens the deck menu the decks screen draws, for the deck at `id`. The
 /// card menu closes first, so the two never draw together. A right click
@@ -293,11 +293,21 @@ pub(super) fn open_deck_menu(
     decks::open_menu(state, id, at, lit);
 }
 
-/// Opens the action menu for the current selection, anchored at `at`.
-pub(super) fn open_selection_menu(state: &mut AppState, at: PointerPress) {
-    let Some(id) = state.browse.selection.primary().copied() else {
+/// Opens the action menu for the current selection, anchored at `at`. The
+/// menu describes card `id`, the one it opened on, while its actions act
+/// on the whole selection.
+pub(super) fn open_selection_menu(
+    state: &mut AppState,
+    id: Id,
+    at: PointerPress,
+) {
+    let ids = state.browse.selection.items().to_vec();
+    if !ids.contains(&id) || !state.browse.rows.contains_key(&id) {
         return;
-    };
+    }
+    let queues = selection_queues(state, &ids);
+    let unbury = queues.is_some_and(|q| q.buried && !q.due);
+    let unsuspend = queues.is_some_and(|q| q.suspended && !q.other);
     let Some(row) = state.browse.rows.get(&id) else {
         return;
     };
@@ -311,9 +321,75 @@ pub(super) fn open_selection_menu(state: &mut AppState, at: PointerPress) {
         id,
         note_id: row.note.id,
         front,
-        ids: state.browse.selection.items().to_vec(),
+        unbury,
+        unsuspend,
+        ids,
         at,
     });
+}
+
+/// Which queue kinds the selection holds, for the bury and suspend
+/// items. The clicked card never decides these, the way a bulk action
+/// bar never takes the first row's value for a disagreeing selection.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent queue kind the selection holds"
+)]
+#[derive(Clone, Copy, Default)]
+struct SelectionQueues {
+    buried: bool,
+    due: bool,
+    suspended: bool,
+    other: bool,
+}
+
+impl SelectionQueues {
+    fn mark(&mut self, queue: CardQueue) {
+        self.buried |= is_buried(queue);
+        self.due |= queue.is_due();
+        self.suspended |= queue == CardQueue::Suspended;
+        self.other |= queue != CardQueue::Suspended;
+    }
+
+    /// Whether both items are settled on the forward verbs. A due card
+    /// settles bury, and as a non-suspended card it settles suspend too.
+    const fn settled(self) -> bool {
+        self.due
+    }
+}
+
+/// The queue kinds across `ids`, from cached rows first and then chunked
+/// store reads for the rest, without loading full rows. Nothing when a
+/// queue cannot be read, so both items fail safe to the forward action.
+#[expect(
+    clippy::excessive_nesting,
+    reason = "the scan settles inside the cached loop and the chunk loop"
+)]
+fn selection_queues(state: &AppState, ids: &[Id]) -> Option<SelectionQueues> {
+    let mut queues = SelectionQueues::default();
+    let mut missing = Vec::new();
+    for id in ids {
+        match state.browse.rows.get(id) {
+            Some(row) => queues.mark(row.queue),
+            None => missing.push(*id),
+        }
+        if queues.settled() {
+            return Some(queues);
+        }
+    }
+    for chunk in missing.chunks(256) {
+        let loaded = match state.store.cards_with_notes(chunk) {
+            Ok(loaded) if loaded.len() == chunk.len() => loaded,
+            _ => return None,
+        };
+        for (card, _) in loaded {
+            queues.mark(card.queue);
+            if queues.settled() {
+                return Some(queues);
+            }
+        }
+    }
+    Some(queues)
 }
 
 /// Changes the note type of every note behind `ids`, carrying fields over by
@@ -507,10 +583,30 @@ fn show_deck(state: &mut AppState, ids: &[Id], deck: &str) {
 
 /// Suspends the cards, or restores them when they are suspended.
 pub(super) fn suspend_cards(state: &mut AppState, ids: &[Id], suspend: bool) {
+    show_suspended(state, ids, suspend);
     let targets = ids.to_vec();
     queue_write(state, move |store| {
         suspend_cards_in(store, &targets, suspend)
     });
+}
+
+/// Shows the suspend or unsuspend on the rows already on screen, so a
+/// menu reopened before the write lands offers the new contrary action,
+/// as `show_buried` does for bury.
+fn show_suspended(state: &mut AppState, ids: &[Id], suspend: bool) {
+    let picked = picked(ids);
+    for (id, row) in &mut state.browse.rows {
+        if !picked.contains(id) {
+            continue;
+        }
+        row.queue = match (suspend, row.queue == CardQueue::Suspended) {
+            (true, false) => CardQueue::Suspended,
+            (false, true) => CardQueue::from_code(
+                ranki_storage::restore_queue(row.card_type, row.due_raw),
+            ),
+            (_, _) => row.queue,
+        };
+    }
 }
 
 /// Suspends or restores the cards behind `ids`, as the worker writes them.
@@ -559,8 +655,27 @@ fn suspend_cards_in(
 
 /// Buries the cards for the rest of the day, or brings them back.
 pub(super) fn bury_cards(state: &mut AppState, ids: &[Id], bury: bool) {
+    show_buried(state, ids, bury);
     let targets = ids.to_vec();
     queue_write(state, move |store| bury_cards_in(store, &targets, bury));
+}
+
+/// Shows the bury or unbury on the rows already on screen, so a menu
+/// reopened before the write lands offers the new contrary action.
+fn show_buried(state: &mut AppState, ids: &[Id], bury: bool) {
+    let picked = picked(ids);
+    for (id, row) in &mut state.browse.rows {
+        if !picked.contains(id) {
+            continue;
+        }
+        row.queue = match (bury, row.queue.is_due(), is_buried(row.queue)) {
+            (true, true, _) => CardQueue::ManuallyBuried,
+            (false, _, true) => CardQueue::from_code(
+                ranki_storage::restore_queue(row.card_type, row.due_raw),
+            ),
+            (_, _, _) => row.queue,
+        };
+    }
 }
 
 /// Buries or brings back the cards behind `ids`, as the worker writes them.

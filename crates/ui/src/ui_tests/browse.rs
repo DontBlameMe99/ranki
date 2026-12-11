@@ -510,6 +510,256 @@ fn browse_manage_button_opens_the_card_menu_on_press_down() -> Result<(), String
 }
 
 #[test]
+fn browse_card_menu_shows_only_the_bury_contrary_action() -> Result<(), String>
+{
+    let mut f = seed(2, no_save())?;
+    let (first, id) = (f.cards[0], f.cards[1]);
+    f.rt.state
+        .store
+        .bury_cards(&[id])
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    click_key(&mut f.rt, &format!("browse-row-{first}"))?;
+    click_key_with(
+        &mut f.rt,
+        &format!("browse-row-{id}"),
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    )?;
+
+    // The selection is mixed, so it offers Bury whichever card the menu
+    // opened on. Burying sets the due card buried and leaves the buried
+    // one buried.
+    click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
+    assert!(
+        f.rt.find("browse-bury").is_some(),
+        "a mixed selection offers Bury"
+    );
+    assert!(
+        f.rt.find("browse-unbury").is_none(),
+        "a mixed selection does not also offer Unbury"
+    );
+
+    click_key(&mut f.rt, "browse-bury")?;
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
+    assert!(
+        f.rt.find("browse-unbury").is_some(),
+        "an all-buried selection offers Unbury"
+    );
+    assert!(
+        f.rt.find("browse-bury").is_none(),
+        "an all-buried selection does not also offer Bury"
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_card_menu_on_a_due_card_in_a_mixed_selection_offers_bury()
+-> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    let (buried, due) = (f.cards[0], f.cards[1]);
+    f.rt.state
+        .store
+        .bury_cards(&[buried])
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    click_key(&mut f.rt, &format!("browse-row-{buried}"))?;
+    click_key_with(
+        &mut f.rt,
+        &format!("browse-row-{due}"),
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    )?;
+
+    // The menu opens on the due card, but the selection rule decides: a
+    // mixed selection offers Bury, and burying leaves the already buried
+    // card buried.
+    click_key(&mut f.rt, &format!("browse-menu-{due}"))?;
+    assert!(
+        f.rt.find("browse-bury").is_some(),
+        "a due card in a mixed selection offers Bury"
+    );
+    assert!(
+        f.rt.find("browse-unbury").is_none(),
+        "a due card in a mixed selection does not also offer Unbury"
+    );
+    click_key(&mut f.rt, "browse-bury")?;
+    f.rt.frame(STEP);
+
+    let queue_of = |id| {
+        f.rt.state
+            .store
+            .card(id)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| String::from("no seeded card"))
+            .map(|card| card.queue)
+    };
+    assert_eq!(queue_of(due)?, ranki_model::CardQueue::ManuallyBuried);
+    assert_eq!(queue_of(buried)?, ranki_model::CardQueue::ManuallyBuried);
+
+    click_key(&mut f.rt, &format!("browse-menu-{due}"))?;
+    assert!(
+        f.rt.find("browse-unbury").is_some(),
+        "the buried card offers Unbury once the write lands"
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_card_menu_shows_only_the_suspend_contrary_action()
+-> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    let (first, id) = (f.cards[0], f.cards[1]);
+    let card =
+        f.rt.state
+            .store
+            .card(id)
+            .map_err(|error| error.to_string())?
+            .ok_or("no seeded card")?;
+    f.rt.state
+        .store
+        .suspend_card(&card)
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    click_key(&mut f.rt, &format!("browse-row-{first}"))?;
+    click_key_with(
+        &mut f.rt,
+        &format!("browse-row-{id}"),
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    )?;
+
+    // Mixed selections offer Suspend whichever card opened the menu.
+    for opened in [first, id] {
+        click_key(&mut f.rt, &format!("browse-menu-{opened}"))?;
+        assert!(
+            f.rt.find("browse-suspend").is_some(),
+            "a mixed selection offers Suspend"
+        );
+        assert!(
+            f.rt.find("browse-unsuspend").is_none(),
+            "a mixed selection does not also offer Unsuspend"
+        );
+        f.rt.update(|state, _| state.browse.close_menu());
+        f.rt.frame(STEP);
+    }
+
+    click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
+    click_key(&mut f.rt, "browse-suspend")?;
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
+    assert!(
+        f.rt.find("browse-unsuspend").is_some(),
+        "an all-suspended selection offers Unsuspend"
+    );
+    assert!(
+        f.rt.find("browse-suspend").is_none(),
+        "an all-suspended selection does not also offer Suspend"
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_edit_tags_opens_with_existing_tags_and_saves_the_edited_list()
+-> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    let (first, second, third) = (f.cards[0], f.cards[1], f.cards[2]);
+    let mut notes = Vec::new();
+    for id in [first, second, third] {
+        notes.push(
+            f.rt.state
+                .store
+                .card(id)
+                .map_err(|error| error.to_string())?
+                .ok_or("no seeded card")?
+                .note_id,
+        );
+    }
+    let (note_id, other_id, plain_id) = (notes[0], notes[1], notes[2]);
+    for (note, tags) in [
+        (note_id, vec![String::from("old"), String::from("keep")]),
+        (other_id, vec![String::from("solo")]),
+    ] {
+        f.rt.state
+            .store
+            .edit_note_tags(&[note], &tags, &[])
+            .map_err(|error| error.to_string())?;
+    }
+    // The third selected note carries no tags and its card is buried. Tag
+    // edits still reach it, and buried cards tag like any other note.
+    f.rt.state
+        .store
+        .bury_cards(&[third])
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    click_key(&mut f.rt, &format!("browse-row-{first}"))?;
+    click_key_with(
+        &mut f.rt,
+        &format!("browse-row-{third}"),
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    )?;
+
+    click_key(&mut f.rt, &format!("browse-menu-{first}"))?;
+    assert!(
+        f.rt.find("browse-add-tags").is_none()
+            && f.rt.find("browse-remove-tags").is_none(),
+        "the menu has one tag action"
+    );
+    click_key(&mut f.rt, "browse-edit-tags")?;
+
+    let prompt = by_key(&f.rt, "browse-tag-prompt-dialog");
+    text_in(&f.rt, "old", &prompt);
+    text_in(&f.rt, "keep", &prompt);
+    text_in(&f.rt, "solo", &prompt);
+
+    click_label(&mut f.rt, "Remove solo")?;
+    click_label(&mut f.rt, "Remove old")?;
+    click_key(&mut f.rt, "browse-tags-input")?;
+    text(&mut f.rt, "fresh ");
+    click_key(&mut f.rt, "browse-tags-save")?;
+    f.rt.frame(STEP);
+
+    let tags_of = |note_id| {
+        f.rt.state
+            .store
+            .note(note_id)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| String::from("the note is gone"))
+            .map(|note| note.tags)
+    };
+    assert_eq!(tags_of(note_id)?, ["fresh", "keep"]);
+    assert_eq!(
+        tags_of(other_id)?,
+        ["fresh"],
+        "dropping a chip removes it only where a note carries it"
+    );
+    assert_eq!(
+        tags_of(plain_id)?,
+        ["fresh"],
+        "a typed tag reaches a note that carried none"
+    );
+    Ok(())
+}
+
+#[test]
 fn opening_and_closing_a_browse_deck_both_animate_their_rows()
 -> Result<(), String> {
     let mut f = seed(2, no_save())?;

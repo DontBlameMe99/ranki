@@ -55,18 +55,28 @@ pub struct QueryResult {
 
 type PendingResult = Arc<Mutex<Option<QueryResult>>>;
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "bury and suspend directions are independent menu choices"
+)]
 #[derive(Clone, Debug)]
 struct CardMenu {
     id: Id,
     note_id: Id,
     front: String,
+    /// Whether every card the menu can act on is already buried, so the
+    /// menu offers Unbury instead of Bury.
+    unbury: bool,
+    /// Whether every card the menu can act on is already suspended, so
+    /// the menu offers Unsuspend instead of Suspend.
+    unsuspend: bool,
     /// The cards the menu acts on.
     ids: Vec<Id>,
     at: PointerPress,
 }
 
 /// A prompt the selection opens: the deck to move to, the note type to
-/// become, or the tags to add or remove.
+/// become, or the tags to edit.
 #[derive(Clone, Debug)]
 enum Prompt {
     Deck {
@@ -85,7 +95,9 @@ enum Prompt {
     },
     Tags {
         ids: Vec<Id>,
-        remove: bool,
+        /// The tags the prompt opened with, so saving can tell what the
+        /// user added and removed.
+        original: Vec<String>,
     },
     Reschedule {
         ids: Vec<Id>,

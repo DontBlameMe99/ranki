@@ -2,6 +2,7 @@
 //! prompts that act on the selection.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 use crate::theme::Pad;
 use crate::theme::Space;
@@ -31,7 +32,7 @@ use super::{
         move_cards, navigation_keys, open_card_menu, open_deck_menu,
         reschedule_cards, set_due_cards, shortcut_keys, suspend_cards,
     },
-    data::{BrowseEntry, load_visible_rows},
+    data::{BrowseEntry, load_rows, load_visible_rows},
     metrics::{
         FIELD_PAD_X, GRID_GAP, HEADER_GAP, MOBILE_PREVIEW_MAX_RATIO,
         MOBILE_PREVIEW_MIN_HEIGHT, PAGE_GAP, PAGE_PAD_BOTTOM_DESKTOP,
@@ -362,8 +363,8 @@ impl super::State {
             Some(Prompt::NoteType { ids, choice, open }) => {
                 note_type_prompt(state, ids, *choice, *open, layer, kit);
             }
-            Some(Prompt::Tags { remove, .. }) => {
-                tag_prompt(state, *remove, layer, kit);
+            Some(Prompt::Tags { .. }) => {
+                tag_prompt(state, layer, kit);
             }
             Some(Prompt::Reschedule { ids }) => {
                 reschedule_prompt(state, ids, layer, kit);
@@ -390,13 +391,10 @@ impl super::State {
         }
         let _ = card_menu
             .separator()
-            .item(suspend_item(ids.clone(), true))
-            .item(suspend_item(ids.clone(), false))
-            .item(bury_item(ids.clone(), true))
-            .item(bury_item(ids.clone(), false))
+            .item(suspend_item(ids.clone(), !menu.unsuspend))
+            .item(bury_item(ids.clone(), !menu.unbury))
             .separator()
-            .item(tags_item(ids.clone(), false))
-            .item(tags_item(ids.clone(), true))
+            .item(tags_item(ids.clone()))
             .item(deck_item(ids.clone()))
             .item(note_type_item(ids.clone()))
             .separator()
@@ -682,20 +680,12 @@ fn note_type_actions(state: &AppState, ids: Vec<Id>, choice: Option<Id>) -> El {
     )
 }
 
-/// The tag prompt the add and remove tag actions open.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the prompt builds its field, chips, and actions in one place"
-)]
-fn tag_prompt(
-    state: &AppState,
-    remove: bool,
-    layer: &mut Vec<El>,
-    kit: &kit::Kit,
-) {
+/// The tag prompt the Edit tags action opens, with the selection's tags
+/// already entered as chips.
+fn tag_prompt(state: &AppState, layer: &mut Vec<El>, kit: &kit::Kit) {
     let colors = state.colors();
     let style = Style::new(colors, state.theme());
-    let title = if remove { "Remove tags" } else { "Add tags" };
+    let title = "Edit tags";
     let entry = col()
         .key("browse-tags-input")
         .grow(1.0)
@@ -719,7 +709,7 @@ fn tag_prompt(
                     tag_key(s, event)
                 })
                 .on_submit(move |s: &mut AppState, _tx: &mut Tx| {
-                    save_tags(s, remove);
+                    save_tags(s);
                 })
                 .build(kit),
         );
@@ -732,7 +722,7 @@ fn tag_prompt(
         (!theme::is_mobile_width(state.width)).then_some("Enter"),
     )
     .on_press_tx(move |s: &mut AppState, _tx: &mut Tx| {
-        save_tags(s, remove);
+        save_tags(s);
     });
     let body = col()
         .w_full()
@@ -757,8 +747,8 @@ fn tag_prompt(
         );
     Dialog::new("browse-tag-prompt", title)
         .description(
-            "Separate tags with spaces. Tags belong to the note, so every \
-             card it makes gets them.",
+            "Remove a chip or type a new tag. Tags belong to the note, so \
+             every card it makes gets them.",
         )
         .width(prompt_width(state))
         .fit()
@@ -790,9 +780,11 @@ fn close_tags(state: &mut AppState) {
     state.browse.tag_chips.clear();
 }
 
-/// Writes the tags typed into the prompt onto the selected cards' notes.
-fn save_tags(state: &mut AppState, remove: bool) {
-    let Some(Prompt::Tags { ids, .. }) = state.browse.prompt.clone() else {
+/// Writes the tags in the prompt onto the selected cards' notes: the ones
+/// the user added go on, and the ones they removed come off.
+fn save_tags(state: &mut AppState) {
+    let Some(Prompt::Tags { ids, original }) = state.browse.prompt.clone()
+    else {
         return;
     };
     let tags = components::tags::collected(
@@ -802,14 +794,23 @@ fn save_tags(state: &mut AppState, remove: bool) {
     state.browse.prompt = None;
     state.browse.tag_input.clear();
     state.browse.tag_chips.clear();
-    if tags.is_empty() {
+    let has = |list: &[String], tag: &str| {
+        list.iter().any(|known| known.eq_ignore_ascii_case(tag))
+    };
+    let add = tags
+        .iter()
+        .filter(|tag| !has(&original, tag))
+        .cloned()
+        .collect::<Vec<_>>();
+    let remove = original
+        .iter()
+        .filter(|tag| !has(&tags, tag))
+        .cloned()
+        .collect::<Vec<_>>();
+    if add.is_empty() && remove.is_empty() {
         return;
     }
-    if remove {
-        edit_tags(state, &ids, &[], &tags);
-    } else {
-        edit_tags(state, &ids, &tags, &[]);
-    }
+    edit_tags(state, &ids, &add, &remove);
 }
 
 fn edit_item(id: Id, note_id: Id) -> kit::MenuItem {
@@ -862,26 +863,56 @@ fn bury_item(ids: Vec<Id>, bury: bool) -> kit::MenuItem {
     })
 }
 
-fn tags_item(ids: Vec<Id>, remove: bool) -> kit::MenuItem {
-    let (label, key) = if remove {
-        ("Remove tags", "browse-remove-tags")
-    } else {
-        ("Add tags", "browse-add-tags")
-    };
+fn tags_item(ids: Vec<Id>) -> kit::MenuItem {
     menu::toggle_item(
-        label,
-        key,
+        "Edit tags",
+        "browse-edit-tags",
         &TAG_THIN,
         move |state: &mut AppState, tx: &mut Tx| {
+            let original = selection_tags(state, &ids);
             state.browse.tag_input.clear();
-            state.browse.tag_chips.clear();
+            state.browse.tag_chips.clone_from(&original);
             state.browse.prompt = Some(Prompt::Tags {
                 ids: ids.clone(),
-                remove,
+                original,
             });
             tx.focus("browse-tags-input", true);
         },
     )
+}
+
+/// Every tag any note behind `ids` carries, in first-seen order. Saving
+/// the prompt then removes a dropped chip only where a note carries it
+/// and adds a typed tag everywhere, leaving other tags untouched.
+fn selection_tags(state: &mut AppState, ids: &[Id]) -> Vec<String> {
+    let missing = ids
+        .iter()
+        .copied()
+        .filter(|id| !state.browse.rows.contains_key(id))
+        .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        let _ = load_rows(state, &missing);
+    }
+    let mut seen_notes = HashSet::new();
+    let mut tags: Vec<String> = Vec::new();
+    for id in ids {
+        let Some(row) = state.browse.rows.get(id) else {
+            continue;
+        };
+        if !seen_notes.insert(row.note.id) {
+            continue;
+        }
+        let fresh = row
+            .tags
+            .iter()
+            .filter(|tag| {
+                !tags.iter().any(|known| known.eq_ignore_ascii_case(tag))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        tags.extend(fresh);
+    }
+    tags
 }
 
 fn deck_item(ids: Vec<Id>) -> kit::MenuItem {
