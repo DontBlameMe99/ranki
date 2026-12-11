@@ -49,157 +49,156 @@ impl State {
             .child(self.table(state, style, compact, content))
             .build(&kit)
     }
+}
 
-    pub fn overlays(
-        &self,
-        state: &AppState,
-        _cx: &mut Cx<AppState>,
-        layer: &mut Vec<El>,
-        kit: &kit::Kit,
-    ) {
-        if let Some(menu) = self.menu {
-            let filtered =
-                state.store.filtered_deck(menu.id).ok().flatten().is_some();
-            let today = crate::exam::local_day(crate::exam::now_secs());
-            let planned = state.decks_ui.exam.iter().any(|status| {
-                status.plan.deck == menu.id
-                    && crate::exam::cram_allowed(&status.plan, today)
-            });
-            let mut builder = kit::Menu::new(format!("decks-menu-{}", menu.id))
-                .label("Deck actions")
-                .open(true)
-                .on_close(|s: &mut AppState| s.decks_ui.menu = None)
-                .item(menu::item("Rename", &icons::PENCIL).on_select_tx(
-                    move |s: &mut AppState, _tx: &mut Tx| {
-                        s.decks_ui.menu = None;
-                        start_rename(s, menu.id);
-                    },
-                ));
-            if filtered {
-                builder = builder
-                    .item(
-                        menu::item("Edit filter", &icons::FILTER).on_select_tx(
-                            move |s: &mut AppState, _tx: &mut Tx| {
-                                s.decks_ui.menu = None;
-                                crate::filtered_deck::open_edit(s, menu.id);
-                            },
-                        ),
-                    )
-                    .item(
-                        menu::item("Rebuild cards", &icons::REFRESH_CW)
-                            .help("Empty this deck and refill it from its search.")
-                            .on_select_tx(
-                                move |s: &mut AppState, _tx: &mut Tx| {
-                                    s.decks_ui.menu = None;
-                                    crate::filtered_deck::rebuild(s, menu.id);
-                                },
-                            ),
-                    )
-                    .item(
-                        menu::item("Return cards", &icons::ERASER)
-                            .help("Empty this deck and return its cards to their home decks.")
-                            .on_select_tx(
-                                move |s: &mut AppState, _tx: &mut Tx| {
-                                    s.decks_ui.menu = None;
-                                    crate::filtered_deck::empty(s, menu.id);
-                                },
-                            ),
-                    );
-            } else {
-                builder = builder
-                    .item(menu::item("Options", &icons::SETTINGS).on_select_tx(
+/// The deck menu, drawn here and on the browse screen, whose deck rows open
+/// the same menu. Its rows act on the app state, and the dialogs they open
+/// draw through `dialogs_overlay`, so every row works from either screen.
+pub fn menu_overlay(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
+    let Some(menu) = state.decks_ui.menu else {
+        return;
+    };
+    let filtered = state.store.filtered_deck(menu.id).ok().flatten().is_some();
+    let today = crate::exam::local_day(crate::exam::now_secs());
+    let planned = state.decks_ui.exam.iter().any(|status| {
+        status.plan.deck == menu.id
+            && crate::exam::cram_allowed(&status.plan, today)
+    });
+    let mut builder = kit::Menu::new(format!("decks-menu-{}", menu.id))
+        .label("Deck actions")
+        .open(true)
+        .on_close(|s: &mut AppState| s.decks_ui.menu = None)
+        .item(menu::item("Rename", &icons::PENCIL).on_select_tx(
+            move |s: &mut AppState, _tx: &mut Tx| {
+                s.decks_ui.menu = None;
+                start_rename(s, menu.id);
+            },
+        ));
+    if filtered {
+        builder = builder
+            .item(menu::item("Edit filter", &icons::FILTER).on_select_tx(
+                move |s: &mut AppState, _tx: &mut Tx| {
+                    s.decks_ui.menu = None;
+                    crate::filtered_deck::open_edit(s, menu.id);
+                },
+            ))
+            .item(
+                menu::item("Rebuild cards", &icons::REFRESH_CW)
+                    .help("Empty this deck and refill it from its search.")
+                    .on_select_tx(
                         move |s: &mut AppState, _tx: &mut Tx| {
                             s.decks_ui.menu = None;
-                            crate::deck_options::open(s, menu.id);
+                            crate::filtered_deck::rebuild(s, menu.id);
                         },
-                    ))
-                    .item(
-                        menu::item("Exam date", &icons::CALENDAR_DAYS)
-                            .on_select_tx(
-                                move |s: &mut AppState, _tx: &mut Tx| {
-                                    s.decks_ui.menu = None;
-                                    crate::exam::open(s, menu.id);
-                                },
-                            ),
-                    );
-                if planned {
-                    builder = builder.item(
-                        menu::item("Study by exam date", &icons::PLAY)
-                            .on_select_tx(
-                                move |s: &mut AppState, _tx: &mut Tx| {
-                                    s.decks_ui.menu = None;
-                                    crate::exam::start_cram(s, menu.id);
-                                },
-                            ),
-                    );
-                }
-            }
-            builder = builder
-                .separator()
-                .item(menu::item("Export .apkg", &icons::ARCHIVE).on_select_tx(
+                    ),
+            )
+            .item(
+                menu::item("Return cards", &icons::ERASER)
+                    .help("Empty this deck and return its cards to their home decks.")
+                    .on_select_tx(
+                        move |s: &mut AppState, _tx: &mut Tx| {
+                            s.decks_ui.menu = None;
+                            crate::filtered_deck::empty(s, menu.id);
+                        },
+                    ),
+            );
+    } else {
+        builder = builder
+            .item(menu::item("Options", &icons::SETTINGS).on_select_tx(
+                move |s: &mut AppState, _tx: &mut Tx| {
+                    s.decks_ui.menu = None;
+                    crate::deck_options::open(s, menu.id);
+                },
+            ))
+            .item(menu::item("Exam date", &icons::CALENDAR_DAYS).on_select_tx(
+                move |s: &mut AppState, _tx: &mut Tx| {
+                    s.decks_ui.menu = None;
+                    crate::exam::open(s, menu.id);
+                },
+            ));
+        if planned {
+            builder = builder.item(
+                menu::item("Study by exam date", &icons::PLAY).on_select_tx(
                     move |s: &mut AppState, _tx: &mut Tx| {
                         s.decks_ui.menu = None;
-                        open_export(s, menu.id);
+                        crate::exam::start_cram(s, menu.id);
                     },
-                ))
-                .item(
-                    menu::item("Remove", &icons::TRASH)
-                        .danger(true)
-                        .on_select_tx(move |s: &mut AppState, _tx: &mut Tx| {
-                            s.decks_ui.menu = None;
-                            if let Some(deck) =
-                                s.decks.iter().find(|deck| deck.id == menu.id)
-                            {
-                                s.confirmation =
-                                    Some(Confirmation::RemoveDeck {
-                                        id: menu.id,
-                                        name: deck.name.clone(),
-                                    });
-                            }
-                        }),
-                );
-            if let Some(point) = menu.at {
-                builder = builder.at(point.x, point.y);
-            }
-            let _ = builder.build(kit, layer);
-        }
-        if self.create_open {
-            dialog(
-                state,
-                kit,
-                layer,
-                "decks-create",
-                "Create deck",
-                &self.create_edit,
-                self.create_error.as_deref(),
-                "Create deck",
-                &icons::PLUS,
-                |s: &mut AppState| &mut s.decks_ui.create_edit,
-                |s: &mut AppState, tx: &mut Tx| submit_create(s, tx),
-                |s: &mut AppState| s.decks_ui.create_open = false,
-            );
-        }
-        csv_import::dialog(state, kit, layer);
-        export_dialog(state, kit, layer);
-        import_dialog(state, kit, layer);
-        if let Some(id) = self.rename {
-            dialog(
-                state,
-                kit,
-                layer,
-                "decks-rename",
-                "Rename deck",
-                &self.rename_edit,
-                None,
-                "Save",
-                &icons::SAVE,
-                |s: &mut AppState| &mut s.decks_ui.rename_edit,
-                move |s: &mut AppState, tx: &mut Tx| submit_rename(s, id, tx),
-                |s: &mut AppState| s.decks_ui.rename = None,
+                ),
             );
         }
     }
+    builder = builder
+        .separator()
+        .item(menu::item("Export .apkg", &icons::ARCHIVE).on_select_tx(
+            move |s: &mut AppState, _tx: &mut Tx| {
+                s.decks_ui.menu = None;
+                open_export(s, menu.id);
+            },
+        ))
+        .item(
+            menu::item("Remove", &icons::TRASH)
+                .danger(true)
+                .on_select_tx(move |s: &mut AppState, _tx: &mut Tx| {
+                    s.decks_ui.menu = None;
+                    if let Some(deck) =
+                        s.decks.iter().find(|deck| deck.id == menu.id)
+                    {
+                        s.confirmation = Some(Confirmation::RemoveDeck {
+                            id: menu.id,
+                            name: deck.name.clone(),
+                        });
+                    }
+                }),
+        );
+    if let Some(point) = menu.at {
+        builder = builder.at(point.x, point.y);
+    }
+    let _ = builder.build(kit, layer);
+}
 
+/// The dialogs the deck menu and the deck header open: create, rename, the
+/// CSV and package imports, and the export choices. Drawn on the browse
+/// screen too, because its deck rows open the same menu and its Rename and
+/// Export rows land here.
+pub fn dialogs_overlay(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
+    if state.decks_ui.create_open {
+        dialog(
+            state,
+            kit,
+            layer,
+            "decks-create",
+            "Create deck",
+            &state.decks_ui.create_edit,
+            state.decks_ui.create_error.as_deref(),
+            "Create deck",
+            &icons::PLUS,
+            |s: &mut AppState| &mut s.decks_ui.create_edit,
+            |s: &mut AppState, tx: &mut Tx| submit_create(s, tx),
+            |s: &mut AppState| s.decks_ui.create_open = false,
+        );
+    }
+    csv_import::dialog(state, kit, layer);
+    export_dialog(state, kit, layer);
+    import_dialog(state, kit, layer);
+    if let Some(id) = state.decks_ui.rename {
+        dialog(
+            state,
+            kit,
+            layer,
+            "decks-rename",
+            "Rename deck",
+            &state.decks_ui.rename_edit,
+            None,
+            "Save",
+            &icons::SAVE,
+            |s: &mut AppState| &mut s.decks_ui.rename_edit,
+            move |s: &mut AppState, tx: &mut Tx| submit_rename(s, id, tx),
+            |s: &mut AppState| s.decks_ui.rename = None,
+        );
+    }
+}
+
+impl State {
     fn header(&self, style: Style, viewport: f32) -> El {
         let colors = style.colors;
         let compact = theme::compact_content(viewport);

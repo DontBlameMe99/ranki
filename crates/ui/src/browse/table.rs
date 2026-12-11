@@ -9,8 +9,8 @@ use rune::{Align, Color, El, Span, TextStyle, Tx, el, rich, row, text};
 use super::{
     BrowseSort,
     actions::{
-        edit_card, open_card_menu, press_point, select_card, set_sort,
-        toggle_group,
+        edit_card, open_card_menu, open_deck_menu, press_point, select_card,
+        set_sort, toggle_group,
     },
     data::{BrowseEntry, BrowseGroup, BrowserRow, LEECH_TAG},
     icons::{BOOK, CHEVRON_DOWN, CHEVRON_RIGHT, LAYERS, MORE},
@@ -23,7 +23,7 @@ use super::{
     },
 };
 use crate::{
-    app::{RowHit, State as AppState, UiAction, dispatch},
+    app::{DeckRowHit, RowHit, State as AppState, UiAction, dispatch},
     components::{self, Tone},
     icons,
     theme::{self, Bordered, Style},
@@ -272,6 +272,55 @@ fn group_fill(group: &BrowseGroup, sub: bool, colors: theme::Palette) -> Color {
     }
 }
 
+/// The three-dot button a deck row carries, as the decks screen draws it: it
+/// opens the deck menu lit, so the button holds its open shade while the
+/// menu is up. A group with no deck of its own keeps the empty cell.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a row action is its deck, shade, width, and palette"
+)]
+fn deck_action(
+    deck_id: Option<Id>,
+    lit: bool,
+    width: f32,
+    colors: theme::Palette,
+) -> El {
+    let Some(id) = deck_id else {
+        return el().w(width);
+    };
+    let shades = components::Shades {
+        border: theme::alpha(colors.text, 0.0),
+        fill: if lit {
+            theme::alpha(colors.mauve, 0.16)
+        } else {
+            Color::TRANSPARENT
+        },
+        ink: colors.subtext,
+        hover: colors.surface0,
+        press: theme::blend(colors.surface0, colors.surface1, 0.5),
+        focus: colors.mauve,
+    };
+    row().w(width).child(components::pressable(
+        shades,
+        row()
+            .key(format!("browse-deck-menu-{id}-trigger"))
+            .size(BUTTON_SIZE, BUTTON_SIZE)
+            .items_center()
+            .justify_center()
+            .rounded(theme::Rounding::Control)
+            .fill(shades.fill)
+            .role("button")
+            .label("Deck actions")
+            .tip("Open deck actions")
+            .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+                let at = tx.press_point().map(|press| press.window());
+                open_deck_menu(state, id, at, true);
+            })
+            // Opens on press down, like the row's right click.
+            .press_on_down()
+            .child(components::icon(&MORE, TILE_ICON_SIZE, colors.subtext)),
+    ))
+}
 /// The fill a row lifts to under the pointer, the shade the deck table uses.
 /// A row that paints nothing lifts from the table's own background.
 fn row_hover_fill(fill: Color, colors: theme::Palette) -> Color {
@@ -287,8 +336,14 @@ fn row_hover_fill(fill: Color, colors: theme::Palette) -> Color {
     clippy::too_many_arguments,
     reason = "group rows need their content, columns, palette, and fold offset"
 )]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "the menu shade and the fold animation are independent row properties"
+)]
 pub(super) fn group_row(
     group: &BrowseGroup,
+    deck_id: Option<Id>,
+    menu_lit: bool,
     columns: (f32, f32, f32, f32, f32),
     colors: theme::Palette,
     fold_offset: f32,
@@ -391,6 +446,16 @@ pub(super) fn group_row(
             toggle_group(state, &toggle_path, tx);
         })
         .child(first);
+    // A group with no deck of its own, a parent the cards sit under, has no
+    // menu, as on the decks screen. The tag lets the table's own press pick
+    // route a right click here to the deck menu instead of the card menu.
+    if let Some(id) = deck_id {
+        line = line
+            .on_secondary_press(move |state: &mut AppState, press, _tx| {
+                open_deck_menu(state, id, Some(press), false);
+            })
+            .data(DeckRowHit(id));
+    }
     if wide {
         let label = format!("{} cards", group.count);
         line = line.child(
@@ -407,7 +472,7 @@ pub(super) fn group_row(
         .child(el().w(columns.1))
         .child(el().w(columns.2))
         .child(el().w(columns.3))
-        .child(el().w(columns.4));
+        .child(deck_action(deck_id, menu_lit, columns.4, colors));
     for level in 0..depth {
         line = line.child(marker(rule_x(wide, level), colors));
     }

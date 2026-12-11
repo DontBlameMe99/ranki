@@ -254,7 +254,10 @@ fn reveal_selected_card(state: &mut AppState) {
 }
 
 pub(super) fn rebuild_browse_entries(state: &mut AppState) {
-    state.browse.entries =
-        build_browse_entries(&state.browse.hits, &state.browse.expanded);
+    state.browse.entries = build_browse_entries(
+        &state.browse.hits,
+        &state.browse.expanded,
+        &state.decks,
+    );
     state.browse.revision = state.browse.revision.wrapping_add(1);
 }

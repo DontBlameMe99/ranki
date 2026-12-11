@@ -10,8 +10,8 @@ use super::{State, View, start_startup_load};
 use crate::theme::Pad;
 use crate::theme::Space;
 use crate::{
-    components, components::tip_layer, deck_options, exam, filtered_deck, nav,
-    sound, study_ahead, theme,
+    components, components::tip_layer, deck_options, decks, exam,
+    filtered_deck, nav, sound, study_ahead, theme,
 };
 
 /// Sets up the state that needs the app's waker and its process.
@@ -220,7 +220,8 @@ fn overlays(state: &State, cx: &mut Cx<State>) -> Vec<El> {
     // Per-screen overlays draw only on their own screen, even if a
     // transient menu somehow survives navigation.
     if state.view == View::Decks {
-        state.decks_ui.overlays(state, cx, &mut layer, &kit);
+        decks::menu_overlay(state, &kit, &mut layer);
+        decks::dialogs_overlay(state, &kit, &mut layer);
     }
     if state.view == View::Browse {
         state.browse.overlays(state, cx, &mut layer, &kit);
