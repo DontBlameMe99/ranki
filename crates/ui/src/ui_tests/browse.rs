@@ -2,8 +2,9 @@
 //! asynchronous row cache.
 
 use super::{
-    Rt, STEP, by_key, click_key, click_key_with, expand_browse_decks,
-    fields_seed, no_save, press, row_count, seed, text, text_in,
+    Rt, STEP, by_key, click_center, click_key, click_key_with,
+    expand_browse_decks, fields_seed, no_save, press, row_count, seed, text,
+    text_in,
 };
 use crate::{
     app::{Confirmation, ToastKind, UiAction, View, dispatch},
@@ -52,6 +53,45 @@ fn typing_in_browse_search_filters_rows() -> Result<(), String> {
     assert_eq!(hits, 1, "the debounced query commits its result");
     expand_browse_decks(&mut f.rt)?;
     assert_eq!(row_count(&f.rt, "browse-row-"), 1);
+    Ok(())
+}
+
+#[test]
+fn clicking_the_search_icon_or_keycap_focuses_the_field() -> Result<(), String>
+{
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    assert!(
+        !by_key(&f.rt, "browse-search-input").focused,
+        "the field starts unfocused"
+    );
+
+    // The icon sits 12 points of padding and half its 18 point glyph in from
+    // the bar's left edge.
+    let bar = by_key(&f.rt, "browse-search");
+    click_center(&mut f.rt, [bar.rect[0], bar.rect[1], 42.0, bar.rect[3]]);
+    assert!(
+        by_key(&f.rt, "browse-search-input").focused,
+        "clicking the icon focuses the field"
+    );
+    text(&mut f.rt, "a");
+    assert_eq!(f.rt.state.browse.search.text, "a");
+
+    f.rt.update(|_, tx| tx.blur());
+    f.rt.frame(STEP);
+    assert!(
+        !by_key(&f.rt, "browse-search-input").focused,
+        "blur leaves the field unfocused"
+    );
+
+    let bar = by_key(&f.rt, "browse-search");
+    let cap = text_in(&f.rt, "/", &bar);
+    click_center(&mut f.rt, cap.rect);
+    assert!(
+        by_key(&f.rt, "browse-search-input").focused,
+        "clicking the / keycap focuses the field"
+    );
     Ok(())
 }
 
