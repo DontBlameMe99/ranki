@@ -83,7 +83,6 @@ pub use schema::schema11_default_deck_config;
 pub use tags::canonify_batch as canonify_tags_batch;
 
 pub(crate) use col::col_stamp;
-pub(crate) use col::parse_conf;
 pub(crate) use conn::backend;
 pub(crate) use conn::fnv_hash;
 pub(crate) use conn::invalid;

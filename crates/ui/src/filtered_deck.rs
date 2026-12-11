@@ -238,59 +238,57 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
     let mut body = col()
         .w_full()
         .gap_by(Space::BLOCK)
-        .child(field(
-            &kit,
-            "Name",
-            "What this filtered deck is called in the deck list.",
-            &form.name,
-            "Filtered deck name",
-            |state: &mut AppState| &mut state.filtered_deck.name,
-        ))
         .child(
-            row()
-                .w_full()
-                .gap_by(Space::BLOCK)
-                .child(col().grow(1.0).min_w(0.0).child(field(
-                    &kit,
-                    "Search",
-                    "Search terms that pick the cards, as in tag:exam is:due.",
-                    &form.search,
-                    "tag:exam is:due",
-                    |state: &mut AppState| &mut state.filtered_deck.search,
-                )))
-                .child(col().w(96.0).child(field(
-                    &kit,
-                    "Limit",
-                    "The most cards this search gathers.",
-                    &form.limit,
-                    "100",
-                    |state: &mut AppState| &mut state.filtered_deck.limit,
-                ))),
+            components::LabelledField::new(&kit, "Name", &form.name)
+                .help("What this filtered deck is called in the deck list.")
+                .placeholder("Filtered deck name")
+                .on_edit(|state: &mut AppState| &mut state.filtered_deck.name)
+                .build(),
         )
         .child(
             row()
                 .w_full()
                 .gap_by(Space::BLOCK)
-                .child(col().grow(1.0).min_w(0.0).child(field(
-                    &kit,
-                    "Second search",
-                    "A second set of terms for cards the first search leaves out.",
-                    &form.second_search,
-                    "Leave empty for one filter",
-                    |state: &mut AppState| {
-                        &mut state.filtered_deck.second_search
-                    },
-                )))
-                .child(col().w(96.0).child(field(
-                    &kit,
-                    "Second limit",
-                    "The most cards the second search gathers.",
-                    &form.second_limit,
-                    "20",
-                    |state: &mut AppState| {
-                        &mut state.filtered_deck.second_limit
-                    },
-                ))),
+                .child(col().grow(1.0).min_w(0.0).child(
+                    components::LabelledField::new(&kit, "Search", &form.search)
+                        .help("Search terms that pick the cards, as in tag:exam is:due.")
+                        .placeholder("tag:exam is:due")
+                        .on_edit(|state: &mut AppState| &mut state.filtered_deck.search)
+                        .build(),
+                ))
+                .child(col().w(96.0).child(
+                    components::LabelledField::new(&kit, "Limit", &form.limit)
+                        .help("The most cards this search gathers.")
+                        .placeholder("100")
+                        .on_edit(|state: &mut AppState| &mut state.filtered_deck.limit)
+                        .build(),
+                )),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap_by(Space::BLOCK)
+                .child(col().grow(1.0).min_w(0.0).child(
+                    components::LabelledField::new(&kit, "Second search", &form.second_search)
+                        .help(
+                            "A second set of terms for cards the first search \
+                             leaves out.",
+                        )
+                        .placeholder("Leave empty for one filter")
+                        .on_edit(|state: &mut AppState| {
+                            &mut state.filtered_deck.second_search
+                        })
+                        .build(),
+                ))
+                .child(col().w(96.0).child(
+                    components::LabelledField::new(&kit, "Second limit", &form.second_limit)
+                        .help("The most cards the second search gathers.")
+                        .placeholder("20")
+                        .on_edit(|state: &mut AppState| {
+                            &mut state.filtered_deck.second_limit
+                        })
+                        .build(),
+                )),
         )
         .child(order_select(state, &kit, &mut popups, order_width))
         .child(toggle_row(
@@ -357,10 +355,8 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
         components::Modal::new("filtered-deck", title, width, height, body, {
             |state: &mut AppState| close(state)
         })
-        .footer(footer);
-    if mobile {
-        dialog = dialog.inset(Space::nearest(theme::MOBILE_NAV_HEIGHT));
-    }
+        .footer(footer)
+        .inset_if_mobile(mobile);
     if let Some(error) = form.error.clone() {
         dialog = dialog.error(Some(error));
     }
@@ -409,37 +405,6 @@ fn parse_count(text: &str) -> Result<u32, String> {
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "a labelled text field is its kit, label, help, edit, hint and accessor"
-)]
-fn field<'a, F>(
-    kit: &kit::Kit,
-    label: &'static str,
-    help: &'static str,
-    edit: &TextEdit,
-    placeholder: &'static str,
-    access: F,
-) -> El
-where
-    F: for<'s> Fn(&'s mut AppState) -> &'s mut TextEdit + 'static,
-{
-    components::text_field(
-        kit::Field::new()
-            .label(label)
-            .control(
-                kit::TextInput::new(edit)
-                    .label(label)
-                    .placeholder(placeholder)
-                    .width(None)
-                    .on_edit(access)
-                    .build(kit),
-            )
-            .build(kit),
-    )
-    .tip(help)
-}
-
-#[expect(
-    clippy::too_many_arguments,
     reason = "a preview delay field is its kit, label, help, edit and accessor"
 )]
 fn preview_field<'a, F>(
@@ -451,14 +416,13 @@ fn preview_field<'a, F>(
 where
     F: for<'s> Fn(&'s mut AppState) -> &'s mut TextEdit + 'static,
 {
-    col().grow(1.0).min_w(0.0).child(field(
-        kit,
-        label,
-        delay_help(label),
-        edit,
-        "0",
-        access,
-    ))
+    col().grow(1.0).min_w(0.0).child(
+        components::LabelledField::new(kit, label, edit)
+            .help(delay_help(label))
+            .placeholder("0")
+            .on_edit(access)
+            .build(),
+    )
 }
 
 /// What one preview delay does to a card answered at that rating.

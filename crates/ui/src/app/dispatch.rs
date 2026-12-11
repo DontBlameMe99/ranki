@@ -78,22 +78,16 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
         UiAction::SetTheme(choice) => {
             state.options.theme = choice;
             state.land_theme_change(tx);
-            if let Err(error) = state.save_now() {
-                state.toast(ToastKind::Error, error);
-            }
+            state.save_toast("");
         }
         UiAction::SetAmoled(amoled) => {
             state.options.amoled = amoled;
             state.land_theme_change(tx);
-            if let Err(error) = state.save_now() {
-                state.toast(ToastKind::Error, error);
-            }
+            state.save_toast("");
         }
         UiAction::SetReduceMotion(motion) => {
             state.options.reduce_motion = motion;
-            if let Err(error) = state.save_now() {
-                state.toast(ToastKind::Error, error);
-            }
+            state.save_toast("");
         }
         UiAction::SetMathSyntax(syntax) => {
             state.options.math_syntax = syntax;

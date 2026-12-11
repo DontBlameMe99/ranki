@@ -12,6 +12,8 @@ use crate::gate::{check_mathjax, mask_text_bodies};
 use crate::is_name_char;
 use crate::latex::NAMED_COMMANDS;
 use crate::matrix::parenthesized;
+use crate::scan::balanced_group_end;
+use crate::scan::control_word;
 use crate::tylax_idents;
 
 /// One Typst equation found in a field.
@@ -414,48 +416,30 @@ fn identifier_length(latex: &str) -> usize {
 
 /// Copies one control sequence, with the argument whose text must stay text.
 fn keep_command<'a>(latex: &'a str, output: &mut String) -> &'a str {
-    let Some(after) = latex.get(1..) else {
+    if latex.get(1..).is_none() {
         output.push('\\');
         return "";
-    };
-    let length = after.chars().take_while(char::is_ascii_alphabetic).count();
-    let command = latex.get(..length.saturating_add(1)).unwrap_or(latex);
+    }
+    let (name, word_end) = control_word(latex, 0);
+    let alphabetic =
+        name.chars().next().is_some_and(|c| c.is_ascii_alphabetic());
+    let command_end = if alphabetic { word_end } else { 1 };
+    let command = latex.get(..command_end).unwrap_or(latex);
     output.push_str(command);
     let rest = latex.get(command.len()..).unwrap_or("");
-    if length > 0 && NAMED_COMMANDS.contains(&command.get(1..).unwrap_or("")) {
-        let (argument, tail) = brace_group(rest);
+    if alphabetic && NAMED_COMMANDS.contains(&command.get(1..).unwrap_or("")) {
+        let (argument, tail) = match balanced_group_end(rest, 1, false) {
+            Some(end) if rest.starts_with('{') => (
+                rest.get(..end).unwrap_or(rest),
+                rest.get(end..).unwrap_or(""),
+            ),
+            _ if rest.starts_with('{') => (rest, ""),
+            _ => ("", rest),
+        };
         output.push_str(argument);
         return tail;
     }
     rest
-}
-
-/// The next brace group, braces included, and what follows it.
-fn brace_group(latex: &str) -> (&str, &str) {
-    if !latex.starts_with('{') {
-        return ("", latex);
-    }
-    let mut depth = 0usize;
-    for (index, character) in latex.char_indices() {
-        depth = brace_depth(depth, character);
-        if depth == 0 {
-            let end = index.saturating_add(1);
-            return (
-                latex.get(..end).unwrap_or(latex),
-                latex.get(end..).unwrap_or(""),
-            );
-        }
-    }
-    (latex, "")
-}
-
-/// The depth inside one brace group after `character`.
-const fn brace_depth(depth: usize, character: char) -> usize {
-    match character {
-        '{' => depth.saturating_add(1),
-        '}' => depth.saturating_sub(1),
-        _ => depth,
-    }
 }
 
 /// Folds a multi-line span onto one line.

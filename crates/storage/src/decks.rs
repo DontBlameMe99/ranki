@@ -11,6 +11,7 @@ use crate::col::ColStamp;
 use crate::col::col_mod;
 use crate::conn::backend;
 use crate::conn::invalid;
+use crate::conn::query_all;
 use crate::ids::placeholders;
 use crate::options;
 use crate::records;
@@ -223,18 +224,15 @@ pub fn cards_in_decks(
         return Ok((Vec::new(), Vec::new()));
     }
     let list = placeholders(1, deck_ids.len());
-    let mut statement = conn
-        .prepare(&format!("SELECT id, nid FROM cards WHERE did IN ({list})"))
-        .map_err(backend)?;
-    let rows = statement
-        .query_map(params_from_iter(sql_params(deck_ids)), |row| {
-            Ok((row.get::<_, Id>(0)?, row.get::<_, Id>(1)?))
-        })
-        .map_err(backend)?;
-    let mut cards = Vec::new();
+    let rows = query_all(
+        conn,
+        &format!("SELECT id, nid FROM cards WHERE did IN ({list})"),
+        params_from_iter(sql_params(deck_ids)),
+        |row| Ok((row.get::<_, Id>(0)?, row.get::<_, Id>(1)?)),
+    )?;
+    let mut cards = Vec::with_capacity(rows.len());
     let mut notes = Vec::new();
-    for row in rows {
-        let (card_id, note_id) = row.map_err(backend)?;
+    for (card_id, note_id) in rows {
         cards.push(card_id);
         if !notes.contains(&note_id) {
             notes.push(note_id);

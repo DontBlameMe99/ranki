@@ -270,4 +270,24 @@ impl State {
             create.shape = Shape::at(index);
         }
     }
+
+    /// The draft editor `pick` names, or the scratch one when a stale frame
+    /// still asks for a field after the draft went away.
+    pub fn edit<F>(&mut self, pick: F) -> &mut TextEdit
+    where
+        F: FnOnce(&mut Draft) -> Option<&mut TextEdit>,
+    {
+        match self.draft.as_mut().and_then(pick) {
+            Some(edit) => edit,
+            None => &mut self.fallback,
+        }
+    }
+
+    /// The create dialog's name editor, or the scratch one when it is shut.
+    pub fn edit_create(&mut self) -> &mut TextEdit {
+        match self.create.as_mut().map(|create| &mut create.name) {
+            Some(name) => name,
+            None => &mut self.fallback,
+        }
+    }
 }

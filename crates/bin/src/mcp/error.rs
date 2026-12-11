@@ -11,7 +11,7 @@ use rmcp::model::ContentBlock;
 use crate::CliError;
 use crate::error::ErrorCode;
 use crate::error::InterfaceError;
-use crate::output::math_error_json;
+use crate::store::math_error_value;
 
 /// Protocol errors stay protocol errors; operational failures become tool errors.
 pub(super) enum ToolError {
@@ -71,9 +71,10 @@ fn tool_message(code: ErrorCode, message: String) -> String {
 }
 
 pub(super) fn math_tool_error(errors: &[ranki_math::FieldError]) -> ToolError {
+    let value = math_error_value(errors);
     ToolError::Call(InterfaceError::new(
         ErrorCode::InvalidData,
-        math_error_json(errors).to_string(),
+        value.to_string(),
     ))
 }
 

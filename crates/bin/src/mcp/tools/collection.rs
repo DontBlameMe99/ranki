@@ -9,13 +9,14 @@ use crate::mcp::inputs::SetRolloverInput;
 use crate::mcp::inputs::require_confirm;
 use crate::mcp::inputs::validate_rollover;
 use crate::mcp::views::RolloverView;
+use crate::store::get_rollover as stored_rollover;
 
 pub(super) fn get_rollover(
     server: &RankiMcp,
 ) -> Result<Json<RolloverView>, ToolError> {
     let store = server.store();
     Ok(Json(RolloverView {
-        hour: store.anki_config()?.rollover,
+        hour: stored_rollover(&store)?,
     }))
 }
 
@@ -27,6 +28,6 @@ pub(super) fn set_rollover(
     let mut store = server.store();
     store.set_rollover(validate_rollover(input.hour)?)?;
     Ok(Json(RolloverView {
-        hour: store.anki_config()?.rollover,
+        hour: stored_rollover(&store)?,
     }))
 }

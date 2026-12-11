@@ -9,15 +9,17 @@
 use std::sync::Arc;
 
 use rune::{
-    Cursor, El, Icon, KeyEvent, PointerButton, PointerEvent, ScrollSpec, Tx,
-    col, el, row, text,
+    Cursor, El, Icon, Key, KeyEvent, PointerButton, PointerEvent, ScrollSpec,
+    Tx, col, el, row, text,
 };
 use rune_kit::{self as kit, ScrollBar};
 
 use crate::icons;
 use crate::theme::Pad;
 use crate::theme::Space;
-use crate::theme::{Bordered, Palette, Rounding, Style, alpha, text_style};
+use crate::theme::{
+    Bordered, MOBILE_NAV_HEIGHT, Palette, Rounding, Style, alpha, text_style,
+};
 
 use super::badge::icon_button;
 use super::tone::Tone;
@@ -107,7 +109,7 @@ pub fn modal_scrim(key: impl Into<String>, colors: Palette) -> El {
 /// A modal's title row: the title, and the X that closes it. Every popup is
 /// dismissed from this button, from Escape, and from a press on the background.
 #[must_use]
-pub fn modal_header<S: 'static>(
+pub(crate) fn modal_header<S: 'static>(
     style: Style,
     title: impl Into<String>,
     close: impl Fn(&mut S) + 'static,
@@ -135,7 +137,7 @@ pub fn modal_header<S: 'static>(
 
 /// A centered modal layer with the scrim behind its panel.
 #[must_use]
-pub fn modal_layer(key: impl Into<String>, scrim: El, panel: El) -> El {
+pub(crate) fn modal_layer(key: impl Into<String>, scrim: El, panel: El) -> El {
     col()
         .key(key)
         .absolute(0.0, 0.0)
@@ -230,6 +232,14 @@ impl<S: 'static> Modal<S> {
     #[must_use]
     pub const fn inset(mut self, inset: Space) -> Self {
         self.inset = inset;
+        self
+    }
+    /// [`Self::inset`] with the phone's bottom bar, when the window is a phone's.
+    #[must_use]
+    pub fn inset_if_mobile(mut self, mobile: bool) -> Self {
+        if mobile {
+            self.inset = Space::nearest(MOBILE_NAV_HEIGHT);
+        }
         self
     }
 
@@ -339,4 +349,34 @@ pub fn action<S: 'static>(
     super::button::<S>(style, tone, glyph, label)
         .key(key)
         .on_press_tx(handler)
+}
+
+/// The keys a dialog answers itself: Escape runs `escape`, Enter runs `enter`,
+/// and every other key continues to the screen.
+#[must_use]
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "only dialog keys are consumed; every other key continues"
+)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a dialog key preview is its state, event, and two handlers"
+)]
+pub fn escape_enter<S: 'static>(
+    state: &mut S,
+    event: &KeyEvent,
+    escape: impl FnOnce(&mut S),
+    enter: impl FnOnce(&mut S),
+) -> bool {
+    match event.key {
+        Key::Escape => {
+            escape(state);
+            true
+        }
+        Key::Enter => {
+            enter(state);
+            true
+        }
+        _ => false,
+    }
 }

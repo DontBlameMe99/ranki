@@ -151,26 +151,8 @@ fn insert_logs(
     logs: &[RevLog],
     usn: i32,
 ) -> Result<(), StoreError> {
-    let mut insert = conn
-        .prepare_cached(
-            "INSERT INTO revlog (id, cid, usn, ease, ivl, lastIvl, factor, \
-             time, type) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        )
-        .map_err(backend)?;
     for log in logs {
-        insert
-            .execute(params![
-                log.id,
-                log.card_id,
-                usn,
-                log.ease,
-                log.interval,
-                log.last_interval,
-                log.factor,
-                log.time_ms,
-                log.kind.code(),
-            ])
-            .map_err(backend)?;
+        records::insert_revlog_row(conn, log.id, log.card_id, usn, log)?;
     }
     Ok(())
 }

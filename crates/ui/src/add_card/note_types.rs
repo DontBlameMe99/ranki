@@ -109,17 +109,9 @@ fn tab_help(state: &AppState, index: usize) -> String {
 fn custom_help(model: &NoteModel) -> String {
     format!(
         "{} and {}.",
-        counted(model.fields.len(), "field"),
-        counted(model.templates.len(), "card template")
+        theme::counted(model.fields.len(), "field"),
+        theme::counted(model.templates.len(), "card template")
     )
-}
-
-fn counted(count: usize, noun: &str) -> String {
-    if count == 1 {
-        format!("1 {noun}")
-    } else {
-        format!("{count} {noun}s")
-    }
 }
 
 /// The type's name on its card: one line, cut with an ellipsis. The tab's own

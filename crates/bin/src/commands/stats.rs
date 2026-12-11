@@ -6,10 +6,10 @@ use serde_json::json;
 
 use crate::CliResult;
 use crate::cli::DeckRef;
-use crate::commands::decks::resolve_deck;
 use crate::output::write_json;
 use crate::output::write_line;
 use crate::store::now_secs;
+use crate::store::resolve_deck_ref;
 
 pub fn print_stats(
     collection: &Collection,
@@ -17,7 +17,7 @@ pub fn print_stats(
     json: bool,
 ) -> CliResult<()> {
     let deck_id = deck
-        .map(|selected| resolve_deck(collection, selected))
+        .map(|selected| resolve_deck_ref(collection, selected))
         .transpose()?;
     let stats = collection.stats(deck_id, now_secs()?)?;
     if json {

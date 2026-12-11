@@ -74,6 +74,10 @@ impl State {
         let _ = builder.build(kit, layer);
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the dialog builds its field, error, and actions in one place"
+    )]
     /// The add and rename dialog.
     fn dialog_overlay(
         &self,
@@ -87,6 +91,10 @@ impl State {
         let style = Style::new(state.colors(), state.theme());
         let colors = style.colors;
         let prefix = dialog.kind.prefix();
+        let rim = dialog
+            .error
+            .as_ref()
+            .map_or(colors.surface1, |_| colors.red);
         let mut body = col()
             .w_full()
             .pad(Space::SECTION)
@@ -97,11 +105,14 @@ impl State {
                     .font(theme::text_style(12.0, 600.0))
                     .color(colors.subtext),
             )
-            .child(line_input(
+            .child(components::line_input(
                 style,
                 &dialog.name,
                 format!("{prefix}-name"),
-                dialog.error.is_some(),
+                "Tag name",
+                "Tag name",
+                rim,
+                name_of,
             ));
         if let Some(error) = &dialog.error {
             body = body.child(
@@ -399,7 +410,7 @@ fn tag_card(tag: &TagUsage, selected: bool, style: Style) -> El {
 /// The action that opens Browse on the cards carrying the tag.
 fn search_action(tag: &TagUsage, style: Style) -> El {
     let name = tag.name.clone();
-    icon_action(
+    components::icon_action(
         style,
         format!("tags-search-{name}"),
         &icons::DECK_SEARCH,
@@ -413,7 +424,7 @@ fn search_action(tag: &TagUsage, style: Style) -> El {
 /// The action that renames the tag.
 fn rename_action(tag: &TagUsage, style: Style) -> El {
     let name = tag.name.clone();
-    icon_action(
+    components::icon_action(
         style,
         format!("tags-rename-{name}"),
         &icons::PENCIL,
@@ -428,7 +439,7 @@ fn rename_action(tag: &TagUsage, style: Style) -> El {
 fn remove_action(tag: &TagUsage, style: Style) -> El {
     let name = tag.name.clone();
     let remove = name.clone();
-    icon_action(
+    components::icon_action(
         style,
         format!("tags-delete-{name}"),
         &icons::TRASH,
@@ -505,46 +516,4 @@ fn notes_label(notes: usize) -> String {
         1 => String::from("1 note"),
         notes => format!("{notes} notes"),
     }
-}
-
-fn icon_action(
-    style: Style,
-    key: impl Into<String>,
-    glyph: &'static rune::Icon,
-    label: &'static str,
-    handler: impl Fn(&mut AppState, &mut Tx) + 'static,
-) -> El {
-    components::icon_button(style, Tone::Ghost, glyph, label)
-        .key(key)
-        .size(theme::MOBILE_TOUCH_TARGET, theme::MOBILE_TOUCH_TARGET)
-        .on_press_tx(handler)
-}
-
-/// A one-line input in its box. The key sits on the text itself, so a press
-/// focuses the field. A refused name draws the box in red.
-fn line_input(style: Style, edit: &TextEdit, key: String, refused: bool) -> El {
-    let colors = style.colors;
-    row()
-        .w_full()
-        .min_w(0.0)
-        .h(theme::BUTTON_HEIGHT)
-        .items_center()
-        .pad_x(Space::RELATED)
-        .gap_by(Space::GROUP)
-        .rounded(Rounding::Control)
-        .fill(colors.surface0)
-        .rim(if refused { colors.red } else { colors.surface1 })
-        .child(
-            rune::text_input(edit, theme::text_style(14.0, 400.0))
-                .key(key)
-                .label("Tag name")
-                .single_line()
-                .grow(1.0)
-                .min_w(0.0)
-                .color(colors.text)
-                .placeholder("Tag name", theme::placeholder_color(style.theme))
-                .caret(colors.text, theme::alpha(colors.mauve, 0.3))
-                .reveal_caret_on_focus(true)
-                .on_edit(name_of),
-        )
 }

@@ -5,6 +5,7 @@ use crate::Collection;
 use crate::anki;
 use crate::conn::backend;
 use crate::conn::invalid;
+use crate::conn::query_all;
 use crate::deck_subtree_ids;
 use crate::search;
 use ranki_model::Deck;
@@ -1028,15 +1029,9 @@ impl Collection {
         let mut parameters = search.params;
         parameters.push(SqlValue::Integer(limit_value));
         parameters.push(SqlValue::Integer(offset_value));
-        let mut statement = self.conn.prepare(&sql).map_err(backend)?;
-        let rows = statement
-            .query_map(params_from_iter(parameters), |row| row.get::<_, Id>(0))
-            .map_err(backend)?;
-        let mut ids = Vec::new();
-        for row in rows {
-            ids.push(row.map_err(backend)?);
-        }
-        Ok(ids)
+        query_all(&self.conn, &sql, params_from_iter(parameters), |row| {
+            row.get(0)
+        })
     }
 }
 

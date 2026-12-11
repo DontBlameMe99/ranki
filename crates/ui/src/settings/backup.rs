@@ -123,7 +123,7 @@ pub fn set_enabled(state: &mut AppState, enabled: bool) {
         return;
     }
     state.options.backup.enabled = enabled;
-    persist(state);
+    state.save_toast("Could not save backup settings");
 }
 
 /// Sets how many older copies a launch keeps, from zero to
@@ -134,7 +134,7 @@ pub fn set_keep(state: &mut AppState, keep: u32) {
         return;
     }
     state.options.backup.keep = bounded;
-    persist(state);
+    state.save_toast("Could not save backup settings");
 }
 
 /// Writes a backup now, whatever the launch setting says.
@@ -164,13 +164,4 @@ fn write_now(state: &AppState) -> Result<BackupRun, String> {
         state.options.backup.keep,
     )
     .map_err(|error| error.to_string())
-}
-
-fn persist(state: &mut AppState) {
-    if let Err(error) = state.save_now() {
-        state.toast(
-            ToastKind::Error,
-            format!("Could not save backup settings: {error}"),
-        );
-    }
 }

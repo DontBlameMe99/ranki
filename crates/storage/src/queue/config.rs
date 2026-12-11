@@ -1,53 +1,10 @@
 //! Reading and writing the scheduler settings kept in `col.conf`.
 
-use ranki_model::StoreError;
 use rusqlite::Connection;
-use rusqlite::OptionalExtension;
-use rusqlite::params;
 use rusqlite::types::Value as SqlValue;
 use serde_json::Value as Json;
-use serde_json::json;
-
-use crate::anki;
-use crate::backend;
-use crate::records;
 
 const DEFAULT_LEARN_AHEAD_SECS: i64 = 1200;
-
-fn read_config_value(conn: &Connection, key: &str) -> Option<Json> {
-    let stored: Option<Vec<u8>> = conn
-        .query_row("SELECT val FROM config WHERE key = ?1", [key], |row| {
-            row.get(0)
-        })
-        .optional()
-        .unwrap_or(None);
-    if let Some(bytes) = stored
-        && let Ok(value) = serde_json::from_slice::<Json>(&bytes)
-    {
-        return Some(value);
-    }
-    let path = format!("$.{key}");
-    let value: Option<SqlValue> = conn
-        .query_row(
-            "SELECT json_extract(conf, ?1) FROM col WHERE id = 1",
-            [path],
-            |row| row.get(0),
-        )
-        .optional()
-        .unwrap_or(None);
-    match value {
-        Some(SqlValue::Integer(number)) => Some(json!(number)),
-        Some(SqlValue::Real(number)) => Some(json!(number)),
-        Some(SqlValue::Text(text)) => serde_json::from_str(&text).ok(),
-        _ => None,
-    }
-}
-
-pub fn config_number(conn: &Connection, key: &str, default: i64) -> i64 {
-    read_config_value(conn, key)
-        .and_then(|value| value.as_i64())
-        .unwrap_or(default)
-}
 
 #[expect(
     clippy::struct_excessive_bools,
@@ -140,31 +97,4 @@ pub(super) fn queue_config(conn: &Connection) -> QueueConfig {
     }
     config.learn_ahead = config.learn_ahead.clamp(0, 86_400);
     config
-}
-
-pub(super) fn set_config_number(
-    conn: &Connection,
-    key: &str,
-    value: i64,
-) -> Result<(), StoreError> {
-    let encoded = value.to_string();
-    if records::table_exists(conn, "config")? {
-        conn.execute(
-            "INSERT INTO config (key, usn, mtime_secs, val) VALUES (?1, -1, ?2, ?3) \
-             ON CONFLICT(key) DO UPDATE SET val = excluded.val, \
-             mtime_secs = excluded.mtime_secs",
-            params![key, anki::now_secs()?, encoded.as_bytes()],
-        )
-        .map_err(backend)?;
-        return Ok(());
-    }
-    let col = records::read_col(conn)?;
-    let mut config = crate::parse_conf(&col.conf)?;
-    if let Some(object) = config.as_object_mut() {
-        let _ = object.insert(key.to_owned(), json!(value));
-    }
-    let text = serde_json::to_string(&config).map_err(backend)?;
-    conn.execute("UPDATE col SET conf = ?1 WHERE id = 1", [text])
-        .map_err(backend)?;
-    Ok(())
 }

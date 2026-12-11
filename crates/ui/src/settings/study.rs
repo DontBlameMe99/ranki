@@ -109,15 +109,6 @@ fn stale(state: &mut AppState) -> bool {
     false
 }
 
-fn persist_options(state: &mut AppState) {
-    if let Err(error) = state.save_now() {
-        state.toast(
-            ToastKind::Error,
-            format!("Could not save study options: {error}"),
-        );
-    }
-}
-
 fn write_global_preset_values(
     state: &mut AppState,
     change: impl Fn(&mut DeckPreset),
@@ -154,7 +145,7 @@ pub fn set_leech_enabled(state: &mut AppState, enabled: bool) {
         return;
     }
     state.options.study.leech_enabled = enabled;
-    persist_options(state);
+    state.save_toast("Could not save study options");
 }
 
 /// Sets the number of Again presses that marks a review card as a leech.

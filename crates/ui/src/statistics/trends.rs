@@ -3,10 +3,11 @@
 use rune::El;
 
 use crate::app::State as AppState;
+use crate::theme;
 
 use super::aggregate::{Trend, TrendBucket, short_date};
 use super::chart::{PLOT_HEIGHT, bar, bar_hue, gap_for, plot};
-use super::{State, card, days_copy, grouped};
+use super::{State, card, grouped};
 
 impl State {
     pub(super) fn trends(&self, state: &AppState, trend: &Trend) -> El {
@@ -61,7 +62,7 @@ impl State {
 fn trend_summary(trend: &Trend) -> String {
     format!(
         "{}, {} reviews, {}/day",
-        days_copy(trend.days),
+        theme::counted(trend.days, "day"),
         grouped(trend.reviews),
         grouped(trend.per_day())
     )

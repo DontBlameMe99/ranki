@@ -6,17 +6,23 @@
 
 use std::sync::Arc;
 
-use rune::{Align, El, Icon, TextEdit, TextStyle, Tx, el, row, text_input};
+use rune::{
+    Align, Color, Cursor, El, Icon, TextEdit, TextStyle, Tx, el, row,
+    text_input,
+};
+use rune_kit as kit;
 
 use crate::theme::Pad;
 use crate::theme::Space;
 use crate::theme::{
     BUTTON_HEIGHT, Bordered, Rounding, Style, alpha, placeholder_color,
+    text_style,
 };
 
 use crate::icons;
 
 use super::badge::{icon, keycap};
+use super::tip::Tip;
 
 /// The search field's text size.
 const SEARCH_TEXT: TextStyle = TextStyle::new(15.0, 400.0);
@@ -153,4 +159,154 @@ impl<'a, S: 'static> SearchBar<'a, S> {
 #[must_use]
 pub fn divider(color: rune::Color) -> El {
     el().w_full().h(1.0).fill(color)
+}
+
+/// A single-line field under its label, with an optional tip for the label.
+///
+/// The field's own name defaults to the label; a screen whose field is named
+/// otherwise in assistive technology passes [`Self::input_label`].
+pub struct LabelledField<'a, S: 'static> {
+    kit: &'a kit::Kit,
+    label: &'a str,
+    input_label: &'a str,
+    help: Option<&'static str>,
+    placeholder: Option<String>,
+    edit: &'a TextEdit,
+    on_edit: Option<Edit<S>>,
+    on_change: Option<Change<S>>,
+}
+
+impl<'a, S: 'static> LabelledField<'a, S> {
+    /// The field for `edit`, under `label`.
+    #[must_use]
+    pub const fn new(
+        kit: &'a kit::Kit,
+        label: &'a str,
+        edit: &'a TextEdit,
+    ) -> Self {
+        Self {
+            kit,
+            label,
+            input_label: label,
+            help: None,
+            placeholder: None,
+            edit,
+            on_edit: None,
+            on_change: None,
+        }
+    }
+
+    /// The name the input itself carries, when it differs from the label.
+    #[must_use]
+    pub const fn input_label(mut self, input_label: &'a str) -> Self {
+        self.input_label = input_label;
+        self
+    }
+
+    /// The tip the label's hover shows.
+    #[must_use]
+    pub const fn help(mut self, help: &'static str) -> Self {
+        self.help = Some(help);
+        self
+    }
+
+    /// The grey words the empty field shows.
+    #[must_use]
+    pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
+        self.placeholder = Some(placeholder.into());
+        self
+    }
+
+    /// Binds the field to the state's own text edit.
+    #[must_use]
+    pub fn on_edit(
+        mut self,
+        edit: impl for<'b> Fn(&'b mut S) -> &'b mut TextEdit + 'static,
+    ) -> Self {
+        self.on_edit = Some(Arc::new(edit));
+        self
+    }
+
+    /// Runs after every edit, so the screen can refresh what it shows.
+    #[must_use]
+    pub fn on_change(
+        mut self,
+        change: impl Fn(&mut S, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_change = Some(Arc::new(change));
+        self
+    }
+
+    /// The labelled field, wrapped so a tap on the label focuses it.
+    #[must_use]
+    pub fn build(self) -> El {
+        let mut input = kit::TextInput::new(self.edit)
+            .label(self.input_label)
+            .width(None);
+        if let Some(placeholder) = self.placeholder {
+            input = input.placeholder(placeholder);
+        }
+        if let Some(edit) = self.on_edit.clone() {
+            input = input.on_edit(move |state: &mut S| edit(state));
+        }
+        if let Some(change) = self.on_change.clone() {
+            input = input
+                .on_change(move |state: &mut S, tx: &mut Tx| change(state, tx));
+        }
+        let field = kit::Field::new()
+            .label(self.label)
+            .control(input.build(self.kit))
+            .build(self.kit)
+            .role("textbox")
+            .cursor(Cursor::Default);
+        match self.help {
+            Some(help) => field.tip(help),
+            None => field,
+        }
+    }
+}
+
+/// A one-line input in its box. The key sits on the text itself, so a press
+/// focuses the field. `rim` is the box's border color.
+#[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "an input is its style, text, key, names, rim, and accessor"
+)]
+pub fn line_input<S: 'static, F>(
+    style: Style,
+    edit: &TextEdit,
+    key: impl Into<String>,
+    label: &'static str,
+    placeholder: &'static str,
+    rim: Color,
+    access: F,
+) -> El
+where
+    F: for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static,
+{
+    let colors = style.colors;
+    row()
+        .w_full()
+        .min_w(0.0)
+        .h(BUTTON_HEIGHT)
+        .items_center()
+        .pad_x(Space::RELATED)
+        .gap_by(Space::GROUP)
+        .rounded(Rounding::Control)
+        .fill(colors.surface0)
+        .rim(rim)
+        .child(
+            text_input(edit, text_style(14.0, 400.0))
+                .key(key)
+                .label(label)
+                .single_line()
+                .grow(1.0)
+                .min_w(0.0)
+                .color(colors.text)
+                .placeholder(placeholder, placeholder_color(style.theme))
+                .caret(colors.text, alpha(colors.mauve, 0.3))
+                .reveal_caret_on_focus(true)
+                .on_edit(access),
+        )
 }

@@ -8,12 +8,11 @@
 mod estimate;
 mod interval;
 mod load_balance;
-mod memory;
+pub mod memory;
 mod params;
 mod scheduler;
 
 use crate::shared::positive_factor;
-use fsrs::MemoryState;
 use ranki_model::Rating;
 
 pub use estimate::CardMemory;
@@ -33,14 +32,6 @@ pub use scheduler::FsrsScheduler;
 
 pub const RATINGS: [Rating; 4] =
     [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy];
-
-/// Starting stability and difficulty of a card answered with `rating` on its
-/// first review.
-#[must_use]
-pub fn initial_memory(params: &FsrsParams, rating: Rating) -> (f32, f32) {
-    let memory = memory::initial_memory(params, rating);
-    (memory.stability, memory.difficulty)
-}
 
 /// Whole days since a card last review on the collection clock.
 #[must_use]
@@ -64,32 +55,6 @@ pub fn card_stability(data: &str) -> Option<f32> {
 pub fn retrievability(params: &FsrsParams, stability: f32, days: u32) -> f32 {
     memory::retention(params, stability, days)
 }
-
-/// Memory after a review `days` after the last one.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "memory update needs the model, the state, the elapsed days and the rating"
-)]
-#[must_use]
-pub fn review_memory(
-    params: &FsrsParams,
-    stability: f32,
-    difficulty: f32,
-    days: u32,
-    rating: Rating,
-) -> (f32, f32) {
-    let memory = memory::update_memory(
-        params,
-        MemoryState {
-            stability,
-            difficulty,
-        },
-        days,
-        rating,
-    );
-    (memory.stability, memory.difficulty)
-}
-
 /// Seconds elapsed since the last review, as Anki stored-state queries
 /// derive them: stored last review time first, then due minus interval.
 #[expect(

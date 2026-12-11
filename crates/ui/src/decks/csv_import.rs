@@ -347,27 +347,19 @@ pub(super) fn write_notes(
     if stored == 0 {
         return Err(format!(
             "nothing was imported: skipped {}",
-            counted(skipped, "row")
+            theme::counted(skipped, "row")
         ));
     }
     let mut message = format!(
         "Imported {}, {}",
-        counted(stored, "note"),
-        counted(cards, "card")
+        theme::counted(stored, "note"),
+        theme::counted(cards, "card")
     );
     if skipped > 0 {
-        message = format!("{message}, skipped {}", counted(skipped, "row"));
+        message =
+            format!("{message}, skipped {}", theme::counted(skipped, "row"));
     }
     Ok(message)
-}
-
-/// One count with the word it counts, pluralized.
-fn counted(count: usize, word: &str) -> String {
-    if count == 1 {
-        format!("{count} {word}")
-    } else {
-        format!("{count} {word}s")
-    }
 }
 
 fn is_row_problem(error: &ranki_model::StoreError) -> bool {

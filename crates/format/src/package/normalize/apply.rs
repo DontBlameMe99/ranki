@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::FormatError;
 use crate::error::db_error;
 use crate::error::json_error;
+use crate::error::query_all;
 use crate::package::sql::ids_from;
 use crate::package::sql::placeholders;
 use crate::package::sql::table_exists;
@@ -123,17 +124,12 @@ pub fn apply_normalization(
 }
 
 fn remove_system_tags(connection: &Connection) -> Result<(), FormatError> {
-    let mut statement = connection
-        .prepare("SELECT id, tags FROM notes")
-        .map_err(db_error("cannot read exported tags"))?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(db_error("cannot read exported tags"))?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(db_error("cannot read exported tags"))?;
-    drop(statement);
+    let rows = query_all(
+        connection,
+        "SELECT id, tags FROM notes",
+        "cannot read exported tags",
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+    )?;
     let mut update = connection
         .prepare("UPDATE notes SET tags = ?1 WHERE id = ?2")
         .map_err(db_error("cannot write exported tags"))?;

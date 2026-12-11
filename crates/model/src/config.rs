@@ -3,18 +3,6 @@
 //! One module per `config.toml` section. [`Config`] is the root table, and
 //! [`parse`] reads it while falling back field by field.
 
-/// A config field that accepts every value of its type, falling back to the
-/// default with a warning when the value cannot be read at all.
-macro_rules! unchecked_field {
-    ($name:ident, $kind:ty, $key:expr, $default:expr) => {
-        fn $name<'de, D>(deserializer: D) -> Result<$kind, D::Error>
-        where
-            D: Deserializer<'de>,
-        {
-            super::checked(deserializer, $key, $default, |_| true)
-        }
-    };
-}
 mod backup;
 mod defaults;
 mod scheduler;
@@ -271,3 +259,43 @@ where
         }
     }
 }
+
+/// Generates one `deserialize_with` field validator with the same name and
+/// path the hand-written wrapper had.
+macro_rules! checked_field {
+    ($name:ident, $ty:ty, $key:literal, optional) => {
+        fn $name<'de, D>(deserializer: D) -> Result<$ty, D::Error>
+        where
+            D: Deserializer<'de>,
+        {
+            optional_text(deserializer, $key)
+        }
+    };
+    ($name:ident, $ty:ty, $key:literal, $fallback:expr, $($text:literal => $variant:expr),+ $(,)?) => {
+        fn $name<'de, D>(deserializer: D) -> Result<$ty, D::Error>
+        where
+            D: Deserializer<'de>,
+        {
+            let value = choice_text(deserializer, $key)?;
+            match value.as_str() {
+                $($text => Ok($variant),)+
+                _ => {
+                    if !value.is_empty() {
+                        invalid($key);
+                    }
+                    Ok($fallback)
+                }
+            }
+        }
+    };
+    ($name:ident, $ty:ty, $key:literal, $default:expr, $accepts:expr) => {
+        fn $name<'de, D>(deserializer: D) -> Result<$ty, D::Error>
+        where
+            D: Deserializer<'de>,
+        {
+            checked(deserializer, $key, $default, $accepts)
+        }
+    };
+}
+
+pub(crate) use checked_field;

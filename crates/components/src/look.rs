@@ -87,7 +87,7 @@ pub fn kit(colors: Palette, theme: Theme) -> kit::Kit {
 
 /// How far a page scroll bar keeps its thumb from the viewport's end edge, and
 /// from its top and bottom.
-pub const SCROLL_BAR_GAP: f32 = 8.0;
+pub(crate) const SCROLL_BAR_GAP: f32 = 8.0;
 
 /// How wide a panel bar's strip is, then its thumb at rest and under the
 /// pointer. `ScrollBarStyle` exposes no getter for the kit's own, so these
@@ -106,7 +106,10 @@ fn scroll_bar(kit: &kit::Kit, colors: Palette) -> kit::ScrollBarStyle {
 
 /// The bar a page scrolls behind, clear of the window's end edge.
 #[must_use]
-pub fn page_scroll_bar(kit: &kit::Kit, colors: Palette) -> kit::ScrollBarStyle {
+pub(crate) fn page_scroll_bar(
+    kit: &kit::Kit,
+    colors: Palette,
+) -> kit::ScrollBarStyle {
     scroll_bar(kit, colors)
         .track_inset(SCROLL_BAR_GAP)
         .track_offset(0.0, SCROLL_BAR_GAP)
@@ -130,9 +133,9 @@ pub(crate) fn panel_scroll_bar(
 }
 
 /// Seconds the pointer rests before the first tooltip appears.
-pub const TOOLTIP_DELAY: f64 = 0.25;
+pub(crate) const TOOLTIP_DELAY: f64 = 0.25;
 /// Seconds after a tooltip closes during which moving to another shows it at once.
-pub const TOOLTIP_SWITCH_DELAY: f64 = 0.5;
+pub(crate) const TOOLTIP_SWITCH_DELAY: f64 = 0.5;
 
 /// Shared tooltip look. The first hover waits, moving between help targets does
 /// not, and tooltips appear and disappear without a fade.

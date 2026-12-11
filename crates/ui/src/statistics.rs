@@ -120,14 +120,6 @@ fn grouped(value: usize) -> String {
     out
 }
 
-fn days_copy(days: usize) -> String {
-    if days == 1 {
-        String::from("1 day")
-    } else {
-        format!("{days} days")
-    }
-}
-
 fn duration_label(millis: u64) -> String {
     let seconds = millis.div_euclid(1_000);
     let hours = seconds.div_euclid(3_600);

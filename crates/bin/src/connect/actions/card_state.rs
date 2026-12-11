@@ -8,11 +8,11 @@ use ranki_storage::Collection;
 use serde_json::Value;
 use serde_json::json;
 
-use crate::connect::params::find_deck;
 use crate::connect::params::param_ids;
 use crate::connect::params::param_str;
 use crate::connect::rpc::RpcError;
 use crate::store;
+use crate::store::find_deck_named;
 
 pub fn set_suspended(
     store: &mut Collection,
@@ -46,7 +46,7 @@ pub fn change_deck(
 ) -> Result<Value, RpcError> {
     let deck_name = param_str(params, "deck")?;
     let decks = store.decks()?;
-    let deck = find_deck(&decks, deck_name)
+    let deck = find_deck_named(&decks, deck_name)
         .ok_or_else(|| format!("deck not found: {deck_name}"))?;
     let now_secs = store::now_secs()?;
     let mut cards = Vec::new();

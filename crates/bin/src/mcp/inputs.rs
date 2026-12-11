@@ -6,8 +6,6 @@ use std::path::PathBuf;
 
 use ranki_model::Id;
 use ranki_model::Rating;
-use ranki_model::Store;
-use ranki_model::config::MAX_LIMIT;
 use ranki_storage::Collection;
 use rmcp::ErrorData;
 use rmcp::schemars;
@@ -53,12 +51,7 @@ pub(super) fn validate_query(query: &str) -> Result<(), ErrorData> {
 }
 
 pub(super) fn validate_fields(fields: &[String]) -> Result<(), ErrorData> {
-    if fields.is_empty()
-        || fields.first().is_none_or(|first| first.trim().is_empty())
-    {
-        return Err(invalid("first field must not be empty"));
-    }
-    Ok(())
+    store::validate_first_field(fields).map_err(invalid)
 }
 
 pub(super) fn validate_card_ids(ids: &[Id]) -> Result<(), ErrorData> {
@@ -97,7 +90,7 @@ pub(super) fn validate_deck_id(
     store: &Collection,
     id: Id,
 ) -> Result<(), ToolError> {
-    if store.deck_list()?.iter().any(|deck| deck.id == id) {
+    if store::find_deck_by_id(&store.deck_list()?, id).is_some() {
         Ok(())
     } else {
         Err(ranki_model::StoreError::NotFound(format!("deck {id}")).into())
@@ -116,18 +109,7 @@ pub(super) fn resolve_model_id(
             if trimmed.is_empty() {
                 return Err(invalid("model_name must not be empty").into());
             }
-            let models = store.models()?;
-            if let Some(model) = models
-                .iter()
-                .find(|model| model.name.eq_ignore_ascii_case(trimmed))
-            {
-                return Ok(model.id);
-            }
-            let kind = ranki_model::StockModelKind::from_name(trimmed)
-                .ok_or_else(|| {
-                    ToolError::call(format!("unknown note type: {trimmed}"))
-                })?;
-            Ok(store.ensure_model(kind)?.id)
+            Ok(store::resolve_model_name(store, trimmed, true)?)
         }
         (Some(_), Some(_)) => {
             Err(invalid("use either model_id or model_name, not both").into())
@@ -151,10 +133,8 @@ pub(super) fn resolve_deck_id(
                 return Err(invalid("deck_name must not be empty").into());
             }
             let decks = store.deck_list()?;
-            let deck = decks
-                .iter()
-                .find(|deck| deck.name.eq_ignore_ascii_case(trimmed))
-                .ok_or_else(|| {
+            let deck =
+                store::find_deck_named(&decks, trimmed).ok_or_else(|| {
                     ToolError::call(format!("deck not found: {trimmed}"))
                 })?;
             Ok(Some(deck.id))
@@ -177,19 +157,11 @@ pub(super) fn validate_deck_name(name: &str) -> Result<&str, ErrorData> {
 }
 
 pub(super) fn validate_daily_limit(limit: u32) -> Result<u32, ErrorData> {
-    if limit > MAX_LIMIT {
-        return Err(invalid(format!(
-            "limit must be between 0 and {MAX_LIMIT}"
-        )));
-    }
-    Ok(limit)
+    store::validate_daily_limit(limit).map_err(invalid)
 }
 
 pub(super) fn validate_rollover(hour: u8) -> Result<u8, ErrorData> {
-    if hour > 23 {
-        return Err(invalid("rollover hour must be between 0 and 23"));
-    }
-    Ok(hour)
+    store::validate_rollover(hour).map_err(invalid)
 }
 
 pub(super) fn validate_path(raw: &str) -> Result<PathBuf, ErrorData> {

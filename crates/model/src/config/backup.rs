@@ -5,6 +5,7 @@ use serde::Deserializer;
 use serde::Serialize;
 
 use super::checked;
+use super::checked_field;
 
 /// How many older copies a launch keeps beside the newest one.
 pub const MAX_BACKUP_KEEP: u32 = 99;
@@ -30,12 +31,11 @@ impl Default for BackupConfig {
     }
 }
 
-unchecked_field!(enabled_field, bool, "backup.enabled", true);
-fn keep_field<'de, D>(deserializer: D) -> Result<u32, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    checked(deserializer, "backup.keep", DEFAULT_BACKUP_KEEP, |value| {
-        *value <= MAX_BACKUP_KEEP
-    })
-}
+checked_field!(enabled_field, bool, "backup.enabled", true, |_| true);
+checked_field!(
+    keep_field,
+    u32,
+    "backup.keep",
+    DEFAULT_BACKUP_KEEP,
+    |value| *value <= MAX_BACKUP_KEEP
+);

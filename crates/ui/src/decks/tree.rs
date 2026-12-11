@@ -155,7 +155,7 @@ fn flatten_rows(
             stats: node.total,
             has_children,
             expanded: expanded.contains(&node.path),
-            meta: deck_meta(node.total.total_cards),
+            meta: crate::theme::counted(node.total.total_cards, "card"),
         });
         if expanded.contains(&node.path)
             && let Some(list) = tree.children.get(position)
@@ -173,14 +173,6 @@ struct Node<'a> {
     deck: Option<&'a Deck>,
     own: DeckStats,
     total: DeckStats,
-}
-
-pub(super) fn deck_meta(cards: usize) -> String {
-    if cards == 1 {
-        String::from("1 card")
-    } else {
-        format!("{cards} cards")
-    }
 }
 
 pub(super) fn add_stats(total: &mut DeckStats, value: DeckStats) {

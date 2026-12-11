@@ -2,9 +2,9 @@
 
 use std::ops::Range;
 
-use crate::brace_close;
 use crate::glyphs::mathjax_glyph;
 use crate::is_name_char;
+use crate::scan::balanced_group_end;
 use crate::typst::to_storage as typst_to_storage;
 
 /// Anki's math delimiters, matching the card view's scanner.
@@ -400,12 +400,12 @@ fn group(latex: &str) -> (&str, &str) {
     let Some(inner) = trimmed.strip_prefix('{') else {
         return ("", latex);
     };
-    let Some(end) = brace_close(inner) else {
+    let Some(past) = balanced_group_end(inner, 0, false) else {
         return (inner, "");
     };
     (
-        inner.get(..end).unwrap_or_default(),
-        inner.get(end.saturating_add(1)..).unwrap_or_default(),
+        inner.get(..past.saturating_sub(1)).unwrap_or_default(),
+        inner.get(past..).unwrap_or_default(),
     )
 }
 

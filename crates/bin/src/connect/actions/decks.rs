@@ -10,11 +10,11 @@ use serde_json::json;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
-use crate::connect::params::find_deck;
 use crate::connect::params::param_str;
 use crate::connect::rpc::RpcError;
 use crate::error::ErrorCode;
 use crate::error::InterfaceError;
+use crate::store::find_deck_named;
 
 pub fn deck_names(store: &Collection) -> Result<Value, RpcError> {
     let decks = store.decks()?;
@@ -48,30 +48,28 @@ fn required_string<'a>(
     params: &'a Value,
     key: &str,
 ) -> Result<&'a str, RpcError> {
-    let value = params.get(key).ok_or_else(|| {
-        InterfaceError::new(
-            ErrorCode::InvalidData,
-            format!("missing parameter: {key}"),
-        )
-    })?;
-    value.as_str().ok_or_else(|| {
-        InterfaceError::new(
-            ErrorCode::InvalidData,
-            format!("invalid parameter: {key}"),
-        )
+    param_str(params, key).map_err(|error| {
+        InterfaceError::new(ErrorCode::InvalidData, error.to_string())
     })
 }
 
+fn named_deck_id(
+    decks: &[ranki_model::Deck],
+    name: &str,
+) -> Result<Id, RpcError> {
+    find_deck_named(decks, name)
+        .map(|deck| deck.id)
+        .ok_or_else(|| {
+            ranki_model::StoreError::NotFound(format!("deck not found: {name}"))
+                .into()
+        })
+}
 fn deck_id_param(store: &Collection, params: &Value) -> Result<Id, RpcError> {
     if let Some(id) = params.get("id").and_then(Value::as_i64) {
         return Ok(id);
     }
     let name = required_string(params, "deck")?;
-    let decks = store.decks()?;
-    let deck = find_deck(&decks, name).ok_or_else(|| {
-        ranki_model::StoreError::NotFound(format!("deck not found: {name}"))
-    })?;
-    Ok(deck.id)
+    named_deck_id(&store.decks()?, name)
 }
 
 pub fn rename_deck(
@@ -105,11 +103,7 @@ fn deck_config_target(
         return Ok(id);
     }
     let name = required_string(params, "deck")?;
-    let decks = store.deck_list()?;
-    find_deck(&decks, name).map(|deck| deck.id).ok_or_else(|| {
-        ranki_model::StoreError::NotFound(format!("deck not found: {name}"))
-            .into()
-    })
+    named_deck_id(&store.deck_list()?, name)
 }
 
 fn deck_preset(

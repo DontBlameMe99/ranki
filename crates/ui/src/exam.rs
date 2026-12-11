@@ -26,7 +26,6 @@ use crate::app::State as AppState;
 use crate::app::ToastKind;
 use crate::components;
 use crate::decks;
-use crate::theme::Space;
 use crate::theme::{self};
 
 /// Days a new plan starts with.
@@ -456,14 +455,14 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
         colors,
         preview.and_then(|result| result.as_ref().ok()),
     );
-    let mut dialog =
+    let dialog =
         components::Modal::new("exam", title, width, height, body, close)
-            .keys(view::key_preview)
+            .keys(|app, event, _tx| {
+                components::escape_enter(app, event, close, save)
+            })
             .footer(view::footer(style, state.exam.stored))
-            .error(error.cloned());
-    if mobile {
-        dialog = dialog.inset(Space::nearest(theme::MOBILE_NAV_HEIGHT));
-    }
+            .error(error.cloned())
+            .inset_if_mobile(mobile);
     Some(dialog.build(style, &kit))
 }
 

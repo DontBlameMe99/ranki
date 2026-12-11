@@ -21,7 +21,6 @@ use super::SourceBlobs;
 use super::claim_id;
 use super::ords::existing_templates;
 use super::ords::final_field_map;
-use super::ords::final_template_map;
 use super::ords::identity_templates;
 use super::ords::merge_model_ords;
 use super::ords::record_template_blobs;
@@ -441,7 +440,7 @@ fn finalize_model_maps(
             .insert(*source_id, usize::from(target.sort_field_index));
         let _ = state
             .template_maps
-            .insert(*source_id, final_template_map(target, source));
+            .insert(*source_id, existing_templates(target, source));
     }
 }
 
@@ -554,26 +553,18 @@ fn replace_model(
 }
 
 fn remap_model_decks(model: &mut NoteModel, deck_map: &BTreeMap<i64, i64>) {
-    let Some(raw) = model.raw_json.as_deref() else {
-        return;
-    };
-    let Ok(mut entry) = serde_json::from_str::<Value>(raw) else {
-        return;
-    };
-    let Some(object) = entry.as_object_mut() else {
-        return;
-    };
-    remap_number(object, "did", deck_map);
-    if let Some(templates) =
-        object.get_mut("tmpls").and_then(Value::as_array_mut)
-    {
-        for template in templates.iter_mut() {
-            if let Some(template) = template.as_object_mut() {
-                remap_number(template, "did", deck_map);
+    with_raw_object(model, false, |object| {
+        remap_number(object, "did", deck_map);
+        if let Some(templates) =
+            object.get_mut("tmpls").and_then(Value::as_array_mut)
+        {
+            for template in templates.iter_mut() {
+                if let Some(template) = template.as_object_mut() {
+                    remap_number(template, "did", deck_map);
+                }
             }
         }
-    }
-    model.raw_json = serde_json::to_string(&entry).ok();
+    });
 }
 
 fn unique_model_name(index: &ModelIndex, name: &str) -> String {
@@ -584,16 +575,35 @@ fn unique_model_name(index: &ModelIndex, name: &str) -> String {
     candidate
 }
 
-fn set_original_id(model: &mut NoteModel, id: i64) {
-    let mut entry = model
+/// Mutates the JSON object in `model.raw_json` and writes it back.
+///
+/// With `empty_on_invalid`, a missing or unparsable value starts from an
+/// empty object instead of leaving `raw_json` untouched. A parsed non-object
+/// never writes back either way.
+fn with_raw_object(
+    model: &mut NoteModel,
+    empty_on_invalid: bool,
+    mutate: impl FnOnce(&mut Map<String, Value>),
+) {
+    let parsed = model
         .raw_json
         .as_deref()
-        .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .unwrap_or_else(|| Value::Object(Map::new()));
+        .and_then(|text| serde_json::from_str::<Value>(text).ok());
+    let mut entry = match parsed {
+        Some(entry) => entry,
+        None if empty_on_invalid => Value::Object(Map::new()),
+        None => return,
+    };
     if let Some(object) = entry.as_object_mut() {
-        let _ = object.insert("originalId".to_owned(), json!(id));
+        mutate(object);
         model.raw_json = serde_json::to_string(&entry).ok();
     }
+}
+
+fn set_original_id(model: &mut NoteModel, id: i64) {
+    with_raw_object(model, true, |object| {
+        let _ = object.insert("originalId".to_owned(), json!(id));
+    });
 }
 
 /// A token of a question template, before conditionals are nested.
@@ -855,16 +865,9 @@ fn set_requirements(model: &mut NoteModel) {
             json!([ord, kind, ords])
         })
         .collect();
-    let Some(raw) = model.raw_json.as_deref() else {
-        return;
-    };
-    let Ok(mut entry) = serde_json::from_str::<Value>(raw) else {
-        return;
-    };
-    if let Some(object) = entry.as_object_mut() {
+    with_raw_object(model, false, |object| {
         let _ = object.insert("req".to_owned(), Value::Array(requirements));
-        model.raw_json = serde_json::to_string(&entry).ok();
-    }
+    });
 }
 
 /// Takes the field tags of an imported note type from the package, one per
@@ -902,16 +905,9 @@ fn templates_match(target: &NoteModel, source: &NoteModel) -> bool {
 }
 
 fn set_model_mtime(model: &mut NoteModel, mtime: i64) {
-    let Some(raw) = model.raw_json.as_deref() else {
-        return;
-    };
-    let Ok(mut entry) = serde_json::from_str::<Value>(raw) else {
-        return;
-    };
-    if let Some(object) = entry.as_object_mut() {
+    with_raw_object(model, false, |object| {
         let _ = object.insert("mod".to_owned(), json!(mtime));
-        model.raw_json = serde_json::to_string(&entry).ok();
-    }
+    });
 }
 
 fn remap_number(

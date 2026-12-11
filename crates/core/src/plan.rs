@@ -21,11 +21,10 @@ use ranki_model::Shortfall;
 
 use crate::fsrs::FsrsParams;
 use crate::fsrs::clamp_desired_retention;
-use crate::fsrs::initial_memory;
 use crate::fsrs::interval_days_for_stability;
-use crate::fsrs::retrievability;
-use crate::fsrs::review_memory;
+use crate::fsrs::memory;
 use crate::shared::as_f32;
+use fsrs::MemoryState;
 
 /// Days a projection draws a row for. Every planned introduction is modelled;
 /// only the drawn rows stop here.
@@ -148,8 +147,9 @@ impl Plan {
                 break;
             }
             remaining = remaining.saturating_sub(size);
+            let initial = memory::initial_memory(&self.params, PLANNED_RATING);
             let (stability, mut difficulty) =
-                initial_memory(&self.params, PLANNED_RATING);
+                (initial.stability, initial.difficulty);
             let mut cohort = Cohort {
                 first_day: today.saturating_add(offset),
                 size,
@@ -173,13 +173,17 @@ impl Plan {
                 *counts = counts.saturating_add(size);
                 let elapsed =
                     u32::try_from(day.saturating_sub(last)).unwrap_or(u32::MAX);
-                let (next_stability, next_difficulty) = review_memory(
+                let updated = memory::update_memory(
                     &self.params,
-                    card_stability,
-                    difficulty,
+                    MemoryState {
+                        stability: card_stability,
+                        difficulty,
+                    },
                     elapsed,
                     PLANNED_RATING,
                 );
+                let (next_stability, next_difficulty) =
+                    (updated.stability, updated.difficulty);
                 card_stability = next_stability;
                 difficulty = next_difficulty;
                 cohort.reviews.push((day, next_stability));
@@ -303,7 +307,7 @@ fn coverage(planning: &Plan, cohorts: &[Cohort], day: i64) -> f32 {
             });
         let elapsed =
             u32::try_from(day.saturating_sub(reviewed)).unwrap_or(u32::MAX);
-        weighted += retrievability(&planning.params, stability, elapsed)
+        weighted += memory::retention(&planning.params, stability, elapsed)
             * weight(cohort.size);
         total = total.saturating_add(cohort.size);
     }

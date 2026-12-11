@@ -2,11 +2,14 @@
 
 use rune::El;
 
-use crate::{app::State as AppState, theme::Palette};
+use crate::{
+    app::State as AppState,
+    theme::{self, Palette},
+};
 
 use super::aggregate::{DueBar, due_bars, short_date};
 use super::chart::{PLOT_HEIGHT, bar, gap_for, plot};
-use super::{State, card, days_copy, grouped};
+use super::{State, card, grouped};
 
 impl State {
     pub(super) fn forecast(&self, state: &AppState) -> El {
@@ -35,7 +38,7 @@ impl State {
             "Forecast",
             Some(format!(
                 "next {}, {} cards due",
-                days_copy(horizon),
+                theme::counted(horizon, "day"),
                 grouped(total)
             )),
             None,

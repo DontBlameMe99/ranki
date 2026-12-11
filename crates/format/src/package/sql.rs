@@ -7,6 +7,7 @@ use rusqlite::params;
 
 use crate::FormatError;
 use crate::error::db_error;
+use crate::error::query_all;
 
 pub fn placeholders(count: usize) -> String {
     (0..count).map(|_| "?").collect::<Vec<_>>().join(", ")
@@ -30,13 +31,9 @@ pub(super) fn ids_from(
     connection: &Connection,
     sql: &str,
 ) -> Result<BTreeSet<i64>, FormatError> {
-    let mut statement = connection
-        .prepare(sql)
-        .map_err(db_error("cannot read export identifiers"))?;
-    let rows = statement
-        .query_map([], |row| row.get::<_, Option<i64>>(0))
-        .map_err(db_error("cannot read export identifiers"))?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(db_error("cannot read export identifiers"))?;
+    let rows =
+        query_all(connection, sql, "cannot read export identifiers", |row| {
+            row.get::<_, Option<i64>>(0)
+        })?;
     Ok(rows.into_iter().flatten().collect())
 }

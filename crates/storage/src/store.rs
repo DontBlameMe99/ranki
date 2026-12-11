@@ -835,23 +835,16 @@ impl Store for Collection {
                 i64::try_from(offset).unwrap_or_default(),
                 random_insert,
             );
-            transaction
-                .execute(
-                    "INSERT INTO cards (id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, \
-                     reps, lapses, left, odue, odid, flags, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6, \
-                     0, 0, ?7, 0, 0, 0, 0, 0, 0, 0, 0, ?8)",
-                    params![
-                        card_id,
-                        id,
-                        note.deck_id,
-                        ordinal,
-                        modified,
-                        usn,
-                        due,
-                        format!("{{\"pos\":{due}}}"),
-                    ],
-                )
-                .map_err(backend)?;
+            records::insert_new_card(
+                &transaction,
+                card_id,
+                id,
+                note.deck_id,
+                i64::from(ordinal),
+                modified,
+                usn,
+                due,
+            )?;
             cards.push(card_id);
         }
         set_next_position(

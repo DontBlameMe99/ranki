@@ -6,6 +6,7 @@
 //! parentheses a matrix has, unless the author already bracketed it.
 
 use crate::brace_close;
+use crate::scan::control_word;
 use crate::skip_spaces;
 /// The matrix environments that draw a pair of parentheses.
 const BARE: [&str; 2] = ["matrix", "smallmatrix"];
@@ -98,20 +99,6 @@ fn step(
         "\\end{pmatrix}"
     };
     (end, Some(replacement))
-}
-
-/// The control sequence at `at` without its backslash, and what follows it.
-fn control_word(latex: &str, at: usize) -> (&str, usize) {
-    let start = at.saturating_add(1);
-    let after = latex.get(start..).unwrap_or_default();
-    let letters = after.chars().take_while(char::is_ascii_alphabetic).count();
-    let length = if letters == 0 {
-        after.chars().next().map_or(0, char::len_utf8)
-    } else {
-        letters
-    };
-    let end = start.saturating_add(length);
-    (latex.get(start..end).unwrap_or_default(), end)
 }
 
 /// The name inside the brace group at `cursor`, and what follows the group.

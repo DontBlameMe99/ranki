@@ -139,23 +139,11 @@ pub(super) fn merge_decks(
             deck.overrides.review_today = limit;
         }
         if match_position.is_some_and(|_| !same_kind) {
-            let mut suffix = 0_u32;
-            loop {
-                let candidate = format!(
-                    "{} {}",
-                    original.name,
-                    state.now_secs.saturating_add(i64::from(suffix))
-                );
-                if !destination
-                    .decks
-                    .iter()
-                    .any(|entry| entry.name.eq_ignore_ascii_case(&candidate))
-                {
-                    deck.name = candidate;
-                    break;
-                }
-                suffix = suffix.saturating_add(1);
-            }
+            deck.name = unique_deck_name(
+                &destination.decks,
+                &original.name,
+                state.now_secs,
+            );
             let _ = state
                 .parent_renames
                 .insert(original.name.to_lowercase(), deck.name.clone());
@@ -243,6 +231,25 @@ fn shift_limit(
     })
 }
 
+fn unique_deck_name(
+    decks: &[EffectiveDeck],
+    base: &str,
+    now_secs: i64,
+) -> String {
+    let mut suffix = 0_u32;
+    loop {
+        let candidate =
+            format!("{} {}", base, now_secs.saturating_add(i64::from(suffix)));
+        if !decks
+            .iter()
+            .any(|entry| entry.name.eq_ignore_ascii_case(&candidate))
+        {
+            return candidate;
+        }
+        suffix = suffix.saturating_add(1);
+    }
+}
+
 fn ensure_parents(
     decks: &mut Vec<EffectiveDeck>,
     deck: &mut EffectiveDeck,
@@ -265,29 +272,17 @@ fn ensure_parents(
         match position {
             Some(position) if decks[position].kind == DeckKind::Filtered => {
                 let key = prefix.to_lowercase();
-                let renamed = if let Some(existing) =
-                    state.parent_renames.get(&key)
-                {
-                    existing.clone()
-                } else {
-                    let mut suffix = 0_u32;
-                    loop {
-                        let candidate = format!(
-                            "{} {}",
-                            prefix,
-                            state.now_secs.saturating_add(i64::from(suffix))
-                        );
-                        if !decks.iter().any(|entry| {
-                            entry.name.eq_ignore_ascii_case(&candidate)
-                        }) {
-                            let _ = state
-                                .parent_renames
-                                .insert(key.clone(), candidate.clone());
-                            break candidate;
-                        }
-                        suffix = suffix.saturating_add(1);
-                    }
-                };
+                let renamed =
+                    if let Some(existing) = state.parent_renames.get(&key) {
+                        existing.clone()
+                    } else {
+                        let candidate =
+                            unique_deck_name(decks, &prefix, state.now_secs);
+                        let _ = state
+                            .parent_renames
+                            .insert(key.clone(), candidate.clone());
+                        candidate
+                    };
                 if !decks
                     .iter()
                     .any(|entry| entry.name.eq_ignore_ascii_case(&renamed))

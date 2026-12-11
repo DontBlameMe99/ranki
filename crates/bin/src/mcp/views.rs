@@ -119,6 +119,32 @@ pub(super) struct DeckConfigView {
     pub(super) reviews_per_day: u32,
 }
 
+impl DeckConfigView {
+    pub(super) const fn from_settings(
+        id: Id,
+        name: String,
+        settings: &ranki_model::DeckSettings,
+    ) -> Self {
+        Self {
+            id,
+            name,
+            new_per_day: settings.new_per_day,
+            reviews_per_day: settings.reviews_per_day,
+        }
+    }
+}
+
+impl From<ranki_model::DeckStats> for StatsView {
+    fn from(stats: ranki_model::DeckStats) -> Self {
+        Self {
+            new_cards: stats.new_cards,
+            learning_cards: stats.learning_cards,
+            review_cards: stats.review_cards,
+            total_cards: stats.total_cards,
+        }
+    }
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub(super) struct RolloverView {
     pub(super) hour: u8,

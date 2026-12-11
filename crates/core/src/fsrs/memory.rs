@@ -1083,10 +1083,7 @@ const fn rating_index(rating: Rating) -> usize {
 }
 
 /// Memory of a new card answered with `rating` on its first review.
-pub(super) fn initial_memory(
-    params: &FsrsParams,
-    rating: Rating,
-) -> MemoryState {
+pub fn initial_memory(params: &FsrsParams, rating: Rating) -> MemoryState {
     next_state_one(
         params,
         None,
@@ -1102,7 +1099,7 @@ pub(super) fn initial_memory(
     clippy::too_many_arguments,
     reason = "the update takes the model, the current state, the days and the rating"
 )]
-pub(super) fn update_memory(
+pub fn update_memory(
     params: &FsrsParams,
     current: MemoryState,
     days: u32,
@@ -1122,7 +1119,7 @@ pub(super) fn update_memory(
 ///
 /// The curve depends on stability and decay only, so the difficulty passed to
 /// the crate's formula is a placeholder.
-pub(super) fn retention(params: &FsrsParams, stability: f32, days: u32) -> f32 {
+pub fn retention(params: &FsrsParams, stability: f32, days: u32) -> f32 {
     if !stability.is_finite() || stability <= 0.0 {
         return 1.0;
     }

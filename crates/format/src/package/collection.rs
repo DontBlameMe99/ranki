@@ -18,6 +18,7 @@ use crate::FormatError;
 use crate::error::db_error;
 use crate::error::io_error;
 use crate::error::json_error;
+use crate::error::query_all;
 use crate::schema;
 
 use super::sql::table_exists;
@@ -147,19 +148,13 @@ pub fn snapshot_collection(
 pub(super) fn normalize_pending_usns(
     conn: &Connection,
 ) -> Result<(), FormatError> {
-    let mut statement = conn
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
-        .map_err(db_error("cannot inspect collection snapshot"))?;
-    let rows = statement
-        .query_map([], |row| row.get::<_, String>(0))
-        .map_err(db_error("cannot inspect collection snapshot"))?;
-    let mut tables = Vec::new();
-    for row in rows {
-        tables
-            .push(row.map_err(db_error("cannot inspect collection snapshot"))?);
-    }
-    drop(statement);
-    for table in tables {
+    let rows = query_all(
+        conn,
+        "SELECT name FROM sqlite_master WHERE type = 'table'",
+        "cannot inspect collection snapshot",
+        |row| row.get::<_, String>(0),
+    )?;
+    for table in rows {
         if [
             "notes",
             "cards",

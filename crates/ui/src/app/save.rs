@@ -2,7 +2,7 @@
 
 use std::mem;
 
-use super::State;
+use super::{State, ToastKind};
 use crate::Options;
 
 /// How long a change that only touches the window's own state waits, so typing
@@ -101,6 +101,20 @@ impl State {
                 self.options.ui_state.clone(),
             ));
         }
+    }
+    /// Writes settings at once, and reports a failure under `prefix`.
+    ///
+    /// An empty prefix shows the error alone, as the theme setters always have.
+    pub fn save_toast(&mut self, prefix: &str) {
+        let Err(error) = self.save_now() else {
+            return;
+        };
+        let text = if prefix.is_empty() {
+            error
+        } else {
+            format!("{prefix}: {error}")
+        };
+        self.toast(ToastKind::Error, text);
     }
 
     /// Writes `options` and remembers it as the saved baseline.

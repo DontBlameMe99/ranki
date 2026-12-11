@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::FormatError;
 use crate::error::db_error;
+use crate::error::query_all;
 use crate::media::percent_encode;
 use crate::media::sanitize_filename;
 use crate::text::latex_media_names;
@@ -19,15 +20,12 @@ type TextRef = (String, bool);
 fn collection_text(
     connection: &Connection,
 ) -> Result<Vec<TextRef>, FormatError> {
-    let mut statement = connection
-        .prepare("SELECT flds FROM notes")
-        .map_err(db_error("cannot read package notes"))?;
-    let rows = statement
-        .query_map([], |row| row.get::<_, String>(0))
-        .map_err(db_error("cannot read package notes"))?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(db_error("cannot read package notes"))?;
-    drop(statement);
+    let rows = query_all(
+        connection,
+        "SELECT flds FROM notes",
+        "cannot read package notes",
+        |row| row.get::<_, String>(0),
+    )?;
     let mut result = rows
         .into_iter()
         .map(|text| (text, true))

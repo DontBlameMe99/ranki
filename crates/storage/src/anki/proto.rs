@@ -1,18 +1,11 @@
 //! Reading and writing the protobuf blobs stored in a collection.
 
+use std::ops::Range;
+
 use ranki_model::StoreError;
 
-pub fn signed_i32(unsigned: u32) -> i32 {
-    if unsigned > 2_147_483_647 {
-        i32::try_from(
-            i64::from(unsigned)
-                .saturating_sub(i64::from(u32::MAX))
-                .saturating_sub(1),
-        )
-        .unwrap_or(i32::MIN)
-    } else {
-        i32::try_from(unsigned).unwrap_or(i32::MAX)
-    }
+pub const fn signed_i32(unsigned: u32) -> i32 {
+    i32::from_le_bytes(unsigned.to_le_bytes())
 }
 
 /// The raw chunks of every field that is neither in `known` nor the `other`
@@ -87,6 +80,79 @@ pub(crate) fn append_varint(bytes: &mut Vec<u8>, mut value: u64) {
     bytes.push(u8::try_from(value & 0x7f).unwrap_or(0));
 }
 
+/// The fields of one protobuf blob, in order, as
+/// `(field_number, wire_type, payload_range)`.
+///
+/// Iteration stops at the first field whose tag, length, or value cannot
+/// be read whole. A length-delimited or fixed-width payload that runs
+/// past the end still yields its declared range, so readers using
+/// `bytes.get(range)` report it as missing.
+type Field = (u64, u64, Range<usize>);
+
+struct Fields<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Fields<'a> {
+    const fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, pos: 0 }
+    }
+
+    const fn stop(&mut self) -> Option<Field> {
+        self.pos = self.bytes.len();
+        None
+    }
+}
+
+impl Iterator for Fields<'_> {
+    type Item = Field;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.pos >= self.bytes.len() {
+            return None;
+        }
+        let Some(tag) = read_varint(self.bytes, &mut self.pos) else {
+            return self.stop();
+        };
+        let (field, wire) = (tag >> 3, tag & 7);
+        let payload_start = self.pos;
+        let (start, end) = match wire {
+            0 => {
+                let Some(_) = read_varint(self.bytes, &mut self.pos) else {
+                    return self.stop();
+                };
+                (payload_start, self.pos)
+            }
+            1 => match self.pos.checked_add(8) {
+                Some(end) => (payload_start, end),
+                None => return self.stop(),
+            },
+            2 => {
+                let length = match read_varint(self.bytes, &mut self.pos) {
+                    Some(length) => match usize::try_from(length) {
+                        Ok(converted) => converted,
+                        Err(_) => return self.stop(),
+                    },
+                    None => return self.stop(),
+                };
+                let length_start = self.pos;
+                match self.pos.checked_add(length) {
+                    Some(end) => (length_start, end),
+                    None => return self.stop(),
+                }
+            }
+            5 => match self.pos.checked_add(4) {
+                Some(end) => (payload_start, end),
+                None => return self.stop(),
+            },
+            _ => return self.stop(),
+        };
+        self.pos = end;
+        Some((field, wire, start..end))
+    }
+}
+
 /// Reads a length-delimited protobuf field from Anki 25's `config` blobs.
 pub fn protobuf_string(bytes: &[u8], wanted: u32) -> Option<String> {
     protobuf_bytes(bytes, wanted)
@@ -113,85 +179,26 @@ pub fn proto_i64(bytes: &[u8], field: u32) -> Option<i64> {
 /// fields that occur after them.
 pub fn protobuf_varint(bytes: &[u8], wanted: u32) -> Option<u64> {
     let wanted_field = u64::from(wanted);
-    let mut pos = 0usize;
-    while pos < bytes.len() {
-        let tag = read_varint(bytes, &mut pos)?;
-        let field = tag >> 3;
-        match (tag & 7, field == wanted_field) {
-            (0, true) => return read_varint(bytes, &mut pos),
-            (0, false) => {
-                let _ = read_varint(bytes, &mut pos)?;
-            }
-            (2, _) => {
-                let length =
-                    usize::try_from(read_varint(bytes, &mut pos)?).ok()?;
-                pos = pos.checked_add(length)?;
-            }
-            (1, _) => pos = pos.checked_add(8)?,
-            (5, _) => pos = pos.checked_add(4)?,
-            _ => return None,
+    for (field, wire, range) in Fields::new(bytes) {
+        if field == wanted_field && wire == 0 {
+            let mut pos = 0usize;
+            return read_varint(bytes.get(range)?, &mut pos);
         }
     }
     None
 }
 
 /// Reads Anki's repeated float fields, such as learning steps in a deck preset.
-#[expect(
-    clippy::excessive_nesting,
-    reason = "protobuf wire types are handled together"
-)]
 #[must_use]
 pub fn protobuf_floats(bytes: &[u8], wanted: u32) -> Vec<f32> {
     let wanted_field = u64::from(wanted);
     let mut result = Vec::new();
-    let mut pos = 0usize;
-    while pos < bytes.len() {
-        let Some(tag) = read_varint(bytes, &mut pos) else {
-            break;
-        };
-        let matched = tag >> 3 == wanted_field;
-        match tag & 7 {
-            0 => {
-                if read_varint(bytes, &mut pos).is_none() {
-                    break;
-                }
-            }
-            1 => {
-                let Some(next) = pos.checked_add(8) else {
-                    break;
-                };
-                pos = next;
-            }
-            2 => {
-                let Some(length) = read_varint(bytes, &mut pos)
-                    .and_then(|length| usize::try_from(length).ok())
-                else {
-                    break;
-                };
-                let Some(end) = pos.checked_add(length) else {
-                    break;
-                };
-                let Some(slice) = bytes.get(pos..end) else {
-                    break;
-                };
-                if matched {
-                    push_floats(&mut result, slice);
-                }
-                pos = end;
-            }
-            5 => {
-                let Some(end) = pos.checked_add(4) else {
-                    break;
-                };
-                let Some(slice) = bytes.get(pos..end) else {
-                    break;
-                };
-                if matched {
-                    push_floats(&mut result, slice);
-                }
-                pos = end;
-            }
-            _ => break,
+    for (field, wire, range) in Fields::new(bytes) {
+        if field == wanted_field && matches!(wire, 2 | 5) {
+            let Some(slice) = bytes.get(range) else {
+                break;
+            };
+            push_floats(&mut result, slice);
         }
     }
     result
@@ -211,29 +218,9 @@ fn push_floats(result: &mut Vec<f32>, bytes: &[u8]) {
 #[must_use]
 pub fn protobuf_bytes(bytes: &[u8], wanted: u32) -> Option<Vec<u8>> {
     let wanted_field = u64::from(wanted);
-    let mut pos = 0usize;
-    while pos < bytes.len() {
-        let tag = read_varint(bytes, &mut pos)?;
-        let field = tag >> 3;
-        match (tag & 7, field == wanted_field) {
-            (2, true) => {
-                let length =
-                    usize::try_from(read_varint(bytes, &mut pos)?).ok()?;
-                let end = pos.checked_add(length)?;
-                let slice = bytes.get(pos..end)?;
-                return Some(slice.to_vec());
-            }
-            (2, false) => {
-                let length =
-                    usize::try_from(read_varint(bytes, &mut pos)?).ok()?;
-                pos = pos.checked_add(length)?;
-            }
-            (0, _) => {
-                let _ = read_varint(bytes, &mut pos)?;
-            }
-            (1, _) => pos = pos.checked_add(8)?,
-            (5, _) => pos = pos.checked_add(4)?,
-            _ => return None,
+    for (field, wire, range) in Fields::new(bytes) {
+        if field == wanted_field && wire == 2 {
+            return bytes.get(range).map(ToOwned::to_owned);
         }
     }
     None
@@ -244,52 +231,13 @@ pub fn protobuf_bytes(bytes: &[u8], wanted: u32) -> Option<Vec<u8>> {
 pub fn protobuf_messages(bytes: &[u8], wanted: u32) -> Vec<Vec<u8>> {
     let wanted_field = u64::from(wanted);
     let mut messages = Vec::new();
-    let mut pos = 0usize;
-    while pos < bytes.len() {
-        let Some(tag) = read_varint(bytes, &mut pos) else {
-            break;
-        };
-        let length = match (tag & 7, tag >> 3 == wanted_field) {
-            (2, true) => {
-                let Some(length) =
-                    usize::try_from(read_varint(bytes, &mut pos).unwrap_or(0))
-                        .ok()
-                else {
-                    break;
-                };
-                length
-            }
-            (2, false) => {
-                let Some(length) =
-                    usize::try_from(read_varint(bytes, &mut pos).unwrap_or(0))
-                        .ok()
-                else {
-                    break;
-                };
-                pos = pos.saturating_add(length);
-                continue;
-            }
-            (0, _) => {
-                if read_varint(bytes, &mut pos).is_none() {
-                    break;
-                }
-                continue;
-            }
-            (1, _) => {
-                pos = pos.saturating_add(8);
-                continue;
-            }
-            (5, _) => {
-                pos = pos.saturating_add(4);
-                continue;
-            }
-            _ => break,
-        };
-        let Some(message) = bytes.get(pos..pos.saturating_add(length)) else {
-            break;
-        };
-        messages.push(message.to_vec());
-        pos = pos.saturating_add(length);
+    for (field, wire, range) in Fields::new(bytes) {
+        if field == wanted_field && wire == 2 {
+            let Some(message) = bytes.get(range) else {
+                break;
+            };
+            messages.push(message.to_vec());
+        }
     }
     messages
 }
@@ -299,27 +247,23 @@ pub fn protobuf_messages(bytes: &[u8], wanted: u32) -> Vec<Vec<u8>> {
 pub fn protobuf_varints(bytes: &[u8], wanted: u32) -> Vec<u64> {
     let wanted_field = u64::from(wanted);
     let mut values = Vec::new();
-    let mut pos = 0usize;
-    while pos < bytes.len() {
-        let Some(tag) = read_varint(bytes, &mut pos) else {
-            break;
-        };
-        match (tag & 7, tag >> 3 == wanted_field) {
-            (0, true) => {
-                let Some(value) = read_varint(bytes, &mut pos) else {
+    for (field, wire, range) in Fields::new(bytes) {
+        if field != wanted_field {
+            continue;
+        }
+        match wire {
+            0 => {
+                let Some(payload) = bytes.get(range) else {
+                    break;
+                };
+                let mut offset = 0usize;
+                let Some(value) = read_varint(payload, &mut offset) else {
                     break;
                 };
                 values.push(value);
             }
-            (2, true) => {
-                let Some(length) =
-                    usize::try_from(read_varint(bytes, &mut pos).unwrap_or(0))
-                        .ok()
-                else {
-                    break;
-                };
-                let Some(raw) = bytes.get(pos..pos.saturating_add(length))
-                else {
+            2 => {
+                let Some(raw) = bytes.get(range) else {
                     break;
                 };
                 let mut offset = 0usize;
@@ -329,28 +273,8 @@ pub fn protobuf_varints(bytes: &[u8], wanted: u32) -> Vec<u64> {
                     };
                     values.push(value);
                 }
-                pos = pos.saturating_add(length);
             }
-            (2, false) => {
-                let Some(length) =
-                    usize::try_from(read_varint(bytes, &mut pos).unwrap_or(0))
-                        .ok()
-                else {
-                    break;
-                };
-                pos = pos.saturating_add(length);
-            }
-            (0, false) => {
-                if read_varint(bytes, &mut pos).is_none() {
-                    break;
-                }
-            }
-            (1, _) => pos = pos.saturating_add(8),
-            (5, _) => pos = pos.saturating_add(4),
-            _ => break,
-        }
-        if pos > bytes.len() {
-            break;
+            _ => {}
         }
     }
     values
@@ -360,27 +284,11 @@ pub fn protobuf_varints(bytes: &[u8], wanted: u32) -> Vec<u64> {
 #[must_use]
 pub fn protobuf_f32(bytes: &[u8], wanted: u32) -> Option<f32> {
     let wanted_field = u64::from(wanted);
-    let mut pos = 0usize;
-    while pos < bytes.len() {
-        let tag = read_varint(bytes, &mut pos)?;
-        let field = tag >> 3;
-        match (tag & 7, field == wanted_field) {
-            (5, true) => {
-                let raw = bytes.get(pos..pos.saturating_add(4))?;
-                let array: [u8; 4] = raw.try_into().ok()?;
-                return Some(f32::from_le_bytes(array));
-            }
-            (5, false) => pos = pos.saturating_add(4),
-            (0, _) => {
-                let _ = read_varint(bytes, &mut pos)?;
-            }
-            (2, _) => {
-                let length =
-                    usize::try_from(read_varint(bytes, &mut pos)?).ok()?;
-                pos = pos.saturating_add(length);
-            }
-            (1, _) => pos = pos.saturating_add(8),
-            _ => return None,
+    for (field, wire, range) in Fields::new(bytes) {
+        if field == wanted_field && wire == 5 {
+            let raw = bytes.get(range)?;
+            let array: [u8; 4] = raw.try_into().ok()?;
+            return Some(f32::from_le_bytes(array));
         }
     }
     None
@@ -391,31 +299,21 @@ pub fn protobuf_f32(bytes: &[u8], wanted: u32) -> Option<f32> {
 pub fn protobuf_f32s(bytes: &[u8], wanted: u32) -> Vec<f32> {
     let wanted_field = u64::from(wanted);
     let mut values = Vec::new();
-    let mut pos = 0usize;
-    while pos < bytes.len() {
-        let Some(tag) = read_varint(bytes, &mut pos) else {
-            break;
-        };
-        let field = tag >> 3;
-        match (tag & 7, field == wanted_field) {
-            (5, true) => {
-                let Some(raw) = bytes.get(pos..pos.saturating_add(4)) else {
+    for (field, wire, range) in Fields::new(bytes) {
+        if field != wanted_field {
+            continue;
+        }
+        match wire {
+            5 => {
+                let Some(raw) = bytes.get(range) else {
                     break;
                 };
                 if let Ok(array) = raw.try_into() {
                     values.push(f32::from_le_bytes(array));
                 }
-                pos = pos.saturating_add(4);
             }
-            (2, true) => {
-                let Some(length) =
-                    usize::try_from(read_varint(bytes, &mut pos).unwrap_or(0))
-                        .ok()
-                else {
-                    break;
-                };
-                let Some(raw) = bytes.get(pos..pos.saturating_add(length))
-                else {
+            2 => {
+                let Some(raw) = bytes.get(range) else {
                     break;
                 };
                 values.extend(
@@ -424,28 +322,8 @@ pub fn protobuf_f32s(bytes: &[u8], wanted: u32) -> Vec<f32> {
                         .iter()
                         .map(|chunk| f32::from_le_bytes(*chunk)),
                 );
-                pos = pos.saturating_add(length);
             }
-            (5, false) => pos = pos.saturating_add(4),
-            (0, _) => {
-                if read_varint(bytes, &mut pos).is_none() {
-                    break;
-                }
-            }
-            (2, false) => {
-                let Some(length) =
-                    usize::try_from(read_varint(bytes, &mut pos).unwrap_or(0))
-                        .ok()
-                else {
-                    break;
-                };
-                pos = pos.saturating_add(length);
-            }
-            (1, _) => pos = pos.saturating_add(8),
-            _ => break,
-        }
-        if pos > bytes.len() {
-            break;
+            _ => {}
         }
     }
     values
@@ -495,5 +373,89 @@ fn read_varint(bytes: &[u8], pos: &mut usize) -> Option<u64> {
             return Some(result);
         }
         shift = shift.checked_add(7)?;
+    }
+}
+
+#[cfg(test)]
+mod characterization_tests {
+    use super::protobuf_bytes;
+    use super::protobuf_f32;
+    use super::protobuf_f32s;
+    use super::protobuf_floats;
+    use super::protobuf_messages;
+    use super::protobuf_string;
+    use super::protobuf_varint;
+    use super::protobuf_varints;
+    use super::signed_i32;
+
+    // Field 1 length-delimited "abc", then field 2 length-delimited
+    // declaring 5 bytes with only "xy" present.
+    const TRUNCATED_LD: &[u8] =
+        &[0x0a, 3, b'a', b'b', b'c', 0x12, 5, b'x', b'y'];
+    // Field 1 fixed32 1.5, then field 2 fixed32 with only 2 of 4 bytes.
+    const TRUNCATED_FIXED32: &[u8] =
+        &[0x0d, 0x00, 0x00, 0xc0, 0x3f, 0x15, 0x00, 0x00];
+    // Field 1 varint 42, then field 2 varint truncated mid-value.
+    const TRUNCATED_VARINT: &[u8] = &[0x08, 42, 0x10, 0x80];
+
+    #[test]
+    fn truncated_length_delimited_tail() {
+        assert_eq!(protobuf_bytes(TRUNCATED_LD, 1), Some(b"abc".to_vec()));
+        assert_eq!(protobuf_bytes(TRUNCATED_LD, 2), None);
+        assert_eq!(protobuf_string(TRUNCATED_LD, 1), Some("abc".to_owned()));
+        assert_eq!(protobuf_string(TRUNCATED_LD, 2), None);
+        assert_eq!(protobuf_messages(TRUNCATED_LD, 1), [b"abc".to_vec()]);
+        assert_eq!(protobuf_messages(TRUNCATED_LD, 2), [] as [Vec<u8>; 0]);
+    }
+
+    #[test]
+    fn truncated_fixed32_tail() {
+        assert_eq!(protobuf_f32(TRUNCATED_FIXED32, 1), Some(1.5));
+        assert_eq!(protobuf_f32(TRUNCATED_FIXED32, 2), None);
+        assert_eq!(protobuf_floats(TRUNCATED_FIXED32, 1), [1.5]);
+        assert_eq!(protobuf_floats(TRUNCATED_FIXED32, 2), [] as [f32; 0]);
+        assert_eq!(protobuf_f32s(TRUNCATED_FIXED32, 1), [1.5]);
+        assert_eq!(protobuf_f32s(TRUNCATED_FIXED32, 2), [] as [f32; 0]);
+    }
+
+    #[test]
+    fn truncated_varint_tail() {
+        assert_eq!(protobuf_varint(TRUNCATED_VARINT, 1), Some(42));
+        assert_eq!(protobuf_varint(TRUNCATED_VARINT, 2), None);
+        let repeated = [0x08, 1, 0x08, 0x80];
+        assert_eq!(protobuf_varints(&repeated, 1), [1]);
+    }
+
+    #[test]
+    fn packed_inner_truncation() {
+        // Packed varints: the second inner varint never terminates.
+        let varints = [0x0a, 3, 1, 0x80, 0x80];
+        assert_eq!(protobuf_varints(&varints, 1), [1]);
+        // A packed float payload that is not a multiple of four bytes
+        // contributes nothing to protobuf_floats, while protobuf_f32s
+        // keeps the whole chunks.
+        let floats = [0x0a, 6, 0x00, 0x00, 0xc0, 0x3f, 0x00, 0x00];
+        assert_eq!(protobuf_floats(&floats, 1), [] as [f32; 0]);
+        assert_eq!(protobuf_f32s(&floats, 1), [1.5]);
+    }
+
+    #[test]
+    fn signed_i32_reinterprets_the_bits() {
+        for unsigned in [
+            0_u32,
+            1,
+            2_147_483_646,
+            2_147_483_647,
+            2_147_483_648,
+            3_000_000_000,
+            u32::MAX - 1,
+            u32::MAX,
+        ] {
+            assert_eq!(
+                signed_i32(unsigned),
+                i32::from_le_bytes(unsigned.to_le_bytes()),
+                "{unsigned}"
+            );
+        }
     }
 }

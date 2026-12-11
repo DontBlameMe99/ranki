@@ -11,7 +11,7 @@ use crate::{
 
 use super::aggregate::{STATE_NAMES, Slice, Trend, state_help};
 use super::chart::part;
-use super::{State, card, days_copy, grouped, label};
+use super::{State, card, grouped, label};
 use crate::theme::Pad;
 use crate::theme::Space;
 
@@ -70,7 +70,7 @@ impl State {
             "Answers",
             Some(format!(
                 "{}, {} answers, {} correct",
-                days_copy(trend.days),
+                theme::counted(trend.days, "day"),
                 grouped(total),
                 correct(&percents, total),
             )),

@@ -356,7 +356,6 @@ fn finish_sync_run(
     }
     result
 }
-
 pub const fn automatic_sync_allowed(command: &Command) -> bool {
     !matches!(
         command,
@@ -367,7 +366,13 @@ pub const fn automatic_sync_allowed(command: &Command) -> bool {
             | Command::MediaPurge { .. }
             | Command::Shared { .. }
             | Command::Sync { status: true, .. }
-            | Command::Decks
+    ) && !is_read_only(command)
+}
+
+pub const fn is_read_only(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Decks
             | Command::Due { .. }
             | Command::Search { .. }
             | Command::Show { .. }
@@ -391,24 +396,13 @@ pub const fn backup_needed(command: Option<&Command>) -> bool {
     if matches!(command, Some(Command::Gui { .. })) {
         return false;
     }
-    !matches!(
-        command,
-        None | Some(
-            Command::Decks
-                | Command::Due { .. }
-                | Command::Search { .. }
-                | Command::Show { .. }
-                | Command::Models
-                | Command::Stats { .. }
-                | Command::DeckLimits {
-                    new: None,
-                    reviews: None,
-                    ..
-                }
-                | Command::Rollover { set: None }
-                | Command::Sync { status: true, .. }
-        )
-    )
+    match command {
+        Some(actual) => {
+            !is_read_only(actual)
+                && !matches!(actual, Command::Sync { status: true, .. })
+        }
+        None => false,
+    }
 }
 
 #[expect(
