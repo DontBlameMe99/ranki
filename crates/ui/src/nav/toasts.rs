@@ -10,7 +10,7 @@ use rune::{Cursor, Cx, El, Icon, TextStyle, Tween, Tx, col, el, row, text};
 
 use crate::{
     app::{State as AppState, TOAST_LIFETIME, Toast, ToastKind},
-    components, icons,
+    components, icons, pointer,
     theme::{self, Bordered, Rounding},
 };
 
@@ -129,7 +129,8 @@ impl ToastLayout {
 /// the card holds its countdown, and a press anywhere on it dismisses it.
 #[expect(
     clippy::too_many_arguments,
-    reason = "a card needs state, its toast, its index, the stack layout, and motion"
+    clippy::too_many_lines,
+    reason = "a card needs state, its toast, its index, the stack layout, and motion, drawn in one chain"
 )]
 fn toast_card(
     state: &AppState,
@@ -161,55 +162,59 @@ fn toast_card(
     // from that remainder, so the countdown resumes where the hover stopped it.
     let counting = animations && index >= held;
     let tween = counting.then(|| progress_tween(state, seq, bar_width, left));
-    let body = col()
-        .key(format!("toast-card-{seq}"))
-        .w(width)
-        .h(height)
-        .rounded(Rounding::Control)
-        .fill(colors.surface0)
-        .hover_fill(colors.surface1)
-        .press_fill(colors.surface1)
-        .rim(colors.surface1)
-        .clipped(Rounding::Control)
-        .cursor(Cursor::Pointer)
-        .role("button")
-        .label(format!("Dismiss notification: {}", toast.text))
-        .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
-            state.clear_toast_if(Some(seq));
-        })
-        .on_hover_change(move |state: &mut AppState, inside, tx: &mut Tx| {
-            if inside {
-                state.hold_toast(seq, tx.clock());
-            } else {
-                state.release_toast(seq, tx.clock());
-            }
-        })
-        .motion(spring)
-        .transition(motion().toast.effect_at(animations))
-        .transition_motion(
-            motion().toast.enter_at(animations),
-            motion().toast.exit_at(animations),
-        )
-        .child(
-            row()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .items_center()
-                .gap_by(Space::RELATED)
-                .pad_x(Space::BLOCK)
-                .pad_y(Space::RELATED)
-                .child(components::icon(glyph, 20.0, hue))
-                .child(
-                    text(toast.text.clone())
-                        .font(TextStyle::new(13.0, 400.0).lh(18.0))
-                        .color(colors.text)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .wrap(),
-                ),
-        )
-        .child(toast_progress(seq, width, bar_width, hue, tween.as_ref()));
+    let body = pointer::land_press(
+        col()
+            .key(format!("toast-card-{seq}"))
+            .w(width)
+            .h(height)
+            .rounded(Rounding::Control)
+            .fill(colors.surface0)
+            .hover_fill(colors.surface1)
+            .press_fill(colors.surface1)
+            .rim(colors.surface1)
+            .clipped(Rounding::Control)
+            .cursor(Cursor::Pointer)
+            .role("button")
+            .label(format!("Dismiss notification: {}", toast.text))
+            .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
+                state.clear_toast_if(Some(seq));
+            })
+            .on_hover_change(
+                move |state: &mut AppState, inside, tx: &mut Tx| {
+                    if inside {
+                        state.hold_toast(seq, tx.clock());
+                    } else {
+                        state.release_toast(seq, tx.clock());
+                    }
+                },
+            )
+            .motion(spring)
+            .transition(motion().toast.effect_at(animations))
+            .transition_motion(
+                motion().toast.enter_at(animations),
+                motion().toast.exit_at(animations),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .items_center()
+                    .gap_by(Space::RELATED)
+                    .pad_x(Space::BLOCK)
+                    .pad_y(Space::RELATED)
+                    .child(components::icon(glyph, 20.0, hue))
+                    .child(
+                        text(toast.text.clone())
+                            .font(TextStyle::new(13.0, 400.0).lh(18.0))
+                            .color(colors.text)
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .wrap(),
+                    ),
+            )
+            .child(toast_progress(seq, width, bar_width, hue, tween.as_ref())),
+    );
     let card_wrapper = el()
         .key(format!("toast-{seq}"))
         .pin(None, None, Some(0.0), Some(offset))

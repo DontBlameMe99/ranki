@@ -30,8 +30,9 @@
 //! | `stage` | The study card and its answer swapping |
 //!
 //! The app's animations switch (`Animations: Off` in Settings) lands every one
-//! of these at once through the shell's `instant_changes`; the list still
-//! describes the state an element settles into.
+//! of these at once: the shell's `instant_changes` and instant hover curves, each
+//! control's own instant press curves, and a kit theme with no springs left. The
+//! list still describes the state an element settles into.
 
 use rune::tok::motion;
 use rune::{Anim, Curve, Easing, El, Spring, Transition};
@@ -56,6 +57,17 @@ impl Pair {
     #[must_use]
     pub fn hover(self, element: El) -> El {
         element.token_hover_motion(self.enter, self.exit)
+    }
+
+    /// Curves a press and its release follow on this control, instant when animations are
+    /// off. No ancestor can land a press track at once, so every control lands its own.
+    #[must_use]
+    pub fn press_at(self, element: El, animations: bool) -> El {
+        if animations {
+            self.press(element)
+        } else {
+            element.token_press_motion(Anim::INSTANT, Anim::INSTANT)
+        }
     }
 
     /// Curves a press and its release follow on this control.

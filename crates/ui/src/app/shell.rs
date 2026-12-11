@@ -58,6 +58,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     state.system_reduced_motion.set(cx.system_reduced_motion());
     let animations = state.animations();
     cx.reduced_motion(!animations);
+    components::pointer::set_animations(animations);
     // A press target shows the hand. A field's frame, value and unit keep their
     // own cursors, and the step buttons inside the field get the hand.
     cx.press_cursor(rune::Cursor::Pointer);

@@ -6,6 +6,7 @@ mod browse;
 mod decks;
 mod filtered_deck;
 mod math_parity;
+mod motion_off;
 mod note_types;
 mod overflow;
 mod review;

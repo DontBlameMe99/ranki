@@ -130,7 +130,8 @@ pub fn interaction<S: 'static>(shades: Shades, element: El) -> El {
         sized = sized.hover_fill(shades.hover);
     }
     let motion = animations();
-    motion.press.press(motion.hover.hover(sized))
+    let on = pointer::animations();
+    motion.press.press_at(motion.hover.hover(sized), on)
 }
 
 /// Applies one interaction and the pointer cursor used by pressable controls.

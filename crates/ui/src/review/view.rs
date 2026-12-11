@@ -284,13 +284,15 @@ impl State {
                 let mut answer_group = col().key("review-answer");
                 if !occlusion {
                     answer_group = answer_group
-                        .animated_changes()
                         .transition(swap.effect_at(animations))
                         .transition_motion(
                             swap.enter_at(animations),
                             swap.exit_at(animations),
                         )
                         .enter_in_instant();
+                    if animations {
+                        answer_group = answer_group.animated_changes();
+                    }
                 }
                 let answer_body = col()
                     .key(format!(

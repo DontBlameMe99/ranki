@@ -217,16 +217,18 @@ where
                 .map(|badge| components::keycap(style.colors, false, badge)),
         );
     if enabled {
-        button = button
-            .hover_fill(style.colors.surface1)
-            .press_fill(pointer::press_fill(
-                style.colors.surface1,
-                theme::alpha(style.colors.surface1, 0.75),
-            ))
-            .focus_ring(2.0, 2.0, style.colors.mauve)
-            .cursor(Cursor::Pointer)
-            .motion(spring)
-            .on_press_tx(on_press);
+        button = pointer::land_press(
+            button
+                .hover_fill(style.colors.surface1)
+                .press_fill(pointer::press_fill(
+                    style.colors.surface1,
+                    theme::alpha(style.colors.surface1, 0.75),
+                ))
+                .focus_ring(2.0, 2.0, style.colors.mauve)
+                .cursor(Cursor::Pointer)
+                .motion(spring)
+                .on_press_tx(on_press),
+        );
     }
     button
 }

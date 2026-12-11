@@ -21,10 +21,12 @@ use std::cell::Cell;
 use rune::{Color, El, PointerButton};
 
 thread_local! {
-    /// Whether the press the window holds now is the primary button's.
+    /// The press the window holds now is the primary button's.
     static PRIMARY: Cell<bool> = const { Cell::new(true) };
     /// Whether the window's primary pointer can hover, which a finger cannot.
     static HOVERS: Cell<bool> = const { Cell::new(true) };
+    /// Whether the app's animations play, as the shell records it each frame.
+    static ANIMATIONS: Cell<bool> = const { Cell::new(true) };
 }
 
 /// Records the button that just went down in the window.
@@ -43,6 +45,30 @@ pub fn set_hovers(on: bool) {
 /// press is the only feedback a control shows it.
 pub fn hovers() -> bool {
     HOVERS.with(Cell::get)
+}
+
+/// Records whether the app's animations play, as the shell reads it each frame:
+/// the window's own choice, else the desktop's. Components that carry their own
+/// motion curves read it here, where no ancestor can land them at once.
+pub fn set_animations(on: bool) {
+    ANIMATIONS.set(on);
+}
+
+/// Whether the app's animations play.
+pub fn animations() -> bool {
+    ANIMATIONS.with(Cell::get)
+}
+
+/// Lands `el`'s press at once when animations are off. A press track takes its
+/// curves from the pressed element alone, so no ancestor's instant landing
+/// reaches it: a control that paints its own press fill calls this on itself.
+#[must_use]
+pub fn land_press(el: El) -> El {
+    if animations() {
+        el
+    } else {
+        el.press_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
+    }
 }
 
 /// Makes `el` and its controls record the button of every press that lands on
