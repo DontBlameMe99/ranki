@@ -49,6 +49,12 @@ pub fn card_stability(data: &str) -> Option<f32> {
         .memory
         .map(|state| state.stability)
 }
+
+/// Probability a card with `stability` is still remembered `days` later.
+#[must_use]
+pub fn retrievability(params: &FsrsParams, stability: f32, days: u32) -> f32 {
+    memory::retention(params, stability, days)
+}
 /// Seconds elapsed since the last review, as Anki stored-state queries
 /// derive them: stored last review time first, then due minus interval.
 #[expect(
@@ -198,5 +204,3 @@ pub fn card_relative_retrievability(
     let days_elapsed = base_secs / 86_400;
     -((days_elapsed as f32) + 0.001) / (ivl.max(1) as f32)
 }
-=======
->>>>>>> 851705e6 (refactor: collapse sync transport trait and shared merge/math helpers)
