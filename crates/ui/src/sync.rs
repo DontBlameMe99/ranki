@@ -17,7 +17,9 @@ use crate::app::State as AppState;
 
 use self::job::{MediaRun, Shared, SyncRun, run_media, run_sync};
 
-pub use self::actions::{handle, seed_signed_in_for_scene};
+pub use self::actions::{
+    handle, seed_running_for_scene, seed_signed_in_for_scene,
+};
 pub use self::flow::{adopt_startup, focus, foreground, poll, start};
 pub use self::panel::view;
 

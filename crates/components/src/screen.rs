@@ -5,7 +5,7 @@
 //! gap between its blocks, and the same always-visible scroll bar. A title row
 //! keeps its actions on screen and lets a long title give way.
 
-use rune::{Color, El, Icon, Tx, col, row, text};
+use rune::{Color, El, Icon, ScrollPos, Tx, col, row, text};
 use rune_kit::{self as kit, ScrollBar};
 
 use crate::theme::Pad;
@@ -19,6 +19,7 @@ use super::badge::icon;
 use super::look::{page_scroll_bar, panel_scroll_bar};
 
 type Layout<S> = Box<dyn Fn(&mut S, [f32; 4], &mut Tx)>;
+type ScrollWatch = Box<dyn Fn(ScrollPos) + 'static>;
 
 /// A scrolling page: its viewport, its edge padding, and its scroll bar.
 ///
@@ -30,6 +31,7 @@ pub struct Page<S: 'static> {
     key: String,
     compact: bool,
     on_layout: Option<Layout<S>>,
+    scroll_offset: Option<ScrollWatch>,
     children: Vec<El>,
 }
 
@@ -42,6 +44,7 @@ impl<S: 'static> Page<S> {
             key: key.into(),
             compact,
             on_layout: None,
+            scroll_offset: None,
             children: Vec::new(),
         }
     }
@@ -54,6 +57,18 @@ impl<S: 'static> Page<S> {
         run: impl Fn(&mut S, [f32; 4], &mut Tx) + 'static,
     ) -> Self {
         self.on_layout = Some(Box::new(run));
+        self
+    }
+
+    /// Hears where the page is scrolled to, before the frame draws. The
+    /// handler holds no state: it moves `Live` values, so a pull past the top
+    /// edge can follow the finger without rebuilding the page.
+    #[must_use]
+    pub fn on_scroll_offset(
+        mut self,
+        run: impl Fn(ScrollPos) + 'static,
+    ) -> Self {
+        self.scroll_offset = Some(Box::new(run));
         self
     }
 
@@ -87,6 +102,9 @@ impl<S: 'static> Page<S> {
             );
         if let Some(run) = self.on_layout {
             viewport = viewport.on_layout_tx(run);
+        }
+        if let Some(run) = self.scroll_offset {
+            viewport = viewport.on_scroll_offset(run);
         }
         ScrollBar::scroll_bar_styled(
             viewport,

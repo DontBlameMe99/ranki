@@ -5,6 +5,7 @@ use crate::theme::Pad;
 use crate::theme::Space;
 use rune::{Cx, El, TextEdit, Tx, col, el, row, text};
 use rune_kit as kit;
+use std::rc::Rc;
 
 use crate::{
     app::{Confirmation, State as AppState, UiAction, dispatch},
@@ -17,7 +18,7 @@ use super::{
     State,
     actions::{open_create, start_rename, submit_create, submit_rename},
     archive::{export_dialog, import_deck, import_dialog, open_export},
-    csv_import, refresh,
+    csv_import, pull, refresh,
     style::state_colors,
     tree::{due_total, forecast_segments},
 };
@@ -36,7 +37,17 @@ impl State {
         let content = state.width
             - theme::visible_nav_width(state.width, nav_width)
             - px.times(2).px();
-        components::Page::new(style, "decks-scroll", compact)
+        let pull_on = pull::enabled(state);
+        let mut page = components::Page::new(style, "decks-scroll", compact);
+        if pull_on {
+            page = page.on_scroll_offset(pull::observe(
+                self.pull_spin.clone(),
+                self.pull_fade.clone(),
+                self.pull_drop.clone(),
+                Rc::clone(&self.pull_track),
+            ));
+        }
+        let page = page
             .on_layout(|s: &mut AppState, _, tx| {
                 if s.decks_ui.stale {
                     refresh(s);
@@ -47,7 +58,64 @@ impl State {
             .child(self.header(style, state.width))
             .child(self.summary(state, style, compact, width))
             .child(self.table(state, style, compact, content))
-            .build(&kit)
+            .build(&kit);
+        if pull_on {
+            el().w_full()
+                .h_full()
+                .min_h(0.0)
+                .child(page)
+                .child(self.pull_indicator(state, style))
+        } else {
+            page
+        }
+    }
+
+    /// The pull-to-refresh spinner pinned over the top of the page. While a
+    /// pull is in hand it turns with the finger and fades in with the depth.
+    /// While a sync runs it turns on its own. Touches fall through it to the
+    /// page, which is what the finger is dragging.
+    fn pull_indicator(&self, state: &AppState, style: Style) -> El {
+        let colors = style.colors;
+        let busy = state.sync.busy();
+        let (label, ink) = if let Some(activity) = state.sync.running {
+            (activity.label().to_owned(), colors.mauve)
+        } else if self.pull_armed {
+            (String::from("Release to sync"), colors.green)
+        } else {
+            (String::from("Pull to refresh"), colors.mauve)
+        };
+        let glyph = if busy {
+            components::spinning_spinner(ink, 26.0)
+        } else {
+            components::spinner(ink, 26.0).live_rotation(&self.pull_spin)
+        };
+        let mut indicator = col()
+            .key("decks-pull")
+            .pin(Some(0.0), Some(2.0), Some(0.0), None)
+            .w_full()
+            .pad(Space::RELATED)
+            .items_center()
+            .gap_by(Space::GROUP)
+            .inert()
+            .child(glyph)
+            .child(
+                row()
+                    .pad_x(Space::GROUP)
+                    .pad_y(Space::INLINE)
+                    .rounded(theme::Rounding::Chip)
+                    .fill(colors.surface0)
+                    .child(
+                        text(label)
+                            .font(theme::text_style(12.0, 600.0))
+                            .color(colors.subtext),
+                    ),
+            );
+        if !busy {
+            indicator = indicator
+                .live_opacity(&self.pull_fade)
+                .live_offset(&self.pull_drop);
+        }
+        indicator
     }
 }
 

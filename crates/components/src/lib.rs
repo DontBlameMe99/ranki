@@ -18,6 +18,7 @@ pub mod pointer;
 pub mod popup;
 pub mod screen;
 pub mod segmented;
+pub mod spinner;
 pub mod tags;
 pub mod theme;
 pub mod tip;
@@ -42,6 +43,7 @@ pub use screen::{
     scrolling_panel,
 };
 pub use segmented::Segmented;
+pub use spinner::{spinner, spinning_spinner};
 pub use tags::CHIP_H;
 pub use tip::{Tip, tip_layer};
 pub use tone::{Shades, Tone, interaction, pressable, shades};

@@ -129,3 +129,11 @@ pub fn seed_signed_in_for_scene(state: &mut AppState) {
     state.sync.error = None;
     state.sync.last_success = Some(now_secs().saturating_sub(300));
 }
+
+/// Seeds a scene with a sync running, published through the shared slot the
+/// way a background job publishes it, so the poll keeps it.
+pub fn seed_running_for_scene(state: &mut AppState) {
+    state.sync.running = Some(super::SyncActivity::Syncing);
+    super::job::shared(&state.sync.shared).activity =
+        Some(super::SyncActivity::Syncing);
+}

@@ -21,6 +21,8 @@ type Scene = (&'static str, fn(&mut State));
 /// Scenes the headless tooling renders: `--scene decks`, `--scene answer`, ... .
 pub const SCENES: &[Scene] = &[
     ("decks", scene_decks),
+    ("decks-pull", scene_decks_pull),
+    ("decks-syncing", scene_decks_syncing),
     ("browse", scene_browse),
     ("question", scene_question),
     ("answer", scene_answer),
@@ -105,6 +107,18 @@ fn scene_decks(state: &mut State) {
     state.decks_ui.stale = false;
     state.expanded.insert(String::from("rbbk"));
     state.selected = None;
+}
+fn scene_decks_pull(state: &mut State) {
+    scene_decks(state);
+    sync::seed_signed_in_for_scene(state);
+    state.options.sync.enabled = true;
+    state.width = 390.0;
+    decks::seed_pull(state);
+}
+
+fn scene_decks_syncing(state: &mut State) {
+    scene_decks_pull(state);
+    sync::seed_running_for_scene(state);
 }
 
 fn scene_browse(state: &mut State) {

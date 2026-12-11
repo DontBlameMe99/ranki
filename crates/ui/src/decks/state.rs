@@ -4,16 +4,17 @@ use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     path::PathBuf,
+    rc::Rc,
     sync::{Arc, Mutex, PoisonError},
 };
 
 use ranki_model::{Deck, DeckStats, ExamStatus, Id, Store};
-use rune::{PointerPress, TextEdit};
+use rune::{Live, PointerPress, TextEdit, Tx};
 
 use crate::app::{State as AppState, ToastKind};
 
 use super::{
-    csv_import,
+    csv_import, pull,
     style::unix_now,
     tree::{DeckRow, add_stats},
 };
@@ -149,6 +150,15 @@ pub struct State {
     /// The rows on screen were replaced rather than folded, so the table keeps
     /// the page where it is instead of anchoring to a row that left.
     pub(super) replaced: Cell<bool>,
+    /// Pull-to-refresh spinner rotation in radians, fade, and drop. The
+    /// scroll observer moves these live, so a pull costs no view run.
+    pub pull_spin: Live<f32>,
+    pub pull_fade: Live<f32>,
+    pub pull_drop: Live<[f32; 2]>,
+    pub(super) pull_track: Rc<Cell<pull::Track>>,
+    /// The pull in hand has passed the refresh depth, so the label says to
+    /// let go. Set by the poll, read by the view.
+    pub pull_armed: bool,
 }
 
 impl Default for State {
@@ -180,6 +190,11 @@ impl Default for State {
             revision: Cell::new(0),
             dirty: Cell::new(true),
             replaced: Cell::new(false),
+            pull_spin: Live::new(0.0),
+            pull_fade: Live::new(0.0),
+            pull_drop: Live::new([0.0, -18.0]),
+            pull_track: Rc::new(Cell::new(pull::Track::default())),
+            pull_armed: false,
         }
     }
 }
@@ -287,7 +302,14 @@ pub fn needs_refresh(state: &AppState) -> bool {
 }
 
 /// Adopts a finished `.apkg` job. Returns whether the screen changed.
-pub fn poll(state: &mut AppState) -> bool {
+pub fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
+    let mut changed = pull::poll(state, tx);
+    changed |= poll_archive(state);
+    changed
+}
+
+/// Adopts a finished `.apkg` job. Returns whether the screen changed.
+fn poll_archive(state: &mut AppState) -> bool {
     let result = state
         .decks_ui
         .job_result

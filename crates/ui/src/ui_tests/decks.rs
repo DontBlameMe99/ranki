@@ -3,7 +3,14 @@
 
 use super::{click_key, click_label, no_save, placed, press, seed, text};
 use crate::app::Confirmation;
-use rune::{Key, Mods};
+use std::{
+    sync::{Arc, Mutex, PoisonError},
+    thread,
+    time::{Duration, Instant},
+};
+
+use crate::sync::seed_signed_in_for_scene;
+use rune::{Key, Mods, TouchPhase};
 
 #[test]
 fn creating_renaming_and_removing_a_deck_through_dialogs() -> Result<(), String>
@@ -75,6 +82,157 @@ fn decks_manage_button_opens_the_menu_on_press_down() -> Result<(), String> {
         f.rt.state.decks_ui.menu.is_some(),
         "the release leaves it open"
     );
+type SyncCalls = Arc<Mutex<u32>>;
+
+/// A phone or desktop window signed in to `AnkiWeb` with sync on, whose sync
+/// runner counts calls instead of reaching the network.
+fn pull_seed(
+    viewport: (f32, f32),
+) -> Result<(super::Fixture, SyncCalls), String> {
+    let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let path = dir.path().join("collection.anki2");
+    let store = ranki_storage::Collection::create(&path)
+        .map_err(|error| error.to_string())?;
+    let mut options = super::Options::default();
+    options.paths.collection = path;
+    options.sync.enabled = true;
+    options.sync.auto = false;
+    let mut state = super::State::launch(super::Launch {
+        store: Box::new(store),
+        options,
+        save_settings: super::no_save(),
+        sync_at_startup: false,
+        startup_sync_result: Arc::new(Mutex::new(None)),
+        shared_update: None,
+    });
+    seed_signed_in_for_scene(&mut state);
+    let calls = Arc::new(Mutex::new(0_u32));
+    let counter = Arc::clone(&calls);
+    state.sync.sync_run = Arc::new(move |_, _, _, _, _| {
+        let mut guard = counter.lock().unwrap_or_else(PoisonError::into_inner);
+        *guard = guard.saturating_add(1);
+        Ok(ranki_sync::SyncedCollection {
+            outcome: ranki_sync::SyncOutcome::NoChanges,
+            media_usn: 0,
+            staged: None,
+        })
+    });
+    state.sync.media_run = Arc::new(|_, _, _, _, _, _, _| Ok(()));
+    let mut rt = super::runtime_at(state, viewport);
+    // The reported window size lands after the first layout, so the mobile
+    // gate reads it from the second frame on.
+    rt.frame(0.05);
+    rt.frame(0.05);
+    Ok((
+        super::Fixture {
+            dir,
+            rt,
+            deck: 1,
+            cards: Vec::new(),
+        },
+        calls,
+    ))
+}
+
+fn sync_calls(calls: &SyncCalls) -> u32 {
+    calls
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .to_owned()
+}
+
+/// Waits up to two seconds for the spawned sync to reach its runner.
+fn await_sync_calls(calls: &SyncCalls) -> u32 {
+    let timeout = Duration::from_secs(2);
+    let started = Instant::now();
+    while started.elapsed() < timeout && sync_calls(calls) == 0 {
+        thread::sleep(Duration::from_millis(10));
+    }
+    sync_calls(calls)
+}
+
+/// Drags a finger down the decks page from `start` and lets go, in ten steps.
+fn pull_drag(rt: &mut super::Rt, start: (f32, f32), travel: f32) {
+    let mut t = 0.0_f64;
+    rt.touch(1, TouchPhase::Started, start.0, start.1, t);
+    rt.frame(0.05);
+    for frac in [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0] {
+        t += 0.05;
+        rt.touch(1, TouchPhase::Moved, start.0, start.1 + travel * frac, t);
+        rt.frame(0.05);
+    }
+    t += 0.05;
+    rt.touch(1, TouchPhase::Ended, start.0, start.1 + travel, t);
+    for _ in 0..12 {
+        rt.frame(0.05);
+    }
+}
+
+/// Drags a finger down the decks page, back up shallow, and lets go.
+fn pull_drag_back(rt: &mut super::Rt, start: (f32, f32)) {
+    let mut t = 0.0_f64;
+    rt.touch(1, TouchPhase::Started, start.0, start.1, t);
+    rt.frame(0.05);
+    for frac in [
+        30.0, 60.0, 90.0, 120.0, 150.0, 180.0, 210.0, 240.0, 270.0, 300.0,
+    ] {
+        t += 0.05;
+        rt.touch(1, TouchPhase::Moved, start.0, start.1 + frac, t);
+        rt.frame(0.05);
+    }
+    for frac in [270.0, 240.0, 210.0, 180.0, 150.0, 120.0] {
+        t += 0.05;
+        rt.touch(1, TouchPhase::Moved, start.0, start.1 + frac, t);
+        rt.frame(0.05);
+    }
+    t += 0.05;
+    rt.touch(1, TouchPhase::Ended, start.0, start.1 + 120.0, t);
+    for _ in 0..12 {
+        rt.frame(0.05);
+    }
+}
+
+#[test]
+fn releasing_a_phone_pull_past_the_depth_syncs() -> Result<(), String> {
+    let (mut f, calls) = pull_seed((390.0, 844.0))?;
+    assert!(f.rt.find("decks-pull").is_some());
+    pull_drag(&mut f.rt, (195.0, 480.0), 300.0);
+    assert_eq!(await_sync_calls(&calls), 1);
+    Ok(())
+}
+
+#[test]
+fn dragging_back_below_the_depth_before_releasing_does_not_sync()
+-> Result<(), String> {
+    let (mut f, calls) = pull_seed((390.0, 844.0))?;
+    pull_drag_back(&mut f.rt, (195.0, 480.0));
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(sync_calls(&calls), 0);
+    Ok(())
+}
+
+#[test]
+fn releasing_a_shallow_phone_pull_does_not_sync() -> Result<(), String> {
+    let (mut f, calls) = pull_seed((390.0, 844.0))?;
+    pull_drag(&mut f.rt, (195.0, 480.0), 120.0);
+    for _ in 0..12 {
+        f.rt.frame(0.05);
+    }
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(sync_calls(&calls), 0);
+    Ok(())
+}
+
+#[test]
+fn pulling_on_desktop_does_not_sync() -> Result<(), String> {
+    let (mut f, calls) = pull_seed((1280.0, 800.0))?;
+    assert!(f.rt.find("decks-pull").is_none());
+    pull_drag(&mut f.rt, (640.0, 400.0), 300.0);
+    for _ in 0..12 {
+        f.rt.frame(0.05);
+    }
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(sync_calls(&calls), 0);
     Ok(())
 }
 #[test]

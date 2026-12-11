@@ -195,6 +195,12 @@ pub static REFRESH_CW: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 0 0-14-5.3L4 9"/><path d="M4 4v5h5"/><path d="M4 12a8 8 0 0 0 14 5.3L20 15"/><path d="M20 20v-5h-5"/></g>"#,
 };
 
+pub static LOADER_CIRCLE: Icon = Icon {
+    name: "icon-loader-circle",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></g>"#,
+};
+
 pub static CARD_BASIC: Icon = Icon {
     name: "icon-card-basic",
     view: 24.0,
