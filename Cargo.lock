@@ -3806,6 +3806,7 @@ name = "ranki"
 version = "0.3.15"
 dependencies = [
  "base64 0.22.1",
+ "chrono",
  "clap",
  "clap_complete",
  "ranki-core",

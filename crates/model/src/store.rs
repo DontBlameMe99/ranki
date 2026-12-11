@@ -69,6 +69,15 @@ pub struct BrowseCard {
     /// Anki's sort field for the note: the first field with formatting
     /// removed. Stores that cannot read it leave this empty.
     pub sort_field: String,
+    /// The stored due value: a position for new cards, Unix seconds for
+    /// learning cards, and a day number for review cards.
+    pub due: i64,
+    /// A common scheduling key for ordering by due: new cards keep their
+    /// position, learning cards keep Unix seconds, and review cards are
+    /// converted from day numbers to approximate Unix seconds.
+    pub due_key: i64,
+    pub interval: i32,
+    pub reps: u32,
 }
 
 /// One tag and how many notes carry it.
@@ -905,6 +914,115 @@ pub trait Store {
         Err(StoreError::Unsupported(
             "unbury_cards is not supported by this store".to_owned(),
         ))
+    }
+
+    /// Returns the given cards to the new queue with their scheduling
+    /// cleared, and writes a manual revlog row for each, as Anki's Forget
+    /// does. Rep and lapse counts stay unless `reset_counts` clears them.
+    /// Returns the number of cards changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if the cards cannot be written.
+    fn forget_cards(
+        &mut self,
+        _ids: &[Id],
+        _reset_counts: bool,
+    ) -> Result<usize, StoreError> {
+        Err(StoreError::Unsupported(
+            "forget_cards is not supported by this store".to_owned(),
+        ))
+    }
+
+    /// Sets each card's interval to `interval_days` and its due day to that
+    /// many days from today, and writes a rescheduled revlog row for each,
+    /// as Anki's Reschedule does. Returns the number of cards changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if the interval is not positive, or the cards
+    /// cannot be written.
+    fn reschedule_cards(
+        &mut self,
+        _ids: &[Id],
+        _interval_days: i32,
+    ) -> Result<usize, StoreError> {
+        Err(StoreError::Unsupported(
+            "reschedule_cards is not supported by this store".to_owned(),
+        ))
+    }
+
+    /// Turns each card into a review card due on `due_day`, an Anki day
+    /// number, and writes a manual revlog row for each, as Anki's Set Due
+    /// Date does. Review cards keep their interval. Returns the number of
+    /// cards changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if the cards cannot be written.
+    fn set_due_cards(
+        &mut self,
+        _ids: &[Id],
+        _due_day: i64,
+    ) -> Result<usize, StoreError> {
+        Err(StoreError::Unsupported(
+            "set_due_cards is not supported by this store".to_owned(),
+        ))
+    }
+
+    /// Returns a card's most recent review logs, newest first, up to
+    /// `limit`. Stores without a review history return an empty list.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if the collection cannot be read.
+    fn card_history(
+        &self,
+        _card_id: Id,
+        _limit: usize,
+    ) -> Result<Vec<RevLog>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    /// Returns up to `limit_per_card` recent review logs for each id,
+    /// newest first per card, in one read where the store can.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if the collection cannot be read.
+    fn card_histories(
+        &self,
+        ids: &[Id],
+        limit_per_card: usize,
+    ) -> Result<HashMap<Id, Vec<RevLog>>, StoreError> {
+        let mut histories = HashMap::new();
+        for id in ids {
+            let _ =
+                histories.insert(*id, self.card_history(*id, limit_per_card)?);
+        }
+        Ok(histories)
+    }
+
+    /// Returns the last rated review time in Unix seconds per card id,
+    /// skipping manual, rescheduled, and cramming rows. Cards with no
+    /// rated row are absent from the map.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if the collection cannot be read.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "the default read loops ids and skips cards with no rated row"
+    )]
+    fn last_reviews(&self, ids: &[Id]) -> Result<HashMap<Id, i64>, StoreError> {
+        let mut reviews = HashMap::new();
+        for id in ids {
+            let Some(secs) = self.last_review_secs(*id)? else {
+                continue;
+            };
+            let _ = reviews.insert(*id, secs);
+        }
+        Ok(reviews)
     }
 
     /// Deletes one card, its review log, and its note when no cards remain.

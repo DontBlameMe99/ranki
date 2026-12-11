@@ -20,6 +20,9 @@ use ranki_storage::ReopeningCollection;
 
 use crate::app::ToastKind;
 
+/// Cards an undo restore failed to put back, with their session snapshots.
+pub type RetryCards = (Vec<Card>, Vec<Card>);
+
 /// What a finished write tells the window.
 #[derive(Default)]
 pub struct Outcome {
@@ -39,6 +42,9 @@ pub struct Outcome {
     pub pruned: Vec<ranki_format::PrunedMedia>,
     /// Whether the write reshaped the cards, so no entry describes them.
     pub reshaped: bool,
+    /// Cards an undo restore failed to put back, with their session
+    /// snapshots, so Ctrl Z can retry only those. Set by restore writes.
+    pub retry: Option<RetryCards>,
     /// The message the write reports, worked out from what it changed.
     pub toast: Option<(ToastKind, String)>,
     /// Why the write stopped, if it did.

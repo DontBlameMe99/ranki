@@ -3,15 +3,24 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use ranki_model::{BrowseCard, Card, CardQueue, Id, Note, NoteModel};
+use ranki_model::{
+    BrowseCard, Card, CardQueue, CardType, Id, Note, NoteModel, RevLog,
+};
 
-use crate::{app::State as AppState, card_view, theme};
+use crate::{
+    app::{State as AppState, now_secs},
+    card_view, theme,
+};
 
 /// One search match, before its card and note are read.
 #[derive(Clone, Debug)]
 pub struct BrowseHit {
     pub card_id: Id,
     pub deck_path: String,
+    pub sort_field: String,
+    pub due_key: i64,
+    pub interval: i32,
+    pub reps: u32,
 }
 
 /// One prepared result row, shared by the table and the detail panel.
@@ -33,6 +42,17 @@ pub struct BrowserRow {
     pub occlusion: bool,
     /// True when the note carries the tag review adds to a leech.
     pub leech: bool,
+    pub reps: u32,
+    pub lapses: u32,
+    pub factor: u32,
+    pub interval: i32,
+    /// The stored due value before it was labelled for the table.
+    pub due_raw: i64,
+    pub card_type: CardType,
+    /// Unix seconds of the newest revlog row, when the card has one.
+    pub last_review_secs: Option<i64>,
+    /// The card's most recent revlog rows, newest first.
+    pub history: Vec<RevLog>,
 }
 
 /// One expandable deck in the browse table.
@@ -80,9 +100,26 @@ pub(super) fn load_rows(state: &mut AppState, needed: &[Id]) -> bool {
         .iter()
         .map(|model| (model.id, model))
         .collect::<HashMap<_, _>>();
+    let needed_ids: Vec<Id> = loaded.iter().map(|(card, _)| card.id).collect();
+    // A failed history read must not cache the row as if it had no
+    // history, or the detail panel would keep showing blanks on retry.
+    let Ok(mut histories) = state.store.card_histories(&needed_ids, 5) else {
+        return false;
+    };
+    let Ok(last_reviews) = state.store.last_reviews(&needed_ids) else {
+        return false;
+    };
+    let today = state
+        .store
+        .timing(now_secs())
+        .map_or(0, |timing| i64::from(timing.days_elapsed));
     let rows = &mut state.browse.rows;
     for (card, note) in loaded {
-        if let Some(row) = browser_row(&card, &note, &deck_names, &models) {
+        if let Some(mut row) =
+            browser_row(&card, &note, &deck_names, &models, today)
+        {
+            row.history = histories.remove(&card.id).unwrap_or_default();
+            row.last_review_secs = last_reviews.get(&card.id).copied();
             let _ = rows.insert(card.id, row);
         }
     }
@@ -160,12 +197,59 @@ fn pinned_rows(state: &AppState) -> Vec<Id> {
     }
     pinned
 }
-/// Sorts by the note's sort field, then id, so the table order is stable.
-pub(super) fn sort_browse_cards(cards: &mut [BrowseCard]) {
+/// The column `sort` reads out of one search hit.
+const fn sort_key(
+    card: &BrowseCard,
+    sort: super::BrowseSort,
+) -> (i64, i32, u32) {
+    match sort {
+        super::BrowseSort::Field => (0, 0, 0),
+        super::BrowseSort::Due => (card.due_key, 0, 0),
+        super::BrowseSort::Interval => (0, card.interval, 0),
+        super::BrowseSort::Reps => (0, 0, card.reps),
+    }
+}
+
+/// Sorts by the chosen column, then id, so the table order is stable. The
+/// default sorts by the note's sort field.
+pub(super) fn sort_browse_cards(
+    cards: &mut [BrowseCard],
+    sort: super::BrowseSort,
+    descending: bool,
+) {
     cards.sort_by(|left, right| {
-        left.sort_field
-            .cmp(&right.sort_field)
-            .then_with(|| left.card_id.cmp(&right.card_id))
+        let key = match sort {
+            super::BrowseSort::Field => left
+                .sort_field
+                .cmp(&right.sort_field)
+                .then_with(|| sort_key(left, sort).cmp(&sort_key(right, sort))),
+            super::BrowseSort::Due
+            | super::BrowseSort::Interval
+            | super::BrowseSort::Reps => {
+                sort_key(left, sort).cmp(&sort_key(right, sort))
+            }
+        };
+        let ordered = if descending { key.reverse() } else { key };
+        ordered.then_with(|| left.card_id.cmp(&right.card_id))
+    });
+}
+
+/// Sorts hits already on screen by the chosen column, for a header click
+/// that needs no new search.
+pub(super) fn sort_hits(
+    hits: &mut [BrowseHit],
+    sort: super::BrowseSort,
+    descending: bool,
+) {
+    hits.sort_by(|left, right| {
+        let key = match sort {
+            super::BrowseSort::Field => left.sort_field.cmp(&right.sort_field),
+            super::BrowseSort::Due => left.due_key.cmp(&right.due_key),
+            super::BrowseSort::Interval => left.interval.cmp(&right.interval),
+            super::BrowseSort::Reps => left.reps.cmp(&right.reps),
+        };
+        let ordered = if descending { key.reverse() } else { key };
+        ordered.then_with(|| left.card_id.cmp(&right.card_id))
     });
 }
 
@@ -262,6 +346,7 @@ pub(super) fn browser_row(
     note: &Note,
     decks: &HashMap<Id, &str>,
     models: &HashMap<Id, &NoteModel>,
+    today: i64,
 ) -> Option<BrowserRow> {
     let model = *models.get(&note.model_id)?;
     let deck = decks.get(&card.deck_id).map_or_else(
@@ -285,11 +370,19 @@ pub(super) fn browser_row(
         preview: question.clone(),
         question,
         tags,
-        due: due_label(card),
+        due: due_label(card, today),
         model: model.name.clone(),
         ordinal: card.ordinal,
         occlusion: model.is_image_occlusion(),
         leech,
+        reps: card.reps,
+        lapses: card.lapses,
+        factor: card.factor,
+        interval: card.interval,
+        due_raw: card.due,
+        card_type: card.card_type,
+        last_review_secs: None,
+        history: Vec::new(),
     })
 }
 
@@ -383,10 +476,19 @@ pub(super) fn plain_text(raw: &str) -> String {
         .join(" ")
 }
 
-/// Short status of a card in the browser table.
-fn due_label(card: &Card) -> String {
+/// Short status of a card in the browser table. Review cards label from
+/// how many collection days are left until their due day, which Set Due
+/// Date can move without changing the interval the card keeps.
+fn due_label(card: &Card, today: i64) -> String {
     match card.queue {
-        CardQueue::Review => theme::interval_label(card.interval),
+        CardQueue::Review => {
+            let days = card.due.saturating_sub(today);
+            if days <= 0 {
+                String::from("Today")
+            } else {
+                theme::interval_label(i32::try_from(days).unwrap_or(i32::MAX))
+            }
+        }
         CardQueue::Suspended
         | CardQueue::Buried
         | CardQueue::ManuallyBuried

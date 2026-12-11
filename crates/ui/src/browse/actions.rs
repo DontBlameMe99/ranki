@@ -601,6 +601,153 @@ const fn is_buried(queue: CardQueue) -> bool {
     matches!(queue, CardQueue::Buried | CardQueue::ManuallyBuried)
 }
 
+/// Forgets the cards: back to the new queue with scheduling cleared.
+/// `reset_counts` also clears reps and lapses, which is the Reset Progress
+/// the menu offers next to it. Undo restores the cards but keeps the manual
+/// revlog rows the forget wrote, as history Anki also keeps.
+pub(super) fn forget_cards(
+    state: &mut AppState,
+    ids: &[Id],
+    reset_counts: bool,
+) {
+    let targets = ids.to_vec();
+    queue_write(state, move |store| {
+        forget_cards_in(store, &targets, reset_counts)
+    });
+}
+
+fn forget_cards_in(
+    store: &mut dyn Store,
+    ids: &[Id],
+    reset_counts: bool,
+) -> Outcome {
+    let mut outcome = Outcome::default();
+    let loaded = match load_cards(store, ids) {
+        Ok(loaded) => loaded,
+        Err(error) => return failed(error),
+    };
+    match store.forget_cards(ids, reset_counts) {
+        Ok(changed) => {
+            outcome.cards = loaded.iter().map(|card| card.id).collect();
+            outcome.before = loaded;
+            let (done, verb) = if reset_counts {
+                ("reset", "reset")
+            } else {
+                ("forgot", "forget")
+            };
+            outcome.toast = Some(count_message(changed, done, verb));
+        }
+        Err(error) => {
+            outcome.error = Some(error);
+        }
+    }
+    outcome
+}
+
+/// Reschedules the cards to come due in `interval_days` days.
+pub(super) fn reschedule_cards(
+    state: &mut AppState,
+    ids: &[Id],
+    interval_days: i32,
+) {
+    let targets = ids.to_vec();
+    queue_write(state, move |store| {
+        reschedule_cards_in(store, &targets, interval_days)
+    });
+}
+
+fn reschedule_cards_in(
+    store: &mut dyn Store,
+    ids: &[Id],
+    interval_days: i32,
+) -> Outcome {
+    let mut outcome = Outcome::default();
+    let loaded = match load_cards(store, ids) {
+        Ok(loaded) => loaded,
+        Err(error) => return failed(error),
+    };
+    match store.reschedule_cards(ids, interval_days) {
+        Ok(changed) => {
+            outcome.cards = loaded.iter().map(|card| card.id).collect();
+            outcome.before = loaded;
+            outcome.toast =
+                Some(count_message(changed, "rescheduled", "reschedule"));
+        }
+        Err(error) => {
+            outcome.error = Some(error);
+        }
+    }
+    outcome
+}
+
+/// Sets the cards due on `target`, turning them into review cards. The
+/// day number is worked out on the worker from its own timing, so the
+/// prompt only carries the calendar date.
+pub(super) fn set_due_cards(
+    state: &mut AppState,
+    ids: &[Id],
+    target: chrono::NaiveDate,
+) {
+    let targets = ids.to_vec();
+    queue_write(state, move |store| {
+        set_due_cards_in(store, &targets, target)
+    });
+}
+
+fn set_due_cards_in(
+    store: &mut dyn Store,
+    ids: &[Id],
+    target: chrono::NaiveDate,
+) -> Outcome {
+    let mut outcome = Outcome::default();
+    let loaded = match load_cards(store, ids) {
+        Ok(loaded) => loaded,
+        Err(error) => return failed(error),
+    };
+    let store_now = now_secs();
+    let timing = match store.timing(store_now) {
+        Ok(timing) => timing,
+        Err(error) => return failed(error),
+    };
+    let offset = match store.local_utc_offset(store_now) {
+        Ok(offset) => offset,
+        Err(error) => return failed(error),
+    };
+    let due_day = ranki_storage::due_day_for_date(&timing, offset, target);
+    match store.set_due_cards(ids, due_day) {
+        Ok(changed) => {
+            outcome.cards = loaded.iter().map(|card| card.id).collect();
+            outcome.before = loaded;
+            outcome.toast = Some(count_message(
+                changed,
+                "rescheduled",
+                "set a due date for",
+            ));
+        }
+        Err(error) => {
+            outcome.error = Some(error);
+        }
+    }
+    outcome
+}
+
+/// Sorts the table by `sort`, reversing the order when that column is
+/// already the sort. Hits on screen carry every sort key, so no new search
+/// runs.
+pub(super) fn set_sort(state: &mut AppState, sort: super::BrowseSort) {
+    if state.browse.sort == sort {
+        state.browse.sort_descending = !state.browse.sort_descending;
+    } else {
+        state.browse.sort = sort;
+        state.browse.sort_descending = false;
+    }
+    super::data::sort_hits(
+        &mut state.browse.hits,
+        state.browse.sort,
+        state.browse.sort_descending,
+    );
+    rebuild_browse_entries(state);
+}
 /// Adds and removes tags on the notes behind the cards, like Anki.
 #[expect(
     clippy::too_many_arguments,
@@ -840,6 +987,7 @@ pub(super) fn finish_write(state: &mut AppState, outcome: Outcome) {
         removed: removed_set,
         pruned,
         reshaped,
+        retry,
         toast,
         error: failure,
     } = outcome;
@@ -858,6 +1006,12 @@ pub(super) fn finish_write(state: &mut AppState, outcome: Outcome) {
         state.browse.undo = Some(UndoEntry::Tags { before: tags });
     } else if !before.is_empty() {
         state.browse.undo = Some(UndoEntry::Cards { before, session });
+    }
+    if let Some((failed_before, failed_session)) = retry {
+        state.browse.undo = Some(UndoEntry::Cards {
+            before: failed_before,
+            session: failed_session,
+        });
     }
     if let Some(error) = failure {
         // The error toast stands alone instead of hiding behind a result.
@@ -935,10 +1089,19 @@ fn restore_cards(
             }
         }
     }
-    outcome.restored = session
-        .into_iter()
-        .filter(|card| restored.contains(&card.id))
+    let succeeded: HashSet<Id> = restored.iter().copied().collect();
+    let failed_before: Vec<Card> = before
+        .iter()
+        .filter(|card| !succeeded.contains(&card.id))
+        .cloned()
         .collect();
+    let (succeeded_session, failed_session): (Vec<Card>, Vec<Card>) = session
+        .into_iter()
+        .partition(|card| succeeded.contains(&card.id));
+    outcome.restored = succeeded_session;
+    if !failed_before.is_empty() {
+        outcome.retry = Some((failed_before, failed_session));
+    }
     outcome
 }
 
@@ -961,6 +1124,7 @@ fn restore_card(
     card.left = before.left;
     card.original_due = before.original_due;
     card.original_deck_id = before.original_deck_id;
+    card.data.clone_from(&before.data);
     store.update_card(&card, now_secs())
 }
 

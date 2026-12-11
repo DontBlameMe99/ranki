@@ -353,6 +353,30 @@ pub enum Command {
         #[arg(long, value_name = "ID_OR_NAME")]
         deck: DeckRef,
     },
+    /// Return a card to the new queue, clearing its scheduling.
+    CardForget {
+        /// Card id to forget.
+        card_id: Id,
+        /// Also clear repetition and lapse counts.
+        #[arg(long)]
+        reset_counts: bool,
+    },
+    /// Reschedule a card to come due after an interval in days.
+    CardReschedule {
+        /// Card id to reschedule.
+        card_id: Id,
+        /// Interval in days from today.
+        #[arg(long, visible_alias = "days", value_name = "DAYS", value_parser = parse_interval_days)]
+        interval: i32,
+    },
+    /// Turn a card into a review card due on a date.
+    CardSetDueDate {
+        /// Card id to reschedule.
+        card_id: Id,
+        /// Due date as YYYY-MM-DD.
+        #[arg(long, value_name = "DATE")]
+        date: String,
+    },
     /// Delete one card and its note when no cards remain.
     CardDelete {
         /// Card id to delete.
@@ -667,6 +691,16 @@ fn parse_rollover(value: &str) -> Result<u8, String> {
         return Err(String::from("rollover hour must be between 0 and 23"));
     }
     Ok(hour)
+}
+
+fn parse_interval_days(value: &str) -> Result<i32, String> {
+    let days = value
+        .parse::<i32>()
+        .map_err(|_| format!("invalid interval '{value}'"))?;
+    if days < 1 {
+        return Err(String::from("interval must be at least 1 day"));
+    }
+    Ok(days)
 }
 
 fn parse_limit(value: &str) -> Result<usize, String> {

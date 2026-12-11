@@ -8,6 +8,7 @@ use crate::theme::Space;
 use ranki_model::{Id, NoteModel};
 use rune::{
     Cx, El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, el, row,
+    text,
 };
 use rune_kit::{self as kit, Dialog};
 
@@ -15,8 +16,8 @@ use crate::{
     app::{Confirmation, State as AppState, on_row},
     components::{self, Tone},
     icons::{
-        BURY, CARD_BASIC, DECK_BOOK, PAUSE, PENCIL, PLAY, SAVE, TAG_THIN,
-        TRASH, UNBURY,
+        BURY, CALENDAR_DAYS, CARD_BASIC, DECK_BOOK, ERASER, PAUSE, PENCIL,
+        PLAY, REFRESH_CW, SAVE, TAG_THIN, TRASH, UNBURY, UNDO,
     },
     menu,
     theme::{self, Style},
@@ -25,8 +26,9 @@ use crate::{
 use super::{
     MIN_WIDE_TABLE_WIDTH, Prompt,
     actions::{
-        bury_cards, change_note_types, edit_card, edit_tags, move_cards,
-        navigation_keys, open_card_menu, shortcut_keys, suspend_cards,
+        bury_cards, change_note_types, edit_card, edit_tags, forget_cards,
+        move_cards, navigation_keys, open_card_menu, reschedule_cards,
+        set_due_cards, shortcut_keys, suspend_cards,
     },
     data::{BrowseEntry, load_visible_rows},
     metrics::{
@@ -212,7 +214,7 @@ impl super::State {
         &self,
         state: &AppState,
         kit: &kit::Kit,
-        columns: (f32, f32, f32),
+        columns: (f32, f32, f32, f32, f32),
         page_scroll: bool,
     ) -> El {
         let style = Style::new(state.colors(), state.theme());
@@ -229,7 +231,13 @@ impl super::State {
             table = table.grow(1.0).scroll(ScrollSpec::default());
         }
         if !self.hits.is_empty() {
-            table = table.child(header_row(columns, colors, !page_scroll));
+            table = table.child(header_row(
+                columns,
+                colors,
+                !page_scroll,
+                self.sort,
+                self.sort_descending,
+            ));
         }
         let line_columns = columns;
         let exit_offsets = row_offsets(state);
@@ -334,6 +342,12 @@ impl super::State {
             Some(Prompt::Tags { remove, .. }) => {
                 tag_prompt(state, *remove, layer, kit);
             }
+            Some(Prompt::Reschedule { ids }) => {
+                reschedule_prompt(state, ids, layer, kit);
+            }
+            Some(Prompt::SetDue { ids }) => {
+                set_due_prompt(state, ids, layer, kit);
+            }
             None => {}
         }
     }
@@ -363,6 +377,11 @@ impl super::State {
             .item(deck_item(ids.clone()))
             .item(note_type_item(ids.clone()))
             .separator()
+            .item(forget_item(ids.clone(), false))
+            .item(forget_item(ids.clone(), true))
+            .item(reschedule_item(ids.clone()))
+            .item(set_due_item(ids.clone()))
+            .separator()
             .item(remove_item(ids, menu.front.clone()))
             .on_close(|state: &mut AppState| state.browse.menu = None)
             .build(kit, layer);
@@ -375,7 +394,12 @@ const fn close_dropdown(state: &mut AppState) {
         Some(Prompt::Deck { open, .. } | Prompt::NoteType { open, .. }) => {
             *open = false;
         }
-        Some(Prompt::Tags { .. }) | None => {}
+        Some(
+            Prompt::Tags { .. }
+            | Prompt::Reschedule { .. }
+            | Prompt::SetDue { .. },
+        )
+        | None => {}
     }
 }
 
@@ -385,7 +409,12 @@ const fn toggle_dropdown(state: &mut AppState) {
         Some(Prompt::Deck { open, .. } | Prompt::NoteType { open, .. }) => {
             *open = !*open;
         }
-        Some(Prompt::Tags { .. }) | None => {}
+        Some(
+            Prompt::Tags { .. }
+            | Prompt::Reschedule { .. }
+            | Prompt::SetDue { .. },
+        )
+        | None => {}
     }
 }
 
@@ -828,4 +857,231 @@ fn remove_item(ids: Vec<Id>, front: String) -> kit::MenuItem {
                 front: front.clone(),
             });
         })
+}
+
+fn forget_item(ids: Vec<Id>, reset_counts: bool) -> kit::MenuItem {
+    let (label, key, icon) = if reset_counts {
+        ("Reset progress", "browse-reset-progress", &UNDO)
+    } else {
+        ("Forget", "browse-forget", &ERASER)
+    };
+    menu::item(label, icon).key(key).on_select_tx(
+        move |state: &mut AppState, _tx: &mut Tx| {
+            state.browse.menu = None;
+            forget_cards(state, &ids, reset_counts);
+        },
+    )
+}
+
+fn reschedule_item(ids: Vec<Id>) -> kit::MenuItem {
+    menu::item("Reschedule", &REFRESH_CW)
+        .key("browse-reschedule")
+        .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
+            state.browse.menu = None;
+            state.browse.schedule_input.clear();
+            state.browse.prompt = Some(Prompt::Reschedule { ids: ids.clone() });
+            tx.focus("browse-reschedule-input", true);
+        })
+}
+
+fn set_due_item(ids: Vec<Id>) -> kit::MenuItem {
+    menu::item("Set due date", &CALENDAR_DAYS)
+        .key("browse-set-due-date")
+        .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
+            state.browse.menu = None;
+            state.browse.due_input.clear();
+            state.browse.prompt = Some(Prompt::SetDue { ids: ids.clone() });
+            tx.focus("browse-set-due-input", true);
+        })
+}
+
+/// The interval the reschedule prompt holds, in days.
+fn schedule_days(state: &AppState) -> Option<i32> {
+    let days = state
+        .browse
+        .schedule_input
+        .text
+        .trim()
+        .parse::<i32>()
+        .ok()?;
+    (days >= 1).then_some(days)
+}
+
+/// The date the set due date prompt names.
+fn due_date(state: &AppState) -> Option<chrono::NaiveDate> {
+    chrono::NaiveDate::parse_from_str(
+        state.browse.due_input.text.trim(),
+        "%Y-%m-%d",
+    )
+    .ok()
+}
+
+fn save_reschedule(state: &mut AppState) {
+    let Some(Prompt::Reschedule { ids }) = state.browse.prompt.clone() else {
+        return;
+    };
+    let Some(days) = schedule_days(state) else {
+        return;
+    };
+    state.browse.prompt = None;
+    state.browse.schedule_input.clear();
+    reschedule_cards(state, &ids, days);
+}
+
+fn save_set_due(state: &mut AppState) {
+    let Some(Prompt::SetDue { ids }) = state.browse.prompt.clone() else {
+        return;
+    };
+    let Some(target) = due_date(state) else {
+        return;
+    };
+    state.browse.prompt = None;
+    state.browse.due_input.clear();
+    set_due_cards(state, &ids, target);
+}
+
+/// The reschedule prompt: one interval in days for the whole selection.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a prompt needs state, cards, layer, and kit"
+)]
+fn reschedule_prompt(
+    state: &AppState,
+    ids: &[Id],
+    layer: &mut Vec<El>,
+    kit: &kit::Kit,
+) {
+    let style = Style::new(state.colors(), state.theme());
+    let entry = col().key("browse-reschedule-input").child(
+        kit::TextInput::new(&state.browse.schedule_input)
+            .width(None)
+            .label("Interval in days")
+            .placeholder("30")
+            .on_edit(|s: &mut AppState| &mut s.browse.schedule_input)
+            .on_submit(|s: &mut AppState, _tx: &mut Tx| save_reschedule(s))
+            .build(kit),
+    );
+    let field = col()
+        .key("browse-reschedule-field")
+        .w_full()
+        .min_w(0.0)
+        .gap_by(Space::GROUP)
+        .child(
+            text("Interval in days")
+                .font(TextStyle::new(13.0, 600.0))
+                .color(state.colors().text),
+        )
+        .child(entry);
+    let button = components::dialog_button(
+        style,
+        Tone::Primary,
+        &REFRESH_CW,
+        "browse-reschedule-save",
+        "Reschedule",
+        None,
+    );
+    let confirm = if schedule_days(state).is_some() {
+        button.on_press_tx(|s: &mut AppState, _tx: &mut Tx| save_reschedule(s))
+    } else {
+        button.disabled(true).dim(DISABLED_ALPHA)
+    };
+    let _ = ids;
+    let body = col()
+        .w_full()
+        .pad_x(Space::SECTION)
+        .pad_b(Space::SECTION)
+        .gap_by(Space::BLOCK)
+        .child(field)
+        .child(
+            row()
+                .w_full()
+                .gap_by(Space::GROUP)
+                .justify_end()
+                .child(confirm),
+        );
+    Dialog::new("browse-reschedule-prompt", "Reschedule cards")
+        .description("The selected cards come due this many days from today.")
+        .width(prompt_width(state))
+        .fit()
+        .open(true)
+        .on_close(|app: &mut AppState| {
+            app.browse.prompt = None;
+            app.browse.schedule_input.clear();
+        })
+        .child(body)
+        .build(kit, layer);
+}
+
+/// The set due date prompt: one date for the whole selection.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a prompt needs state, cards, layer, and kit"
+)]
+fn set_due_prompt(
+    state: &AppState,
+    ids: &[Id],
+    layer: &mut Vec<El>,
+    kit: &kit::Kit,
+) {
+    let style = Style::new(state.colors(), state.theme());
+    let entry = col().key("browse-set-due-input").child(
+        kit::TextInput::new(&state.browse.due_input)
+            .width(None)
+            .label("Due date")
+            .placeholder("2026-12-25")
+            .on_edit(|s: &mut AppState| &mut s.browse.due_input)
+            .on_submit(|s: &mut AppState, _tx: &mut Tx| save_set_due(s))
+            .build(kit),
+    );
+    let field = col()
+        .key("browse-set-due-field")
+        .w_full()
+        .min_w(0.0)
+        .gap_by(Space::GROUP)
+        .child(
+            text("Due date")
+                .font(TextStyle::new(13.0, 600.0))
+                .color(state.colors().text),
+        )
+        .child(entry);
+    let button = components::dialog_button(
+        style,
+        Tone::Primary,
+        &CALENDAR_DAYS,
+        "browse-set-due-save",
+        "Set due date",
+        None,
+    );
+    let confirm = if due_date(state).is_some() {
+        button.on_press_tx(|s: &mut AppState, _tx: &mut Tx| save_set_due(s))
+    } else {
+        button.disabled(true).dim(DISABLED_ALPHA)
+    };
+    let _ = ids;
+    let body = col()
+        .w_full()
+        .pad_x(Space::SECTION)
+        .pad_b(Space::SECTION)
+        .gap_by(Space::BLOCK)
+        .child(field)
+        .child(
+            row()
+                .w_full()
+                .gap_by(Space::GROUP)
+                .justify_end()
+                .child(confirm),
+        );
+    Dialog::new("browse-set-due-prompt", "Set due date")
+        .description(
+            "The selected cards become review cards due on this date, as YYYY-MM-DD.",
+        )
+        .width(prompt_width(state))
+        .fit()
+        .open(true)
+        .on_close(|app: &mut AppState| {
+            app.browse.prompt = None;
+            app.browse.due_input.clear();
+        })
+        .child(body)
+        .build(kit, layer);
 }

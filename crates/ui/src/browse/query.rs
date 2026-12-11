@@ -8,7 +8,7 @@ use ranki_model::Store;
 use ranki_storage::ReopeningCollection;
 use rune::Tx;
 
-use crate::app::State as AppState;
+use crate::app::{State as AppState, now_secs};
 
 use super::{
     DEBOUNCE, INITIAL_ROWS, PendingResult, QueryResult,
@@ -34,6 +34,13 @@ pub(super) fn refresh_browse(state: &mut AppState) {
     let generation = state.browse.generation;
     let query = state.browse.search.text.clone();
     state.browse.menu = None;
+    let today = super::current_day(state, now_secs());
+    if state.browse.day == 0 {
+        state.browse.day = today;
+    } else if today != state.browse.day {
+        state.browse.day = today;
+        state.browse.modified = None;
+    }
     if state.browse.query.as_deref() == Some(query.as_str())
         && state.browse.modified == Some(state.collection_modified)
     {
@@ -178,7 +185,11 @@ fn apply_query(state: &mut AppState, generation: u64, payload: QueryResult) {
             return;
         }
     };
-    sort_browse_cards(&mut matches);
+    sort_browse_cards(
+        &mut matches,
+        state.browse.sort,
+        state.browse.sort_descending,
+    );
     let paths = state
         .decks
         .iter()
@@ -192,6 +203,10 @@ fn apply_query(state: &mut AppState, generation: u64, payload: QueryResult) {
                 .get(&card.deck_id)
                 .cloned()
                 .unwrap_or_else(|| format!("Deck {}", card.deck_id)),
+            sort_field: card.sort_field.clone(),
+            due_key: card.due_key,
+            interval: card.interval,
+            reps: card.reps,
         })
         .collect::<Vec<_>>();
 

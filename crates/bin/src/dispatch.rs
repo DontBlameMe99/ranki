@@ -12,9 +12,12 @@ use crate::CliError;
 use crate::CliResult;
 use crate::cli::Command;
 use crate::commands::cards::delete_card;
+use crate::commands::cards::forget_card;
 use crate::commands::cards::move_card;
 use crate::commands::cards::print_card;
 use crate::commands::cards::print_due;
+use crate::commands::cards::reschedule_card;
+use crate::commands::cards::set_due_date;
 use crate::commands::cards::suspend_card;
 use crate::commands::cards::unsuspend_card;
 use crate::commands::check::check;
@@ -318,6 +321,9 @@ pub fn dispatch_command(
         Command::CardSuspend { .. }
         | Command::CardUnsuspend { .. }
         | Command::CardMove { .. }
+        | Command::CardForget { .. }
+        | Command::CardReschedule { .. }
+        | Command::CardSetDueDate { .. }
         | Command::CardDelete { .. }
         | Command::NoteDelete { .. }
         | Command::Answer { .. }
@@ -375,6 +381,16 @@ pub fn run_store_command(
         }
         Command::CardMove { card_id, deck } => {
             move_card(collection, card_id, &deck, json)
+        }
+        Command::CardForget {
+            card_id,
+            reset_counts,
+        } => forget_card(collection, card_id, reset_counts, json),
+        Command::CardReschedule { card_id, interval } => {
+            reschedule_card(collection, card_id, interval, json)
+        }
+        Command::CardSetDueDate { card_id, date } => {
+            set_due_date(collection, card_id, &date, json)
         }
         Command::CardDelete { card_id } => {
             delete_card(collection, card_id, media_dir, json)
