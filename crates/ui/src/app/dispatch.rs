@@ -2,8 +2,7 @@
 
 use rune::Tx;
 
-use super::collection::confirmed_reload;
-use super::{Confirmation, State, ToastKind, UiAction, View, request_reload};
+use super::{State, ToastKind, UiAction, View};
 use crate::{add_card, browse, decks, nav, review, statistics, sync};
 
 /// Routes one action to the screen that owns it.
@@ -32,7 +31,9 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
         | UiAction::EndSession
         | UiAction::EditCard
         | UiAction::NextDeck => review::handle(state, action, tx),
-        UiAction::CreateDeck => decks::handle(state, action, tx),
+        UiAction::CreateDeck | UiAction::StartStudy => {
+            decks::handle(state, action, tx);
+        }
         UiAction::FocusSearch => focus_search(state, tx),
         UiAction::ClearBrowseSearch
         | UiAction::BrowseUp
@@ -85,18 +86,11 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
                 state.help_open = true;
             }
         }
-        UiAction::Confirm => {
-            if state.confirmation == Some(Confirmation::Reload) {
-                confirmed_reload(state, tx);
-            } else {
-                nav::confirm(state, tx);
-            }
-        }
+        UiAction::Confirm => nav::confirm(state, tx),
         UiAction::CancelDialog => {
             state.confirmation = None;
             nav::close_help(state);
         }
-        UiAction::Reload => request_reload(state, tx),
     }
 }
 

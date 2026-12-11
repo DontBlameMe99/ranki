@@ -9,7 +9,7 @@ use rune::{PointerPress, TextEdit, Tx};
 use crate::app::{State as AppState, ToastKind, UiAction};
 use crate::browse::{AfterWrite, Outcome, queue_write};
 
-use super::{refresh, tree::due_total};
+use super::tree::due_total;
 
 pub(super) fn open_create(state: &mut AppState) {
     state.decks_ui.create_open = true;
@@ -177,6 +177,9 @@ pub(super) fn toggle_deck(state: &mut AppState, path: String, tx: &mut Tx) {
 
 pub(super) fn study(state: &mut AppState, id: Option<Id>, tx: &mut Tx) {
     state.decks_ui.menu = None;
+    // The store holds one session slot. Release the Add Card form's session
+    // first, or the goto into Review releases it under the new study session.
+    crate::add_card::end_session(state);
     crate::review::start(state, id, tx);
 }
 
@@ -191,6 +194,7 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
                 study(state, None, tx);
             }
         }
+        UiAction::StartStudy => study(state, None, tx),
         UiAction::NextDeck => {
             let current = state.selected;
             let next =
@@ -214,10 +218,6 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
                 state.selected = Some(id);
                 state.persist_ui();
             }
-        }
-        UiAction::Reload => {
-            state.reload_collection();
-            refresh(state);
         }
         _ => {}
     }

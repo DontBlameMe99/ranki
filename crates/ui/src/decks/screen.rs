@@ -7,7 +7,7 @@ use rune::{Cx, El, TextEdit, Tx, col, el, row, text};
 use rune_kit as kit;
 
 use crate::{
-    app::{Confirmation, State as AppState},
+    app::{Confirmation, State as AppState, UiAction, dispatch},
     components::{self, Tone, toolbar_button},
     icons, menu,
     theme::{self, Bordered, Style},
@@ -15,7 +15,7 @@ use crate::{
 
 use super::{
     State,
-    actions::{open_create, start_rename, study, submit_create, submit_rename},
+    actions::{open_create, start_rename, submit_create, submit_rename},
     archive::{export_dialog, import_deck, import_dialog, open_export},
     csv_import, refresh,
     style::state_colors,
@@ -320,7 +320,7 @@ impl State {
         .rim(colors.mauve)
         .focus_ring(2.0, 2.0, colors.mauve)
         .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
-            study(state, None, tx)
+            dispatch(state, UiAction::StartStudy, tx)
         });
         let queues = row()
             .w_full()
