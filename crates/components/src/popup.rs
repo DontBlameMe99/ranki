@@ -163,6 +163,14 @@ type KeyPreview<S> = Box<dyn Fn(&mut S, &KeyEvent, &mut Tx) -> bool>;
 /// What closes a modal, and how it was built.
 type Close<S> = Box<dyn Fn(&mut S)>;
 
+/// The panel shape a modal opens in: a card dialog, or a phone width sheet
+/// that spans the window edge to edge.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PanelForm {
+    Card,
+    Sheet,
+}
+
 /// A modal dialog: one sheet, one title row, one scrolling body, and an
 /// optional footer.
 ///
@@ -185,6 +193,7 @@ pub struct Modal<S: 'static> {
     inset: Space,
     fit: bool,
     show_close: bool,
+    form: PanelForm,
     close: Close<S>,
 }
 
@@ -216,6 +225,7 @@ impl<S: 'static> Modal<S> {
             inset: Space::NONE,
             fit: false,
             show_close: true,
+            form: PanelForm::Card,
             close: Box::new(close),
         }
     }
@@ -276,6 +286,20 @@ impl<S: 'static> Modal<S> {
         self
     }
 
+    /// Edge to edge form for a phone width sheet: the caller gives the
+    /// panel the window width, and the panel drops its sheet rounding and
+    /// narrows its side padding so the body can use the freed width. A
+    /// desktop width keeps the card dialog shape.
+    #[must_use]
+    pub const fn sheet(mut self, sheet: bool) -> Self {
+        self.form = if sheet {
+            PanelForm::Sheet
+        } else {
+            PanelForm::Card
+        };
+        self
+    }
+
     /// The layer, its scrim, and the panel.
     #[must_use]
     pub fn build(self, style: Style, kit_theme: &kit::Kit) -> El {
@@ -303,8 +327,6 @@ impl<S: 'static> Modal<S> {
             .w(self.width)
             .min_w(0.0)
             .gap_by(Space::GROUP)
-            .pad(Space::SECTION)
-            .rounded(Rounding::Sheet)
             .fill(colors.mantle)
             .rim(colors.surface0)
             .modal(true, {
@@ -320,6 +342,14 @@ impl<S: 'static> Modal<S> {
                 },
             ))
             .child(ScrollBar::scroll_bar(scroll, kit_theme));
+        panel = if self.form == PanelForm::Sheet {
+            panel
+                .pad_y(Space::RELATED)
+                .pad_x(Space::RELATED)
+                .gap_by(Space::INLINE)
+        } else {
+            panel.pad(Space::SECTION).rounded(Rounding::Sheet)
+        };
         panel = if self.fit {
             panel.max_h(self.height)
         } else {
