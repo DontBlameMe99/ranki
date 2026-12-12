@@ -74,7 +74,10 @@ impl<T: PartialEq + Clone> Selection<T> {
         }
     }
 
-    fn toggle(&mut self, item: T) {
+    /// Toggles `item` in the selection, as a Ctrl or Cmd click does. An item
+    /// toggled in becomes the anchor. Toggling the anchor out moves the anchor
+    /// to the last item that stays.
+    pub fn toggle(&mut self, item: T) {
         let Some(index) = self.items.iter().position(|held| *held == item)
         else {
             self.items.push(item.clone());
@@ -101,5 +104,25 @@ impl<T: PartialEq + Clone> Selection<T> {
             return;
         };
         self.items = range.to_vec();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Selection;
+
+    #[test]
+    fn toggle_adds_and_removes_around_the_anchor() {
+        let mut selection = Selection::default();
+        selection.toggle(1);
+        selection.toggle(2);
+        assert_eq!(selection.items(), &[1, 2]);
+        assert_eq!(selection.primary(), Some(&2));
+        selection.toggle(2);
+        assert_eq!(selection.items(), &[1]);
+        assert_eq!(selection.primary(), Some(&1));
+        selection.toggle(1);
+        assert!(selection.is_empty());
+        assert_eq!(selection.primary(), None);
     }
 }

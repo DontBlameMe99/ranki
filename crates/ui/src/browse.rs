@@ -152,6 +152,12 @@ pub struct State {
     pub expanded: HashSet<String>,
     pub last_query: Option<String>,
     pub selection: Selection<Id>,
+    /// Touch selection mode, entered by long-pressing a card row at a phone
+    /// width. While it holds, a tap toggles the tapped card instead of
+    /// selecting it alone, so the row menu's bulk actions act on every card
+    /// picked by touch. It ends when the selection empties or a plain
+    /// desktop-width click or an arrow key selects alone.
+    pub selecting: bool,
     pub error: Option<String>,
     /// Bumped whenever a new query or a reload starts, so old results are dropped.
     pub generation: u64,
@@ -324,6 +330,7 @@ impl State {
     pub fn clear_transient(&mut self) {
         self.menu = None;
         self.prompt = None;
+        self.selecting = false;
     }
     /// Drops the card menu alone, as a menu row's action does before it runs.
     pub fn close_menu(&mut self) {

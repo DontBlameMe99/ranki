@@ -226,8 +226,15 @@ impl super::State {
             .w_full()
             .min_h(TABLE_MIN_HEIGHT)
             .min_w(0.0)
-            .on_any_press(move |_state: &mut AppState, button, press, tx| {
-                on_row(tx, "browse-table", button, press, open_card_menu);
+            .on_any_press(move |state: &mut AppState, button, press, tx| {
+                // At a phone width a secondary press is a touch long-press,
+                // which the row itself handles by entering touch selection
+                // mode. Routing it here too would open the card menu over
+                // that and toggle the card a second time. Wider windows
+                // keep this right-click route.
+                if !theme::is_mobile_width(state.width) {
+                    on_row(tx, "browse-table", button, press, open_card_menu);
+                }
                 on_deck_row(
                     tx,
                     "browse-table",
