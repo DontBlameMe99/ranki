@@ -158,6 +158,11 @@ pub struct State {
     /// picked by touch. It ends when the selection empties or a plain
     /// desktop-width click or an arrow key selects alone.
     pub selecting: bool,
+    /// Set by a tap that toggles in touch selection mode and consumed by the
+    /// next double press. Toggling the last selected card out ends the mode,
+    /// so the second tap of the pair lands outside it and must not let that
+    /// double press edit the card.
+    pub toggled_tap: bool,
     pub error: Option<String>,
     /// Bumped whenever a new query or a reload starts, so old results are dropped.
     pub generation: u64,
@@ -331,6 +336,7 @@ impl State {
         self.menu = None;
         self.prompt = None;
         self.selecting = false;
+        self.toggled_tap = false;
     }
     /// Drops the card menu alone, as a menu row's action does before it runs.
     pub fn close_menu(&mut self) {

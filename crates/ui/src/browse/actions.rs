@@ -254,10 +254,12 @@ pub(super) fn tap_card(state: &mut AppState, id: Id, tx: &Tx) {
     let modified = mods.shift || mods.cmd || mods.ctrl;
     if modified || !theme::is_mobile_width(state.width) {
         state.browse.selecting = false;
+        state.browse.toggled_tap = false;
         select_card(state, id, tx);
         return;
     }
     if state.browse.selecting {
+        state.browse.toggled_tap = true;
         toggle_card(state, id);
         return;
     }

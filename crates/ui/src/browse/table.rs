@@ -574,10 +574,14 @@ pub(super) fn card_row(
             }
         })
         .on_double_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-            // In touch selection mode the two taps only toggled this card
-            // in and back out, so a double press there must not edit it.
-            if !(state.browse.selecting && theme::is_mobile_width(state.width))
-            {
+            // A double press whose taps toggled in touch selection mode
+            // must not edit: the mode may already have ended by the second
+            // tap when it toggled the last selected card out.
+            let toggled = state.browse.toggled_tap;
+            state.browse.toggled_tap = false;
+            let selecting_now =
+                state.browse.selecting && theme::is_mobile_width(state.width);
+            if !toggled && !selecting_now {
                 edit_card(state, id, note_id, tx);
             }
         })
