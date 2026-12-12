@@ -219,8 +219,8 @@ pub(super) fn note_cards(
         if !selected {
             card = card.hover_border(colors.surface1);
         }
-        bar = bar.child(
-            card.child(components::icon(
+        card = card
+            .child(components::icon(
                 icon,
                 20.0,
                 if selected {
@@ -229,10 +229,36 @@ pub(super) fn note_cards(
                     colors.subtext
                 },
             ))
-            .child(note_name(label, ink)),
-        );
+            .child(note_name(label, ink));
+        card = tile_help(card, colors, index, tab_help(state, index));
+        bar = bar.child(card);
     }
     bar
+}
+/// A tile with its help target in its corner, where help shows: a finger
+/// cannot hover the tile, so the same words its tooltip shows sit in a
+/// target a tap opens.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a tile takes its card, palette, tab index, and words"
+)]
+fn tile_help(
+    card: El,
+    colors: theme::Palette,
+    index: usize,
+    words: String,
+) -> El {
+    if !components::pointer::shows_help() {
+        return card;
+    }
+    card.child(
+        components::help_target(
+            colors,
+            format!("add-model-tab-{index}-help"),
+            words,
+        )
+        .pin(None, Some(6.0), Some(6.0), None),
+    )
 }
 
 /// Switches note type, installing a stock model when it is not yet in the collection.

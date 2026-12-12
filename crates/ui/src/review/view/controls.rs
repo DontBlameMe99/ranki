@@ -146,6 +146,9 @@ pub(super) fn rating_row(
                     dispatch(app, UiAction::Grade(rating), tx);
                 }),
         );
+        if components::pointer::shows_help() {
+            cell = cell.child(grade_help(colors, code, interval));
+        }
         cell = if compact {
             cell.w(cell_width)
         } else {
@@ -153,7 +156,38 @@ pub(super) fn rating_row(
         };
         row_el = row_el.child(cell);
     }
-    row_el
+    with_touch_caption(row_el, colors, card_width)
+}
+/// The help target in a grade's corner, where help shows: a finger cannot
+/// hover the grade, so the same words its tooltip shows sit in a target a
+/// tap opens.
+fn grade_help(colors: theme::Palette, code: u8, interval: i32) -> El {
+    components::help_target(
+        colors,
+        format!("review-rating-{code}-help"),
+        next_interval_help(interval),
+    )
+    .pin(None, Some(6.0), Some(6.0), None)
+}
+
+/// The grade row, with the plain caption under it where help shows: the
+/// small number over each grade is the wait that answer schedules.
+fn with_touch_caption(
+    row_el: El,
+    colors: theme::Palette,
+    card_width: f32,
+) -> El {
+    if components::pointer::shows_help() {
+        col().w(card_width).child(row_el).child(
+            text("The number is when the card comes back.")
+                .font(theme::text_style(12.0, 400.0))
+                .color(colors.subtext)
+                .wrap()
+                .margin_t(Space::INLINE),
+        )
+    } else {
+        row_el
+    }
 }
 
 /// What the small interval over a grade means: when that answer brings the

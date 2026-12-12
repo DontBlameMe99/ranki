@@ -213,6 +213,19 @@ pub fn empty(state: &mut AppState, deck_id: Id) {
     });
 }
 
+/// A row of form fields, or the same fields stacked full width where help
+/// shows: beside a help target a narrow field cuts its label off, so on
+/// touch each field takes the row's width and its target sits at its end.
+fn field_row(fields: Vec<El>) -> El {
+    if components::pointer::shows_help() {
+        col()
+            .w_full()
+            .gap_by(Space::BLOCK)
+            .children(fields.into_iter().map(|field| field.w_full().grow(0.0)))
+    } else {
+        row().w_full().gap_by(Space::BLOCK).children(fields)
+    }
+}
 /// The dialog, mounted above the shell, or nothing while closed.
 ///
 /// The ordering field's listbox is a layer overlay of its own, so it is pushed
@@ -256,51 +269,49 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
                 .on_edit(|state: &mut AppState| &mut state.filtered_deck.name)
                 .build(),
         )
-        .child(
-            row()
-                .w_full()
-                .gap_by(Space::BLOCK)
-                .child(col().grow(1.0).min_w(0.0).child(
-                    components::LabelledField::new(&kit, "Search", &form.search)
-                        .help("Search terms that pick the cards, as in tag:exam is:due.")
-                        .placeholder("tag:exam is:due")
-                        .on_edit(|state: &mut AppState| &mut state.filtered_deck.search)
-                        .build(),
-                ))
-                .child(col().w(96.0).child(
-                    components::LabelledField::new(&kit, "Limit", &form.limit)
-                        .help("The most cards this search gathers.")
-                        .placeholder("100")
-                        .on_edit(|state: &mut AppState| &mut state.filtered_deck.limit)
-                        .build(),
-                )),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap_by(Space::BLOCK)
-                .child(col().grow(1.0).min_w(0.0).child(
-                    components::LabelledField::new(&kit, "Second search", &form.second_search)
-                        .help(
-                            "A second set of terms for cards the first search \
-                             leaves out.",
-                        )
-                        .placeholder("Leave empty for one filter")
-                        .on_edit(|state: &mut AppState| {
-                            &mut state.filtered_deck.second_search
-                        })
-                        .build(),
-                ))
-                .child(col().w(96.0).child(
-                    components::LabelledField::new(&kit, "Second limit", &form.second_limit)
-                        .help("The most cards the second search gathers.")
-                        .placeholder("20")
-                        .on_edit(|state: &mut AppState| {
-                            &mut state.filtered_deck.second_limit
-                        })
-                        .build(),
-                )),
-        )
+        .child(field_row(vec![
+            col().grow(1.0).min_w(0.0).child(
+                components::LabelledField::new(&kit, "Search", &form.search)
+                    .colors(colors)
+                    .help("Search terms that pick the cards, as in tag:exam is:due.")
+                    .placeholder("tag:exam is:due")
+                    .on_edit(|state: &mut AppState| &mut state.filtered_deck.search)
+                    .build(),
+            ),
+            col().w(124.0).child(
+                components::LabelledField::new(&kit, "Limit", &form.limit)
+                    .colors(colors)
+                    .help("The most cards this search gathers.")
+                    .placeholder("100")
+                    .on_edit(|state: &mut AppState| &mut state.filtered_deck.limit)
+                    .build(),
+            ),
+        ]))
+        .child(field_row(vec![
+            col().grow(1.0).min_w(0.0).child(
+                components::LabelledField::new(&kit, "Second search", &form.second_search)
+                    .colors(colors)
+                    .help(
+                        "A second set of terms for cards the first search \
+                         leaves out.",
+                    )
+                    .placeholder("Leave empty for one filter")
+                    .on_edit(|state: &mut AppState| {
+                        &mut state.filtered_deck.second_search
+                    })
+                    .build(),
+            ),
+            col().w(124.0).child(
+                components::LabelledField::new(&kit, "Second limit", &form.second_limit)
+                    .colors(colors)
+                    .help("The most cards the second search gathers.")
+                    .placeholder("20")
+                    .on_edit(|state: &mut AppState| {
+                        &mut state.filtered_deck.second_limit
+                    })
+                    .build(),
+            ),
+        ]))
         .child(order_select(state, &kit, &mut popups, order_width))
         .child(toggle_row(
             &kit,
@@ -325,35 +336,35 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
                 .color(colors.subtext)
                 .wrap(),
             )
-            .child(
-                row()
-                    .w_full()
-                    .gap_by(Space::BLOCK)
-                    .child(preview_field(
-                        &kit,
-                        "Again",
-                        &form.preview_again,
-                        |state: &mut AppState| {
-                            &mut state.filtered_deck.preview_again
-                        },
-                    ))
-                    .child(preview_field(
-                        &kit,
-                        "Hard",
-                        &form.preview_hard,
-                        |state: &mut AppState| {
-                            &mut state.filtered_deck.preview_hard
-                        },
-                    ))
-                    .child(preview_field(
-                        &kit,
-                        "Good",
-                        &form.preview_good,
-                        |state: &mut AppState| {
-                            &mut state.filtered_deck.preview_good
-                        },
-                    )),
-            );
+            .child(field_row(vec![
+                preview_field(
+                    &kit,
+                    colors,
+                    "Again",
+                    &form.preview_again,
+                    |state: &mut AppState| {
+                        &mut state.filtered_deck.preview_again
+                    },
+                ),
+                preview_field(
+                    &kit,
+                    colors,
+                    "Hard",
+                    &form.preview_hard,
+                    |state: &mut AppState| {
+                        &mut state.filtered_deck.preview_hard
+                    },
+                ),
+                preview_field(
+                    &kit,
+                    colors,
+                    "Good",
+                    &form.preview_good,
+                    |state: &mut AppState| {
+                        &mut state.filtered_deck.preview_good
+                    },
+                ),
+            ]));
     }
     let footer = components::modal_actions(vec![
         components::button(style, Tone::Primary, &icons::PLUS, "Create deck")
@@ -420,6 +431,7 @@ fn parse_count(text: &str) -> Result<u32, String> {
 )]
 fn preview_field<'a, F>(
     kit: &kit::Kit,
+    colors: theme::Palette,
     label: &'static str,
     edit: &TextEdit,
     access: F,
@@ -429,6 +441,7 @@ where
 {
     col().grow(1.0).min_w(0.0).child(
         components::LabelledField::new(kit, label, edit)
+            .colors(colors)
             .help(delay_help(label))
             .placeholder("0")
             .on_edit(access)
@@ -530,13 +543,51 @@ where
                     .wrap(),
             ),
         )
-        .child(
-            kit::Switch::new(on)
-                .label(label)
-                .hide_label()
-                .on_toggle_tx(move |state, tx| shared(state, tx))
-                .build(kit)
-                .cursor(Cursor::Pointer)
-                .key(format!("filtered-deck-toggle-{label}")),
-        )
+        .child(toggle_row_switch(
+            kit,
+            colors,
+            label,
+            help,
+            on,
+            Arc::clone(&shared),
+        ))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a toggle row is its kit, palette, label, help, state and action"
+)]
+fn toggle_row_switch<F>(
+    kit: &kit::Kit,
+    colors: theme::Palette,
+    label: &'static str,
+    help: &'static str,
+    on: bool,
+    toggle: Arc<F>,
+) -> El
+where
+    F: Fn(&mut AppState, &mut Tx) + 'static,
+{
+    let switch = kit::Switch::new(on)
+        .label(label)
+        .hide_label()
+        .on_toggle_tx(move |state, tx| toggle(state, tx))
+        .build(kit)
+        .cursor(Cursor::Pointer)
+        .key(format!("filtered-deck-toggle-{label}"));
+    if components::pointer::shows_help() {
+        // A finger cannot hover the row, so its words sit beside the switch
+        // in a target a tap opens.
+        row()
+            .items_center()
+            .gap_by(Space::GROUP)
+            .child(switch)
+            .child(components::help_target(
+                colors,
+                format!("filtered-deck-toggle-{label}-help"),
+                help,
+            ))
+    } else {
+        switch
+    }
 }

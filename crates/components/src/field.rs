@@ -15,8 +15,8 @@ use rune_kit as kit;
 use crate::theme::Pad;
 use crate::theme::Space;
 use crate::theme::{
-    BUTTON_HEIGHT, Bordered, Rounding, Style, alpha, placeholder_color,
-    text_style,
+    BUTTON_HEIGHT, Bordered, Palette, Rounding, Style, alpha,
+    placeholder_color, text_style,
 };
 
 use crate::icons;
@@ -178,6 +178,7 @@ pub struct LabelledField<'a, S: 'static> {
     label: &'a str,
     input_label: &'a str,
     help: Option<&'static str>,
+    colors: Option<Palette>,
     placeholder: Option<String>,
     edit: &'a TextEdit,
     on_edit: Option<Edit<S>>,
@@ -197,6 +198,7 @@ impl<'a, S: 'static> LabelledField<'a, S> {
             label,
             input_label: label,
             help: None,
+            colors: None,
             placeholder: None,
             edit,
             on_edit: None,
@@ -218,6 +220,14 @@ impl<'a, S: 'static> LabelledField<'a, S> {
         self
     }
 
+    /// The palette the touch help target takes, so a field whose tip matters
+    /// on a finger shows one beside its label. Without it the field keeps
+    /// only the hover tip.
+    #[must_use]
+    pub const fn colors(mut self, colors: Palette) -> Self {
+        self.colors = Some(colors);
+        self
+    }
     /// The grey words the empty field shows.
     #[must_use]
     pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
@@ -267,9 +277,27 @@ impl<'a, S: 'static> LabelledField<'a, S> {
             .build(self.kit)
             .role("textbox")
             .cursor(Cursor::Default);
-        match self.help {
+        let tipped = match self.help {
             Some(help) => field.tip(help),
             None => field,
+        };
+        // A finger cannot hover the label, so the same words sit beside the
+        // field in a help target a tap opens. The row aligns them at the top,
+        // where the label reads.
+        match (self.help, self.colors) {
+            (Some(help), Some(colors)) if super::pointer::shows_help() => row()
+                .items_start()
+                .gap_by(Space::GROUP)
+                .child(tipped.grow(1.0).min_w(0.0))
+                .child(
+                    super::tip::help_target::<S>(
+                        colors,
+                        format!("help-{}", self.label),
+                        help,
+                    )
+                    .margin_t(Space::INLINE),
+                ),
+            _ => tipped,
         }
     }
 }

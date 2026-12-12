@@ -27,11 +27,19 @@ pub(super) fn compact_review(width: f32) -> bool {
 }
 
 pub(super) fn rating_control_height(width: f32) -> f32 {
-    if compact_review(width) {
+    let grid = if compact_review(width) {
         2.0 * COMPACT_RATING_CELL_HEIGHT + theme::RATING_GAP.px()
     } else {
         theme::CONTROL_HEIGHT
-    }
+    };
+    // The caption under the grades on a touch UI takes its own line, and the
+    // stage gives the height up so the column still fits the window.
+    let caption = if components::pointer::shows_help() {
+        Space::INLINE.px() + 16.0
+    } else {
+        0.0
+    };
+    grid + caption
 }
 
 pub(super) fn balanced_progress_width(width: f32) -> f32 {

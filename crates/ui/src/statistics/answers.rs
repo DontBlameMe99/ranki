@@ -1,7 +1,7 @@
 //! Answers card: how the window's reviews were graded, overall and by the state
 //! the card was in.
 
-use crate::components::Tip;
+use crate::components::{self, Tip};
 use rune::{El, col, el, row, text};
 
 use crate::{
@@ -137,25 +137,33 @@ fn legend(state: &AppState, percents: &[usize; 4], total: usize) -> El {
         } else {
             format!("{percent}%")
         };
-        items = items.child(
-            row()
-                .key(format!("stats-answers-legend-{index}"))
-                .items_center()
-                .gap_by(Space::GROUP)
-                .tip(help)
-                .child(
-                    el().w(8.0)
-                        .h(8.0)
-                        .rounded(Rounding::Pill)
-                        .fill(theme::rating_fill(code, state.theme())),
-                )
-                .child(label(name, 13.0, colors.subtext))
-                .child(
-                    text(share)
-                        .font(theme::text_style(13.0, 600.0))
-                        .color(theme::rating_label(code, state.theme())),
-                ),
-        );
+        let mut item = row()
+            .key(format!("stats-answers-legend-{index}"))
+            .items_center()
+            .gap_by(Space::GROUP)
+            .tip(help)
+            .child(
+                el().w(8.0)
+                    .h(8.0)
+                    .rounded(Rounding::Pill)
+                    .fill(theme::rating_fill(code, state.theme())),
+            )
+            .child(label(name, 13.0, colors.subtext))
+            .child(
+                text(share)
+                    .font(theme::text_style(13.0, 600.0))
+                    .color(theme::rating_label(code, state.theme())),
+            );
+        if components::pointer::shows_help() {
+            // A finger cannot hover the legend, so its words sit at the
+            // item's end in a target a tap opens.
+            item = item.child(components::help_target(
+                colors,
+                format!("stats-answers-legend-{index}-help"),
+                help,
+            ));
+        }
+        items = items.child(item);
     }
     items
 }

@@ -25,12 +25,13 @@ type Size = (&'static str, (f32, f32));
 
 /// Scenes this guard does not audit yet, each with the reason. A screen leaves
 /// this list when it draws with the shared page shell.
-const OUT_OF_SCOPE: [(&str, &str); 9] = [
+const OUT_OF_SCOPE: [(&str, &str); 10] = [
     ("settings", "its own scroll shell with centered cards"),
     (
         "settings-amoled",
         "the settings shell, with the AMOLED switch on",
     ),
+    ("settings-sync", "the settings shell, signed out of AnkiWeb"),
     ("statistics", "its own scroll shell with fixed chart widths"),
     (
         "statistics-all",

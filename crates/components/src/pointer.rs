@@ -27,6 +27,9 @@ thread_local! {
     static HOVERS: Cell<bool> = const { Cell::new(true) };
     /// Whether the app's animations play, as the shell records it each frame.
     static ANIMATIONS: Cell<bool> = const { Cell::new(true) };
+    /// Whether the window is at a phone width, as the shell records it each
+    /// frame.
+    static TOUCH_UI: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Records the button that just went down in the window.
@@ -45,6 +48,20 @@ pub fn set_hovers(on: bool) {
 /// press is the only feedback a control shows it.
 pub fn hovers() -> bool {
     HOVERS.with(Cell::get)
+}
+
+/// Records whether the window sits at a phone width, as the shell's width
+/// helper reports it.
+pub fn set_touch_ui(on: bool) {
+    TOUCH_UI.set(on);
+}
+
+/// Whether help targets show: a finger cannot hover at all, and a phone
+/// width is drawn for a finger even when a mouse sits in the window, so a
+/// control there carries the same words in a target a tap opens.
+#[must_use]
+pub fn shows_help() -> bool {
+    !hovers() || TOUCH_UI.with(Cell::get)
 }
 
 /// Records whether the app's animations play, as the shell reads it each frame:

@@ -43,5 +43,5 @@ pub use screen::{
 };
 pub use segmented::Segmented;
 pub use tags::CHIP_H;
-pub use tip::{Tip, tip_layer};
+pub use tip::{Tip, help_target, tip_layer};
 pub use tone::{Shades, Tone, interaction, pressable, shades};

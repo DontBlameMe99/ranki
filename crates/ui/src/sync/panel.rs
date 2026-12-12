@@ -184,6 +184,7 @@ fn sign_in_body(sync: &SyncState, style: Style, kit: &kit::Kit) -> El {
             &sync.username,
             false,
             kit,
+            colors,
         ))
         .child(input_field(
             "Password",
@@ -191,6 +192,7 @@ fn sign_in_body(sync: &SyncState, style: Style, kit: &kit::Kit) -> El {
             &sync.password,
             true,
             kit,
+            colors,
         ))
         .child(widgets::button(
             "sync-sign-in",
@@ -218,6 +220,7 @@ fn input_field(
     edit: &TextEdit,
     secure: bool,
     kit: &kit::Kit,
+    colors: Palette,
 ) -> El {
     let mut input = kit::TextInput::new(edit)
         .label(label)
@@ -243,13 +246,31 @@ fn input_field(
             .input_mode(rune::InputMode::Email)
             .autofill(rune::Autofill::Username);
     }
-    components::text_field(
+    let field = components::text_field(
         kit::Field::new()
             .label(label)
             .control(input.build(kit))
             .build(kit),
     )
-    .tip(help)
+    .tip(help);
+    if components::pointer::shows_help() {
+        // A finger cannot hover the field, so its hint sits beside it in a
+        // target a tap opens.
+        row()
+            .items_start()
+            .gap_by(Space::GROUP)
+            .child(field.grow(1.0).min_w(0.0))
+            .child(
+                components::help_target(
+                    colors,
+                    format!("sync-{label}-help"),
+                    help,
+                )
+                .margin_t(Space::INLINE),
+            )
+    } else {
+        field
+    }
 }
 
 fn activity_pill(activity: SyncActivity, colors: Palette) -> El {

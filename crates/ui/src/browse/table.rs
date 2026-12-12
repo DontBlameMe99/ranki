@@ -705,7 +705,7 @@ pub(super) fn empty_state(
         None if filtered => ("No cards match", ""),
         None => (
             "No cards yet",
-            "Add a card to start browsing your collection",
+            "Add a card to start browsing your collection. A note makes one or more cards, and a deck holds cards to study.",
         ),
     };
     let glyph = if problem.is_some() {

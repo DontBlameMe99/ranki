@@ -6,8 +6,10 @@
 
 use crate::app::State as AppState;
 use ranki_components::theme::MOBILE_TOUCH_TARGET;
+use ranki_components::theme::Palette;
 use ranki_components::theme::Style;
 use rune::{Cursor, Cx, El, Icon, Tx};
+use std::borrow::Cow;
 
 pub use ranki_components::*;
 
@@ -75,6 +77,18 @@ pub fn dialog_button(
     )
 }
 
+/// The tappable help target beside a control whose tip a finger cannot
+/// hover: bound to this app's state, so a screen passes only the palette,
+/// the key, and the same words its `.tip` shows. It draws nothing on a
+/// hovering pointer.
+#[must_use]
+pub fn help_target(
+    colors: Palette,
+    key: impl Into<String>,
+    words: impl Into<Cow<'static, str>>,
+) -> El {
+    ranki_components::help_target::<AppState>(colors, key, words)
+}
 /// A square icon-only control, named for assistive technology and its tooltip.
 #[must_use]
 #[expect(

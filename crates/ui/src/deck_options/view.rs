@@ -36,13 +36,13 @@ pub(super) fn body(
             "Daily limits",
             None,
         ))
-        .child(daily_fields(kit, ui))
+        .child(daily_fields(kit, ui, colors))
         .child(section(
             colors,
             "Learning steps",
             Some("How long a card waits between answers while you are still learning it."),
         ))
-        .child(learning_fields(kit, ui))
+        .child(learning_fields(kit, ui, colors))
         .child(section(
             colors,
             "FSRS",
@@ -51,7 +51,7 @@ pub(super) fn body(
         .child(fsrs_fields(kit, ui, colors, width))
 }
 
-fn daily_fields(kit: &kit::Kit, ui: &State) -> El {
+fn daily_fields(kit: &kit::Kit, ui: &State, colors: theme::Palette) -> El {
     col()
         .gap_by(Space::RELATED)
         .child(
@@ -60,6 +60,7 @@ fn daily_fields(kit: &kit::Kit, ui: &State) -> El {
                 "New cards/day",
                 &ui.new_per_day,
             )
+            .colors(colors)
             .help(
                 "Cards this deck introduces each day. They become reviews \
                      once you learn them.",
@@ -74,6 +75,7 @@ fn daily_fields(kit: &kit::Kit, ui: &State) -> El {
                 "Reviews/day",
                 &ui.reviews_per_day,
             )
+            .colors(colors)
             .help(
                 "The most review cards this deck shows in a day. The rest \
                      wait for tomorrow.",
@@ -84,11 +86,12 @@ fn daily_fields(kit: &kit::Kit, ui: &State) -> El {
         )
 }
 
-fn learning_fields(kit: &kit::Kit, ui: &State) -> El {
+fn learning_fields(kit: &kit::Kit, ui: &State, colors: theme::Palette) -> El {
     col()
         .gap_by(Space::RELATED)
         .child(
             components::LabelledField::new(kit, "Learning steps", &ui.learning_steps)
+                .colors(colors)
                 .help(
                     "Waits for a new card, as in 1m 10m. The last step \
                      graduates the card.",
@@ -99,6 +102,7 @@ fn learning_fields(kit: &kit::Kit, ui: &State) -> El {
         )
         .child(
             components::LabelledField::new(kit, "Relearning steps", &ui.relearning_steps)
+                .colors(colors)
                 .help("Waits for a forgotten card. 10m brings it back ten minutes later.")
                 .placeholder("10m")
                 .on_edit(|app: &mut AppState| &mut app.deck_options.relearning_steps)
@@ -124,6 +128,7 @@ fn fsrs_fields(
                 "Desired retention",
                 &ui.desired_retention,
             )
+            .colors(colors)
             .help(
                 "The share of due cards you want to remember. Higher means \
                      shorter intervals and more reviews.",
@@ -163,8 +168,22 @@ fn section(
     let title = text(label)
         .font(TextStyle::new(13.0, 700.0))
         .color(colors.mauve);
-    match help {
+    let titled = match help {
         Some(words) => title.help(words),
         None => title,
+    };
+    match help {
+        // A finger cannot hover the heading, so its words sit beside it in
+        // a target a tap opens.
+        Some(words) if components::pointer::shows_help() => row()
+            .items_center()
+            .gap_by(Space::GROUP)
+            .child(titled)
+            .child(components::help_target(
+                colors,
+                format!("deck-options-section-{label}-help"),
+                words,
+            )),
+        _ => titled,
     }
 }

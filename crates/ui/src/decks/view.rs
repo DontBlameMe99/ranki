@@ -687,7 +687,7 @@ fn empty(state: &AppState, style: Style) -> El {
     let (title, detail, label, glyph) = if state.decks.is_empty() {
         (
             "No decks yet",
-            "Create a deck to start studying",
+            "Create a deck to start studying. A note makes one or more cards, and a deck holds cards to study.",
             "Create deck",
             &icons::DECK_PLUS,
         )

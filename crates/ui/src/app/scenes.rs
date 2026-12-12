@@ -38,6 +38,7 @@ pub const SCENES: &[Scene] = &[
     ("statistics-all", scene_statistics_all),
     ("settings", scene_settings),
     ("settings-amoled", scene_settings_amoled),
+    ("settings-sync", scene_settings_sync),
     ("help", scene_help),
     ("help-editing", scene_help_editing),
     ("help-typing", scene_help_typing),
@@ -369,6 +370,12 @@ fn scene_settings_amoled(state: &mut State) {
     // desktop's appearance.
     state.options.theme = ThemeChoice::Dark;
     state.options.amoled = true;
+}
+
+/// The settings page signed out of `AnkiWeb`, so the sign-in fields show.
+fn scene_settings_sync(state: &mut State) {
+    scene_settings(state);
+    state.sync.signed_in = false;
 }
 
 const fn scene_help(state: &mut State) {

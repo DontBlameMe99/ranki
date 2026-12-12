@@ -45,6 +45,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     // A finger presses but never hovers, so controls paint no hover look and
     // open no tooltip under the pointer while it is the primary pointer.
     components::pointer::set_hovers(!cx.hover_none());
+    components::pointer::set_touch_ui(theme::is_mobile_width(state.width));
     // The first frame draws the desktop's appearance as it is. After that, poll
     // takes a switch so every colour lands on one frame, and this frame asks
     // for the one that draws it.
@@ -106,7 +107,11 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         .map(|overlay| in_band(overlay, keyboard, animations))
         .collect();
     // Last, so the pointer's tooltip paints over every screen and dialog.
-    layer.push(tip_layer());
+    layer.push(tip_layer::<State>(
+        theme::Style::new(colors, state.theme()),
+        state.width,
+        state.height - keyboard,
+    ));
     // The status bar is not the app's to draw on: the shell gives up that strip
     // to the system and keeps the screens and their height math below it.
     let [system_top, _, _, _] = cx.safe_area();
