@@ -192,7 +192,7 @@ impl Default for State {
             replaced: Cell::new(false),
             pull_spin: Live::new(0.0),
             pull_fade: Live::new(0.0),
-            pull_drop: Live::new([0.0, -18.0]),
+            pull_drop: Live::new([0.0, -72.0]),
             pull_track: Rc::new(Cell::new(pull::Track::default())),
             pull_armed: false,
         }

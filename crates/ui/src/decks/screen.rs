@@ -84,7 +84,9 @@ impl State {
     fn pull_indicator(&self, state: &AppState, style: Style) -> El {
         let colors = style.colors;
         let busy = state.sync.busy();
-        let ink = if !busy && self.pull_armed {
+        // Mauve while pulling but not armed. Green from the threshold on,
+        // through the sync it starts, so the arc never changes color mid-gesture.
+        let ink = if self.pull_armed || busy {
             colors.green
         } else {
             colors.mauve
@@ -102,7 +104,11 @@ impl State {
             .items_center()
             .inert()
             .child(glyph);
-        if !busy {
+        if busy {
+            // Rest where an armed pull leaves the arc, so releasing into a
+            // sync does not snap it up to the pin.
+            indicator = indicator.offset(0.0, pull::DROP_MAX + pull::DROP_REST);
+        } else {
             indicator = indicator
                 .live_opacity(&self.pull_fade)
                 .live_offset(&self.pull_drop);

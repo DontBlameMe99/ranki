@@ -23,17 +23,20 @@ use crate::{
 /// letting go refreshes. The rubber band compresses finger travel to about
 /// half at this depth, so the finger travels roughly twice this far.
 pub(super) const THRESHOLD: f32 = 64.0;
-/// Pull depth at which the spinner is fully shown.
-const FADE_AT: f32 = 40.0;
+/// Pull depth where the spinner starts to show. Before this it is still
+/// above the page top, so a drag from the edge shows nothing yet.
+const FADE_START: f32 = 16.0;
+/// Pull depth where the spinner is fully shown.
+const FADE_END: f32 = 44.0;
 /// A held pull turns the spinner at most this many turns past the threshold.
 const MAX_TURNS: f32 = 1.5;
 /// How far the spinner drops with the pull, per presented point past the edge.
-const DROP_PER_POINT: f32 = 0.4;
+const DROP_PER_POINT: f32 = 1.3125;
 /// The furthest the spinner drops, in points.
-const DROP_MAX: f32 = 30.0;
-/// Where the spinner rests above the page top, in points. It drops in from
-/// here as the pull deepens.
-const DROP_REST: f32 = -18.0;
+pub(super) const DROP_MAX: f32 = 84.0;
+/// Where the spinner rests, its bottom at the page top. It drops in from
+/// here as the pull deepens, reaching `DROP_MAX` at the threshold.
+pub(super) const DROP_REST: f32 = -72.0;
 /// The rubber-band curve the scroll touch pan applies, mirrored here so a
 /// drag-tracked depth reads in the same presented points as overscroll.
 const RUBBER_COEFF: f32 = 0.55;
@@ -116,7 +119,7 @@ pub(super) fn observe(
 /// points past the edge.
 fn show(spin: &Live<f32>, fade: &Live<f32>, drop: &Live<[f32; 2]>, dist: f32) {
     spin.set((dist / THRESHOLD).min(MAX_TURNS) * std::f32::consts::TAU);
-    fade.set((dist / FADE_AT).clamp(0.0, 1.0));
+    fade.set(((dist - FADE_START) / (FADE_END - FADE_START)).clamp(0.0, 1.0));
     drop.set([0.0, (dist * DROP_PER_POINT).min(DROP_MAX) + DROP_REST]);
 }
 
