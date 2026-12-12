@@ -87,7 +87,7 @@ pub(super) fn calendar(
         picker
             .pad_t(Space::INLINE)
             .pad_b(Space::INLINE)
-            .pad_x(Space::NONE)
+            .pad_x(Space::RELATED)
     } else {
         picker.pad(Space::RELATED)
     };

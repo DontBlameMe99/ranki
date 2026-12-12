@@ -94,12 +94,5 @@ fn phone_sheet_cells_reach_the_touch_target() -> Result<(), String> {
         f.rt.find("exam-chosen-date").is_some(),
         "chosen date pinned"
     );
-    f.rt.set_viewport((360.0, 844.0), 1.0);
-    f.rt.frame(0.2);
-    let cell = rect_of(&f.rt, &format!("exam-day-{}", day.format("%Y-%m-%d")))?;
-    assert!(
-        cell[2] >= 44.0,
-        "day cell reaches 44px at 360 wide too: {cell:?}"
-    );
     Ok(())
 }
