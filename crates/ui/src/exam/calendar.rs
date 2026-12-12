@@ -32,12 +32,11 @@ const ROW_HEIGHT: f32 = 30.0;
 const GAP: Space = Space::INLINE;
 const WEEKDAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
-/// The picker block: the month header, the weekday row, six weeks and, on
-/// desktop, the chosen date. The grid fills the width it is given, so every
-/// cell stays a comfortable tap target at phone width. On a phone the sheet
-/// gives the grid the full window width and the rows and steppers grow to
-/// the touch target. The chosen date then sits pinned in the footer, where
-/// the scroll and a soft keyboard cannot cover it.
+/// The picker block: the month header, the weekday row, six weeks and the
+/// chosen date. The grid fills the width it is given, so every cell stays a
+/// comfortable tap target at phone width. On a phone the sheet gives the
+/// grid the full window width and the rows and steppers grow to the touch
+/// target.
 #[expect(
     clippy::too_many_arguments,
     reason = "a picker is its state, palette, today and form factor"
@@ -54,7 +53,8 @@ pub(super) fn calendar(
         ROW_HEIGHT
     };
     let month = month_of(ui.month);
-    let mut weeks = col().w_full().gap_by(GAP);
+    let week_gap = if mobile { Space::NONE } else { GAP };
+    let mut weeks = col().w_full().gap_by(week_gap);
     let mut day = month.first.saturating_sub(month.lead);
     for _ in 0..6 {
         let mut week = row().w_full().gap_by(GAP);
@@ -95,14 +95,12 @@ pub(super) fn calendar(
         .child(month_header(colors, &month, mobile))
         .child(names)
         .child(weeks);
-    if !mobile {
-        picker = picker.child(
-            text(date_label(ui.date))
-                .font(TextStyle::new(13.0, 600.0))
-                .color(colors.text)
-                .margin_t(Space::INLINE),
-        );
-    }
+    picker = picker.child(
+        text(date_label(ui.date))
+            .font(TextStyle::new(13.0, 600.0))
+            .color(colors.text)
+            .margin_t(Space::INLINE),
+    );
     picker
 }
 
