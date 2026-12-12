@@ -3,8 +3,7 @@
 use rune::{Key, KeyEvent, Tx};
 
 use super::{State, UiAction, View, dispatch, keymap, keymap::Action};
-use crate::{browse, nav::close_help};
-
+use crate::{browse, decks, nav::close_help};
 /// Keys the app handles once no focused control takes them.
 #[expect(
     clippy::wildcard_enum_match_arm,
@@ -30,6 +29,15 @@ pub fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     {
         return dispatch_key(state, UiAction::Reveal, tx);
     }
+    // Bare Enter studies the deck the arrows selected. It stays fixed, like
+    // Review's Enter, and a dialog or the search field keeps its Enter.
+    if state.view == View::Decks
+        && matches!(event.key, Key::Enter)
+        && !modified
+        && !decks::navigation_blocked(state)
+    {
+        return dispatch_key(state, UiAction::StudySelectedDeck, tx);
+    }
     if let Some(action) = keymap::action_for(state, event) {
         return dispatch_key(state, action.ui_action(), tx);
     }
@@ -39,6 +47,14 @@ pub fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if state.view == View::Browse
         && matches!(event.key, Key::Up | Key::Down)
         && browse::navigation_keys(state, event, tx)
+    {
+        return true;
+    }
+    // The Decks list walks the same way when nothing on the page owns the
+    // arrows. The search field keeps them while it is focused.
+    if state.view == View::Decks
+        && matches!(event.key, Key::Up | Key::Down | Key::Left | Key::Right)
+        && decks::navigation_keys(state, event, tx)
     {
         return true;
     }

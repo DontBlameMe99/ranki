@@ -2,7 +2,8 @@
 //! virtualized table.
 
 use super::{click_key, click_label, no_save, placed, press, seed, text};
-use crate::app::Confirmation;
+use crate::app::{Confirmation, View};
+use crate::study_ahead;
 use rune::{Key, Mods};
 
 #[test]
@@ -251,6 +252,208 @@ fn kit_dialogs_show_the_hand_only_on_controls() -> Result<(), String> {
         cursor_at(&mut f.rt, (dialog[0] + 3.0, dialog[1] + dialog[3] * 0.5)),
         rune::Cursor::Default,
         "confirmation panel"
+    );
+    Ok(())
+}
+
+/// The seeded deck plus Alpha, Beta, and a Beta subdeck, folded shut.
+fn three_decks() -> Result<(super::Fixture, ranki_model::Id), String> {
+    let mut f = seed(1, no_save())?;
+    for name in ["Alpha", "Beta", "Beta::Child"] {
+        f.rt.state
+            .store
+            .create_deck(name)
+            .map_err(|error| error.to_string())?;
+    }
+    f.rt.update(|state, _tx| state.reload_collection());
+    f.rt.frame(1.0);
+    let beta =
+        f.rt.state
+            .store
+            .decks()
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .find(|deck| deck.name == "Beta")
+            .ok_or("Beta missing")?
+            .id;
+    Ok((f, beta))
+}
+
+fn cursor(f: &super::Fixture) -> Option<String> {
+    f.rt.state.decks_ui.cursor.clone()
+}
+
+#[test]
+fn arrows_move_the_cursor_and_enter_studies_the_selected_deck()
+-> Result<(), String> {
+    let (mut f, beta) = three_decks()?;
+    assert_eq!(cursor(&f), None, "no cursor until an arrow moves it");
+    press(&mut f.rt, Key::Down, Mods::default());
+    assert_eq!(cursor(&f).as_deref(), Some("Alpha"));
+    press(&mut f.rt, Key::Down, Mods::default());
+    assert_eq!(cursor(&f).as_deref(), Some("Beta"));
+    press(&mut f.rt, Key::Down, Mods::default());
+    assert_eq!(
+        cursor(&f).as_deref(),
+        Some("Seeded"),
+        "a folded subdeck is not a stop"
+    );
+    press(&mut f.rt, Key::Up, Mods::default());
+    assert_eq!(cursor(&f).as_deref(), Some("Beta"));
+    press(&mut f.rt, Key::Right, Mods::default());
+    assert!(
+        f.rt.state.expanded.contains("Beta"),
+        "Right expands the cursor deck"
+    );
+    press(&mut f.rt, Key::Right, Mods::default());
+    assert_eq!(
+        cursor(&f).as_deref(),
+        Some("Beta::Child"),
+        "Right on an open deck steps into its first subdeck"
+    );
+    press(&mut f.rt, Key::Left, Mods::default());
+    assert_eq!(
+        cursor(&f).as_deref(),
+        Some("Beta"),
+        "Left on a shut leaf steps to its parent"
+    );
+    press(&mut f.rt, Key::Left, Mods::default());
+    assert!(
+        !f.rt.state.expanded.contains("Beta"),
+        "Left folds the cursor deck shut"
+    );
+    press(&mut f.rt, Key::Enter, Mods::default());
+    assert_eq!(f.rt.state.view, View::Review, "Enter studies from Decks");
+    assert!(!f.rt.state.review.scope_all, "the session is one deck");
+    assert_eq!(f.rt.state.selected, Some(beta), "the session is Beta");
+    Ok(())
+}
+
+#[test]
+fn space_studies_the_cursor_deck_or_all_decks_without_one() -> Result<(), String>
+{
+    let (mut f, _) = three_decks()?;
+    press(&mut f.rt, Key::Text(" ".to_owned()), Mods::default());
+    assert_eq!(f.rt.state.view, View::Review);
+    assert!(
+        f.rt.state.review.scope_all,
+        "Space with no cursor studies every deck"
+    );
+    let (mut f, beta) = three_decks()?;
+    press(&mut f.rt, Key::Down, Mods::default());
+    press(&mut f.rt, Key::Down, Mods::default());
+    press(&mut f.rt, Key::Text(" ".to_owned()), Mods::default());
+    assert_eq!(f.rt.state.view, View::Review);
+    assert!(
+        !f.rt.state.review.scope_all,
+        "Space with a cursor studies that deck"
+    );
+    assert_eq!(f.rt.state.selected, Some(beta));
+    Ok(())
+}
+
+#[test]
+fn up_from_no_cursor_selects_the_last_visible_deck() -> Result<(), String> {
+    let (mut f, _) = three_decks()?;
+    press(&mut f.rt, Key::Up, Mods::default());
+    assert_eq!(cursor(&f).as_deref(), Some("Seeded"));
+    Ok(())
+}
+
+#[test]
+fn the_search_field_keeps_its_arrows_and_filtering_clears_the_cursor()
+-> Result<(), String> {
+    let (mut f, _) = three_decks()?;
+    press(&mut f.rt, Key::Down, Mods::default());
+    press(&mut f.rt, Key::Down, Mods::default());
+    assert_eq!(cursor(&f).as_deref(), Some("Beta"));
+    click_key(&mut f.rt, "decks-search")?;
+    text(&mut f.rt, "Alpha");
+    f.rt.frame(0.5);
+    assert_eq!(cursor(&f), None, "filtering Beta out clears the cursor");
+    press(&mut f.rt, Key::Down, Mods::default());
+    assert_eq!(
+        cursor(&f),
+        None,
+        "Down in the search field does not move the cursor"
+    );
+    press(&mut f.rt, Key::Left, Mods::default());
+    assert_eq!(cursor(&f), None, "Left stays in the search field too");
+    assert_eq!(f.rt.state.decks_ui.search.text, "Alpha");
+    Ok(())
+}
+
+#[test]
+fn space_after_arrows_studies_the_cursor_not_a_clicked_button()
+-> Result<(), String> {
+    let (mut f, _) = three_decks()?;
+    let alpha =
+        f.rt.state
+            .store
+            .decks()
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .find(|deck| deck.name == "Alpha")
+            .ok_or("Alpha missing")?
+            .id;
+    click_key(&mut f.rt, "decks-chevron-Beta")?;
+    assert!(f.rt.state.expanded.contains("Beta"));
+    f.rt.update(|_, tx| tx.focus("decks-chevron-Beta", true));
+    f.rt.frame(0.2);
+    press(&mut f.rt, Key::Down, Mods::default());
+    assert_eq!(cursor(&f).as_deref(), Some("Alpha"));
+    press(&mut f.rt, Key::Text(" ".to_owned()), Mods::default());
+    assert_eq!(
+        f.rt.state.view,
+        View::Review,
+        "Space studies the cursor deck instead of pressing the chevron again"
+    );
+    assert_eq!(f.rt.state.selected, Some(alpha));
+    assert!(
+        f.rt.state.expanded.contains("Beta"),
+        "the chevron was not pressed again"
+    );
+    Ok(())
+}
+
+#[test]
+fn folding_an_ancestor_with_the_mouse_clears_a_hidden_cursor()
+-> Result<(), String> {
+    let (mut f, _) = three_decks()?;
+    press(&mut f.rt, Key::Down, Mods::default());
+    press(&mut f.rt, Key::Down, Mods::default());
+    press(&mut f.rt, Key::Right, Mods::default());
+    press(&mut f.rt, Key::Right, Mods::default());
+    assert_eq!(cursor(&f).as_deref(), Some("Beta::Child"));
+    click_key(&mut f.rt, "decks-chevron-Beta")?;
+    f.rt.frame(0.5);
+    assert_eq!(
+        cursor(&f),
+        None,
+        "a cursor under a folded ancestor does not survive hidden"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_study_ahead_dialog_blocks_deck_arrows_and_enter() -> Result<(), String> {
+    let (mut f, beta) = three_decks()?;
+    press(&mut f.rt, Key::Down, Mods::default());
+    assert_eq!(cursor(&f).as_deref(), Some("Alpha"));
+    f.rt.update(|state, _tx| study_ahead::open(state, beta));
+    f.rt.frame(0.2);
+    assert!(f.rt.state.study_ahead.is_open());
+    press(&mut f.rt, Key::Down, Mods::default());
+    assert_eq!(
+        cursor(&f).as_deref(),
+        Some("Alpha"),
+        "Down behind the dialog does not move the cursor"
+    );
+    press(&mut f.rt, Key::Enter, Mods::default());
+    assert_eq!(
+        f.rt.state.view,
+        View::Decks,
+        "Enter behind the dialog does not study the cursor deck"
     );
     Ok(())
 }
