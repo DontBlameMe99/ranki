@@ -16,7 +16,7 @@ use crate::app::State as AppState;
 use crate::components;
 use crate::icons;
 use crate::theme::alpha;
-use crate::theme::{Bordered, Palette, Rounding};
+use crate::theme::{Bordered, MOBILE_TOUCH_TARGET, Palette, Rounding};
 
 use super::Month;
 use super::State;
@@ -28,17 +28,19 @@ use super::shift_month;
 use crate::theme::Pad;
 use crate::theme::Space;
 
-const DESKTOP_ROW_HEIGHT: f32 = 30.0;
-const MOBILE_ROW_HEIGHT: f32 = 44.0;
+const ROW_HEIGHT: f32 = 30.0;
 const GAP: Space = Space::INLINE;
 const WEEKDAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
-/// The picker block: the month header, the weekday row, six weeks and the
-/// chosen date. The grid fills the dialog's width, so every cell stays a
-/// comfortable tap target at phone width.
+/// The picker block: the month header, the weekday row, six weeks and, on
+/// desktop, the chosen date. The grid fills the width it is given, so every
+/// cell stays a comfortable tap target at phone width. On a phone the sheet
+/// gives the grid the full window width and the rows and steppers grow to
+/// the touch target. The chosen date then sits pinned in the footer, where
+/// the scroll and a soft keyboard cannot cover it.
 #[expect(
     clippy::too_many_arguments,
-    reason = "a calendar takes its state, palette, today, and mobile flag"
+    reason = "a picker is its state, palette, today and form factor"
 )]
 pub(super) fn calendar(
     ui: &State,
@@ -46,13 +48,19 @@ pub(super) fn calendar(
     today: i64,
     mobile: bool,
 ) -> El {
+    let row_height = if mobile {
+        MOBILE_TOUCH_TARGET
+    } else {
+        ROW_HEIGHT
+    };
     let month = month_of(ui.month);
     let mut weeks = col().w_full().gap_by(GAP);
     let mut day = month.first.saturating_sub(month.lead);
     for _ in 0..6 {
         let mut week = row().w_full().gap_by(GAP);
         for _ in 0..7 {
-            week = week.child(day_cell(ui, colors, today, &month, day, mobile));
+            week = week
+                .child(day_cell(ui, colors, today, &month, day, row_height));
             day = day.saturating_add(1);
         }
         weeks = weeks.child(week);
@@ -67,24 +75,35 @@ pub(super) fn calendar(
             ),
         );
     }
-    col()
+    let mut picker = col()
         .key("exam-calendar")
         .role("group")
         .label("Exam date")
         .w_full()
         .gap_by(Space::INLINE)
-        .pad(Space::RELATED)
         .rounded(Rounding::Control)
-        .fill(colors.surface0)
+        .fill(colors.surface0);
+    picker = if mobile {
+        picker
+            .pad_t(Space::INLINE)
+            .pad_b(Space::INLINE)
+            .pad_x(Space::NONE)
+    } else {
+        picker.pad(Space::RELATED)
+    };
+    picker = picker
         .child(month_header(colors, &month, mobile))
         .child(names)
-        .child(weeks)
-        .child(
+        .child(weeks);
+    if !mobile {
+        picker = picker.child(
             text(date_label(ui.date))
                 .font(TextStyle::new(13.0, 600.0))
                 .color(colors.text)
                 .margin_t(Space::INLINE),
-        )
+        );
+    }
+    picker
 }
 
 fn month_header(colors: Palette, month: &Month, mobile: bool) -> El {
@@ -134,15 +153,14 @@ fn step_button(
     label: &'static str,
     mobile: bool,
 ) -> El {
-    let side = if mobile { MOBILE_ROW_HEIGHT } else { 28.0 };
-    let height = if mobile {
-        MOBILE_ROW_HEIGHT
+    let (width, height) = if mobile {
+        (MOBILE_TOUCH_TARGET, MOBILE_TOUCH_TARGET)
     } else {
-        DESKTOP_ROW_HEIGHT
+        (28.0, ROW_HEIGHT)
     };
     row()
         .key(key)
-        .w(side)
+        .w(width)
         .h(height)
         .items_center()
         .justify_center()
@@ -168,13 +186,8 @@ fn day_cell(
     today: i64,
     month: &Month,
     day: i64,
-    mobile: bool,
+    row_height: f32,
 ) -> El {
-    let row_height = if mobile {
-        MOBILE_ROW_HEIGHT
-    } else {
-        DESKTOP_ROW_HEIGHT
-    };
     let in_month =
         day >= month.first && day < month.first.saturating_add(month.len);
     let selectable = day > today;
