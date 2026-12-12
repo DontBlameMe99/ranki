@@ -58,6 +58,9 @@ pub const OCCLUSION_HEADER_MB: Space = Space::BLOCK;
 pub const OCCLUSION_LABEL_GAP: Space = Space::GROUP;
 pub const MASK_HANDLE_SIZE: f32 = 22.0;
 pub const CLOZE_SPAN_PAD_X: f32 = 6.0;
+/// Hit size of the remove handle. Rune hit-tests the element rect itself, so the
+/// 44px target is a transparent wrapper around the 22px visual circle.
+pub const MASK_HIT_SIZE: f32 = 44.0;
 
 /// Any size and weight in the form's font stack.
 #[must_use]

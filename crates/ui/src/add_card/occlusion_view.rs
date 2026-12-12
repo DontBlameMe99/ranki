@@ -388,15 +388,13 @@ pub(super) fn occlusion_editor(
                     y + Space::INLINE.px() * 0.5,
                 )
             };
+            let hit_pad = (s::MASK_HIT_SIZE - s::MASK_HANDLE_SIZE) / 2.0;
             canvas = canvas.child(
                 row()
                     .key("io-mask-remove")
-                    .absolute(handle_x, handle_y)
-                    .size(s::MASK_HANDLE_SIZE, s::MASK_HANDLE_SIZE)
+                    .absolute(handle_x - hit_pad, handle_y - hit_pad)
+                    .size(s::MASK_HIT_SIZE, s::MASK_HIT_SIZE)
                     .center()
-                    .rounded(theme::Rounding::Pill)
-                    .fill(colors.crust)
-                    .rim(colors.peach)
                     .role("button")
                     .label("Remove mask")
                     .tip("Remove mask")
@@ -404,11 +402,19 @@ pub(super) fn occlusion_editor(
                         s.add.occlusion.remove_mask(number);
                         tx.instant();
                     })
-                    .child(components::icon(
-                        &icons::X_THIN,
-                        10.0,
-                        colors.peach,
-                    )),
+                    .child(
+                        row()
+                            .size(s::MASK_HANDLE_SIZE, s::MASK_HANDLE_SIZE)
+                            .center()
+                            .rounded(theme::Rounding::Pill)
+                            .fill(colors.crust)
+                            .rim(colors.peach)
+                            .child(components::icon(
+                                &icons::X_THIN,
+                                10.0,
+                                colors.peach,
+                            )),
+                    ),
             );
         }
     }
