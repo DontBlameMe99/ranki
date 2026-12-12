@@ -81,7 +81,7 @@ pub fn icon_tile(hue: Color, glyph: &'static Icon) -> El {
 }
 
 /// The square an icon-only control takes, and the icon inside it.
-pub(crate) const ICON_BUTTON_TARGET: f32 = 36.0;
+pub(crate) const ICON_BUTTON_TARGET: f32 = 44.0;
 pub(crate) const ICON_BUTTON_GLYPH: f32 = 18.0;
 
 /// A square icon-only control in one of the button tones. `label` names the

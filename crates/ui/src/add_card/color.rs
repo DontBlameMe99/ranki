@@ -243,7 +243,7 @@ pub(super) fn color_popup(
                         &icons::CHECK,
                         "Apply",
                     )
-                    .h(theme::COMPACT_BUTTON_HEIGHT)
+                    .h(theme::BUTTON_HEIGHT)
                     .pad_x(Space::RELATED)
                     .rounded(Rounding::Control)
                     .on_press_tx(

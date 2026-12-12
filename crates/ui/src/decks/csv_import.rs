@@ -565,7 +565,7 @@ fn chips(
                 .label(label.clone())
                 .checked(*picked)
                 .focusable(true)
-                .h(34.0)
+                .h(44.0)
                 .min_w(0.0)
                 .shrink()
                 .pad_x(Space::RELATED)

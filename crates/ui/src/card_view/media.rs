@@ -143,6 +143,7 @@ fn media_row(
     let path = media_path(&state.options.paths.media_dir, name);
     let mut row_el = row()
         .items_center()
+        .min_h(44.0)
         .gap_by(Space::GROUP)
         .pad_x(Space::RELATED)
         .pad_y(Space::INLINE)
