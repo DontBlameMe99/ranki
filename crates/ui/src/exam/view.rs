@@ -44,11 +44,7 @@ pub(super) fn body(
     mobile: bool,
 ) -> El {
     let today = local_day(now_secs());
-    let fields_gap = if mobile {
-        Space::INLINE
-    } else {
-        Space::RELATED
-    };
+    let fields_gap = if mobile { Space::INLINE } else { Space::GROUP };
     let mut fields = col()
         .key("exam-fields")
         .w_full()
@@ -110,9 +106,9 @@ fn preview_block(
         .fill(colors.surface0);
     block = if mobile {
         block
-            .gap_by(Space::GROUP)
+            .gap_by(Space::INLINE)
             .pad_x(Space::RELATED)
-            .pad_t(Space::GROUP)
+            .pad_t(Space::INLINE)
             .pad_b(Space::NONE)
     } else {
         block.gap_by(Space::GROUP).pad(Space::RELATED)
@@ -126,7 +122,7 @@ fn preview_block(
     };
     let projection = &status.projection;
     let covered = projection.unseen.saturating_sub(projection.shortfall.cards);
-    let row_gap = Space::GROUP;
+    let row_gap = if mobile { Space::GROUP } else { Space::INLINE };
     block = block.child(stat_rows(colors, projection, row_gap));
     if projection.behind {
         block = block.child(
@@ -138,6 +134,13 @@ fn preview_block(
     if projection.feasible() {
         return block;
     }
+    block = block.child(
+        text(shortfall_text(projection, covered))
+            .font(TextStyle::new(13.0, 600.0))
+            .color(colors.peach)
+            .wrap()
+            .min_w(0.0),
+    );
     block.child(
         text(format!(
             "Raise the cap, shrink the buffer, or cover {}%.",
@@ -245,7 +248,10 @@ fn stat_row(
         words = words.child(
             text(caption)
                 .font(TextStyle::new(11.0, 400.0))
-                .color(colors.overlay),
+                .color(colors.subtext)
+                .min_w(0.0)
+                .truncate()
+                .help_when_truncated(caption),
         );
     }
     row()
@@ -277,17 +283,11 @@ pub(super) fn blocked_reason(preview: Option<&ExamStatus>) -> Option<String> {
 
 const DISABLED_ALPHA: f32 = 0.45;
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a footer is its style, stored flag, block reason and chosen date"
-)]
 pub(super) fn footer(
     style: Style,
     stored: bool,
     blocked: Option<&String>,
-    chosen_date: Option<String>,
 ) -> El {
-    let colors = style.colors;
     let mut actions = row()
         .w_full()
         .items_center()
@@ -314,35 +314,11 @@ pub(super) fn footer(
         "Save",
         None,
     );
-    if let Some(reason) = blocked {
-        actions = actions.child(
-            text(reason.clone())
-                .key("exam-save-blocked")
-                .font(TextStyle::new(13.0, 600.0))
-                .color(colors.peach)
-                .wrap()
-                .min_w(0.0)
-                .grow(1.0),
-        );
+    if blocked.is_some() {
         save_button = save_button.disabled(true).dim(DISABLED_ALPHA);
     } else {
         save_button = save_button
             .on_press_tx(|state: &mut AppState, _tx: &mut Tx| save(state));
     }
-    actions = actions.child(save_button);
-    let Some(date) = chosen_date else {
-        return actions;
-    };
-    col()
-        .w_full()
-        .gap_by(Space::GROUP)
-        .child(
-            row().w_full().justify_center().child(
-                text(date)
-                    .key("exam-chosen-date")
-                    .font(TextStyle::new(13.0, 600.0))
-                    .color(colors.text),
-            ),
-        )
-        .child(actions)
+    actions.child(save_button)
 }

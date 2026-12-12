@@ -39,20 +39,13 @@ fn open_with(
 fn infeasible_plan_blocks_save_and_enter() -> Result<(), String> {
     let mut f = seed(3, no_save())?;
     open_with(&mut f, 1, 1)?;
-    assert!(f.rt.find("exam-save-blocked").is_some(), "blocked reason");
     click_key(&mut f.rt, "exam-save")?;
     assert!(f.rt.state.exam.deck.is_some(), "disabled Save keeps dialog");
     press(&mut f.rt, Key::Enter, Mods::default());
     assert!(f.rt.state.exam.deck.is_some(), "Enter keeps dialog");
-    let error =
-        f.rt.state
-            .exam
-            .error
-            .as_deref()
-            .ok_or("Enter refusal sets an error")?;
     assert!(
-        error.starts_with("Only 1 of 3 cards fit before the exam"),
-        "error reads {error}"
+        f.rt.state.exam.error.is_none(),
+        "refusal stays silent: save is already disabled"
     );
     Ok(())
 }
@@ -89,10 +82,6 @@ fn phone_sheet_cells_reach_the_touch_target() -> Result<(), String> {
     assert!(
         stepper[2] >= 44.0 && stepper[3] >= 44.0,
         "month stepper reaches 44px: {stepper:?}"
-    );
-    assert!(
-        f.rt.find("exam-chosen-date").is_some(),
-        "chosen date pinned"
     );
     Ok(())
 }

@@ -248,10 +248,9 @@ pub fn save(state: &mut AppState) {
     // this function directly, so the gate lives here as well: recompute the
     // projection from the form as it stands and refuse an infeasible plan.
     if let Ok(status) = preview(state)
-        && let Some(reason) = view::blocked_reason(Some(&status))
+        && view::blocked_reason(Some(&status)).is_some()
     {
         state.exam.preview = Some(Ok(status));
-        state.exam.error = Some(reason);
         return;
     }
     let plan = match draft(state) {
@@ -473,7 +472,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
     let style = theme::Style::new(colors, state.theme());
     let kit = state.kit();
     let (mut width, mut height, mobile) =
-        components::dialog_size(state, cx, 480.0, 752.0);
+        components::dialog_size(state, cx, 480.0, 768.0);
     if mobile {
         // A phone width opens as a full width sheet, so the calendar grid
         // gets the window width and its cells reach the touch target.
@@ -492,18 +491,12 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
     let status = preview.and_then(|result| result.as_ref().ok());
     let body = view::body(&state.exam, &kit, colors, status, mobile);
     let blocked = view::blocked_reason(status);
-    let chosen_date = mobile.then(|| date_label(state.exam.date));
     let dialog =
         components::Modal::new("exam", title, width, height, body, close)
             .keys(|app, event, _tx| {
                 components::escape_enter(app, event, close, save)
             })
-            .footer(view::footer(
-                style,
-                state.exam.stored,
-                blocked.as_ref(),
-                chosen_date,
-            ))
+            .footer(view::footer(style, state.exam.stored, blocked.as_ref()))
             .error(error.cloned())
             .inset_if_mobile(mobile)
             .sheet(mobile);

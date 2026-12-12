@@ -2,6 +2,7 @@
 
 use super::{State, ToastKind};
 use crate::add_card;
+use crate::exam;
 
 impl State {
     /// Caches the collection's decks and note models, and drops screen caches
@@ -20,6 +21,9 @@ impl State {
         self.decks_ui.mark_stale();
         self.statistics.mark_stale();
         self.browse.mark_stale();
+        if self.exam.deck.is_some() {
+            exam::refresh_preview(self);
+        }
         // While writes are owed, the settings cache holds their optimistic
         // values. Clearing it would let the next poll reload pre-write
         // values and build later edits on them.
