@@ -7,6 +7,7 @@ use ranki_model::FilteredSearchTerm;
 use ranki_model::Id;
 use rune::{Cursor, Cx, El, TextEdit, Tx, col, row, text};
 use rune_kit as kit;
+use std::sync::Arc;
 
 use crate::app::{State as AppState, ToastKind};
 use crate::browse::{AfterWrite, Outcome, queue_write};
@@ -307,7 +308,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
             "Reschedule cards based on my answers",
             "Whether your answers change the cards' real intervals. Off keeps their schedule.",
             form.reschedule,
-            |state: &mut AppState| {
+            |state: &mut AppState, _tx: &mut Tx| {
                 state.filtered_deck.reschedule =
                     !state.filtered_deck.reschedule;
             },
@@ -507,10 +508,14 @@ fn toggle_row<F>(
     toggle: F,
 ) -> El
 where
-    F: Fn(&mut AppState) + 'static,
+    F: Fn(&mut AppState, &mut Tx) + 'static,
 {
     let colors = style.colors;
+    let shared = Arc::new(toggle);
+    let row_toggle = Arc::clone(&shared);
     row()
+        .on_press_tx(move |state, tx| row_toggle(state, tx))
+        .min_h(44.0)
         .w_full()
         .min_w(0.0)
         .items_center()
@@ -529,7 +534,7 @@ where
             kit::Switch::new(on)
                 .label(label)
                 .hide_label()
-                .on_toggle(toggle)
+                .on_toggle_tx(move |state, tx| shared(state, tx))
                 .build(kit)
                 .cursor(Cursor::Pointer)
                 .key(format!("filtered-deck-toggle-{label}")),

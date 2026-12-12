@@ -180,6 +180,7 @@ fn footer_action<F>(
     key: Option<String>,
     icon: Option<&'static Icon>,
     enabled: bool,
+    height: f32,
     on_press: F,
 ) -> El
 where
@@ -205,7 +206,7 @@ where
         .key(format!("footer-{id}"))
         .role("button")
         .label(label)
-        .h(36.0)
+        .h(height)
         .pad_x(Space::nearest(padding))
         .gap_by(Space::nearest(gap))
         .items_center()
@@ -240,6 +241,11 @@ pub(super) fn footer(state: &AppState) -> El {
     let spring = land(animations().settle, state.animations());
     let full = state.width >= FULL_FOOTER_WIDTH;
     let keys = full && !theme::is_mobile_width(state.width);
+    let height = if theme::is_mobile_width(state.width) {
+        theme::BUTTON_HEIGHT
+    } else {
+        theme::COMPACT_BUTTON_HEIGHT
+    };
     let (edit, add) = if full {
         ("Edit card", "Add card")
     } else {
@@ -264,6 +270,7 @@ pub(super) fn footer(state: &AppState) -> El {
                 hint(Action::Undo),
                 Some(&icons::UNDO),
                 !state.review.undo.is_empty(),
+                height,
                 |app: &mut AppState, tx: &mut Tx| {
                     dispatch(app, UiAction::Undo, tx);
                 },
@@ -276,6 +283,7 @@ pub(super) fn footer(state: &AppState) -> El {
                 hint(Action::Shortcuts),
                 None,
                 true,
+                height,
                 |app: &mut AppState, _tx: &mut Tx| {
                     app.help_open = true;
                 },
@@ -290,6 +298,7 @@ pub(super) fn footer(state: &AppState) -> El {
                 hint(Action::EditCard),
                 Some(&icons::PENCIL),
                 state.review.current.is_some(),
+                height,
                 |app: &mut AppState, tx: &mut Tx| {
                     dispatch(app, UiAction::EditCard, tx);
                 },
@@ -302,6 +311,7 @@ pub(super) fn footer(state: &AppState) -> El {
                 hint(Action::AddCard),
                 Some(&icons::PLUS),
                 true,
+                height,
                 |app: &mut AppState, tx: &mut Tx| {
                     dispatch(app, UiAction::OpenAdd, tx);
                 },

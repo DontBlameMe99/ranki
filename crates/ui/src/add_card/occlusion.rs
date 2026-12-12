@@ -70,6 +70,7 @@ pub(super) enum DragState {
         moves_down: bool,
         snapshot: Snapshot,
         moved: bool,
+        from_corner: bool,
     },
 }
 
@@ -140,6 +141,70 @@ impl Occlusion {
             .map(|(index, _)| index)
     }
 
+    /// The `Resize` drag the secondary press starts, reused by a primary
+    /// press that lands on a selected mask corner. Touch has no secondary
+    /// press, so without the corner grab a mask cannot be resized by finger.
+    fn resize_drag(
+        &self,
+        index: usize,
+        point: (f32, f32),
+        from_corner: bool,
+    ) -> Option<DragState> {
+        let mask = self.masks.get(index)?;
+        let snapshot = Snapshot::of(mask);
+        let rect = mask.rect;
+        let right = point.0 >= rect.left + rect.width / 2.0;
+        let down = point.1 >= rect.top + rect.height / 2.0;
+        Some(DragState::Resize {
+            index,
+            anchor: (
+                if right {
+                    rect.left
+                } else {
+                    rect.left + rect.width
+                },
+                if down {
+                    rect.top
+                } else {
+                    rect.top + rect.height
+                },
+            ),
+            moves_right: right,
+            moves_down: down,
+            snapshot,
+            moved: false,
+            from_corner,
+        })
+    }
+
+    /// Whether `local` sits within a finger's reach of one of the mask's
+    /// corners, in canvas points. The zone is capped at a quarter of the
+    /// mask size per axis so a small mask keeps a moveable middle.
+    fn near_corner(
+        &self,
+        index: usize,
+        local: (f32, f32),
+        canvas: (f32, f32),
+        size: Option<(f32, f32)>,
+    ) -> bool {
+        let Some(mask) = self.masks.get(index) else {
+            return false;
+        };
+        let img = self.image_rect(size);
+        let rect = mask.rect;
+        let x0 = (img.left + rect.left * img.width) * canvas.0;
+        let x1 = (img.left + (rect.left + rect.width) * img.width) * canvas.0;
+        let y0 = (img.top + rect.top * img.height) * canvas.1;
+        let y1 = (img.top + (rect.top + rect.height) * img.height) * canvas.1;
+        let tol_x = 18.0_f32.min((x1 - x0).abs() * 0.25);
+        let tol_y = 18.0_f32.min((y1 - y0).abs() * 0.25);
+        [(x0, y0), (x1, y0), (x0, y1), (x1, y1)]
+            .iter()
+            .any(|(cx, cy)| {
+                (local.0 - cx).abs() <= tol_x && (local.1 - cy).abs() <= tol_y
+            })
+    }
+
     pub(super) fn press(
         &mut self,
         local: (f32, f32),
@@ -154,62 +219,51 @@ impl Occlusion {
             return false;
         };
         let hit = self.mask_at(point);
+        let was_selected = self.selected;
         if hit.is_some() || matches!(button, PointerButton::Primary) {
             self.selected = hit;
             self.sync_label();
         }
+        let corner_resize = if matches!(button, PointerButton::Primary) {
+            hit.filter(|index| {
+                was_selected == hit
+                    && self.near_corner(*index, local, canvas, size)
+            })
+            .and_then(|index| self.resize_drag(index, point, true))
+        } else {
+            None
+        };
         self.drag = match button {
-            PointerButton::Primary => Some(if let Some(index) = hit {
-                let snapshot = self.masks.get(index).map_or_else(
-                    || Snapshot {
-                        rect: NormalizedRect {
-                            left: 0.0,
-                            top: 0.0,
-                            width: 0.0,
-                            height: 0.0,
+            PointerButton::Primary => corner_resize.or_else(|| {
+                Some(if let Some(index) = hit {
+                    let snapshot = self.masks.get(index).map_or_else(
+                        || Snapshot {
+                            rect: NormalizedRect {
+                                left: 0.0,
+                                top: 0.0,
+                                width: 0.0,
+                                height: 0.0,
+                            },
+                            points: Vec::new(),
+                            font_size: 0.0,
                         },
-                        points: Vec::new(),
-                        font_size: 0.0,
-                    },
-                    Snapshot::of,
-                );
-                DragState::Move {
-                    index,
-                    start: point,
-                    snapshot,
-                }
-            } else {
-                DragState::Draw {
-                    start: point,
-                    end: point,
-                }
-            }),
-            PointerButton::Secondary => hit.and_then(|index| {
-                let mask = self.masks.get(index)?;
-                let snapshot = Snapshot::of(mask);
-                let rect = mask.rect;
-                let right = point.0 >= rect.left + rect.width / 2.0;
-                let down = point.1 >= rect.top + rect.height / 2.0;
-                Some(DragState::Resize {
-                    index,
-                    anchor: (
-                        if right {
-                            rect.left
-                        } else {
-                            rect.left + rect.width
-                        },
-                        if down {
-                            rect.top
-                        } else {
-                            rect.top + rect.height
-                        },
-                    ),
-                    moves_right: right,
-                    moves_down: down,
-                    snapshot,
-                    moved: false,
+                        Snapshot::of,
+                    );
+                    DragState::Move {
+                        index,
+                        start: point,
+                        snapshot,
+                    }
+                } else {
+                    DragState::Draw {
+                        start: point,
+                        end: point,
+                    }
                 })
             }),
+            PointerButton::Secondary => {
+                hit.and_then(|index| self.resize_drag(index, point, false))
+            }
             _ => None,
         };
         self.drag.is_some()
@@ -273,19 +327,22 @@ impl Occlusion {
                 moves_down,
                 snapshot,
                 moved,
+                from_corner,
             } => {
+                // A stored mask can extend past the image edge, which
+                // would push the size past 1.0 and invert the clamp.
                 let width = (if moves_right {
                     point.0 - anchor.0
                 } else {
                     anchor.0 - point.0
                 })
-                .max(MIN_MASK_SIZE);
+                .clamp(MIN_MASK_SIZE, 1.0);
                 let height = (if moves_down {
                     point.1 - anchor.1
                 } else {
                     anchor.1 - point.1
                 })
-                .max(MIN_MASK_SIZE);
+                .clamp(MIN_MASK_SIZE, 1.0);
                 let rect = NormalizedRect {
                     left: (if moves_right {
                         anchor.0
@@ -302,7 +359,9 @@ impl Occlusion {
                     width,
                     height,
                 };
-                if moved && let Some(mask) = self.masks.get_mut(index) {
+                if (moved || from_corner)
+                    && let Some(mask) = self.masks.get_mut(index)
+                {
                     resize(mask, &snapshot, rect);
                 }
                 DragState::Resize {
@@ -312,6 +371,7 @@ impl Occlusion {
                     moves_down,
                     snapshot,
                     moved: true,
+                    from_corner,
                 }
             }
         });
@@ -337,6 +397,7 @@ impl Occlusion {
             DragState::Resize {
                 index,
                 moved: false,
+                from_corner: false,
                 ..
             } => {
                 if index < self.masks.len() {
@@ -709,4 +770,95 @@ mod tests {
 
     // fab41c51 and 7f899b97: loading a stored note must seed the mode it
     // was saved with and map every shape back onto its mask.
+
+    #[test]
+    fn primary_corner_grab_resizes_selected_mask_by_finger() {
+        use super::*;
+
+        fn seeded() -> Occlusion {
+            Occlusion {
+                image: Some(String::from("diagram.png")),
+                masks: vec![OcclusionMask {
+                    shape: MaskShape::Rect,
+                    rect: NormalizedRect {
+                        left: 0.2,
+                        top: 0.2,
+                        width: 0.4,
+                        height: 0.3,
+                    },
+                    ..OcclusionMask::default()
+                }],
+                selected: Some(0),
+                canvas: (400.0, 400.0),
+                ..Occlusion::default()
+            }
+        }
+
+        // Near the top-left corner (80,80 in canvas points): resize from a
+        // finger press, anchored on the opposite corner.
+        let mut state = seeded();
+        assert!(state.press(
+            (88.0, 88.0),
+            (400.0, 400.0),
+            None,
+            PointerButton::Primary
+        ));
+        assert!(
+            matches!(state.drag, Some(DragState::Resize { index: 0, .. })),
+            "corner grab should resize, got {:?}",
+            state.drag
+        );
+        assert!(state.drag_to((40.0, 40.0), (400.0, 400.0), None));
+        let rect = state.masks[0].rect;
+        assert!((rect.left - 0.1).abs() < 0.01, "left moved: {rect:?}");
+        assert!((rect.top - 0.1).abs() < 0.01, "top moved: {rect:?}");
+        assert!((rect.width - 0.5).abs() < 0.01, "width grew: {rect:?}");
+        assert!((rect.height - 0.4).abs() < 0.01, "height grew: {rect:?}");
+
+        // A corner tap that never drags must not delete the mask. That
+        // click-to-delete stays secondary-only.
+        let mut state = seeded();
+        assert!(state.press(
+            (88.0, 88.0),
+            (400.0, 400.0),
+            None,
+            PointerButton::Primary
+        ));
+        state.finish();
+        assert_eq!(state.masks.len(), 1, "corner tap must keep the mask");
+        // Interior grab on the already-selected mask still moves it.
+        let mut state = seeded();
+        assert!(state.press(
+            (160.0, 140.0),
+            (400.0, 400.0),
+            None,
+            PointerButton::Primary
+        ));
+        assert!(
+            matches!(state.drag, Some(DragState::Move { index: 0, .. })),
+            "interior grab should move, got {:?}",
+            state.drag
+        );
+
+        // A stored mask can extend past the image edge (left 0.9 plus
+        // width 0.2). Resizing it must bound the size instead of
+        // inverting the clamp range, which panics.
+        let mut state = seeded();
+        state.masks[0].rect = NormalizedRect {
+            left: 0.9,
+            top: 0.2,
+            width: 0.2,
+            height: 0.3,
+        };
+        assert!(state.press(
+            (362.0, 82.0),
+            (400.0, 400.0),
+            None,
+            PointerButton::Primary
+        ));
+        assert!(state.drag_to((0.0, 80.0), (400.0, 400.0), None));
+        let rect = state.masks[0].rect;
+        assert!(rect.width <= 1.0, "width bounded: {rect:?}");
+        assert!(rect.left >= 0.0, "left in bounds: {rect:?}");
+    }
 }

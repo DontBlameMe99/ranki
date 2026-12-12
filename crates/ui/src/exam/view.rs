@@ -41,13 +41,14 @@ pub(super) fn body(
     kit: &kit::Kit,
     colors: Palette,
     preview: Option<&ExamStatus>,
+    mobile: bool,
 ) -> El {
     let today = local_day(now_secs());
     let mut fields = col()
         .key("exam-fields")
         .w_full()
         .gap_by(Space::RELATED)
-        .child(calendar(ui, colors, today))
+        .child(calendar(ui, colors, today, mobile))
         .child(buffer_field(kit, ui));
     fields = fields.child(
         components::LabelledField::new(kit, "Review cap", &ui.review_cap)

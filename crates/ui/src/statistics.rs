@@ -176,7 +176,7 @@ fn range_picker(colors: Palette, selected: Range) -> El {
                 .checked(picked)
                 .focusable(true)
                 .label(range.label())
-                .h(30.0)
+                .h(44.0)
                 .pad_x(Space::BLOCK)
                 .rounded(Rounding::Chip)
                 .items_center()

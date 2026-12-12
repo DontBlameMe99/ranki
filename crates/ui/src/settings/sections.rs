@@ -93,7 +93,10 @@ pub(super) fn appearance_card(
                 ),
                 amoled_control,
                 colors,
-            ),
+            )
+            .on_press_tx(move |s: &mut AppState, tx| {
+                app::dispatch(s, UiAction::SetAmoled(!amoled), tx);
+            }),
             setting_row(
                 compact,
                 "Animations",
@@ -246,7 +249,9 @@ pub(super) fn study_card(
                 Some("Flag cards you keep forgetting."),
                 leech_control,
                 colors,
-            )),
+            ).on_press_tx(move |s: &mut AppState, _tx| {
+                set_leech_enabled(s, !leech_enabled);
+            })),
             components::text_field(setting_row(
                 compact,
                 "Leech threshold",

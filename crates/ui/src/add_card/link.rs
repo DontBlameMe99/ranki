@@ -173,7 +173,7 @@ pub(super) fn link_popup(
                     &icons::CHECK,
                     "Add link",
                 )
-                .h(theme::COMPACT_BUTTON_HEIGHT)
+                .h(theme::BUTTON_HEIGHT)
                 .pad_x(Space::RELATED)
                 .rounded(Rounding::Control)
                 .on_press_tx(

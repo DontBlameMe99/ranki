@@ -474,6 +474,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
         &kit,
         colors,
         preview.and_then(|result| result.as_ref().ok()),
+        mobile,
     );
     let dialog =
         components::Modal::new("exam", title, width, height, body, close)

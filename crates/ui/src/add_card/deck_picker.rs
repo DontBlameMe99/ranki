@@ -102,7 +102,7 @@ pub(super) fn deck_popup(state: &AppState, kit: &kit::Kit) -> El {
                     "Adds the card to {}.",
                     components::deck_label(&deck.name)
                 ))
-                .h(theme::COMPACT_BUTTON_HEIGHT)
+                .h(theme::BUTTON_HEIGHT)
                 .pad_x(Space::RELATED)
                 .gap_by(Space::GROUP)
                 .items_center()
