@@ -9,8 +9,8 @@ use rune::{Align, Color, El, Span, TextStyle, Tx, el, rich, row, text};
 use super::{
     BrowseSort,
     actions::{
-        edit_card, open_card_menu, open_deck_menu, press_point, select_card,
-        set_sort, toggle_group,
+        edit_card, long_press_card, open_card_menu, open_deck_menu,
+        press_point, set_sort, tap_card, toggle_group,
     },
     data::{BrowseEntry, BrowseGroup, BrowserRow, LEECH_TAG},
     icons::{BOOK, CHEVRON_DOWN, CHEVRON_RIGHT, LAYERS, MORE},
@@ -562,13 +562,28 @@ pub(super) fn card_row(
         .label(label)
         .checked(active)
         .on_press_tx(move |state: &mut AppState, tx| {
-            select_card(state, id, tx);
+            tap_card(state, id, tx);
         })
         .on_secondary_press(move |state: &mut AppState, press, _tx| {
-            open_card_menu(state, id, press);
+            // At a phone width this press is a touch long-press, which enters
+            // touch selection mode. Wider windows keep the right-click menu.
+            if theme::is_mobile_width(state.width) {
+                long_press_card(state, id);
+            } else {
+                open_card_menu(state, id, press);
+            }
         })
         .on_double_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-            edit_card(state, id, note_id, tx);
+            // A double press whose taps toggled in touch selection mode
+            // must not edit: the mode may already have ended by the second
+            // tap when it toggled the last selected card out.
+            let toggled = state.browse.toggled_tap;
+            state.browse.toggled_tap = false;
+            let selecting_now =
+                state.browse.selecting && theme::is_mobile_width(state.width);
+            if !toggled && !selecting_now {
+                edit_card(state, id, note_id, tx);
+            }
         })
         .data(RowHit(id))
         .child(question_element(id, row_data, colors));

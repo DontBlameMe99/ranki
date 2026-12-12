@@ -19,7 +19,7 @@ use crate::app::{
     Confirmation, SetAside, State as AppState, ToastKind, UiAction, View,
     dispatch, note_collection_change, now_secs, set_aside_for_key,
 };
-use crate::{add_card, decks, note_types, review, tags};
+use crate::{add_card, decks, note_types, review, tags, theme};
 
 use super::{
     CardMenu, UndoEntry,
@@ -160,6 +160,7 @@ fn move_selection(state: &mut AppState, step: isize, tx: &mut Tx) {
         if state.browse.selection.primary() != Some(id) {
             state.sound.stop();
         }
+        state.browse.selecting = false;
         state.browse.selection.select(*id);
         let _ = ensure_card_loaded(state, *id);
         tx.scroll_into_view_in("browse-rows", format!("browse-row-{id}"));
@@ -210,6 +211,7 @@ fn rescue_hidden_selection(state: &mut AppState, before: &[Id], selected: Id) {
         return;
     }
     if let Some(id) = nearest_visible(before, &now_visible, selected) {
+        state.browse.selecting = false;
         state.browse.selection.select(id);
         let _ = ensure_card_loaded(state, id);
     }
@@ -235,6 +237,58 @@ pub(super) fn select_card(state: &mut AppState, id: Id, tx: &Tx) {
     state.sound.stop();
     let order = visible_cards(state);
     state.browse.selection.click(id, &order, tx.mods());
+    let _ = ensure_card_loaded(state, id);
+    if let Some(anchor) = state.browse.selection.primary() {
+        let _ = ensure_card_loaded(state, *anchor);
+    }
+}
+
+/// A primary press on a card row. At a phone width a plain tap opens the
+/// card's actions, with Edit first, instead of only filling the preview the
+/// way a desktop click does. In touch selection mode a plain tap toggles the
+/// card, so more cards can join the selection. A press with Shift, Ctrl, or
+/// Cmd keeps the desktop click rules at any width, and any press outside
+/// phone widths leaves touch selection mode.
+pub(super) fn tap_card(state: &mut AppState, id: Id, tx: &Tx) {
+    let mods = tx.mods();
+    let modified = mods.shift || mods.cmd || mods.ctrl;
+    if modified || !theme::is_mobile_width(state.width) {
+        state.browse.selecting = false;
+        state.browse.toggled_tap = false;
+        select_card(state, id, tx);
+        return;
+    }
+    if state.browse.selecting {
+        state.browse.toggled_tap = true;
+        toggle_card(state, id);
+        return;
+    }
+    select_card(state, id, tx);
+    let at = press_point(state, tx);
+    open_card_menu(state, id, at);
+}
+
+/// A long press on a card row, which Rune turns into a secondary press after
+/// holding a finger still for 0.5 seconds within its 8 point slop. At a phone
+/// width it enters touch selection mode with this card in the selection:
+/// long-pressing an already selected card keeps it and enters the mode, and
+/// long-pressing while the mode holds toggles the card like a tap does.
+pub(super) fn long_press_card(state: &mut AppState, id: Id) {
+    // The sound belonged to the preview that is being replaced.
+    state.sound.stop();
+    if !state.browse.selecting && state.browse.selection.contains(&id) {
+        state.browse.selecting = true;
+        let _ = ensure_card_loaded(state, id);
+        return;
+    }
+    toggle_card(state, id);
+}
+
+/// Toggles one card in the selection and keeps touch selection mode in step
+/// with it: the mode holds exactly while the selection does.
+fn toggle_card(state: &mut AppState, id: Id) {
+    state.browse.selection.toggle(id);
+    state.browse.selecting = !state.browse.selection.is_empty();
     let _ = ensure_card_loaded(state, id);
     if let Some(anchor) = state.browse.selection.primary() {
         let _ = ensure_card_loaded(state, *anchor);
@@ -273,6 +327,7 @@ pub(super) fn press_point(state: &AppState, tx: &Tx) -> PointerPress {
 
 pub(super) fn open_card_menu(state: &mut AppState, id: Id, at: PointerPress) {
     if !state.browse.selection.contains(&id) {
+        state.browse.selecting = false;
         state.browse.selection.select(id);
     }
     open_selection_menu(state, id, at);
@@ -1088,6 +1143,7 @@ fn show_removed(state: &mut AppState, ids: &[Id]) {
         .retain(|hit| !picked.contains(&hit.card_id));
     state.browse.rows.retain(|id, _| !picked.contains(id));
     state.browse.selection.clear();
+    state.browse.selecting = false;
     state.browse.menu = None;
     rebuild_browse_entries(state);
 }
