@@ -437,3 +437,20 @@ fn releasing_a_phone_pull_with_reduced_motion_still_syncs() -> Result<(), String
     assert_eq!(await_sync_calls(&calls), 1);
     Ok(())
 }
+
+#[test]
+fn releasing_a_mouse_pull_past_the_depth_syncs() -> Result<(), String> {
+    let (mut f, calls) = pull_seed((390.0, 844.0), false)?;
+    f.rt.pointer_down(195.0, 480.0);
+    f.rt.frame(0.05);
+    for frac in [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0] {
+        f.rt.pointer_move(195.0, 480.0 + 300.0 * frac);
+        f.rt.frame(0.05);
+    }
+    f.rt.pointer_up(195.0, 780.0);
+    for _ in 0..12 {
+        f.rt.frame(0.05);
+    }
+    assert_eq!(await_sync_calls(&calls), 1);
+    Ok(())
+}
