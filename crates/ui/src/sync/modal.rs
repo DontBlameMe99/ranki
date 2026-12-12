@@ -5,7 +5,7 @@ use rune::{Cx, El, Tx, col, row, text};
 use rune_kit::Dialog;
 
 use crate::{
-    app::{State as AppState, View},
+    app::State as AppState,
     components::{self, Tip, Tone},
     icons,
     theme::{self, Pad, Space, TEXT_CAPTION, text_style},
@@ -21,16 +21,16 @@ pub(super) fn overlays(
     _cx: &mut Cx<AppState>,
     layer: &mut Vec<El>,
 ) {
-    let Some(reason) = state.sync.conflict.as_deref() else {
+    if state.sync.conflict.is_none() {
         return;
-    };
+    }
     let colors = state.colors();
     let style = theme::Style::new(colors, state.theme());
     let kit = state.kit();
     let body = body(state, style);
     Dialog::new("sync-conflict", "Sync conflict")
         .preserve_focus_on_body_press(false)
-        .description(detail(state, reason))
+        .description(detail())
         .width((state.width - 32.0).clamp(0.0, 420.0))
         .fit()
         .open(true)
@@ -42,39 +42,9 @@ pub(super) fn overlays(
         .build(&kit, layer);
 }
 
-/// The dialog wording: two whole copies, one replaces the other, and what
-/// the choice does to the screen underneath when it is a study or an edit.
-fn detail(state: &AppState, reason: &str) -> String {
-    let mut detail = format!(
-        "This device and AnkiWeb have different copies: {}. \
-         Choose one whole copy to keep. The other copy will be replaced \
-         by the copy you choose.",
-        capitalized(reason)
-    );
-    match state.view {
-        View::Review => detail.push_str(
-            " Choosing the AnkiWeb copy ends this study session. \
-             Choosing this device copy keeps it.",
-        ),
-        View::AddCard => detail.push_str(
-            " Choosing the AnkiWeb copy discards what you are editing. \
-             Choosing this device copy keeps your place here.",
-        ),
-        View::Decks
-        | View::Browse
-        | View::Settings
-        | View::Statistics
-        | View::NoteTypes
-        | View::Tags => {}
-    }
-    detail
-}
-
-fn capitalized(reason: &str) -> String {
-    let mut characters = reason.chars();
-    characters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(characters).collect()
-    })
+/// The dialog subtext, one short sentence like every other dialog here.
+const fn detail() -> &'static str {
+    "AnkiWeb and this device differ. One replaces the other."
 }
 
 fn body(state: &AppState, style: theme::Style) -> El {
