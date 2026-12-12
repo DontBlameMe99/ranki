@@ -211,6 +211,7 @@ fn rescue_hidden_selection(state: &mut AppState, before: &[Id], selected: Id) {
         return;
     }
     if let Some(id) = nearest_visible(before, &now_visible, selected) {
+        state.browse.selecting = false;
         state.browse.selection.select(id);
         let _ = ensure_card_loaded(state, id);
     }
@@ -324,6 +325,7 @@ pub(super) fn press_point(state: &AppState, tx: &Tx) -> PointerPress {
 
 pub(super) fn open_card_menu(state: &mut AppState, id: Id, at: PointerPress) {
     if !state.browse.selection.contains(&id) {
+        state.browse.selecting = false;
         state.browse.selection.select(id);
     }
     open_selection_menu(state, id, at);

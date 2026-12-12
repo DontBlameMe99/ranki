@@ -574,7 +574,12 @@ pub(super) fn card_row(
             }
         })
         .on_double_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-            edit_card(state, id, note_id, tx);
+            // In touch selection mode the two taps only toggled this card
+            // in and back out, so a double press there must not edit it.
+            if !(state.browse.selecting && theme::is_mobile_width(state.width))
+            {
+                edit_card(state, id, note_id, tx);
+            }
         })
         .data(RowHit(id))
         .child(question_element(id, row_data, colors));

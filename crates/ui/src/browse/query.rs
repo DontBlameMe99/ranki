@@ -173,6 +173,7 @@ fn apply_query(state: &mut AppState, generation: u64, payload: QueryResult) {
             if query_changed {
                 state.browse.expanded.clear();
             }
+            state.browse.selecting = false;
             state.browse.selection.clear();
             state.browse.error =
                 Some(format!("Could not search cards: {error}"));
@@ -212,11 +213,11 @@ fn apply_query(state: &mut AppState, generation: u64, payload: QueryResult) {
 
     let found = hits.iter().map(|hit| hit.card_id).collect::<HashSet<_>>();
     state.browse.selection.retain(|id| found.contains(id));
-    if state.browse.selection.primary().is_none()
-        && let Some(first) = hits.first()
-    {
+    let sourced = state.browse.selection.primary().is_some();
+    if !sourced && let Some(first) = hits.first() {
         state.browse.selection.select(first.card_id);
     }
+    state.browse.selecting &= sourced && !state.browse.selection.is_empty();
     state.browse.hits = hits;
     if query_changed {
         state.browse.expanded.clear();
