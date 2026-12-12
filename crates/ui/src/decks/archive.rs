@@ -142,7 +142,7 @@ pub(super) fn export_dialog(
             "Include scheduling information",
             "Keeps each card's due date and review history. Off starts the cards fresh in Anki.",
             export.with_scheduling,
-            |state: &mut AppState| {
+            |state: &mut AppState, _tx: &mut Tx| {
                 if let Some(export) = state.decks_ui.export.as_mut() {
                     export.with_scheduling = !export.with_scheduling;
                 }
@@ -155,7 +155,7 @@ pub(super) fn export_dialog(
             "Include media",
             "Adds the images and sounds the cards use.",
             export.with_media,
-            |state: &mut AppState| {
+            |state: &mut AppState, _tx: &mut Tx| {
                 if let Some(export) = state.decks_ui.export.as_mut() {
                     export.with_media = !export.with_media;
                 }
@@ -194,10 +194,16 @@ fn choice<F>(
     toggle: F,
 ) -> El
 where
-    F: Fn(&mut AppState) + 'static,
+    F: Fn(&mut AppState, &mut Tx) + 'static,
 {
+    let toggle = std::sync::Arc::new(toggle);
+    let row_toggle = std::sync::Arc::clone(&toggle);
+    // The whole labelled row is the tap target. The switch track alone is
+    // 52x32, under the 44px floor, and its label is the bigger target.
     row()
+        .on_press_tx(move |state, tx| row_toggle(state, tx))
         .w_full()
+        .min_h(44.0)
         .items_center()
         .justify_between()
         .gap_by(Space::BLOCK)
@@ -209,7 +215,7 @@ where
             kit::Switch::new(on)
                 .label(label)
                 .hide_label()
-                .on_toggle(toggle)
+                .on_toggle_tx(move |state, tx| toggle(state, tx))
                 .build(kit)
                 .cursor(Cursor::Pointer)
                 .key(key),
@@ -411,7 +417,7 @@ pub(super) fn import_dialog(
             "Include scheduling information",
             "Keeps each card's due date and review history from the package. Off starts the cards fresh.",
             import.with_scheduling,
-            |state: &mut AppState| {
+            |state: &mut AppState, _tx: &mut Tx| {
                 if let Some(import) = state.decks_ui.import.as_mut() {
                     import.with_scheduling = !import.with_scheduling;
                 }
@@ -424,7 +430,7 @@ pub(super) fn import_dialog(
             "Include media",
             "Copies the images and sounds the cards use.",
             import.with_media,
-            |state: &mut AppState| {
+            |state: &mut AppState, _tx: &mut Tx| {
                 if let Some(import) = state.decks_ui.import.as_mut() {
                     import.with_media = !import.with_media;
                 }

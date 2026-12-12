@@ -645,6 +645,11 @@ fn toggle(app: &AppState, kit: &kit::Kit, colors: theme::Palette) -> El {
         .gap_by(Space::INLINE)
         .child(
             row()
+                .min_h(44.0)
+                .on_press_tx(|state: &mut AppState, _tx| {
+                    state.study_ahead.reschedule =
+                        !state.study_ahead.reschedule;
+                })
                 .w_full()
                 .items_center()
                 .justify_between()

@@ -56,6 +56,9 @@ pub(super) fn backup_card(
                 enabled_control,
                 colors,
             )
+            .on_press_tx(move |s: &mut AppState, _tx| {
+                set_enabled(s, !enabled);
+            })
             .tip_rows(copy.clone()),
         );
         rows.push(components::text_field(setting_row(
