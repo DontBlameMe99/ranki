@@ -49,6 +49,7 @@ use crate::decks::sql_params;
 use crate::decks::stats_from_counts;
 use crate::decks::validate_deck_name;
 use crate::exam;
+use crate::ids::fresh_deck_id;
 use crate::ids::fresh_id;
 use crate::ids::fresh_model_id;
 use crate::ids::insert_model_tables;
@@ -250,7 +251,8 @@ impl Store for Collection {
         let col = records::read_col(&transaction)?;
         let stamp = col_stamp(&col)?;
         let modern = uses_deck_table(&transaction, &col)?;
-        let mut next_id = fresh_id(&transaction, "notes")?;
+        let missing = plan.iter().filter(|entry| entry.1.is_none()).count();
+        let mut next_id = fresh_deck_id(&transaction, &decks, missing)?;
         let mut json_decks = if modern {
             None
         } else {

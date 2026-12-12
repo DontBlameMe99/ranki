@@ -427,6 +427,60 @@ fn open_read_only_reads_uncheckpointed_legacy_wal_without_writing() {
     modern.close().expect("close modern");
 }
 
+#[test]
+fn create_deck_skips_an_id_already_used_by_a_deck() {
+    let (_directory, path) = fixture();
+
+    // A notes row far in the future makes fresh_id return first_id
+    // deterministically, which is what a second process at the same
+    // frozen millisecond would allocate. A deck already holds that id.
+    let first_id = now_secs()
+        .saturating_mul(1_000)
+        .saturating_add(1_000_000_001);
+    {
+        let conn = Connection::open(&path).expect("open raw");
+        conn.execute(
+            "INSERT INTO notes (id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data) \
+             VALUES (?1, 'seed', 1, 0, -1, '', 'front', 0, 0, 0, '')",
+            [first_id - 1],
+        )
+        .expect("seed note");
+        let decks_text: String = conn
+            .query_row("SELECT decks FROM col WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .expect("decks json");
+        let mut decks: Value =
+            serde_json::from_str(&decks_text).expect("parse decks");
+        decks[first_id.to_string()] = json!({
+            "id": first_id, "name": "First", "usn": -1, "mod": 0, "conf": 1,
+            "desc": "", "dyn": 0, "collapsed": false, "browserCollapsed": false,
+            "lrnToday": [0, 0], "revToday": [0, 0], "newToday": [0, 0],
+            "timeToday": [0, 0], "extendNew": 0, "extendRev": 0
+        });
+        conn.execute(
+            "UPDATE col SET decks = ?1 WHERE id = 1",
+            [decks.to_string()],
+        )
+        .expect("seed deck");
+    }
+
+    let mut store = Collection::open(&path).expect("open");
+    let second = store.create_deck("Second").expect("second deck");
+    assert_ne!(second.id, first_id);
+    let decks = store.decks().expect("decks");
+    assert!(
+        decks
+            .iter()
+            .any(|deck| deck.id == first_id && deck.name == "First")
+    );
+    assert!(
+        decks
+            .iter()
+            .any(|deck| deck.id == second.id && deck.name == "Second")
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn remove_deck_deletes_subtree_cards_notes_revlog_and_writes_graves() {

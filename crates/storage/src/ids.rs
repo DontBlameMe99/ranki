@@ -7,6 +7,7 @@ use crate::conn::column_exists;
 use crate::conn::invalid;
 use crate::records;
 use crate::records::models_to_json;
+use ranki_model::Deck;
 use ranki_model::Id;
 use ranki_model::NoteModel;
 use ranki_model::StoreError;
@@ -74,6 +75,51 @@ pub fn fresh_revlog_id(
     Ok(highest.map_or(preferred, |maximum| {
         preferred.max(maximum.saturating_add(1))
     }))
+}
+
+/// Allocates a deck id past every existing deck. `fresh_id` only checks
+/// the notes table, so a new process at the same millisecond can
+/// re-derive an id a deck already holds.
+pub fn fresh_deck_id(
+    conn: &Connection,
+    existing: &[Deck],
+    count: usize,
+) -> Result<Id, StoreError> {
+    let mut id = fresh_id(conn, "notes")?;
+    if let Some(maximum) = existing.iter().map(|deck| deck.id).max()
+        && id <= maximum
+    {
+        id = maximum
+            .checked_add(1)
+            .ok_or_else(|| invalid("id space exhausted"))?;
+    }
+    let has_graves: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'graves')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(backend)?;
+    if has_graves {
+        // Start past every graved id, not just past the first candidate:
+        // hierarchy creation increments from here without rechecking.
+        let graved_max: Option<Id> = conn
+            .query_row("SELECT MAX(oid) FROM graves", [], |row| row.get(0))
+            .map_err(backend)?;
+        if let Some(maximum) = graved_max
+            && id <= maximum
+        {
+            id = maximum
+                .checked_add(1)
+                .ok_or_else(|| invalid("id space exhausted"))?;
+        }
+    }
+    if count > 1 {
+        let last = i64::try_from(count.saturating_sub(1)).unwrap_or(i64::MAX);
+        id.checked_add(last)
+            .ok_or_else(|| invalid("id space exhausted"))?;
+    }
+    Ok(id)
 }
 
 pub fn fresh_model_id(
