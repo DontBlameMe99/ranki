@@ -332,9 +332,16 @@ impl State {
 }
 
 fn with_hover(cell: El, day: i64) -> El {
-    cell.on_hover_change(move |state, inside, _tx| {
-        set_hover(state, day, inside);
-    })
+    // A tap pins the day the same way hover does. Touch has no hover, so
+    // without the press the metrics and outline stay unreachable by finger.
+    cell.role("button")
+        .cursor(rune::Cursor::Pointer)
+        .on_hover_change(move |state, inside, _tx| {
+            set_hover(state, day, inside);
+        })
+        .on_press_tx(move |state, _tx| {
+            set_hover(state, day, true);
+        })
 }
 
 fn set_hover(state: &mut AppState, day: i64, inside: bool) {

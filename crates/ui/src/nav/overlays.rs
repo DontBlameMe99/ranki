@@ -2,7 +2,9 @@
 
 use crate::theme::Pad;
 use crate::theme::Space;
-use rune::{Align, Cx, El, TextStyle, Tx, col, edit_access, el, row, text};
+use rune::{
+    Align, Cursor, Cx, El, TextStyle, Tx, col, edit_access, el, row, text,
+};
 use rune_kit::Dialog;
 
 use crate::{
@@ -282,7 +284,7 @@ fn shortcut_row(
         .filter(|live| live.action == action);
     let mut line = row()
         .w_full()
-        .h(34.0)
+        .h(44.0)
         .items_center()
         .gap_by(Space::GROUP)
         .child(
@@ -380,23 +382,29 @@ fn keycap_button(colors: theme::Palette, action: Action, sequence: &str) -> El {
         action.label(),
         keycap_text(sequence)
     );
-    components::pressable(
-        shades,
-        keycap_shell(Some(28.0), shades.fill)
-            .key(format!("help-key-{}", action.id()))
-            .role("button")
-            .label(label)
-            .focusable(true)
-            .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-                keymap::listen(
-                    state,
-                    action,
-                    theme::is_mobile_width(state.width),
-                );
-                tx.instant();
-            })
-            .child(text(keycap_text(sequence)).font(font).color(ink)),
-    )
+    // The 44px outer row carries the press. The 24px keycap visual inside
+    // it stays the size a keycap reads at, on desktop and phone alike.
+    row()
+        .key(format!("help-key-{}", action.id()))
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .min_w(44.0)
+        .h(44.0)
+        .items_center()
+        .justify_center()
+        .rounded(Rounding::Chip)
+        .hover_fill(shades.hover)
+        .focus_ring(2.0, 2.0, shades.focus)
+        .cursor(Cursor::Pointer)
+        .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+            keymap::listen(state, action, theme::is_mobile_width(state.width));
+            tx.instant();
+        })
+        .child(
+            keycap_shell(Some(28.0), shades.fill)
+                .child(text(keycap_text(sequence)).font(font).color(ink)),
+        )
 }
 
 /// The keycap a listening row shows until a key arrives.
@@ -472,7 +480,7 @@ fn typed_field(
     .grow(1.0)
     .shrink()
     .min_w(90.0)
-    .h(30.0)
+    .h(44.0)
     .on_edit(edit_access(|state: &mut AppState| {
         &mut state.nav.help_draft
     }))
@@ -506,7 +514,8 @@ fn cancel_capture(colors: theme::Palette) -> El {
             .key("help-cancel")
             .role("button")
             .label("Cancel")
-            .h(24.0)
+            .h(44.0)
+            .min_w(44.0)
             .pad_x(Space::GROUP)
             .rounded(Rounding::Chip)
             .items_center()
@@ -533,7 +542,7 @@ fn reset_button(
         style,
         Tone::Ghost,
         &icons::UNDO,
-        22.0,
+        44.0,
         13.0,
         format!(
             "Reset {} to {}",
@@ -605,7 +614,7 @@ fn system_section(colors: theme::Palette) -> El {
 fn system_row(colors: theme::Palette, label: &str, key: &str) -> El {
     row()
         .w_full()
-        .h(34.0)
+        .h(44.0)
         .items_center()
         .gap_by(Space::GROUP)
         .pad_x(Space::GROUP)
