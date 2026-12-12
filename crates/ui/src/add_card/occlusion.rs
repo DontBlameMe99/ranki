@@ -336,15 +336,13 @@ impl Occlusion {
                 } else {
                     anchor.0 - point.0
                 })
-                .max(MIN_MASK_SIZE)
-                .min(1.0);
+                .clamp(MIN_MASK_SIZE, 1.0);
                 let height = (if moves_down {
                     point.1 - anchor.1
                 } else {
                     anchor.1 - point.1
                 })
-                .max(MIN_MASK_SIZE)
-                .min(1.0);
+                .clamp(MIN_MASK_SIZE, 1.0);
                 let rect = NormalizedRect {
                     left: (if moves_right {
                         anchor.0
