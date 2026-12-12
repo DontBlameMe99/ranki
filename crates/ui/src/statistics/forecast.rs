@@ -28,20 +28,28 @@ impl State {
             .unwrap_or_default();
         let mut plot_row =
             plot("stats-forecast-bars", gap_for(bars.len()), PLOT_HEIGHT);
+        let mut shown: Option<String> = None;
         for (index, due) in bars.iter().enumerate() {
             let done = done_for(index, self.forecast_done_today);
-            plot_row =
-                plot_row.child(self.bar_for(due, index, done, peak, colors));
+            let label = forecast_label(self, due, done);
+            let key = format!("stats-forecast-bar-{index}");
+            let picked = self.selected_bar.as_deref() == Some(key.as_str());
+            shown = picked.then(|| label.clone()).or(shown);
+            plot_row = plot_row.child(Self::bar_for(
+                key, due, index, done, peak, colors, label, picked,
+            ));
         }
         card(
             colors,
             "stats-card-forecast",
             "Forecast",
-            Some(format!(
-                "next {}, {} cards due",
-                theme::counted(horizon, "day"),
-                grouped(total)
-            )),
+            Some(shown.unwrap_or_else(|| {
+                format!(
+                    "next {}, {} cards due",
+                    theme::counted(horizon, "day"),
+                    grouped(total)
+                )
+            })),
             None,
         )
         .child(plot_row)
@@ -52,27 +60,30 @@ impl State {
         reason = "one bar needs its day, done count, ceiling, and palette"
     )]
     fn bar_for(
-        &self,
+        key: String,
         due: &DueBar,
         index: usize,
         done: usize,
         peak: usize,
         colors: Palette,
+        label: String,
+        picked: bool,
     ) -> El {
-        let key = format!("stats-forecast-bar-{index}");
         let hue = due_hue(due, index, colors);
         if done == 0 {
-            let label =
-                format!("{}, {} due", self.bar_span(due), grouped(due.due));
-            bar(key, due.due, peak, hue, label)
+            bar(key, due.due, peak, hue, label, picked, colors.text)
         } else {
-            let label = format!(
-                "{}, {} due, {} done today",
-                self.bar_span(due),
-                grouped(due.due),
-                grouped(done)
-            );
-            bar_split(key, due.due, done, peak, hue, colors.green, label)
+            bar_split(
+                key,
+                due.due,
+                done,
+                peak,
+                hue,
+                colors.green,
+                label,
+                picked,
+                colors.text,
+            )
         }
     }
     /// The days one bar covers, for its accessible name.
@@ -84,6 +95,18 @@ impl State {
             "{} to {}",
             short_date(due.first_day, self.collection_start),
             short_date(due.last_day, self.collection_start)
+        )
+    }
+}
+fn forecast_label(state: &State, due: &DueBar, done: usize) -> String {
+    if done == 0 {
+        format!("{}, {} due", state.bar_span(due), grouped(due.due))
+    } else {
+        format!(
+            "{}, {} due, {} done today",
+            state.bar_span(due),
+            grouped(due.due),
+            grouped(done)
         )
     }
 }

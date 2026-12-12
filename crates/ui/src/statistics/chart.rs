@@ -1,8 +1,9 @@
 //! Shared bar-chart pieces for the statistics cards.
 
 use crate::components::Tip;
-use rune::{Color, El, col, el, row, text};
+use rune::{Color, El, Tx, col, el, row, text};
 
+use crate::app::State as AppState;
 use crate::theme::{self, Bordered, Palette, Rounding};
 use crate::theme::{Pad, Space};
 
@@ -92,30 +93,46 @@ pub(super) fn bar(
     peak: usize,
     hue: Color,
     label: String,
+    selected: bool,
+    ink: Color,
 ) -> El {
+    // A press picks the bar wherever the pointer type, and the card header
+    // names it. Pressing it again, or another bar, moves the pick.
+    let press_key = key.clone();
+    let mut filled = el()
+        .key(key)
+        .w_full()
+        .max_w(BAR_MAX)
+        .h(bar_height(value, peak))
+        .rounded(Rounding::Mark)
+        .fill(hue)
+        .label(label.clone());
+    if selected {
+        filled = filled.outline(2.0, -2.0, ink);
+    }
+    bar_column(press_key, label).child(filled)
+}
+
+/// The column a bar stands in: it takes the pointer (and a press) over the
+/// plot's full height, so a finger need not land on the bar itself.
+fn bar_column(key: String, label: String) -> El {
     row()
         // A plot can swap one range's bars for another's, so each column keeps
         // its own identity under the bar it holds. The prefix keeps the bar's
         // own key the one a range counts.
         .key(format!("column-{key}"))
         .grow(1.0)
+        .h_full()
         .min_w(0.0)
         .items_end()
         .justify_center()
-        // The column takes the pointer at the bar's height, from its top to
-        // the baseline.
-        .tip(label.clone())
-        .child(
-            el().key(key)
-                .w_full()
-                .max_w(BAR_MAX)
-                .h(bar_height(value, peak))
-                .rounded(Rounding::Mark)
-                .fill(hue)
-                .label(label),
-        )
+        .tip(label)
+        .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
+            state.statistics.selected_bar =
+                (state.statistics.selected_bar.as_deref() != Some(key.as_str()))
+                    .then(|| key.clone());
+        })
 }
-
 /// One bar split into what is still due on top and what is already done below.
 #[expect(
     clippy::too_many_arguments,
@@ -129,29 +146,27 @@ pub(super) fn bar_split(
     hue: Color,
     done_hue: Color,
     label: String,
+    selected: bool,
+    ink: Color,
 ) -> El {
     let total = due.saturating_add(done);
     let height = bar_height(total, peak);
     let done_height = height * part(done, total) / 1_000.0;
-    row()
-        .key(format!("column-{key}"))
-        .grow(1.0)
-        .min_w(0.0)
-        .items_end()
-        .justify_center()
-        .tip(label.clone())
-        .child(
-            col()
-                .key(key)
-                .w_full()
-                .max_w(BAR_MAX)
-                .h(height)
-                .rounded(Rounding::Mark)
-                .clipped(Rounding::Mark)
-                .child(el().w_full().h(height - done_height).fill(hue))
-                .child(el().w_full().h(done_height).fill(done_hue))
-                .label(label),
-        )
+    let press_key = key.clone();
+    let mut filled = col()
+        .key(key)
+        .w_full()
+        .max_w(BAR_MAX)
+        .h(height)
+        .rounded(Rounding::Mark)
+        .clipped(Rounding::Mark)
+        .child(el().w_full().h(height - done_height).fill(hue))
+        .child(el().w_full().h(done_height).fill(done_hue))
+        .label(label.clone());
+    if selected {
+        filled = filled.outline(2.0, -2.0, ink);
+    }
+    bar_column(press_key, label).child(filled)
 }
 
 /// The row an axis sits in, above the dates of a plot.

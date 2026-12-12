@@ -53,6 +53,11 @@ pub struct State {
     pub totals: DeckStats,
     pub error: Option<String>,
     pub hover: Option<i64>,
+    /// Day tapped on the heatmap, shown until it is tapped again. A finger
+    /// cannot hover, so the tap is what picks the day on touch.
+    pub selected_day: Option<i64>,
+    /// Bar tapped in a chart, by key, shown until it is tapped again.
+    pub selected_bar: Option<String>,
     /// Window the trend charts cover.
     pub range: Range,
     /// Generation of the newest refresh, used to drop late background reads.

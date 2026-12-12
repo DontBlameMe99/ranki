@@ -29,24 +29,34 @@ impl State {
         let gap = gap_for(HOURS);
         let peak = slice.hours.iter().copied().max().unwrap_or_default();
         let mut bars = plot("stats-hour-bars", gap, PLOT_HEIGHT);
+        let mut shown: Option<String> = None;
         for hour in 0..HOURS {
             let count = slice.hours.get(hour).copied().unwrap_or(0);
+            let key = format!("stats-hour-bar-{hour}");
+            let label = format!("{hour:02}:00, {} reviews", grouped(count));
+            let picked =
+                state.statistics.selected_bar.as_deref() == Some(key.as_str());
+            shown = picked.then(|| label.clone()).or(shown);
             bars = bars.child(bar(
-                format!("stats-hour-bar-{hour}"),
+                key,
                 count,
                 peak,
                 bar_hue(count, colors.surface0, colors.blue),
-                format!("{hour:02}:00, {} reviews", grouped(count)),
+                label,
+                picked,
+                colors.text,
             ));
         }
         card(
             colors,
             "stats-card-time",
             "Time of day",
-            Some(format!(
-                "{}, by the hour you reviewed",
-                theme::counted(trend.days, "day")
-            )),
+            Some(shown.unwrap_or_else(|| {
+                format!(
+                    "{}, by the hour you reviewed",
+                    theme::counted(trend.days, "day")
+                )
+            })),
             None,
         )
         .child(
