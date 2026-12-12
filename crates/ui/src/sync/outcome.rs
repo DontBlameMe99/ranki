@@ -5,7 +5,7 @@ use ranki_sync::{SyncError, SyncOutcome};
 use rune::Tx;
 
 use crate::app::{self, State as AppState, ToastKind, UiAction, View};
-use crate::{browse, statistics};
+use crate::{add_card, browse, note_types, statistics, tags};
 
 use super::job::{Job, spawn_job};
 use super::keyfile::reject_key;
@@ -80,7 +80,9 @@ pub(super) fn apply_outcome(
         }
         Ok(_) => false,
     };
-    if !quiet || needs_attention {
+    // A conflict opens its own modal, so it needs no toast under it.
+    let conflict_modal = matches!(result, Ok(SyncOutcome::Conflict { .. }));
+    if (!quiet || needs_attention) && !conflict_modal {
         state.toast(kind, message);
     }
     if let Ok(outcome @ (SyncOutcome::Downloaded | SyncOutcome::Merged)) =
@@ -208,10 +210,33 @@ fn reopen_store(state: &mut AppState, tx: &mut Tx, outcome: &SyncOutcome) {
         state.persist_ui();
         return;
     }
+    if state.view == View::AddCard {
+        // The form holds text from the collection that was just replaced, so
+        // it starts empty against the downloaded one instead of saving the
+        // old copy back over it.
+        let editing = state.add.editing_note().is_some();
+        add_card::reset_draft(state);
+        state.toast(
+            ToastKind::Success,
+            if editing {
+                "Collection downloaded. The card you were editing was cleared because its collection changed."
+            } else {
+                "Collection downloaded. Your unsaved card was discarded because the collection changed."
+            },
+        );
+        state.persist_ui();
+        return;
+    }
     if state.view == View::Browse {
         browse::refresh(state);
     }
     if state.view == View::Statistics {
         statistics::refresh(state, tx);
+    }
+    if state.view == View::NoteTypes {
+        note_types::refresh(state);
+    }
+    if state.view == View::Tags {
+        tags::refresh(state);
     }
 }

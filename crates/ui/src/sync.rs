@@ -4,6 +4,7 @@ mod actions;
 mod flow;
 mod job;
 mod keyfile;
+mod modal;
 mod outcome;
 mod panel;
 
@@ -15,10 +16,15 @@ use rune::{Cx, El, TextEdit};
 
 use crate::app::State as AppState;
 
-use self::job::{MediaRun, Shared, SyncRun, run_media, run_sync};
+use self::job::{
+    ConflictRun, MediaRun, Shared, SyncRun, run_conflict, run_media, run_sync,
+};
 
-pub use self::actions::{handle, seed_signed_in_for_scene};
+pub use self::actions::{
+    handle, seed_running_for_scene, seed_signed_in_for_scene,
+};
 pub use self::flow::{adopt_startup, focus, foreground, poll, start};
+pub use self::modal::{rail_status, tab_strip};
 pub use self::panel::view;
 
 /// Reads the local sync state without changing it.
@@ -42,6 +48,18 @@ impl SyncActivity {
             Self::SigningIn => "Signing in and syncing",
             Self::Syncing => "Syncing with AnkiWeb",
             Self::KeepingLocal => "Keeping the local copy",
+            Self::KeepingRemote => "Keeping the AnkiWeb copy",
+            Self::DownloadingMedia => "Downloading media",
+        }
+    }
+
+    /// The short form for the rail and the tab strip, where the full step
+    /// would crowd out the Cancel button.
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            Self::SigningIn => "Signing in",
+            Self::Syncing => "Syncing",
+            Self::KeepingLocal => "Keeping this device copy",
             Self::KeepingRemote => "Keeping the AnkiWeb copy",
             Self::DownloadingMedia => "Downloading media",
         }
@@ -82,11 +100,14 @@ pub struct State {
     /// Media attempts made since the last success.
     pub media_attempts: u8,
     pub conflict: Option<String>,
+    /// A cancel was asked for and the worker has not answered yet.
+    pub cancelling: bool,
     /// Failure from the last attempt, kept after the toast fades.
     pub error: Option<String>,
     pub last_success: Option<i64>,
     pub sync_run: Arc<SyncRun>,
     pub media_run: Arc<MediaRun>,
+    pub conflict_run: Arc<ConflictRun>,
     shared: Arc<Mutex<Shared>>,
     deadline: Option<f64>,
     completed_at: Option<f64>,
@@ -115,10 +136,12 @@ impl State {
             media_retry: None,
             media_attempts: 0,
             conflict: None,
+            cancelling: false,
             error: None,
             last_success: None,
             sync_run: Arc::new(run_sync),
             media_run: Arc::new(run_media),
+            conflict_run: Arc::new(run_conflict),
             shared: Arc::new(Mutex::new(Shared::default())),
             deadline: None,
             completed_at: None,
@@ -137,12 +160,13 @@ impl State {
         clippy::too_many_arguments,
         reason = "the overlay contract keeps &self and passes state, context, and layer"
     )]
-    pub const fn overlays(
+    pub fn overlays(
         &self,
-        _state: &AppState,
-        _cx: &mut Cx<AppState>,
-        _layer: &mut Vec<El>,
+        state: &AppState,
+        cx: &mut Cx<AppState>,
+        layer: &mut Vec<El>,
     ) {
+        modal::overlays(state, cx, layer);
     }
 }
 

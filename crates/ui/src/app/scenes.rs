@@ -6,6 +6,7 @@ use ranki_model::{
     NoteModel, StockModelKind, TagUsage,
 };
 use rune::TextEdit;
+use std::sync::Arc;
 
 use super::{Confirmation, State, ToastKind, View, note_collection_change};
 use crate::{
@@ -60,6 +61,10 @@ pub const SCENES: &[Scene] = &[
     ("tags-confirm", scene_tags_confirm),
     ("toast", scene_toast),
     ("confirm", scene_confirm),
+    ("sync-running", scene_sync_running),
+    ("sync-conflict", scene_sync_conflict),
+    ("sync-conflict-review", scene_sync_conflict_review),
+    ("sync-conflict-edit", scene_sync_conflict_edit),
 ];
 
 fn scene_decks(state: &mut State) {
@@ -686,6 +691,46 @@ fn scene_confirm(state: &mut State) {
     state.confirmation = Some(Confirmation::RemoveUnusedTags { tags: 2 });
 }
 
+fn scene_sync_running(state: &mut State) {
+    scene_decks(state);
+    sync::seed_running_for_scene(state);
+}
+
+/// A signed-in window waiting on a sync conflict, with runners that answer
+/// the choice without reaching the network.
+fn seed_sync_conflict(state: &mut State) {
+    sync::seed_signed_in_for_scene(state);
+    state.sync.conflict = Some(String::from(
+        "both collections changed their deck or note type structure since the last sync",
+    ));
+    state.sync.conflict_run = Arc::new(|_, _, _, _, _, keep_local, _| {
+        Ok(ranki_sync::SyncedCollection {
+            outcome: if keep_local {
+                ranki_sync::SyncOutcome::Uploaded
+            } else {
+                ranki_sync::SyncOutcome::Downloaded
+            },
+            media_usn: 0,
+            staged: None,
+        })
+    });
+    state.sync.media_run = Arc::new(|_, _, _, _, _, _, _, _| Ok(()));
+}
+
+fn scene_sync_conflict(state: &mut State) {
+    scene_decks(state);
+    seed_sync_conflict(state);
+}
+
+fn scene_sync_conflict_review(state: &mut State) {
+    scene_question(state);
+    seed_sync_conflict(state);
+}
+
+fn scene_sync_conflict_edit(state: &mut State) {
+    scene_add(state);
+    seed_sync_conflict(state);
+}
 fn select_first_deck(state: &mut State) {
     if state.selected.is_none() {
         state.selected = state.decks.first().map(|deck| deck.id);

@@ -204,11 +204,17 @@ pub fn poll(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         state.sync.deadline = None;
         // The replacement is installed here, on the thread that writes the
         // collection, so its check and its rename have no writer between them.
-        let result = install(job, staged);
-        finish(state, result, tx);
-        // The run that just ended asked `AnkiWeb` before the return waiting
-        // behind it, so only a run started after that return answers it.
-        owed_sync(state, tx);
+        if state.sync.cancelling {
+            finish_cancelled(state, &job);
+        } else {
+            // The replacement is installed here, on the thread that writes the
+            // collection, so its check and its rename have no writer between them.
+            let result = install(job, staged);
+            finish(state, result, tx);
+            // The run that just ended asked `AnkiWeb` before the return waiting
+            // behind it, so only a run started after that return answers it.
+            owed_sync(state, tx);
+        }
         tx.request_poll();
         return true;
     }
@@ -262,6 +268,29 @@ fn install(result: JobResult, staged: Option<StagedCollection>) -> JobResult {
     }
 }
 
+/// Ends a run the user cancelled: nothing it staged is installed, and a
+/// conflict it was resolving stays open for the next choice.
+fn finish_cancelled(state: &mut AppState, result: &JobResult) {
+    state.sync.running = None;
+    state.sync.media = None;
+    state.sync.cancelling = false;
+    state.sync.owed = false;
+    state.sync.error = None;
+    if let JobResult::Outcome {
+        result,
+        fallback_conflict,
+        ..
+    } = result
+    {
+        // A plain sync that landed on a conflict keeps it, and so does a
+        // cancelled resolution, through the fallback it carried.
+        state.sync.conflict = match result {
+            Ok(SyncOutcome::Conflict { reason }) => Some(reason.clone()),
+            _ => fallback_conflict.clone(),
+        };
+    }
+    state.toast(ToastKind::Warning, "Sync cancelled");
+}
 fn finish(state: &mut AppState, result: JobResult, tx: &mut Tx) {
     state.sync.running = None;
     state.sync.media = None;
@@ -350,7 +379,10 @@ const fn clear_media_retry(state: &mut AppState) {
 mod tests {
 
     use std::path::Path;
-    use std::sync::{Arc, Mutex, PoisonError};
+    use std::sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    };
     use std::thread;
     use std::time::{Duration, Instant};
 
@@ -361,9 +393,11 @@ mod tests {
 
     use crate::sync::fixture::window;
 
+    use crate::app::{UiAction, View, dispatch};
     use crate::sync::SyncRun;
+    use crate::sync::actions::{cancel_sync, resolve_conflict};
 
-    use super::focus;
+    use super::{focus, poll};
 
     fn media_calls(calls: &Arc<Mutex<u32>>) -> u32 {
         *calls.lock().unwrap_or_else(PoisonError::into_inner)
@@ -380,7 +414,7 @@ mod tests {
         .expect("stored key");
         let calls = Arc::new(Mutex::new(0_u32));
         let counter = Arc::clone(&calls);
-        let idle: Arc<SyncRun> = Arc::new(move |_, _, _, _, _| {
+        let idle: Arc<SyncRun> = Arc::new(move |_, _, _, _, _, _| {
             let mut guard =
                 counter.lock().unwrap_or_else(PoisonError::into_inner);
             *guard = guard.saturating_add(1);
@@ -391,7 +425,7 @@ mod tests {
             })
         });
         state.sync.sync_run = idle;
-        state.sync.media_run = Arc::new(|_, _, _, _, _, _, _| Ok(()));
+        state.sync.media_run = Arc::new(|_, _, _, _, _, _, _, _| Ok(()));
         (state, calls)
     }
 
@@ -403,6 +437,119 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         }
         media_calls(calls)
+    }
+
+    fn wait_for_cancel(cancel: &Arc<AtomicBool>) {
+        while !cancel.load(Ordering::Relaxed) {
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+    /// Polls until the running job lands or two seconds pass.
+    fn settle(state: &mut AppState, tx: &mut Tx) {
+        let deadline = Instant::now()
+            .checked_add(Duration::from_secs(2))
+            .expect("two seconds from now cannot overflow");
+        while state.sync.busy() && Instant::now() < deadline {
+            poll(state, state.clock, tx);
+            thread::sleep(Duration::from_millis(10));
+        }
+        poll(state, state.clock, tx);
+    }
+
+    fn outcome_for(keep_local: bool) -> SyncOutcome {
+        if keep_local {
+            SyncOutcome::Uploaded
+        } else {
+            SyncOutcome::Downloaded
+        }
+    }
+    fn conflicted_window(
+        root: &Path,
+        choices: &Arc<Mutex<Vec<bool>>>,
+    ) -> AppState {
+        let (mut state, _calls) = window_with_idle_runs(root);
+        state.sync.signed_in = true;
+        state.sync.conflict = Some(String::from("both copies changed"));
+        let recorded = Arc::clone(choices);
+        state.sync.conflict_run =
+            Arc::new(move |_, _, _, _, _, keep_local, _| {
+                recorded
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(keep_local);
+                Ok(SyncedCollection {
+                    outcome: outcome_for(keep_local),
+                    media_usn: 0,
+                    staged: None,
+                })
+            });
+        state
+    }
+
+    #[test]
+    fn keeping_either_copy_clears_the_conflict() {
+        for keep_local in [false, true] {
+            let directory = tempfile::tempdir().expect("temp dir");
+            let choices = Arc::new(Mutex::new(Vec::new()));
+            let mut state = conflicted_window(directory.path(), &choices);
+            let mut tx = Tx::default();
+            resolve_conflict(&mut state, keep_local, &mut tx);
+            settle(&mut state, &mut tx);
+            assert!(!state.sync.busy(), "keep_local={keep_local}");
+            assert_eq!(state.sync.conflict, None, "keep_local={keep_local}");
+            assert_eq!(state.sync.error, None, "keep_local={keep_local}");
+            assert_eq!(
+                choices
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .as_slice(),
+                [keep_local],
+                "the runner receives the choice the user made"
+            );
+        }
+    }
+
+    #[test]
+    fn cancelling_a_resolution_keeps_the_conflict_open() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let (mut state, _calls) = window_with_idle_runs(directory.path());
+        state.sync.signed_in = true;
+        state.sync.conflict = Some(String::from("both copies changed"));
+        state.sync.conflict_run =
+            Arc::new(|_, _, _, _, _, _, cancel: &Arc<AtomicBool>| {
+                wait_for_cancel(cancel);
+                Ok(SyncedCollection {
+                    outcome: SyncOutcome::Downloaded,
+                    media_usn: 0,
+                    staged: None,
+                })
+            });
+        let mut tx = Tx::default();
+        resolve_conflict(&mut state, false, &mut tx);
+        thread::sleep(Duration::from_millis(50));
+        cancel_sync(&mut state);
+        settle(&mut state, &mut tx);
+        assert!(!state.sync.busy());
+        assert!(!state.sync.cancelling);
+        assert_eq!(state.sync.conflict.as_deref(), Some("both copies changed"));
+        assert_eq!(state.sync.error, None);
+        assert!(
+            state
+                .toasts
+                .iter()
+                .any(|toast| toast.text == "Sync cancelled")
+        );
+    }
+
+    #[test]
+    fn dispatch_does_nothing_while_a_conflict_waits() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let (mut state, _calls) = window_with_idle_runs(directory.path());
+        state.sync.signed_in = true;
+        state.sync.conflict = Some(String::from("both copies changed"));
+        let mut tx = Tx::default();
+        dispatch(&mut state, UiAction::OpenBrowse, &mut tx);
+        assert_eq!(state.view, View::Decks);
     }
 
     #[test]

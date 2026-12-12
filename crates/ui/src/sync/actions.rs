@@ -3,10 +3,11 @@
 
 use ranki_sync::clear_host_key;
 use rune::Tx;
+use std::sync::atomic::Ordering;
 
 use crate::app::{State as AppState, ToastKind, UiAction};
 
-use super::job::{Job, spawn_job};
+use super::job::{Job, shared, spawn_job};
 use super::keyfile::initialize;
 use crate::app::now_secs;
 
@@ -120,12 +121,33 @@ pub(super) fn resolve_conflict(
     );
 }
 
+/// Asks the running job to stop at its next request. The result it still
+/// publishes is discarded when it lands, so nothing it staged is installed.
+pub(super) fn cancel_sync(state: &mut AppState) {
+    if !state.sync.busy() || state.sync.cancelling {
+        return;
+    }
+    shared(&state.sync.shared)
+        .cancel
+        .store(true, Ordering::Relaxed);
+    state.sync.cancelling = true;
+}
+
 /// Seeds the settings scene with a signed-in sync card.
 pub fn seed_signed_in_for_scene(state: &mut AppState) {
     state.sync.initialized = true;
     state.sync.signed_in = true;
     state.sync.auto_disabled = false;
     state.sync.conflict = None;
+    state.sync.cancelling = false;
     state.sync.error = None;
     state.sync.last_success = Some(now_secs().saturating_sub(300));
+}
+
+/// Seeds the running scene with a sync in flight, on both the window state
+/// and the shared slot the poll reads.
+pub fn seed_running_for_scene(state: &mut AppState) {
+    seed_signed_in_for_scene(state);
+    state.sync.running = Some(super::SyncActivity::Syncing);
+    shared(&state.sync.shared).activity = state.sync.running;
 }

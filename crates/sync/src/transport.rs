@@ -6,6 +6,10 @@ use rand::distr::{Alphanumeric, SampleString as _};
 use std::env::consts;
 use std::fmt;
 use std::net::IpAddr;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 use ureq::Agent;
 
@@ -203,6 +207,7 @@ pub struct HttpTransport {
     client_version: String,
     session_key: String,
     config: TransportConfig,
+    cancel: Option<Arc<AtomicBool>>,
 }
 
 impl fmt::Debug for HttpTransport {
@@ -213,6 +218,7 @@ impl fmt::Debug for HttpTransport {
             .field("host_key", &"<redacted>")
             .field("client_version", &self.client_version)
             .field("config", &self.config)
+            .field("cancel", &self.cancel.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -258,7 +264,13 @@ impl HttpTransport {
             client_version: client_version(),
             session_key: session_key(),
             config,
+            cancel: None,
         }
+    }
+
+    /// Shares a token that stops the next request once set, for a user cancel.
+    pub fn set_cancel_token(&mut self, cancel: Arc<AtomicBool>) {
+        self.cancel = Some(cancel);
     }
 
     fn url(&self, method: SyncMethod) -> Result<Uri> {
@@ -312,6 +324,13 @@ impl SyncTransport for HttpTransport {
         method: SyncMethod,
         body: &[u8],
     ) -> Result<SyncResponse> {
+        if self
+            .cancel
+            .as_ref()
+            .is_some_and(|cancel| cancel.load(Ordering::Relaxed))
+        {
+            return Err(SyncError::Cancelled);
+        }
         self.request(method, body)
     }
     fn media_download_worker(&self) -> Option<Box<dyn SyncTransport>> {

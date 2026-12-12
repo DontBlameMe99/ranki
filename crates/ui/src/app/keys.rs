@@ -10,6 +10,10 @@ use crate::{browse, decks, nav::close_help};
     reason = "keys without a shortcut are deliberately ignored"
 )]
 pub fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    // A sync conflict owns every key until the user picks a copy.
+    if state.sync.conflict.is_some() {
+        return true;
+    }
     if state.help_open && keymap::capture(state, event) {
         return true;
     }
