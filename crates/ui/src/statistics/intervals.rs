@@ -20,14 +20,22 @@ impl State {
             geometry(width - 2.0 * CARD_PADDING_X.px(), INTERVAL_LABELS.len());
         let peak = slice.intervals.iter().copied().max().unwrap_or_default();
         let mut bars = plot("stats-interval-bars", gap, PLOT_HEIGHT);
+        let mut shown: Option<String> = None;
         for (index, name) in INTERVAL_LABELS.iter().copied().enumerate() {
             let count = slice.intervals.get(index).copied().unwrap_or(0);
+            let key = format!("stats-interval-bar-{index}");
+            let label = format!("{name}, {} reviews", grouped(count));
+            let picked =
+                state.statistics.selected_bar.as_deref() == Some(key.as_str());
+            shown = picked.then(|| label.clone()).or(shown);
             bars = bars.child(bar(
-                format!("stats-interval-bar-{index}"),
+                key,
                 count,
                 peak,
                 bar_hue(count, colors.surface0, colors.mauve),
-                format!("{name}, {} reviews", grouped(count)),
+                label,
+                picked,
+                colors.text,
             ));
         }
         let axis = interval_axis(colors, gap, bar_width >= LABEL_ROOM);
@@ -40,7 +48,7 @@ impl State {
             colors,
             "stats-card-intervals",
             "Intervals",
-            Some(summary(slice, total)),
+            Some(shown.unwrap_or_else(|| summary(slice, total))),
             None,
         )
         .child(col().w_full().gap_by(Space::GROUP).child(bars).child(axis))

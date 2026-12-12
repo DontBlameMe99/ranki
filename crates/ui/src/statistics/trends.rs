@@ -23,24 +23,31 @@ impl State {
             gap_for(trend.buckets.len()),
             PLOT_HEIGHT,
         );
+        let mut shown: Option<String> = None;
         for (index, bucket) in trend.buckets.iter().enumerate() {
+            let key = format!("stats-trend-bar-{index}");
+            let label = format!(
+                "{}, {} reviews",
+                self.bucket_span(bucket),
+                grouped(bucket.reviews)
+            );
+            let picked = self.selected_bar.as_deref() == Some(key.as_str());
+            shown = picked.then(|| label.clone()).or(shown);
             bars = bars.child(bar(
-                format!("stats-trend-bar-{index}"),
+                key,
                 bucket.reviews,
                 peak,
                 bar_hue(bucket.reviews, colors.surface0, colors.mauve),
-                format!(
-                    "{}, {} reviews",
-                    self.bucket_span(bucket),
-                    grouped(bucket.reviews)
-                ),
+                label,
+                picked,
+                colors.text,
             ));
         }
         card(
             colors,
             "stats-card-trends",
             "Review trends",
-            Some(trend_summary(trend)),
+            Some(shown.unwrap_or_else(|| trend_summary(trend))),
             None,
         )
         .child(bars)

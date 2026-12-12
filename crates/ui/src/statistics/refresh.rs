@@ -89,6 +89,8 @@ fn commit(state: &mut AppState, snapshot: Snapshot) {
     cache.next_day_at = snapshot.next_day_at;
     cache.error = None;
     cache.hover = None;
+    cache.selected_day = None;
+    cache.selected_bar = None;
 }
 
 /// Starts a background read of the review log when the cache is stale.
@@ -185,6 +187,11 @@ pub fn poll_with_tx(state: &mut AppState, tx: &mut Tx) -> bool {
 )]
 pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
     if let UiAction::SetStatsRange(range) = action {
+        // A new range rebuckets every chart, so the bar a tap picked no
+        // longer names the bar under its key.
+        if state.statistics.range != range {
+            state.statistics.selected_bar = None;
+        }
         state.statistics.range = range;
         return;
     }

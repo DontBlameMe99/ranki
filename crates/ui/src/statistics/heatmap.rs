@@ -7,7 +7,7 @@ use rune::{El, Tx, col, el, row, text};
 
 use crate::{
     app::{State as AppState, UiAction, dispatch},
-    components::{self, Tone},
+    components::{self, Tone, pointer},
     icons,
     theme::{self, Bordered, Palette, Rounding, Style, alpha},
 };
@@ -248,10 +248,15 @@ impl State {
         if entry.is_some() {
             heat = heat.tip(name);
         }
-        if self.hover == Some(day) {
+        if self.hover == Some(day) || self.selected_day == Some(day) {
             heat = heat.outline(2.0, -2.0, colors.text);
         } else if day == today {
             heat = heat.outline(2.0, -2.0, colors.peach);
+        }
+        if entry.is_some() {
+            // A press picks the day for pointers that cannot hover, and
+            // picks it again to put the metrics back on today.
+            heat = with_press(heat, day);
         }
         if entry.is_some() {
             // The tip takes the cell's hover callback for itself, so the hover
@@ -290,20 +295,41 @@ impl State {
     }
 
     fn kpi(&self, colors: Palette) -> El {
-        let hovered = self.hover.and_then(|day| {
+        // Hover picks the day while the pointer rests on it. A tap picks it
+        // until the next tap, which is how a finger reads the same metrics.
+        let focused = self.hover.or(self.selected_day).and_then(|day| {
             self.stats.days.iter().find(|entry| entry.day == day)
         });
-        let accuracy = hovered
+        let accuracy = focused
             .map_or_else(
                 || self.stats.accuracy_percent(),
                 DayReviews::accuracy_percent,
             )
             .map_or_else(|| String::from("–"), |value| format!("{value}%"));
-        let millis = hovered.map_or(self.stats.millis_today, |day| day.millis);
+        let millis = focused.map_or(self.stats.millis_today, |day| day.millis);
+        let reviews =
+            focused.map_or(self.stats.reviews_today, |day| day.reviews);
+        let heading = focused.map_or_else(
+            || String::from("Today"),
+            |day| day_date(day.day, self.collection_start),
+        );
         col()
             .gap_by(Space::units(5))
             .min_w(KPI_MIN_WIDTH)
             .margin_t(Space::SECTION)
+            .child(
+                row()
+                    .key("stats-kpi-day")
+                    .child(label(heading, 14.0, colors.text)),
+            )
+            .child(metric(
+                "stats-kpi-reviews",
+                "Reviews",
+                grouped(reviews),
+                "Reviews on this day, today's unless you hover or tap a day.",
+                colors.mauve,
+                colors,
+            ))
             .child(metric(
                 "stats-kpi-streak",
                 "Streak",
@@ -316,7 +342,7 @@ impl State {
                 "stats-kpi-accuracy",
                 "Accuracy",
                 accuracy,
-                "The share of reviews you did not rate Again, today's unless you hover a day.",
+                "The share of reviews you did not rate Again, today's unless you hover or tap a day.",
                 colors.green,
                 colors,
             ))
@@ -324,7 +350,7 @@ impl State {
                 "stats-kpi-time",
                 "Time spent learning",
                 duration_label(millis),
-                "Time spent answering cards, today's unless you hover a day.",
+                "Time spent answering cards, today's unless you hover or tap a day.",
                 colors.text,
                 colors,
             ))
@@ -332,23 +358,40 @@ impl State {
 }
 
 fn with_hover(cell: El, day: i64) -> El {
-    // A tap pins the day the same way hover does. Touch has no hover, so
-    // without the press the metrics and outline stay unreachable by finger.
-    cell.role("button")
-        .cursor(rune::Cursor::Pointer)
-        .on_hover_change(move |state, inside, _tx| {
+    // The press that picks the day sits on the cell itself (see with_press).
+    // This wrapper only tracks a hovering pointer resting on it.
+    cell.cursor(rune::Cursor::Pointer).on_hover_change(
+        move |state, inside, _tx| {
             set_hover(state, day, inside);
-        })
-        .on_press_tx(move |state, _tx| {
-            set_hover(state, day, true);
-        })
+        },
+    )
+}
+
+fn with_press(cell: El, day: i64) -> El {
+    cell.on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
+        toggle_selected_day(state, day);
+    })
 }
 
 fn set_hover(state: &mut AppState, day: i64, inside: bool) {
+    // A finger presses but never hovers, so only a hovering pointer picks
+    // the day by resting on it. The press picks it on touch.
     if inside {
-        state.statistics.hover = Some(day);
+        if pointer::hovers() {
+            state.statistics.hover = Some(day);
+        }
     } else if state.statistics.hover == Some(day) {
         state.statistics.hover = None;
+    }
+}
+
+fn toggle_selected_day(state: &mut AppState, day: i64) {
+    let cache = &mut state.statistics;
+    cache.selected_day = (cache.selected_day != Some(day)).then_some(day);
+    if cache.selected_day.is_none() && cache.hover == Some(day) {
+        // Clearing the pick must clear the resting hover on this day too,
+        // or the metrics stay on it until the pointer leaves.
+        cache.hover = None;
     }
 }
 

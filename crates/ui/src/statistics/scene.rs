@@ -30,6 +30,8 @@ pub fn seed_scene(state: &mut AppState) {
     cache.collection_start = START;
     cache.error = None;
     cache.hover = None;
+    cache.selected_day = None;
+    cache.selected_bar = None;
     cache.stats = build_statistics(&history(), now, START);
     cache.totals = DeckStats {
         new_cards: 26,
