@@ -120,6 +120,9 @@ pub(super) enum ArchiveResult {
 
 pub struct State {
     pub search: TextEdit,
+    /// The deck row the arrow keys selected, by path. `None` until an arrow
+    /// key moves it. Cleared when the row leaves the visible rows.
+    pub cursor: Option<String>,
     pub menu: Option<MenuState>,
     pub stats: Vec<DeckStats>,
     pub exam: Vec<ExamStatus>,
@@ -155,6 +158,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             search: TextEdit::new(""),
+            cursor: None,
             menu: None,
             stats: Vec::new(),
             exam: Vec::new(),

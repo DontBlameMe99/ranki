@@ -27,7 +27,9 @@ mod tree;
 mod view;
 
 pub use self::{
-    actions::{handle, open_menu, remove_deck},
+    actions::{
+        handle, navigation_blocked, navigation_keys, open_menu, remove_deck,
+    },
     archive::{seed_import, seed_scene as seed_export},
     csv_import::seed_scene as seed_csv_import,
     screen::{dialogs_overlay, menu_overlay},

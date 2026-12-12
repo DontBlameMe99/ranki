@@ -568,7 +568,7 @@ fn keycap_text(sequence: &str) -> String {
     }
 }
 
-/// The keys that move focus, which cannot be rebound.
+/// The fixed keys: focus movement and the Decks arrows, which cannot be rebound.
 fn system_section(colors: theme::Palette) -> El {
     let mut list = col()
         .w_full()
@@ -581,9 +581,22 @@ fn system_section(colors: theme::Palette) -> El {
                 .font(TextStyle::new(11.0, 400.0))
                 .color(colors.overlay),
         );
-    for (label, key) in
-        [("Next control", "Tab"), ("Previous control", "Shift+Tab")]
-    {
+    list = list.child(
+        text("On the Decks screen, the arrows move between decks.")
+            .w_full()
+            .pad_x(Space::GROUP)
+            .font(TextStyle::new(11.0, 400.0))
+            .color(colors.overlay),
+    );
+    for (label, key) in [
+        ("Next control", "Tab"),
+        ("Previous control", "Shift+Tab"),
+        ("Next deck", "Down"),
+        ("Previous deck", "Up"),
+        ("Expand deck", "Right"),
+        ("Collapse deck", "Left"),
+        ("Study selected deck", "Enter"),
+    ] {
         list = list.child(system_row(colors, label, key));
     }
     list

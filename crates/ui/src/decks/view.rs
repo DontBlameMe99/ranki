@@ -20,7 +20,7 @@ use crate::{
 
 use super::{
     MenuState, State,
-    actions::{open_create, open_menu, study, toggle_deck},
+    actions::{on_search_change, open_create, open_menu, study, toggle_deck},
     style::contains_lowercase,
     tree::{DeckRow, build_rows},
 };
@@ -56,7 +56,7 @@ const NAME_MIN_WIDTH: f32 = 96.0;
 const COMPACT_NAME_MIN_WIDTH: f32 = 72.0;
 
 impl State {
-    fn sync_rows(&self, state: &AppState) {
+    pub(super) fn sync_rows(&self, state: &AppState) {
         if !self.dirty.get() {
             return;
         }
@@ -230,7 +230,9 @@ fn deck_row(
     let colors = style.colors;
     let depth = deck_row.depth;
     let row_id = deck_row.id;
-    let fill = row_fill(deck_row, colors);
+    let selected =
+        state.decks_ui.cursor.as_deref() == Some(deck_row.path.as_str());
+    let fill = row_fill(deck_row, colors, selected);
     let shades = components::Shades {
         border: theme::alpha(colors.text, 0.0),
         fill,
@@ -290,6 +292,13 @@ fn deck_row(
             el().pin(Some(x), Some(0.0), None, Some(0.0))
                 .w(GUIDE_WIDTH)
                 .fill(colors.surface0),
+        );
+    }
+    if selected {
+        line = line.child(
+            el().pin(Some(0.0), Some(0.0), None, Some(0.0))
+                .w(3.0)
+                .fill(colors.mauve),
         );
     }
     let chip = exam::chip_label(state, &deck_row.path);
@@ -476,18 +485,25 @@ fn chip_pill(key: String, label: &str, colors: theme::Palette) -> El {
                 .color(colors.mauve),
         )
 }
-
-fn row_fill(deck_row: &DeckRow, colors: theme::Palette) -> rune::Color {
+fn row_fill(
+    deck_row: &DeckRow,
+    colors: theme::Palette,
+    selected: bool,
+) -> rune::Color {
     let depth = deck_row.depth;
-    if depth > 0 {
+    let fill = if depth > 0 {
         colors.mantle
     } else if deck_row.has_children && deck_row.expanded {
         colors.surface0
     } else {
         colors.base
+    };
+    if selected {
+        theme::blend(fill, colors.mauve, 0.35)
+    } else {
+        fill
     }
 }
-
 fn row_actions(
     menu: Option<MenuState>,
     style: Style,
@@ -698,7 +714,7 @@ fn empty(state: &AppState, style: Style) -> El {
             .key("decks-empty-action")
             .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
                 state.decks_ui.search = TextEdit::new("");
-                state.decks_ui.replace();
+                on_search_change(state);
             })
     };
     components::empty_state(

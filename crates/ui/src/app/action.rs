@@ -27,6 +27,7 @@ pub enum UiAction {
     Undo,
     StudyAgain,
     StartStudy,
+    StudySelectedDeck,
     StudyAhead,
     EndSession,
     OpenDecks,

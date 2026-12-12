@@ -15,7 +15,10 @@ use crate::{
 
 use super::{
     State,
-    actions::{open_create, start_rename, submit_create, submit_rename},
+    actions::{
+        navigation_keys, on_search_change, open_create, start_rename,
+        submit_create, submit_rename,
+    },
     archive::{export_dialog, import_deck, import_dialog, open_export},
     csv_import, refresh,
     style::state_colors,
@@ -48,6 +51,7 @@ impl State {
             .child(self.summary(state, style, compact, width))
             .child(self.table(state, style, compact, content))
             .build(&kit)
+            .on_key_preview(navigation_keys)
     }
 }
 
@@ -211,7 +215,7 @@ impl State {
             mobile,
         )
         .on_edit(|s: &mut AppState| &mut s.decks_ui.search)
-        .on_change(|s: &mut AppState, _| s.decks_ui.replace())
+        .on_change(|s: &mut AppState, _| on_search_change(s))
         .build();
         let import = toolbar_button(
             style,
