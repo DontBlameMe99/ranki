@@ -83,10 +83,15 @@ pub fn fresh_revlog_id(
 pub fn fresh_deck_id(
     conn: &Connection,
     existing: &[Deck],
+    count: usize,
 ) -> Result<Id, StoreError> {
     let mut id = fresh_id(conn, "notes")?;
-    if let Some(maximum) = existing.iter().map(|deck| deck.id).max() {
-        id = id.max(maximum.saturating_add(1));
+    if let Some(maximum) = existing.iter().map(|deck| deck.id).max()
+        && id <= maximum
+    {
+        id = maximum
+            .checked_add(1)
+            .ok_or_else(|| invalid("id space exhausted"))?;
     }
     let has_graves: bool = conn
         .query_row(
@@ -101,9 +106,18 @@ pub fn fresh_deck_id(
         let graved_max: Option<Id> = conn
             .query_row("SELECT MAX(oid) FROM graves", [], |row| row.get(0))
             .map_err(backend)?;
-        if let Some(maximum) = graved_max {
-            id = id.max(maximum.saturating_add(1));
+        if let Some(maximum) = graved_max
+            && id <= maximum
+        {
+            id = maximum
+                .checked_add(1)
+                .ok_or_else(|| invalid("id space exhausted"))?;
         }
+    }
+    if count > 1 {
+        let last = i64::try_from(count.saturating_sub(1)).unwrap_or(i64::MAX);
+        id.checked_add(last)
+            .ok_or_else(|| invalid("id space exhausted"))?;
     }
     Ok(id)
 }

@@ -251,7 +251,8 @@ impl Store for Collection {
         let col = records::read_col(&transaction)?;
         let stamp = col_stamp(&col)?;
         let modern = uses_deck_table(&transaction, &col)?;
-        let mut next_id = fresh_deck_id(&transaction, &decks)?;
+        let missing = plan.iter().filter(|entry| entry.1.is_none()).count();
+        let mut next_id = fresh_deck_id(&transaction, &decks, missing)?;
         let mut json_decks = if modern {
             None
         } else {
