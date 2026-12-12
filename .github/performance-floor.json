@@ -113,14 +113,14 @@
     },
     "mcp/roundtrip/list-decks": {
       "budget_ms": 100.0,
-      "median_ms": 0.56807,
+      "median_ms": 0.534346,
       "method": 1,
       "repeat": 1,
       "samples": 10,
-      "sha": "6391c00f1e13e61bdbbffe063dbb5fb483c8acca",
-      "updated_at": "2026-12-12T06:10:43.027886+00:00",
+      "sha": "5eb480b23a1d96dfe2254307bf260f7811c88413",
+      "updated_at": "2026-12-12T15:57:35.905919+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.573489
+      "worst_median_ms": 0.540345
     },
     "mcp/roundtrip/tools-list": {
       "budget_ms": 100.0,
@@ -233,7 +233,7 @@
       "worst_median_ms": 0.034202
     }
   },
-  "sha": "2d8057493477aba72ebc4f018563f6d306ccb1b8",
+  "sha": "5eb480b23a1d96dfe2254307bf260f7811c88413",
   "version": 1,
   "workload_hash": "f87ac51ef5eb9aad"
 }
