@@ -143,6 +143,7 @@ pub(super) fn topbar(state: &AppState, width: f32) -> El {
             .role("button")
             .label("End session")
             .h(theme::BUTTON_HEIGHT)
+            .min_w(theme::MOBILE_TOUCH_TARGET)
             .pad_x(Space::RELATED)
             .gap_by(Space::GROUP)
             .items_center()
