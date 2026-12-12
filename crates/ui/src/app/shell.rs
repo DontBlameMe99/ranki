@@ -235,7 +235,6 @@ fn overlays(state: &State, cx: &mut Cx<State>) -> Vec<El> {
     if state.view == View::Tags {
         state.tags.overlays(state, &mut layer, &kit);
     }
-    state.sync.overlays(state, cx, &mut layer);
     nav::overlays(state, cx, &mut layer);
     filtered_deck::dialog(state, cx, &mut layer);
     if let Some(dialog) = deck_options::dialog(state, cx) {
@@ -248,6 +247,9 @@ fn overlays(state: &State, cx: &mut Cx<State>) -> Vec<El> {
     if !state.toasts.is_empty() {
         layer.push(nav::toasts(state, cx));
     }
+    // Last of the app's own layers, so a sync decision sits above any dialog
+    // that was open when the conflict landed.
+    state.sync.overlays(state, cx, &mut layer);
     if let Some(cover) = system_bar_cover(state, cx.safe_area()[0]) {
         layer.push(cover);
     }

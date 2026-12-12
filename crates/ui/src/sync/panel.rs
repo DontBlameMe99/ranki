@@ -1,4 +1,4 @@
-//! The sync card: sign-in form, progress pill, conflict choice, and auto sync.
+//! The sync card: sign-in form, progress pill, and auto sync.
 
 use crate::components::Tip;
 use rune::{Color, Cursor, Cx, El, TextEdit, Tx, col, row, text};
@@ -10,11 +10,11 @@ use crate::{
     icons,
     settings::widgets,
     sync::State as SyncState,
-    theme::{self, Palette, Style, TEXT_CAPTION, TEXT_LABEL, text_style},
+    theme::{self, Palette, Style, TEXT_CAPTION, TEXT_LABEL},
 };
 
 use super::SyncActivity;
-use super::actions::{resolve_conflict, sign_in, sign_out, start_sync};
+use super::actions::{sign_in, sign_out, start_sync};
 use crate::app::now_secs;
 use crate::theme::Pad;
 use crate::theme::Space;
@@ -115,9 +115,8 @@ fn sync_body(
     if !sync.signed_in {
         return sign_in_body(sync, style, kit);
     }
-    if let Some(reason) = sync.conflict.as_deref() {
-        return conflict_body(reason, style);
-    }
+    // A waiting conflict is answered by the modal over this card, so the
+    // rows below stay as they are behind it.
 
     // The media refresh runs on after the collection sync lands, so the stamp
     // takes over as soon as the collection is in step.
@@ -263,65 +262,4 @@ fn activity_pill(activity: SyncActivity, colors: Palette) -> El {
                 .font(TEXT_CAPTION)
                 .color(colors.text),
         )
-}
-
-fn conflict_body(reason: &str, style: Style) -> El {
-    let colors = style.colors;
-    let heading = row()
-        .items_center()
-        .gap_by(Space::GROUP)
-        .child(components::status_dot(colors.peach, 0.0))
-        .child(
-            text("Sync conflict")
-                .font(text_style(14.0, 600.0))
-                .color(colors.text),
-        );
-    let keep_remote = widgets::button(
-        "sync-keep-remote",
-        &icons::DOWNLOAD,
-        "Keep remote",
-        Tone::Primary,
-        style,
-        None,
-        None,
-        |s: &mut AppState, tx: &mut Tx| {
-            resolve_conflict(s, false, tx);
-        },
-    );
-    let keep_local = widgets::button(
-        "sync-keep-local",
-        &icons::UPLOAD,
-        "Keep local",
-        Tone::Neutral,
-        style,
-        None,
-        None,
-        |s: &mut AppState, tx: &mut Tx| {
-            resolve_conflict(s, true, tx);
-        },
-    );
-
-    col()
-        .gap_by(Space::RELATED)
-        .pad_b(widgets::ROW_PADDING_Y)
-        .child(heading)
-        .child(status_line(capitalized(reason), colors.text))
-        .child(widgets::note(
-            "Choose the copy to keep. The other one is replaced.",
-            colors,
-            0.0,
-        ))
-        .child(
-            row()
-                .gap_by(Space::RELATED)
-                .child(keep_remote)
-                .child(keep_local),
-        )
-}
-
-fn capitalized(reason: &str) -> String {
-    let mut characters = reason.chars();
-    characters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(characters).collect()
-    })
 }

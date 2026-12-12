@@ -11,6 +11,11 @@ use crate::{add_card, browse, decks, nav, review, statistics, sync};
     reason = "one table lists every action the shell routes"
 )]
 pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
+    // A sync conflict blocks the app until the user picks a copy. The modal's
+    // own buttons call the sync commands directly, so nothing needs this path.
+    if state.sync.conflict.is_some() {
+        return;
+    }
     match action {
         UiAction::SetAside(_) | UiAction::Undo
             if state.view == View::Browse =>

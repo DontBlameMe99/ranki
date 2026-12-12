@@ -5,7 +5,10 @@ use ranki_sync::{SyncError, SyncOutcome};
 use rune::Tx;
 
 use crate::app::{self, State as AppState, ToastKind, UiAction, View};
-use crate::{browse, statistics};
+use crate::{
+    add_card, browse, deck_options, exam, filtered_deck, note_types,
+    statistics, study_ahead, tags,
+};
 
 use super::job::{Job, spawn_job};
 use super::keyfile::reject_key;
@@ -80,7 +83,9 @@ pub(super) fn apply_outcome(
         }
         Ok(_) => false,
     };
-    if !quiet || needs_attention {
+    // A conflict opens its own modal, so it needs no toast under it.
+    let conflict_modal = matches!(result, Ok(SyncOutcome::Conflict { .. }));
+    if (!quiet || needs_attention) && !conflict_modal {
         state.toast(kind, message);
     }
     if let Ok(outcome @ (SyncOutcome::Downloaded | SyncOutcome::Merged)) =
@@ -195,6 +200,13 @@ fn reopen_store(state: &mut AppState, tx: &mut Tx, outcome: &SyncOutcome) {
         &state.options.paths.collection,
     ));
     state.reload_collection();
+    // Dialogs holding collection values would save the old copy back into
+    // the downloaded one, so they close with the replaced collection.
+    deck_options::close(state);
+    filtered_deck::close(state);
+    exam::close(state);
+    study_ahead::close(state);
+    state.confirmation = None;
     if review_active {
         app::dispatch(state, UiAction::EndSession, tx);
         state.toast(
@@ -208,10 +220,28 @@ fn reopen_store(state: &mut AppState, tx: &mut Tx, outcome: &SyncOutcome) {
         state.persist_ui();
         return;
     }
+    if state.view == View::AddCard && state.add.editing_note().is_some() {
+        // The form shows a note from the collection that was just replaced,
+        // so it clears instead of saving the old copy back over the new one.
+        // A new card keeps its unsaved text: it names nothing in either copy.
+        add_card::reset_draft(state);
+        state.toast(
+            ToastKind::Success,
+            "Collection downloaded. The card you were editing was cleared because its collection changed.",
+        );
+        state.persist_ui();
+        return;
+    }
     if state.view == View::Browse {
         browse::refresh(state);
     }
     if state.view == View::Statistics {
         statistics::refresh(state, tx);
+    }
+    if state.view == View::NoteTypes {
+        note_types::refresh(state);
+    }
+    if state.view == View::Tags {
+        tags::refresh(state);
     }
 }

@@ -2,7 +2,7 @@
 //! the thread publishes into.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicBool};
 use std::thread;
 use std::time::Duration;
 
@@ -19,7 +19,28 @@ use crate::app::State as AppState;
 use super::SyncActivity;
 
 /// Injectable collection sync runner, matching the old window's test seam.
-pub type SyncRun = dyn Fn(&Path, &Path, &Path, u8, u64) -> Result<SyncedCollection, String>
+/// Injectable collection sync runner, matching the old window's test seam.
+pub type SyncRun = dyn Fn(
+        &Path,
+        &Path,
+        &Path,
+        u8,
+        u64,
+        &Arc<AtomicBool>,
+    ) -> Result<SyncedCollection, String>
+    + Send
+    + Sync;
+
+/// Injectable conflict resolution runner: replace one whole copy with the other.
+pub type ConflictRun = dyn Fn(
+        &Path,
+        &Path,
+        &Path,
+        u8,
+        u64,
+        bool,
+        &Arc<AtomicBool>,
+    ) -> Result<SyncedCollection, String>
     + Send
     + Sync;
 
@@ -32,6 +53,7 @@ pub type MediaRun = dyn Fn(
         u64,
         Option<i32>,
         MediaProgressFn,
+        &Arc<AtomicBool>,
     ) -> Result<(), SyncError>
     + Send
     + Sync;
@@ -97,6 +119,7 @@ pub(super) struct Shared {
     pub(super) media: Option<MediaProgress>,
     pub(super) result: Option<JobResult>,
     pub(super) staged: Option<StagedCollection>,
+    pub(super) cancel: Arc<AtomicBool>,
 }
 
 /// Poll interval while a background job runs.
@@ -116,11 +139,12 @@ fn build_client(
     state_path: &Path,
     retries: u8,
     backoff_ms: u64,
+    cancel: &Arc<AtomicBool>,
 ) -> Result<SyncClient<HttpTransport>, String> {
     let state = ranki_sync::SyncState::load(state_path)
         .unwrap_or_else(|_| ranki_sync::SyncState::default());
     let endpoint = state.endpoint;
-    let transport = HttpTransport::with_config(
+    let mut transport = HttpTransport::with_config(
         endpoint,
         TransportConfig {
             retry_policy: ranki_sync::RetryPolicy {
@@ -130,6 +154,7 @@ fn build_client(
             ..TransportConfig::default()
         },
     );
+    transport.set_cancel_token(Arc::clone(cancel));
     let mut client =
         SyncClient::new(transport, collection, media_dir, state_path)
             .map_err(|error| error.to_string())?;
@@ -150,9 +175,11 @@ pub(super) fn run_sync(
     state_path: &Path,
     retries: u8,
     backoff_ms: u64,
+    cancel: &Arc<AtomicBool>,
 ) -> Result<SyncedCollection, String> {
-    let mut client =
-        build_client(collection, media_dir, state_path, retries, backoff_ms)?;
+    let mut client = build_client(
+        collection, media_dir, state_path, retries, backoff_ms, cancel,
+    )?;
     client
         .sync_with_media_usn(None)
         .map_err(|error| error.to_string())
@@ -181,6 +208,31 @@ fn apply_conflict(
     clippy::too_many_arguments,
     reason = "the runner seam mirrors the sync client's path and retry inputs"
 )]
+pub(super) fn run_conflict(
+    collection: &Path,
+    media_dir: &Path,
+    state_path: &Path,
+    retries: u8,
+    backoff_ms: u64,
+    keep_local: bool,
+    cancel: &Arc<AtomicBool>,
+) -> Result<SyncedCollection, String> {
+    let mut client = build_client(
+        collection, media_dir, state_path, retries, backoff_ms, cancel,
+    )?;
+    apply_conflict(&mut client, keep_local)
+        .map_err(|error| error.to_string())?;
+    Ok(SyncedCollection {
+        outcome: conflict_outcome(keep_local),
+        media_usn: 0,
+        staged: client.take_staged(),
+    })
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the runner seam mirrors the sync client's path and retry inputs"
+)]
 pub(super) fn run_media(
     collection: &Path,
     media_dir: &Path,
@@ -189,10 +241,12 @@ pub(super) fn run_media(
     backoff_ms: u64,
     media_usn: Option<i32>,
     progress: MediaProgressFn,
+    cancel: &Arc<AtomicBool>,
 ) -> ranki_sync::Result<()> {
-    let mut client =
-        build_client(collection, media_dir, state_path, retries, backoff_ms)
-            .map_err(SyncError::State)?;
+    let mut client = build_client(
+        collection, media_dir, state_path, retries, backoff_ms, cancel,
+    )
+    .map_err(SyncError::State)?;
     client.set_media_progress(progress);
     match media_usn {
         Some(usn) => client.sync_media_with_usn(usn),
@@ -213,6 +267,8 @@ fn run_job(
     slot: &Arc<Mutex<Shared>>,
     sync_run: &Arc<SyncRun>,
     media_run: &Arc<MediaRun>,
+    conflict_run: &Arc<ConflictRun>,
+    cancel: &Arc<AtomicBool>,
 ) -> (JobResult, Option<StagedCollection>) {
     let collection = paths.collection.as_path();
     let media_dir = paths.media_dir.as_path();
@@ -222,6 +278,7 @@ fn run_job(
             let synced = (|| -> Result<SyncedCollection, String> {
                 let mut client = build_client(
                     collection, media_dir, state_path, retries, backoff_ms,
+                    cancel,
                 )?;
                 client
                     .login(&Credentials::new(username.clone(), password))
@@ -250,7 +307,7 @@ fn run_job(
             fallback_conflict,
         } => {
             let synced = (*sync_run)(
-                collection, media_dir, state_path, retries, backoff_ms,
+                collection, media_dir, state_path, retries, backoff_ms, cancel,
             );
             let Split {
                 result,
@@ -272,16 +329,11 @@ fn run_job(
             keep_local,
             fallback_conflict,
         } => {
-            let mut staged = None;
-            let result = (|| -> Result<SyncOutcome, String> {
-                let mut client = build_client(
-                    collection, media_dir, state_path, retries, backoff_ms,
-                )?;
-                apply_conflict(&mut client, keep_local)
-                    .map_err(|error| error.to_string())?;
-                staged = client.take_staged();
-                Ok(conflict_outcome(keep_local))
-            })();
+            let synced = (*conflict_run)(
+                collection, media_dir, state_path, retries, backoff_ms,
+                keep_local, cancel,
+            );
+            let Split { result, staged, .. } = split_sync(synced);
             (
                 JobResult::Outcome {
                     result,
@@ -302,7 +354,7 @@ fn run_job(
                 JobResult::Media {
                     result: (*media_run)(
                         collection, media_dir, state_path, retries, backoff_ms,
-                        media_usn, progress,
+                        media_usn, progress, cancel,
                     ),
                 },
                 None,
@@ -345,12 +397,14 @@ pub(super) fn spawn_job(state: &mut AppState, job: Job, tx: &mut Tx) {
     }
     let activity = job.activity();
     let slot = Arc::clone(&state.sync.shared);
+    let cancel = Arc::new(AtomicBool::new(false));
     {
         let mut guard = shared(&slot);
         guard.activity = Some(activity);
         guard.media = None;
         guard.result = None;
         guard.staged = None;
+        guard.cancel = Arc::clone(&cancel);
     }
     state.sync.running = Some(activity);
     state.sync.media = None;
@@ -365,11 +419,20 @@ pub(super) fn spawn_job(state: &mut AppState, job: Job, tx: &mut Tx) {
     let backoff_ms = state.options.sync.backoff_ms;
     let sync_run = Arc::clone(&state.sync.sync_run);
     let media_run = Arc::clone(&state.sync.media_run);
+    let conflict_run = Arc::clone(&state.sync.conflict_run);
     let spawned = thread::Builder::new()
         .name(String::from("ranki-sync"))
         .spawn(move || {
             let (result, staged) = run_job(
-                job, &paths, retries, backoff_ms, &slot, &sync_run, &media_run,
+                job,
+                &paths,
+                retries,
+                backoff_ms,
+                &slot,
+                &sync_run,
+                &media_run,
+                &conflict_run,
+                &cancel,
             );
             let mut guard = shared(&slot);
             guard.activity = None;

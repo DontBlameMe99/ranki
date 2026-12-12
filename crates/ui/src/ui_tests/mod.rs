@@ -12,6 +12,7 @@ mod overflow;
 mod review;
 mod settings;
 mod shortcuts;
+mod sync;
 mod tags;
 
 use crate::{

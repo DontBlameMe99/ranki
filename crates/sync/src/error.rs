@@ -57,6 +57,10 @@ pub enum SyncError {
     #[error("network error: {0}")]
     Network(String),
 
+    /// The user cancelled the sync before it finished.
+    #[error("sync cancelled")]
+    Cancelled,
+
     /// A request exceeded its time budget.
     #[error("sync request timed out")]
     Timeout,
