@@ -17,6 +17,7 @@ use ranki_model::FilteredDeck;
 use ranki_model::FilteredOrder;
 use ranki_model::FilteredSearchTerm;
 use ranki_model::Id;
+use ranki_model::StoreError;
 use rune::Cx;
 use rune::El;
 use rune::TextEdit;
@@ -261,18 +262,35 @@ pub fn save(state: &mut AppState) {
         }
     };
     close(state);
-    queue_write(state, move |store| match store.write_exam_plan(&plan) {
-        Ok(()) => Outcome {
-            after: AfterWrite::Decks,
-            toast: Some((ToastKind::Success, String::from("Exam date saved"))),
-            ..Outcome::default()
-        },
-        Err(error) => Outcome {
-            error: Some(error),
-            failed: Some("save the exam date"),
-            after: AfterWrite::Decks,
-            ..Outcome::default()
-        },
+    queue_write(state, move |store| {
+        // Writes queued ahead of this one land first, so recheck against
+        // the collection as it stands now, not as it was at submit time.
+        if let Ok(status) = store.exam_preview(&plan, now_secs())
+            && let Some(reason) = view::blocked_reason(Some(&status))
+        {
+            return Outcome {
+                error: Some(StoreError::Backend(reason)),
+                failed: Some("save the exam date"),
+                after: AfterWrite::Decks,
+                ..Outcome::default()
+            };
+        }
+        match store.write_exam_plan(&plan) {
+            Ok(()) => Outcome {
+                after: AfterWrite::Decks,
+                toast: Some((
+                    ToastKind::Success,
+                    String::from("Exam date saved"),
+                )),
+                ..Outcome::default()
+            },
+            Err(error) => Outcome {
+                error: Some(error),
+                failed: Some("save the exam date"),
+                after: AfterWrite::Decks,
+                ..Outcome::default()
+            },
+        }
     });
 }
 
