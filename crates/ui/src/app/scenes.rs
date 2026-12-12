@@ -61,7 +61,6 @@ pub const SCENES: &[Scene] = &[
     ("tags-confirm", scene_tags_confirm),
     ("toast", scene_toast),
     ("confirm", scene_confirm),
-    ("sync-running", scene_sync_running),
     ("sync-conflict", scene_sync_conflict),
     ("sync-conflict-review", scene_sync_conflict_review),
     ("sync-conflict-edit", scene_sync_conflict_edit),
@@ -689,11 +688,6 @@ fn scene_toast(state: &mut State) {
 
 fn scene_confirm(state: &mut State) {
     state.confirmation = Some(Confirmation::RemoveUnusedTags { tags: 2 });
-}
-
-fn scene_sync_running(state: &mut State) {
-    scene_decks(state);
-    sync::seed_running_for_scene(state);
 }
 
 /// A signed-in window waiting on a sync conflict, with runners that answer

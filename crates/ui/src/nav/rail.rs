@@ -19,7 +19,6 @@ use crate::{
     brand::RAI,
     components::{self, pressable},
     icons,
-    sync::rail_status,
     theme::{self, Bordered, Rounding},
 };
 
@@ -396,7 +395,6 @@ impl State {
                     .scroll(ScrollSpec::default())
                     .scroll_bar_styled(ScrollBarStyle::from_kit(&state.kit())),
             )
-            .child(rail_status(state, fold.compact))
             .child(rail_item(state, SHORTCUTS, fold))
             .child(rail_item(state, SETTINGS, fold));
         if auto_compact {

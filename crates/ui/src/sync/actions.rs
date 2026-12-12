@@ -143,11 +143,3 @@ pub fn seed_signed_in_for_scene(state: &mut AppState) {
     state.sync.error = None;
     state.sync.last_success = Some(now_secs().saturating_sub(300));
 }
-
-/// Seeds the running scene with a sync in flight, on both the window state
-/// and the shared slot the poll reads.
-pub fn seed_running_for_scene(state: &mut AppState) {
-    seed_signed_in_for_scene(state);
-    state.sync.running = Some(super::SyncActivity::Syncing);
-    shared(&state.sync.shared).activity = state.sync.running;
-}

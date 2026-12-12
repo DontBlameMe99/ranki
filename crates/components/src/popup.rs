@@ -109,14 +109,19 @@ pub fn modal_scrim(key: impl Into<String>, colors: Palette) -> El {
 /// A modal's title row: the title, and the X that closes it. Every popup is
 /// dismissed from this button, from Escape, and from a press on the background.
 #[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a modal header is its style, title, close visibility, and handler"
+)]
 pub(crate) fn modal_header<S: 'static>(
     style: Style,
     title: impl Into<String>,
+    show_close: bool,
     close: impl Fn(&mut S) + 'static,
 ) -> El {
     let colors = style.colors;
     let heading = title.into();
-    row()
+    let mut header = row()
         .w_full()
         .items_center()
         .justify_between()
@@ -129,12 +134,15 @@ pub(crate) fn modal_header<S: 'static>(
                 .help_when_truncated(heading)
                 .font(text_style(20.0, 700.0))
                 .color(colors.text),
-        )
-        .child(
+        );
+    if show_close {
+        header = header.child(
             icon_button::<S>(style, Tone::Ghost, &icons::X, "Close")
                 .key("modal-close")
                 .on_press(close),
-        )
+        );
+    }
+    header
 }
 
 /// A centered modal layer with the scrim behind its panel.
@@ -161,6 +169,10 @@ type Close<S> = Box<dyn Fn(&mut S)>;
 /// The panel takes the sheet rounding, the section padding, and the phone's
 /// bottom inset from the kit, so every dialog opens the same shape. The caller
 /// supplies the body, the actions, and what closes it.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "fit sizing and the close button are independent modal choices"
+)]
 pub struct Modal<S: 'static> {
     key: String,
     title: String,
@@ -172,6 +184,7 @@ pub struct Modal<S: 'static> {
     preview: Option<KeyPreview<S>>,
     inset: Space,
     fit: bool,
+    show_close: bool,
     close: Close<S>,
 }
 
@@ -202,6 +215,7 @@ impl<S: 'static> Modal<S> {
             preview: None,
             inset: Space::NONE,
             fit: false,
+            show_close: true,
             close: Box::new(close),
         }
     }
@@ -254,6 +268,14 @@ impl<S: 'static> Modal<S> {
         self
     }
 
+    /// Whether the title row shows its close button. A dialog the user must
+    /// answer before anything else hides it and ignores its close handler.
+    #[must_use]
+    pub const fn close_button(mut self, shown: bool) -> Self {
+        self.show_close = shown;
+        self
+    }
+
     /// The layer, its scrim, and the panel.
     #[must_use]
     pub fn build(self, style: Style, kit_theme: &kit::Kit) -> El {
@@ -292,6 +314,7 @@ impl<S: 'static> Modal<S> {
             .child(modal_header::<S>(
                 style,
                 self.title,
+                self.show_close,
                 move |state: &mut S| {
                     close(state);
                 },

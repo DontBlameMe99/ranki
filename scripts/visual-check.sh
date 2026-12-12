@@ -70,10 +70,10 @@ snap() {
     >"$dir/$name.log" 2>&1
 }
 
-for scene in decks browse question answer typing typing-answer question-rich answer-rich add add-long add-typst add-typst-error add-occlusion edit-occlusion statistics settings settings-amoled deck-options filtered-deck study-ahead caught-up import-csv export-deck import-deck exam-chip exam-dialog exam-dialog-infeasible exam-consolidate note-types note-types-selected tags tags-selected tags-many tags-confirm help help-editing toast confirm sync-running sync-conflict sync-conflict-review sync-conflict-edit; do
+for scene in decks browse question answer typing typing-answer question-rich answer-rich add add-long add-typst add-typst-error add-occlusion edit-occlusion statistics settings settings-amoled deck-options filtered-deck study-ahead caught-up import-csv export-deck import-deck exam-chip exam-dialog exam-dialog-infeasible exam-consolidate note-types note-types-selected tags tags-selected tags-many tags-confirm help help-editing toast confirm sync-conflict sync-conflict-review sync-conflict-edit; do
   snap "$scene" 1280x800 "$scene"
 done
-for scene in decks browse question answer typing typing-answer question-rich answer-rich add add-long add-typst add-typst-error add-occlusion edit-occlusion statistics settings settings-amoled deck-options filtered-deck study-ahead caught-up import-csv export-deck import-deck exam-dialog exam-dialog-infeasible note-types note-types-selected tags tags-selected tags-many tags-confirm help-typing toast sync-running sync-conflict sync-conflict-review sync-conflict-edit; do
+for scene in decks browse question answer typing typing-answer question-rich answer-rich add add-long add-typst add-typst-error add-occlusion edit-occlusion statistics settings settings-amoled deck-options filtered-deck study-ahead caught-up import-csv export-deck import-deck exam-dialog exam-dialog-infeasible note-types note-types-selected tags tags-selected tags-many tags-confirm help-typing toast sync-conflict sync-conflict-review sync-conflict-edit; do
   snap "phone-$scene" 390x844 "$scene"
 done
 for scene in exam-chip exam-consolidate; do

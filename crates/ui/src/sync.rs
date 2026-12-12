@@ -20,11 +20,8 @@ use self::job::{
     ConflictRun, MediaRun, Shared, SyncRun, run_conflict, run_media, run_sync,
 };
 
-pub use self::actions::{
-    handle, seed_running_for_scene, seed_signed_in_for_scene,
-};
+pub use self::actions::{handle, seed_signed_in_for_scene};
 pub use self::flow::{adopt_startup, focus, foreground, poll, start};
-pub use self::modal::{rail_status, tab_strip};
 pub use self::panel::view;
 
 /// Reads the local sync state without changing it.
@@ -48,18 +45,6 @@ impl SyncActivity {
             Self::SigningIn => "Signing in and syncing",
             Self::Syncing => "Syncing with AnkiWeb",
             Self::KeepingLocal => "Keeping the local copy",
-            Self::KeepingRemote => "Keeping the AnkiWeb copy",
-            Self::DownloadingMedia => "Downloading media",
-        }
-    }
-
-    /// The short form for the rail and the tab strip, where the full step
-    /// would crowd out the Cancel button.
-    pub const fn short_label(self) -> &'static str {
-        match self {
-            Self::SigningIn => "Signing in",
-            Self::Syncing => "Syncing",
-            Self::KeepingLocal => "Keeping this device copy",
             Self::KeepingRemote => "Keeping the AnkiWeb copy",
             Self::DownloadingMedia => "Downloading media",
         }
@@ -163,7 +148,7 @@ impl State {
     pub fn overlays(
         &self,
         state: &AppState,
-        cx: &mut Cx<AppState>,
+        cx: &Cx<AppState>,
         layer: &mut Vec<El>,
     ) {
         modal::overlays(state, cx, layer);

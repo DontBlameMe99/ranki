@@ -6,7 +6,6 @@ use crate::{
     app::{State as AppState, UiAction, View, dispatch},
     components::{self, pressable},
     icons,
-    sync::tab_strip,
     theme::{self, Bordered, Edge, Rounding},
 };
 
@@ -34,10 +33,7 @@ impl State {
         for item in &TABS {
             bar = bar.child(tab(state, item));
         }
-        match tab_strip(state) {
-            Some(strip) => col().w_full().child(strip).child(bar),
-            None => bar,
-        }
+        bar
     }
 }
 
