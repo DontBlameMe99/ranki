@@ -44,7 +44,11 @@ pub(super) fn body(
     mobile: bool,
 ) -> El {
     let today = local_day(now_secs());
-    let fields_gap = if mobile { Space::GROUP } else { Space::RELATED };
+    let fields_gap = if mobile {
+        Space::INLINE
+    } else {
+        Space::RELATED
+    };
     let mut fields = col()
         .key("exam-fields")
         .w_full()
@@ -106,9 +110,9 @@ fn preview_block(
         .fill(colors.surface0);
     block = if mobile {
         block
-            .gap_by(Space::INLINE)
+            .gap_by(Space::GROUP)
             .pad_x(Space::RELATED)
-            .pad_t(Space::INLINE)
+            .pad_t(Space::GROUP)
             .pad_b(Space::NONE)
     } else {
         block.gap_by(Space::GROUP).pad(Space::RELATED)
@@ -122,7 +126,7 @@ fn preview_block(
     };
     let projection = &status.projection;
     let covered = projection.unseen.saturating_sub(projection.shortfall.cards);
-    let row_gap = if mobile { Space::INLINE } else { Space::GROUP };
+    let row_gap = Space::GROUP;
     block = block.child(stat_rows(colors, projection, row_gap));
     if projection.behind {
         block = block.child(
@@ -134,13 +138,6 @@ fn preview_block(
     if projection.feasible() {
         return block;
     }
-    block = block.child(
-        text(shortfall_text(projection, covered))
-            .font(TextStyle::new(13.0, 600.0))
-            .color(colors.peach)
-            .wrap()
-            .min_w(0.0),
-    );
     block.child(
         text(format!(
             "Raise the cap, shrink the buffer, or cover {}%.",
@@ -190,7 +187,7 @@ fn stat_rows(colors: Palette, projection: &Projection, gap: Space) -> El {
         .child(stat_row(
             colors,
             "Coverage",
-            Some("expected memory"),
+            Some("mean memory"),
             format!("{:.0}% on exam day", coverage(projection) * 100.0),
         ))
 }
@@ -238,7 +235,7 @@ fn stat_row(
         .grow(1.0)
         .min_w(0.0)
         .items_center()
-        .gap_by(Space::INLINE)
+        .gap_by(Space::GROUP)
         .child(
             text(label)
                 .font(TextStyle::new(13.0, 400.0))
