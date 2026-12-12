@@ -51,6 +51,7 @@ pub(super) fn sign_out(state: &mut AppState) {
     state.sync.signed_in = false;
     state.sync.auto_disabled = false;
     state.sync.error = None;
+    state.sync.conflict = None;
     state.options.sync.enabled = false;
     state.options.sync.username = None;
     state.sync.username.clear();

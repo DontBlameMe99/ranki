@@ -28,6 +28,10 @@ fn enter_and_space_do_not_choose_a_copy() -> Result<(), String> {
     fixture.rt.frame(STEP);
     let _button = by_key(&fixture.rt, "sync-use-ankivweb");
     press(&mut fixture.rt, Key::Enter, Mods::default());
+    assert!(
+        fixture.rt.state.sync.running.is_none(),
+        "Enter started no resolution"
+    );
     press(
         &mut fixture.rt,
         Key::Text(String::from(" ")),

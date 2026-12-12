@@ -9,7 +9,7 @@ use crate::{
     theme::{self, Pad, Space, TEXT_CAPTION},
 };
 
-use super::actions::{cancel_sync, resolve_conflict};
+use super::actions::{cancel_sync, resolve_conflict, sign_out};
 
 /// The conflict dialog. It draws above every other layer while a conflict
 /// waits, and closing it does nothing: the user picks a copy first.
@@ -99,6 +99,22 @@ fn footer(state: &AppState, style: theme::Style) -> El {
             cancel_sync(state);
         });
         return components::modal_actions(vec![cancel]);
+    }
+    // A rejected key fails both choices the same way, so signing out to a
+    // fresh sign-in replaces them until the key is replaced.
+    if state.sync.auto_disabled {
+        let sign_out_button = components::dialog_button(
+            style,
+            Tone::Neutral,
+            &icons::LOG_OUT,
+            "sync-sign-out",
+            "Sign out",
+            None,
+        )
+        .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
+            sign_out(state);
+        });
+        return components::modal_actions(vec![sign_out_button]);
     }
     let use_ankivweb = components::dialog_button(
         style,

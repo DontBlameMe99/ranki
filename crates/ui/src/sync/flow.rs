@@ -289,6 +289,21 @@ fn finish_cancelled(state: &mut AppState, result: &JobResult) {
             _ => fallback_conflict.clone(),
         };
     }
+    // A sign-in whose login already saved its key stays signed in even
+    // though its sync result is discarded.
+    if let JobResult::SignIn {
+        username,
+        result: Ok(_),
+        ..
+    } = result
+    {
+        state.sync.signed_in = true;
+        state.sync.auto_disabled = false;
+        state.options.sync.enabled = true;
+        state.options.sync.username = Some(username.clone());
+        state.sync.password.clear();
+        state.save_toast("Could not save sync setting");
+    }
     state.toast(ToastKind::Warning, "Sync cancelled");
 }
 fn finish(state: &mut AppState, result: JobResult, tx: &mut Tx) {
