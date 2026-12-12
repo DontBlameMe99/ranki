@@ -329,18 +329,22 @@ impl Occlusion {
                 moved,
                 from_corner,
             } => {
+                // A stored mask can extend past the image edge, which
+                // would push the size past 1.0 and invert the clamp.
                 let width = (if moves_right {
                     point.0 - anchor.0
                 } else {
                     anchor.0 - point.0
                 })
-                .max(MIN_MASK_SIZE);
+                .max(MIN_MASK_SIZE)
+                .min(1.0);
                 let height = (if moves_down {
                     point.1 - anchor.1
                 } else {
                     anchor.1 - point.1
                 })
-                .max(MIN_MASK_SIZE);
+                .max(MIN_MASK_SIZE)
+                .min(1.0);
                 let rect = NormalizedRect {
                     left: (if moves_right {
                         anchor.0
@@ -837,5 +841,26 @@ mod tests {
             "interior grab should move, got {:?}",
             state.drag
         );
+
+        // A stored mask can extend past the image edge (left 0.9 plus
+        // width 0.2). Resizing it must bound the size instead of
+        // inverting the clamp range, which panics.
+        let mut state = seeded();
+        state.masks[0].rect = NormalizedRect {
+            left: 0.9,
+            top: 0.2,
+            width: 0.2,
+            height: 0.3,
+        };
+        assert!(state.press(
+            (362.0, 82.0),
+            (400.0, 400.0),
+            None,
+            PointerButton::Primary
+        ));
+        assert!(state.drag_to((0.0, 80.0), (400.0, 400.0), None));
+        let rect = state.masks[0].rect;
+        assert!(rect.width <= 1.0, "width bounded: {rect:?}");
+        assert!(rect.left >= 0.0, "left in bounds: {rect:?}");
     }
 }
