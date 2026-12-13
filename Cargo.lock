@@ -3818,7 +3818,7 @@ checksum = "ca45419789ae5a7899559e9512e58ca889e41f04f1f2445e9f4b290ceccd1d08"
 
 [[package]]
 name = "ranki"
-version = "0.3.17"
+version = "0.3.18"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3848,7 +3848,7 @@ dependencies = [
 
 [[package]]
 name = "ranki-bench"
-version = "0.3.17"
+version = "0.3.18"
 dependencies = [
  "ranki-core",
  "ranki-format",
@@ -3864,7 +3864,7 @@ dependencies = [
 
 [[package]]
 name = "ranki-components"
-version = "0.3.17"
+version = "0.3.18"
 dependencies = [
  "proptest",
  "ranki-model",
@@ -3875,7 +3875,7 @@ dependencies = [
 
 [[package]]
 name = "ranki-core"
-version = "0.3.17"
+version = "0.3.18"
 dependencies = [
  "chrono",
  "fsrs",
@@ -3888,7 +3888,7 @@ dependencies = [
 
 [[package]]
 name = "ranki-format"
-version = "0.3.17"
+version = "0.3.18"
 dependencies = [
  "percent-encoding",
  "proptest",
@@ -3911,7 +3911,7 @@ dependencies = [
 
 [[package]]
 name = "ranki-math"
-version = "0.3.17"
+version = "0.3.18"
 dependencies = [
  "latex-rust",
  "proptest",
@@ -3923,7 +3923,7 @@ dependencies = [
 
 [[package]]
 name = "ranki-model"
-version = "0.3.17"
+version = "0.3.18"
 dependencies = [
  "hex",
  "proptest",
@@ -3935,14 +3935,14 @@ dependencies = [
 
 [[package]]
 name = "ranki-motion"
-version = "0.3.17"
+version = "0.3.18"
 dependencies = [
  "rune",
 ]
 
 [[package]]
 name = "ranki-storage"
-version = "0.3.17"
+version = "0.3.18"
 dependencies = [
  "chrono",
  "html5gum",
@@ -3961,7 +3961,7 @@ dependencies = [
 
 [[package]]
 name = "ranki-sync"
-version = "0.3.17"
+version = "0.3.18"
 dependencies = [
  "hex",
  "http",
@@ -3985,7 +3985,7 @@ dependencies = [
 
 [[package]]
 name = "ranki-ui"
-version = "0.3.17"
+version = "0.3.18"
 dependencies = [
  "chrono",
  "imagesize 0.13.0",
