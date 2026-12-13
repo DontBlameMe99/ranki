@@ -45,12 +45,6 @@ pub struct MediaEntry {
     pub bytes: Vec<u8>,
 }
 
-impl MediaEntry {
-    pub const fn new(name: String, bytes: Vec<u8>) -> Self {
-        Self { name, bytes }
-    }
-}
-
 /// A filename change that must be applied to note fields.
 #[derive(Debug, Clone)]
 pub struct MediaRename {

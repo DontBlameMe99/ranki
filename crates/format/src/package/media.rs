@@ -137,7 +137,10 @@ pub(super) fn read_media_entries(
                 entry.name
             )));
         }
-        media.push(MediaEntry::new(entry.name, bytes));
+        media.push(MediaEntry {
+            name: entry.name,
+            bytes,
+        });
     }
     Ok(media)
 }

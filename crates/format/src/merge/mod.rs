@@ -29,7 +29,6 @@ use rusqlite::OptionalExtension;
 use serde_json::Value;
 
 use crate::FormatError;
-use crate::ImportCounts;
 use crate::ImportOptions;
 use crate::ImportReport;
 use crate::UpdateCondition;
@@ -332,10 +331,6 @@ impl MergeState {
         })?;
         let _ = self.used_ids.insert(id);
         Ok(id)
-    }
-
-    fn bump(count: &mut usize) -> Result<(), FormatError> {
-        ImportCounts::increment(count)
     }
 }
 

@@ -39,6 +39,38 @@ pub enum PackageKind {
     Unknown,
 }
 
+/// Opens a package and reads its version and collection entry name.
+///
+/// `malformed` names the package kind in the zip error, as callers have
+/// always worded it.
+pub(super) fn open_package(
+    package: &Path,
+    malformed: &str,
+) -> Result<
+    (
+        ZipArchive<File>,
+        BTreeSet<String>,
+        PackageVersion,
+        &'static str,
+    ),
+    FormatError,
+> {
+    let file = File::open(package).map_err(io_error(format!(
+        "cannot open package {}",
+        package.display()
+    )))?;
+    let mut archive = ZipArchive::new(file)
+        .map_err(zip_error(format!("{malformed} {}", package.display())))?;
+    let names = entry_names(&archive)?;
+    let version = read_version(&mut archive, &names)?;
+    let collection_name = version.collection_name();
+    if !names.contains(collection_name) {
+        return Err(FormatError::new(format!(
+            "package is missing {collection_name}"
+        )));
+    }
+    Ok((archive, names, version, collection_name))
+}
 /// Detect an Anki package's kind from its ZIP contents.
 ///
 /// The kind markers are written by this crate. Anki packages and older
@@ -49,22 +81,7 @@ pub enum PackageKind {
 /// Returns an error when the package is unreadable, unsupported, or carries
 /// conflicting kind markers.
 pub fn detect_package_kind(package: &Path) -> Result<PackageKind, FormatError> {
-    let file = File::open(package).map_err(io_error(format!(
-        "cannot open package {}",
-        package.display()
-    )))?;
-    let mut archive = ZipArchive::new(file).map_err(zip_error(format!(
-        "malformed package {}",
-        package.display()
-    )))?;
-    let names = entry_names(&archive)?;
-    let version = read_version(&mut archive, &names)?;
-    let collection_name = version.collection_name();
-    if !names.contains(collection_name) {
-        return Err(FormatError::new(format!(
-            "package is missing {collection_name}"
-        )));
-    }
+    let (_, names, _, _) = open_package(package, "malformed package")?;
     kind_from_names(&names)
 }
 
@@ -111,22 +128,8 @@ pub fn read_apkg(
     scratch_dir: &Path,
     with_media: bool,
 ) -> Result<ApkgPackage, FormatError> {
-    let file = File::open(package).map_err(io_error(format!(
-        "cannot open package {}",
-        package.display()
-    )))?;
-    let mut archive = ZipArchive::new(file).map_err(zip_error(format!(
-        "malformed apkg package {}",
-        package.display()
-    )))?;
-    let names = entry_names(&archive)?;
-    let version = read_version(&mut archive, &names)?;
-    let collection_name = version.collection_name();
-    if !names.contains(collection_name) {
-        return Err(FormatError::new(format!(
-            "package is missing {collection_name}"
-        )));
-    }
+    let (mut archive, names, version, collection_name) =
+        open_package(package, "malformed apkg package")?;
     let media = if with_media {
         read_media_entries(&mut archive, &names, version)?
     } else {
