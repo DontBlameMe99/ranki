@@ -1,7 +1,5 @@
 use std::fs;
 use std::path::Path;
-use std::time::SystemTime;
-use std::time::UNIX_EPOCH;
 
 use rusqlite::Connection;
 use serde_json::Value;
@@ -221,14 +219,14 @@ fn insert_default_col(
 }
 
 pub fn current_time() -> Result<i64, FormatError> {
-    let elapsed =
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|error| {
-                FormatError::with_source("cannot read system clock", error)
-            })?;
-    i64::try_from(elapsed.as_secs())
-        .map_err(|_| FormatError::new("system clock out of range"))
+    ranki_model::now_secs().map_err(|clock_error| match clock_error {
+        ranki_model::ClockError::BeforeEpoch(error) => {
+            FormatError::with_source("cannot read system clock", error)
+        }
+        ranki_model::ClockError::OutOfRange => {
+            FormatError::new("system clock out of range")
+        }
+    })
 }
 
 pub fn encode_json(value: &Value) -> Result<String, FormatError> {

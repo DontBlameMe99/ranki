@@ -5,8 +5,6 @@ use ranki_model::StoreError;
 use std::process;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
-use std::time::SystemTime;
-use std::time::UNIX_EPOCH;
 
 static GUID_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -21,14 +19,14 @@ pub fn now_secs() -> Result<i64, StoreError> {
 }
 
 pub fn now_ms() -> Result<i64, StoreError> {
-    let duration =
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|error| {
-                StoreError::Backend(format!("system clock: {error}"))
-            })?;
-    i64::try_from(duration.as_millis())
-        .map_err(|_| StoreError::Backend("clock overflow".into()))
+    ranki_model::now_ms().map_err(|clock_error| match clock_error {
+        ranki_model::ClockError::BeforeEpoch(error) => {
+            StoreError::Backend(format!("system clock: {error}"))
+        }
+        ranki_model::ClockError::OutOfRange => {
+            StoreError::Backend("clock overflow".into())
+        }
+    })
 }
 
 /// Minutes west of UTC in the local timezone, including daylight saving time.
@@ -70,12 +68,9 @@ pub fn next_id() -> Result<Id, StoreError> {
 }
 
 pub fn guid(id: Id) -> Result<String, StoreError> {
-    let duration =
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|error| {
-                StoreError::Backend(format!("system clock: {error}"))
-            })?;
+    let duration = ranki_model::unix_duration().map_err(|error| {
+        StoreError::Backend(format!("system clock: {error}"))
+    })?;
     let nanos = duration
         .as_secs()
         .wrapping_mul(1_000_000_000)

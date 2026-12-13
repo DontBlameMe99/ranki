@@ -22,7 +22,7 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::sleep;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use tempfile::{Builder, NamedTempFile};
 
 const CLOCK_SKEW_SECONDS: i64 = 300;
@@ -2237,20 +2237,24 @@ fn is_server_error(status: u16) -> bool {
     (500..600).contains(&status)
 }
 
-fn unix_duration() -> Result<Duration> {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|error| SyncError::State(error.to_string()))
-}
-
 fn now_secs() -> Result<i64> {
-    let seconds = unix_duration()?.as_secs();
-    i64::try_from(seconds)
-        .map_err(|_| SyncError::State("clock is out of range".to_owned()))
+    ranki_model::now_secs().map_err(|clock_error| match clock_error {
+        ranki_model::ClockError::BeforeEpoch(error) => {
+            SyncError::State(error.to_string())
+        }
+        ranki_model::ClockError::OutOfRange => {
+            SyncError::State("clock is out of range".to_owned())
+        }
+    })
 }
 
 fn now_ms() -> Result<i64> {
-    let millis = unix_duration()?.as_millis();
-    i64::try_from(millis)
-        .map_err(|_| SyncError::State("clock is out of range".to_owned()))
+    ranki_model::now_ms().map_err(|clock_error| match clock_error {
+        ranki_model::ClockError::BeforeEpoch(error) => {
+            SyncError::State(error.to_string())
+        }
+        ranki_model::ClockError::OutOfRange => {
+            SyncError::State("clock is out of range".to_owned())
+        }
+    })
 }

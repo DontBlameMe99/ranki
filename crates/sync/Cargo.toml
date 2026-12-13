@@ -9,6 +9,7 @@ license.workspace    = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+ranki-model.workspace = true
 tempfile.workspace = true
 ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
 zstd = "0.14.5"

@@ -8,8 +8,6 @@
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
-use std::time::SystemTime;
-use std::time::UNIX_EPOCH;
 
 use crate::ExportOptions;
 use crate::FormatError;
@@ -146,10 +144,8 @@ fn rotate(
 /// Retention orders copies by name, and a rename keeps the older copy's
 /// modification time, so the name is the only record of the rotation order.
 fn free_rotation_path(data_dir: &Path) -> PathBuf {
-    let mut seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let mut seconds =
+        ranki_model::unix_duration().unwrap_or_default().as_secs();
     let highest = rotated_copies(data_dir)
         .unwrap_or_default()
         .into_iter()
