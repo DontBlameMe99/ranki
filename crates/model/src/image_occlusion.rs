@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use crate::cloze::cloze_markers;
 
 /// Shape encoded in an image-occlusion cloze marker.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ShapeKind {
+    #[default]
     Rect,
     Ellipse,
     Polygon,
@@ -23,6 +24,14 @@ impl ShapeKind {
             Self::Polygon => "polygon",
             Self::Text => "text",
         }
+    }
+
+    /// True for a label, which is drawn on both card sides and hides nothing.
+    ///
+    /// Anki writes a label as `c0`, so it never makes a card.
+    #[must_use]
+    pub const fn is_label(self) -> bool {
+        matches!(self, Self::Text)
     }
 
     fn parse(value: &str) -> Option<Self> {

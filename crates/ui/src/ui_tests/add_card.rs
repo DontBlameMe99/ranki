@@ -8,9 +8,9 @@ use crate::{
     add_card,
     app::{UiAction, View, dispatch},
 };
+use ranki_model::image_occlusion::ShapeKind;
 use ranki_model::occlusion::{
-    MaskShape, NormalizedRect, OcclusionMask, image_occlusion_fields,
-    label_rect,
+    NormalizedRect, OcclusionMask, image_occlusion_fields, label_rect,
 };
 use ranki_model::{Id, MathSyntax, NewNote, Note, StockModelKind};
 use rune::{Key, Mods};
@@ -341,7 +341,7 @@ fn occlusion_note_seed() -> Result<(Fixture, Id, Id), String> {
             1,
         ),
         OcclusionMask {
-            shape: MaskShape::Ellipse,
+            shape: ShapeKind::Ellipse,
             rect: NormalizedRect {
                 left: 0.4,
                 top: 0.1,
@@ -352,7 +352,7 @@ fn occlusion_note_seed() -> Result<(Fixture, Id, Id), String> {
             ..OcclusionMask::default()
         },
         OcclusionMask {
-            shape: MaskShape::Polygon,
+            shape: ShapeKind::Polygon,
             rect: NormalizedRect {
                 left: 0.4,
                 top: 0.5,
@@ -364,7 +364,7 @@ fn occlusion_note_seed() -> Result<(Fixture, Id, Id), String> {
             ..OcclusionMask::default()
         },
         OcclusionMask {
-            shape: MaskShape::Text,
+            shape: ShapeKind::Text,
             rect: label_rect((0.7, 0.05), "Keys: a:b", 0.05),
             text: "Keys: a:b".to_owned(),
             font_size: 0.05,

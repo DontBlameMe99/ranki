@@ -27,21 +27,6 @@ pub enum FilteredOrder {
 }
 
 impl FilteredOrder {
-    /// The orders Ranki can reproduce exactly.
-    pub const SUPPORTED: [Self; 11] = [
-        Self::OldestReviewedFirst,
-        Self::Random,
-        Self::IntervalsAscending,
-        Self::IntervalsDescending,
-        Self::Lapses,
-        Self::Added,
-        Self::Due,
-        Self::ReverseAdded,
-        Self::RetrievabilityAscending,
-        Self::RetrievabilityDescending,
-        Self::RelativeOverdueness,
-    ];
-
     /// Every order Anki offers, in its UI order.
     pub const ALL: [Self; 11] = [
         Self::OldestReviewedFirst,
@@ -116,26 +101,6 @@ impl FilteredOrder {
             Self::RetrievabilityDescending => "retrievability-descending",
             Self::RelativeOverdueness => "relative-overdueness",
         }
-    }
-
-    /// True for every order. Ranki computes retrievability from card memory
-    /// state during the gather.
-    #[must_use]
-    pub const fn is_supported(self) -> bool {
-        matches!(
-            self,
-            Self::OldestReviewedFirst
-                | Self::Random
-                | Self::IntervalsAscending
-                | Self::IntervalsDescending
-                | Self::Lapses
-                | Self::Added
-                | Self::Due
-                | Self::ReverseAdded
-                | Self::RetrievabilityAscending
-                | Self::RetrievabilityDescending
-                | Self::RelativeOverdueness
-        )
     }
 
     /// Parses a command line spelling or a numeric code.

@@ -447,7 +447,7 @@ fn order_select(
     popups: &mut Vec<El>,
     width: f32,
 ) -> El {
-    let options: Vec<&str> = FilteredOrder::SUPPORTED
+    let options: Vec<&str> = FilteredOrder::ALL
         .iter()
         .map(|order| order.label())
         .collect();
@@ -466,7 +466,7 @@ fn order_select(
             s.filtered_deck.order_open = false;
         })
         .on_choose(|s: &mut AppState, value: &str, _tx: &mut Tx| {
-            if let Some(order) = FilteredOrder::SUPPORTED
+            if let Some(order) = FilteredOrder::ALL
                 .iter()
                 .copied()
                 .find(|order| order.label() == value)

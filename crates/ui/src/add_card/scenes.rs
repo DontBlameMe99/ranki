@@ -4,7 +4,8 @@ use std::fs;
 
 use ranki_model::{
     Id, StockModelKind,
-    occlusion::{MaskShape, NormalizedRect, OcclusionMask, label_rect},
+    image_occlusion::ShapeKind,
+    occlusion::{NormalizedRect, OcclusionMask, label_rect},
 };
 
 use crate::app::State as AppState;
@@ -166,7 +167,7 @@ fn scene_masks() -> Vec<OcclusionMask> {
         .into_iter()
         .enumerate()
         .map(|(index, x)| OcclusionMask {
-            shape: MaskShape::Rect,
+            shape: ShapeKind::Rect,
             rect: NormalizedRect {
                 left: x / 720.0,
                 top: 236.0 / 340.0,
@@ -178,7 +179,7 @@ fn scene_masks() -> Vec<OcclusionMask> {
         })
         .collect();
     masks.push(OcclusionMask {
-        shape: MaskShape::Polygon,
+        shape: ShapeKind::Polygon,
         rect: NormalizedRect {
             left: 60.0 / 720.0,
             top: 40.0 / 340.0,
@@ -194,7 +195,7 @@ fn scene_masks() -> Vec<OcclusionMask> {
         ..OcclusionMask::default()
     });
     masks.push(OcclusionMask {
-        shape: MaskShape::Text,
+        shape: ShapeKind::Text,
         rect: label_rect(
             (500.0 / 720.0, 300.0 / 340.0),
             "Memory hierarchy",
