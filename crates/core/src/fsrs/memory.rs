@@ -796,36 +796,15 @@ impl<'a> Scanner<'a> {
     }
 }
 
-/// Memory state and raw interval for each rating, from one model pass.
-///
-/// `current` is `None` for a card's first review. The crate computes all
-/// four ratings through the same step, which evaluates every stability
-/// branch and the forgetting curve per rating. The branched step below
-/// reproduces the crate formulas with the same operand order, computes
-/// retrievability once (it depends on stability, elapsed days and decay
-/// only), and takes only the branch the rating selects. A non-finite
-/// result falls back to the crate pass, whose results the hand-written
-/// fallback then covers. The error arm cannot fire for the same reasons
-/// the crate path documented: the model clamps stability and difficulty
-/// into their ranges and only rejects non-finite state, which the
-/// constructors and `read_memory` have already ruled out.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a model pass needs the model, state, retention and elapsed days"
-)]
-pub(super) fn next_states(
-    params: &FsrsParams,
-    current: Option<MemoryState>,
-    desired_retention: f32,
-    days: u32,
-) -> [ItemState; 4] {
-    next_states_upto(params, current, desired_retention, days, 4)
-}
-
 /// The first `count` rating states, in rating order. Slots past `count`
 /// keep a zero state. Review scheduling needs the ratings up to the
 /// answered one because each button minimum builds on the previous
 /// interval, so `count` is the answered rating's position there.
+///
+/// The branched step reproduces the crate formulas with the same operand
+/// order, computes retrievability once since it depends only on stability,
+/// elapsed days and decay, and a non-finite result falls back to the crate
+/// pass.
 #[expect(
     clippy::too_many_arguments,
     reason = "a model pass needs the model, state, retention and elapsed days"

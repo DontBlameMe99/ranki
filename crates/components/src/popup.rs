@@ -9,8 +9,8 @@
 use std::sync::Arc;
 
 use rune::{
-    Cursor, El, Icon, Key, KeyEvent, PointerButton, PointerEvent, ScrollSpec,
-    Tx, col, el, row, text,
+    Cursor, El, Key, KeyEvent, PointerButton, PointerEvent, ScrollSpec, Tx,
+    col, el, row, text,
 };
 use rune_kit::{self as kit, ScrollBar};
 
@@ -385,25 +385,6 @@ pub fn modal_actions(actions: Vec<El>) -> El {
         .justify_end()
         .gap_by(Space::RELATED)
         .children(actions)
-}
-
-/// A dialog action built from a tone, an icon, a label, and a handler.
-#[must_use]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "an action is its style, tone, glyph, key, label, and handler"
-)]
-pub fn action<S: 'static>(
-    style: Style,
-    tone: Tone,
-    glyph: &'static Icon,
-    key: impl Into<String>,
-    label: impl Into<String>,
-    handler: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    super::button::<S>(style, tone, glyph, label)
-        .key(key)
-        .on_press_tx(handler)
 }
 
 /// The keys a dialog answers itself: Escape runs `escape`, Enter runs `enter`,

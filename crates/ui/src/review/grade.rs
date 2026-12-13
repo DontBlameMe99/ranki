@@ -5,13 +5,13 @@ use std::slice;
 use ranki_model::{Card, Id, Rating, ReviewDecision, Store, StoreError};
 use rune::Tx;
 
-use crate::app::{SetAside, State as AppState, ToastKind, View};
+use crate::app::{SetAside, State as AppState, ToastKind, View, now_secs};
 use crate::browse::{AfterWrite, FailedGrade, Outcome, UndoBack, queue_write};
 
 use super::{
     DEBOUNCE_SECS, Phase, UndoEntry,
     cards::{apply_loaded, autoplay, clear_stage, render_state},
-    progress::{answer_millis, now_secs, progress_fraction, session_complete},
+    progress::{answer_millis, progress_fraction, session_complete},
     queue::{self, ensure_current, insert_pending, requeue_learning},
     store::{
         end_store_session, reopen_store_session, sync_after_session, timing,

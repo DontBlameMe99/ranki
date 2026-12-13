@@ -4,7 +4,7 @@ use ranki_model::Id;
 use ranki_model::MathSyntax;
 use ranki_model::NewNote;
 use ranki_model::Store;
-use ranki_model::occlusion::MaskShape;
+use ranki_model::image_occlusion::ShapeKind;
 use ranki_model::occlusion::NormalizedRect;
 use ranki_model::occlusion::OcclusionMask;
 use ranki_model::occlusion::occlusion_field;
@@ -69,7 +69,7 @@ pub fn parse_rect(value: &str) -> Result<MaskRect, String> {
 
 /// Rectangles first, then ellipses, in the order the flags were given.
 pub fn shapes(rects: &[MaskRect], ellipses: &[MaskRect]) -> Vec<OcclusionMask> {
-    let build = |rect: &MaskRect, shape: MaskShape| OcclusionMask {
+    let build = |rect: &MaskRect, shape: ShapeKind| OcclusionMask {
         shape,
         rect: NormalizedRect {
             left: rect.left,
@@ -81,11 +81,11 @@ pub fn shapes(rects: &[MaskRect], ellipses: &[MaskRect]) -> Vec<OcclusionMask> {
     };
     rects
         .iter()
-        .map(|entry| build(entry, MaskShape::Rect))
+        .map(|entry| build(entry, ShapeKind::Rect))
         .chain(
             ellipses
                 .iter()
-                .map(|entry| build(entry, MaskShape::Ellipse)),
+                .map(|entry| build(entry, ShapeKind::Ellipse)),
         )
         .enumerate()
         .map(|(index, mut mask)| {

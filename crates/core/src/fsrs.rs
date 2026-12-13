@@ -9,7 +9,7 @@ mod estimate;
 mod interval;
 mod load_balance;
 pub mod memory;
-mod params;
+pub mod params;
 mod scheduler;
 
 use crate::shared::positive_factor;
@@ -23,10 +23,8 @@ pub use interval::interval_days_for_stability;
 #[cfg(test)]
 pub use interval::raw_interval_days_for_stability;
 pub use params::ANKI_DEFAULT_PARAMS;
-pub use params::DEFAULT_DECAY;
+use params::DEFAULT_DECAY;
 pub use params::FsrsParams;
-pub use params::MAX_DESIRED_RETENTION;
-pub use params::MIN_DESIRED_RETENTION;
 pub use scheduler::FsrsPreset;
 pub use scheduler::FsrsScheduler;
 
@@ -42,19 +40,6 @@ pub fn card_elapsed_days(
     memory::CardData::parse(&card.data).elapsed_days(card, None, *timing)
 }
 
-/// Stored FSRS stability of a card, from its `cards.data` JSON.
-#[must_use]
-pub fn card_stability(data: &str) -> Option<f32> {
-    memory::CardData::parse(data)
-        .memory
-        .map(|state| state.stability)
-}
-
-/// Probability a card with `stability` is still remembered `days` later.
-#[must_use]
-pub fn retrievability(params: &FsrsParams, stability: f32, days: u32) -> f32 {
-    memory::retention(params, stability, days)
-}
 /// Seconds elapsed since the last review, as Anki stored-state queries
 /// derive them: stored last review time first, then due minus interval.
 #[expect(

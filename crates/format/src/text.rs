@@ -203,7 +203,7 @@ pub fn encode_entities(input: &str) -> String {
 }
 
 /// Returns every media filename mentioned by a media tag or sound tag.
-pub fn media_reference_names(text: &str, allow_css: bool) -> Vec<String> {
+pub fn media_reference_names(text: &str) -> Vec<String> {
     let mut names = Vec::new();
     let lower = lowercase_markers(text);
     let mut push = |raw: &str| {
@@ -224,7 +224,7 @@ pub fn media_reference_names(text: &str, allow_css: bool) -> Vec<String> {
             push(name.as_str());
         }
     }
-    if allow_css && lower.contains("url(") {
+    if lower.contains("url(") {
         for name in CSS_URLS.captures_iter(text).filter_map(|captures| {
             captures
                 .get(1)
@@ -242,10 +242,8 @@ pub fn media_reference_names(text: &str, allow_css: bool) -> Vec<String> {
             push(name.as_str());
         }
     }
-    if allow_css {
-        for name in underscored_reference_names(text) {
-            push(&name);
-        }
+    for name in underscored_reference_names(text) {
+        push(&name);
     }
     names
 }
@@ -299,11 +297,10 @@ pub fn latex_media_names(text: &str) -> Vec<String> {
 pub fn rewrite_media_references<'a>(
     text: &'a str,
     lookup: &Lookup<'_>,
-    allow_css: bool,
 ) -> Cow<'a, str> {
     let lower = lowercase_markers(text);
     if !(has_html_media_tag(&lower)
-        || allow_css && lower.contains("url(")
+        || lower.contains("url(")
         || lower.contains("[sound:"))
     {
         return Cow::Borrowed(text);
@@ -326,7 +323,7 @@ pub fn rewrite_media_references<'a>(
         Cow::Borrowed(text)
     };
     let html_lower = lowercase_markers(&html);
-    let css = if allow_css && html_lower.contains("url(") {
+    let css = if html_lower.contains("url(") {
         CSS_URLS.replace_all(&html, |captures: &regex::Captures| {
             replace_capture(captures, lookup)
         })

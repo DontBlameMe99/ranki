@@ -45,12 +45,6 @@ pub struct MediaEntry {
     pub bytes: Vec<u8>,
 }
 
-impl MediaEntry {
-    pub const fn new(name: String, bytes: Vec<u8>) -> Self {
-        Self { name, bytes }
-    }
-}
-
 /// A filename change that must be applied to note fields.
 #[derive(Debug, Clone)]
 pub struct MediaRename {
@@ -323,7 +317,7 @@ pub struct PrunedMedia {
     pub trashed: PathBuf,
     /// The media row as it stood before the file was trashed, so undoing
     /// the removal can put it back instead of leaving the tombstone.
-    pub prior_row: Option<MediaRowBackup>,
+    prior_row: Option<MediaRowBackup>,
 }
 
 /// The folder pruned media waits in, as Anki names it.
@@ -546,7 +540,7 @@ fn named_files(media_dir: &Path, fields: &[String]) -> Vec<String> {
     let mut names = Vec::new();
     let mut seen = HashSet::new();
     for field in fields {
-        let references = media_reference_names(field, true)
+        let references = media_reference_names(field)
             .into_iter()
             .filter(|reference| !is_remote_reference(reference))
             .chain(latex_media_names(field));
@@ -791,23 +785,12 @@ impl ReferenceMatcher {
     }
 
     pub fn rewrite_css<'a>(&self, text: &'a str) -> Cow<'a, str> {
-        self.rewrite_with(text, true)
-    }
-
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "lookup table fallback is clearer inline"
-    )]
-    fn rewrite_with<'a>(&self, text: &'a str, allow_css: bool) -> Cow<'a, str> {
-        rewrite_media_references(
-            text,
-            &|name| {
-                self.renames.get(name).cloned().or_else(|| {
-                    self.lowercase.get(&name.to_lowercase()).cloned()
-                })
-            },
-            allow_css,
-        )
+        rewrite_media_references(text, &|name| {
+            self.renames
+                .get(name)
+                .cloned()
+                .or_else(|| self.lowercase.get(&name.to_lowercase()).cloned())
+        })
     }
 }
 

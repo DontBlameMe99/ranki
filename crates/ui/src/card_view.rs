@@ -23,7 +23,6 @@ mod metrics;
 mod occlusion;
 mod render;
 mod runs;
-mod template;
 mod typing;
 mod view;
 

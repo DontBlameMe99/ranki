@@ -21,7 +21,6 @@ use crate::{
 use super::{
     MenuState, State,
     actions::{on_search_change, open_create, open_menu, study, toggle_deck},
-    style::contains_lowercase,
     tree::{DeckRow, build_rows},
 };
 
@@ -205,7 +204,7 @@ fn visible_rows(
     let rows = build_rows(decks, stats, &search_expanded);
     let mut keep = HashSet::new();
     for row in &rows {
-        if contains_lowercase(&row.path, query_lower) {
+        if row.path.to_lowercase().contains(query_lower) {
             let _ = keep.insert(row.path.as_str());
             for (index, _) in row.path.match_indices("::") {
                 if let Some(prefix) = row.path.get(..index) {
@@ -689,7 +688,7 @@ fn empty(state: &AppState, style: Style) -> El {
             "No decks yet",
             "Create a deck to start studying",
             "Create deck",
-            &icons::DECK_PLUS,
+            &icons::PLUS_THIN,
         )
     } else {
         (

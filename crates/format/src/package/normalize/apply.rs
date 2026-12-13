@@ -103,24 +103,32 @@ pub fn apply_normalization(
     if prune {
         prune_metadata(&transaction, with_deck_configs, decks_state)?;
     } else if !with_deck_configs {
-        let mut configs = BTreeMap::new();
-        configs.insert(
-            "1".to_owned(),
-            ranki_storage::schema11_default_deck_config(0),
-        );
-        transaction
-            .execute(
-                "UPDATE col SET dconf = ?1 WHERE id = 1",
-                params![
-                    serde_json::to_string(&configs)
-                        .map_err(json_error("cannot encode deck configs"))?
-                ],
-            )
-            .map_err(db_error("cannot clear exported deck configs"))?;
+        reset_deck_configs(&transaction, "cannot clear exported deck configs")?;
     }
     transaction
         .commit()
         .map_err(db_error("cannot commit export normalization"))
+}
+
+fn reset_deck_configs(
+    connection: &Connection,
+    cleared: &'static str,
+) -> Result<(), FormatError> {
+    let mut configs = BTreeMap::new();
+    configs.insert(
+        "1".to_owned(),
+        ranki_storage::schema11_default_deck_config(0),
+    );
+    connection
+        .execute(
+            "UPDATE col SET dconf = ?1 WHERE id = 1",
+            params![
+                serde_json::to_string(&configs)
+                    .map_err(json_error("cannot encode deck configs"))?
+            ],
+        )
+        .map_err(db_error(cleared))?;
+    Ok(())
 }
 
 fn remove_system_tags(connection: &Connection) -> Result<(), FormatError> {
@@ -275,20 +283,7 @@ fn prune_metadata(
     };
     prune_json_ids(connection, "dconf", &configs)?;
     if !with_deck_configs {
-        let mut defaults = BTreeMap::new();
-        defaults.insert(
-            "1".to_owned(),
-            ranki_storage::schema11_default_deck_config(0),
-        );
-        connection
-            .execute(
-                "UPDATE col SET dconf = ?1 WHERE id = 1",
-                params![
-                    serde_json::to_string(&defaults)
-                        .map_err(json_error("cannot encode deck configs"))?
-                ],
-            )
-            .map_err(db_error("cannot reset exported deck configs"))?;
+        reset_deck_configs(connection, "cannot reset exported deck configs")?;
     }
     if table_exists(connection, "notetypes")? {
         let list = placeholders(used_models.len());

@@ -1,6 +1,7 @@
 //! Occlusion editor: the draw canvas, its masks, and the mode switch.
 
-use ranki_model::occlusion::{MaskShape, NormalizedRect};
+use ranki_model::image_occlusion::ShapeKind;
+use ranki_model::occlusion::NormalizedRect;
 use rune::{
     Drag, El, LineCap, Phase, PointerButton, Shape, SurfaceFit, TextCase,
     TextStyle, Tx, canvas_with, col, el, row, text,
@@ -40,12 +41,12 @@ fn picture_size(state: &AppState, name: &str) -> Option<(f32, f32)> {
 }
 
 /// Name the shape picker shows for a mask kind.
-const fn shape_name(shape: MaskShape) -> &'static str {
+const fn shape_name(shape: ShapeKind) -> &'static str {
     match shape {
-        MaskShape::Rect => "Rectangle",
-        MaskShape::Ellipse => "Ellipse",
-        MaskShape::Polygon => "Polygon",
-        MaskShape::Text => "Text",
+        ShapeKind::Rect => "Rectangle",
+        ShapeKind::Ellipse => "Ellipse",
+        ShapeKind::Polygon => "Polygon",
+        ShapeKind::Text => "Text",
     }
 }
 #[expect(
@@ -267,7 +268,7 @@ pub(super) fn occlusion_editor(
         let selected = images.selected == Some(number);
         let outline = if selected { colors.peach } else { colors.mauve };
         let key = format!("io-mask-{number}");
-        let mask_el = if mask.shape == MaskShape::Text {
+        let mask_el = if mask.shape == ShapeKind::Text {
             let size = (mask.font_size * fitted.height * ch).max(8.0);
             let pad = Space::GROUP.px();
             row()
@@ -306,7 +307,7 @@ pub(super) fn occlusion_editor(
                             }
                         }),
                 )
-        } else if mask.shape == MaskShape::Polygon && mask.points.len() >= 3 {
+        } else if mask.shape == ShapeKind::Polygon && mask.points.len() >= 3 {
             let points = mask
                 .points
                 .iter()
@@ -345,7 +346,7 @@ pub(super) fn occlusion_editor(
                 .size(w.max(1.0), h.max(1.0))
                 .items_center()
                 .justify_center()
-                .rounded(if mask.shape == MaskShape::Ellipse {
+                .rounded(if mask.shape == ShapeKind::Ellipse {
                     theme::Rounding::Pill
                 } else {
                     theme::Rounding::Chip
@@ -363,7 +364,7 @@ pub(super) fn occlusion_editor(
                 )
         };
         canvas = canvas.child(mask_el);
-        if mask.shape == MaskShape::Polygon && mask.points.len() >= 3 {
+        if mask.shape == ShapeKind::Polygon && mask.points.len() >= 3 {
             canvas = canvas.child(
                 text(format!("c{}", mask.ordinal))
                     .key(format!("io-mask-label-{number}"))
@@ -499,10 +500,10 @@ pub(super) fn occlusion_editor(
                     .gap_by(Space::GROUP)
                     .children(
                         [
-                            MaskShape::Rect,
-                            MaskShape::Ellipse,
-                            MaskShape::Polygon,
-                            MaskShape::Text,
+                            ShapeKind::Rect,
+                            ShapeKind::Ellipse,
+                            ShapeKind::Polygon,
+                            ShapeKind::Text,
                         ]
                         .into_iter()
                         .map(|shape| {

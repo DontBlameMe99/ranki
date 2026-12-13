@@ -3,7 +3,6 @@
 use crate::components::Tip;
 use ranki_model::{NoteModel, StockModelKind};
 use rune::{Color, El, Icon, Tx, col, row, text};
-use rune_kit as kit;
 
 use crate::{
     app::State as AppState,
@@ -145,13 +144,8 @@ fn wide_columns(tabs: usize) -> f32 {
     tabs.clamp(1, 6) as f32
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the card grid view contract includes content width"
-)]
 pub(super) fn note_cards(
     state: &AppState,
-    _kit: &kit::Kit,
     tabs: &[(String, usize)],
     content_width: f32,
 ) -> El {

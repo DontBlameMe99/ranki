@@ -35,8 +35,6 @@ const LEARNING_RATE: f64 = 4e-2;
 const L2_GAMMA: f64 = 1.0;
 const MAX_SEQUENCE_LENGTH: usize = 256;
 pub const MIN_TRAINING_ITEMS: usize = 64;
-const HEALTH_CHECK_ITEMS: usize = 300;
-const HEALTH_LOG_LOSS: f64 = 1.11;
 const AUTO_OPTIMIZE_MIN_DAYS: u32 = 30;
 pub const AUTO_OPTIMIZE_MIN_REVIEWS: u32 = 1000;
 
@@ -71,8 +69,6 @@ pub struct OptimizationReport {
     pub accepted: bool,
     pub log_loss_before: f64,
     pub log_loss_after: f64,
-    /// `None` below the health-check threshold.
-    pub health_check: Option<bool>,
 }
 
 /// State checked at session start, import and sync boundaries.
@@ -118,27 +114,23 @@ pub fn optimize(input: &OptimizationInput<'_>) -> OptimizationReport {
             accepted: false,
             log_loss_before: before,
             log_loss_after: before,
-            health_check: None,
         };
     }
 
     let candidate = fit(&items, input.current_params, factor);
     let after = log_loss(&items, candidate.weights(), factor, decay);
     let accepted = after < before;
-    let selected_loss = if accepted { after } else { before };
     let params = if accepted {
         candidate
     } else {
         input.current_params.clone()
     };
-    let health_check = health_check(&items, selected_loss);
     OptimizationReport {
         params,
         items: items.len(),
         accepted,
         log_loss_before: before,
         log_loss_after: after,
-        health_check,
     }
 }
 
@@ -323,13 +315,6 @@ fn fit(
     FsrsParams::from_slice(&weights).unwrap_or_else(|| current.clone())
 }
 
-fn health_check(items: &[TrainingItem], loss: f64) -> Option<bool> {
-    if items.len() <= HEALTH_CHECK_ITEMS {
-        return None;
-    }
-    Some(loss <= HEALTH_LOG_LOSS)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -460,13 +445,12 @@ mod tests {
     }
 
     #[test]
-    fn health_check_uses_the_selected_candidate_loss() {
+    fn optimize_reports_bit_exact_losses_on_the_paired_dataset() {
         let records = paired_outcome_dataset(301, 28, Rating::Again);
         let result = report(&records);
 
         assert!(result.accepted);
         assert_eq!(result.log_loss_before.to_bits(), 0x3ff1_f0a1_82aa_7bff);
         assert_eq!(result.log_loss_after.to_bits(), 0x3ff1_b8bf_0938_029e);
-        assert_eq!(result.health_check, Some(true));
     }
 }

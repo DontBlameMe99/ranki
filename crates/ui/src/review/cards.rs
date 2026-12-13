@@ -3,11 +3,11 @@
 use ranki_model::{Card, Note};
 
 use crate::{
-    app::{State as AppState, ToastKind},
+    app::{State as AppState, ToastKind, now_secs},
     card_view::{self, Side},
 };
 
-use super::{Phase, progress::now_secs, store::timing, typing};
+use super::{Phase, store::timing, typing};
 
 pub(super) struct LoadedCard {
     note: Note,
@@ -47,23 +47,15 @@ pub(super) fn render_state(
         );
         return None;
     };
-    let media_dir = state.options.paths.media_dir.clone();
     let question = card_view::render(
         &mut state.cards,
         &model,
         &note,
         card,
         Side::Question,
-        &media_dir,
     );
-    let answer = card_view::render(
-        &mut state.cards,
-        &model,
-        &note,
-        card,
-        Side::Answer,
-        &media_dir,
-    );
+    let answer =
+        card_view::render(&mut state.cards, &model, &note, card, Side::Answer);
     Some(LoadedCard {
         note,
         question,

@@ -10,10 +10,9 @@ pub(crate) mod shared;
 mod tests;
 
 pub use fsrs::{
-    ANKI_DEFAULT_PARAMS, CardMemory, DEFAULT_DECAY, FsrsParams, FsrsPreset,
-    FsrsScheduler, MAX_DESIRED_RETENTION, MIN_DESIRED_RETENTION, card_memories,
-    card_relative_retrievability, card_retrievability, card_stability,
-    clamp_desired_retention, estimated_reviews, retrievability,
+    ANKI_DEFAULT_PARAMS, CardMemory, FsrsParams, FsrsPreset, FsrsScheduler,
+    card_memories, card_relative_retrievability, card_retrievability,
+    clamp_desired_retention, estimated_reviews,
 };
 pub use optimizer::{
     AUTO_OPTIMIZE_MIN_REVIEWS, MIN_TRAINING_ITEMS, OptimizationInput,
@@ -81,7 +80,7 @@ fn scheduler_for_card_inner<S: Store + ?Sized>(
     let max_taken = store.max_taken_secs(home_deck_id).unwrap_or(60);
     let mut deck_scheduler = scheduler
         .clone()
-        .with_steps(&steps)
+        .with_steps(steps)
         .with_max_taken_secs(max_taken);
     if let Some(config) = store.deck_fsrs_config(home_deck_id).unwrap_or(None) {
         deck_scheduler =

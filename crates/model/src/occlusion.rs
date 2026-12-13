@@ -7,6 +7,7 @@ use std::fmt::Write as _;
 use std::io;
 use std::path::Path;
 
+use crate::image_occlusion::ShapeKind;
 use crate::media::import;
 
 /// Smallest normalized side a drawn mask may have.
@@ -14,37 +15,6 @@ pub const MIN_MASK_SIZE: f32 = 0.01;
 
 /// Pattern offset so repeated masks do not stack on the same spot.
 const DEFAULT_STEP: f32 = 0.04;
-
-/// Shape kinds Anki stores in an `Occlusion` field.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum MaskShape {
-    #[default]
-    Rect,
-    Ellipse,
-    Polygon,
-    Text,
-}
-
-impl MaskShape {
-    /// Shape name used in Anki's `image-occlusion:` marker.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Rect => "rect",
-            Self::Ellipse => "ellipse",
-            Self::Polygon => "polygon",
-            Self::Text => "text",
-        }
-    }
-
-    /// True for a label, which is drawn on both card sides and hides nothing.
-    ///
-    /// Anki writes a label as `c0`, so it never makes a card.
-    #[must_use]
-    pub const fn is_label(self) -> bool {
-        matches!(self, Self::Text)
-    }
-}
 
 /// Mask geometry, relative to the image: all values are `0..=1`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -115,7 +85,7 @@ pub fn contain_rect(
 /// One drawn occlusion shape.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OcclusionMask {
-    pub shape: MaskShape,
+    pub shape: ShapeKind,
     /// Bounding box in image-relative coordinates. For a label it holds the
     /// corner it is drawn from and the box its text covers.
     pub rect: NormalizedRect,
@@ -137,7 +107,7 @@ impl OcclusionMask {
     #[must_use]
     pub fn rect(rect: NormalizedRect, ordinal: u32) -> Self {
         Self {
-            shape: MaskShape::Rect,
+            shape: ShapeKind::Rect,
             rect,
             ordinal,
             ..Self::default()
@@ -159,7 +129,7 @@ impl OcclusionMask {
             ratio(self.rect.top),
         );
         match self.shape {
-            MaskShape::Rect => {
+            ShapeKind::Rect => {
                 let _ = write!(
                     marker,
                     ":width={}:height={}",
@@ -167,7 +137,7 @@ impl OcclusionMask {
                     ratio(self.rect.height)
                 );
             }
-            MaskShape::Ellipse => {
+            ShapeKind::Ellipse => {
                 let _ = write!(
                     marker,
                     ":rx={}:ry={}",
@@ -175,7 +145,7 @@ impl OcclusionMask {
                     ratio(self.rect.height / 2.0)
                 );
             }
-            MaskShape::Polygon => {
+            ShapeKind::Polygon => {
                 let points = self
                     .points
                     .iter()
@@ -184,7 +154,7 @@ impl OcclusionMask {
                     .join(" ");
                 let _ = write!(marker, ":points={points}");
             }
-            MaskShape::Text => {
+            ShapeKind::Text => {
                 let _ = write!(
                     marker,
                     ":text={}:scale=1:fs={}",
@@ -237,7 +207,7 @@ pub fn default_mask(count: usize) -> OcclusionMask {
         height: 0.2,
     });
     OcclusionMask {
-        shape: MaskShape::Rect,
+        shape: ShapeKind::Rect,
         rect,
         ..OcclusionMask::default()
     }
@@ -407,7 +377,7 @@ pub fn outline_bounds(points: &[(f32, f32)]) -> Option<NormalizedRect> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MaskShape, NormalizedRect, OcclusionMask, parse_ratio};
+    use super::{NormalizedRect, OcclusionMask, parse_ratio};
     use crate::image_occlusion::ShapeKind;
     use crate::parse_image_occlusion_field;
 
@@ -452,7 +422,7 @@ mod tests {
     #[test]
     fn label_markers_hold_escaped_text_and_make_no_card() {
         let mask = OcclusionMask {
-            shape: MaskShape::Text,
+            shape: ShapeKind::Text,
             rect: rect(0.2, 0.3, 0.2, 0.05),
             text: "a:b \\ c".to_owned(),
             font_size: 0.05,

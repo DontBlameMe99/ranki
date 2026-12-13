@@ -368,7 +368,7 @@ pub(super) fn open_selection_menu(
     let Some(row) = state.browse.rows.get(&id) else {
         return;
     };
-    let full = &row.preview;
+    let full = &row.question;
     let mut front = full.chars().take(157).collect::<String>();
     if full.chars().count() > 157 {
         front.push_str("...");

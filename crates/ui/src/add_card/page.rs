@@ -102,7 +102,7 @@ impl State {
                     .help_when_truncated(title)
                     .max_w(title_max),
             )
-            .child(deck_button(state, &kit));
+            .child(deck_button(state));
 
         let mut page = col()
             .key("add-page")
@@ -131,7 +131,7 @@ impl State {
                         .text_case(TextCase::Uppercase)
                         .color(colors.subtext),
                 )
-                .child(note_cards(state, &kit, &tabs, content_width)),
+                .child(note_cards(state, &tabs, content_width)),
         );
 
         if occlusion_mode {

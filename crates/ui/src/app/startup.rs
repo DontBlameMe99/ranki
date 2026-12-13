@@ -70,7 +70,7 @@ pub fn start(state: &mut State, waker: Waker) {
     }
     state.startup_load.phase = Phase::Reading;
     let collection = state.options.paths.collection.clone();
-    let now = decks::unix_now();
+    let now = super::now_secs();
     let slot = Arc::clone(&state.startup_load.slot);
     let spawned = thread::Builder::new()
         .name(String::from("ranki-startup"))
@@ -96,7 +96,7 @@ fn launch_store(collection: &Path) -> ReopeningCollection {
 /// A read on a thread that cannot start runs on this one, through the same
 /// store, so a fresh install still gets its collection.
 fn read_now(state: &mut State) {
-    let now = decks::unix_now();
+    let now = super::now_secs();
     let store = launch_store(&state.options.paths.collection);
     let result = read(&store, now);
     adopt(state, result);

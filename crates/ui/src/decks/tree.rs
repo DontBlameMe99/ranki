@@ -29,7 +29,7 @@ pub(super) fn build_rows(
 
 fn collect_nodes<'a>(decks: &'a [Deck], stats: &[DeckStats]) -> DeckTree<'a> {
     let mut nodes = Vec::<Node>::new();
-    let mut positions = HashMap::<String, usize>::new();
+    let mut during = HashMap::<&'a str, usize>::new();
     for (deck, stat) in decks.iter().zip(stats.iter()) {
         if deck.name.is_empty() {
             continue;
@@ -45,7 +45,7 @@ fn collect_nodes<'a>(decks: &'a [Deck], stats: &[DeckStats]) -> DeckTree<'a> {
                 break;
             };
             let leaf = segments.peek().is_none();
-            match positions.get(prefix).copied() {
+            match during.get(prefix).copied() {
                 Some(position) if leaf => {
                     if let Some(node) = nodes.get_mut(position)
                         && node.deck.is_none()
@@ -63,16 +63,17 @@ fn collect_nodes<'a>(decks: &'a [Deck], stats: &[DeckStats]) -> DeckTree<'a> {
                         own: if leaf { *stat } else { DeckStats::default() },
                         total: DeckStats::default(),
                     });
-                    let _ = positions.insert(prefix.to_owned(), position);
+                    let _ = during.insert(prefix, position);
                 }
             }
         }
     }
     nodes.sort_by(|left, right| left.path.cmp(&right.path));
-    positions.clear();
-    for (position, node) in nodes.iter().enumerate() {
-        let _ = positions.insert(node.path.clone(), position);
-    }
+    let positions: HashMap<String, usize> = nodes
+        .iter()
+        .enumerate()
+        .map(|(position, node)| (node.path.clone(), position))
+        .collect();
     let mut children = vec![Vec::<usize>::new(); nodes.len()];
     let mut roots = Vec::new();
     for (position, node) in nodes.iter().enumerate() {

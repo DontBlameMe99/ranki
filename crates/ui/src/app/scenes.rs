@@ -536,13 +536,13 @@ fn plan_exam(
     cap: u32,
 ) -> Option<ranki_model::Id> {
     let deck = exam_deck(state)?;
-    let today = exam::local_day(exam::now_secs());
+    let today = exam::local_day(super::now_secs());
     let plan = ranki_model::ExamPlan {
         deck,
         date: today.saturating_add(days),
         buffer_days: buffer,
         review_cap: cap,
-        created_at: exam::now_secs(),
+        created_at: super::now_secs(),
     };
     let _ = state.store.write_exam_plan(&plan);
     note_collection_change(state);

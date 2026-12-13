@@ -10,11 +10,10 @@ use std::{
 use ranki_model::{Deck, DeckStats, ExamStatus, Id, Store};
 use rune::{PointerPress, TextEdit};
 
-use crate::app::{State as AppState, ToastKind};
+use crate::app::{State as AppState, ToastKind, now_secs};
 
 use super::{
     csv_import,
-    style::unix_now,
     tree::{DeckRow, add_stats},
 };
 
@@ -256,7 +255,7 @@ pub fn refresh(state: &mut AppState) {
     if state.startup_load.pending() {
         return;
     }
-    let counts = Counts::read(state.store.as_ref(), &state.decks, unix_now());
+    let counts = Counts::read(state.store.as_ref(), &state.decks, now_secs());
     apply(state, counts);
 }
 
@@ -284,7 +283,7 @@ pub fn needs_refresh(state: &AppState) -> bool {
     }
     let today = state
         .store
-        .timing(unix_now())
+        .timing(now_secs())
         .map(|timing| i64::from(timing.days_elapsed))
         .unwrap_or(state.decks_ui.today);
     today != state.decks_ui.today

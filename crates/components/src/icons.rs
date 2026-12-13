@@ -140,12 +140,6 @@ pub static DECK_UPLOAD: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M7 9l5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></g>"#,
 };
 
-pub static DECK_PLUS: Icon = Icon {
-    name: "icon-deck-plus",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></g>"#,
-};
-
 pub static DECK_CHEVRON_DOWN: Icon = Icon {
     name: "icon-deck-chevron-down",
     view: 24.0,
@@ -164,7 +158,6 @@ pub static DECK_CHEVRON_LEFT: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></g>"#,
 };
 
-const _: [&Icon; 2] = [&UPLOAD, &PLAY];
 pub static SUN: Icon = Icon {
     name: "icon-sun",
     view: 24.0,
@@ -235,12 +228,6 @@ pub static TAG_THIN: Icon = Icon {
     name: "icon-tag-thin",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1"/></g>"#,
-};
-
-pub static CHEVRON_THIN: Icon = Icon {
-    name: "icon-chevron-thin",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></g>"#,
 };
 
 pub static PLUS_THIN: Icon = Icon {

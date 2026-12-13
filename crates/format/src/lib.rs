@@ -43,7 +43,6 @@ use crate::media::is_static_media_name;
 pub use crate::media::purge_unused_media;
 pub use crate::media::remove_unused_media;
 pub use crate::media::restore_media;
-pub use crate::media_db::MediaRowBackup;
 use crate::media_db::media_db_path;
 use crate::package::choose_version;
 use crate::package::collection_reference_index;

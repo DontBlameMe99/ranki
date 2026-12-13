@@ -1,15 +1,11 @@
 //! Extracting the collection and media files of a `.colpkg` backup.
 
 use std::fs;
-use std::fs::File;
 use std::path::Path;
 use std::path::PathBuf;
 
-use zip::ZipArchive;
-
 use crate::FormatError;
 use crate::error::io_error;
-use crate::error::zip_error;
 use crate::media::MediaEntry;
 use crate::media::sanitize_filename;
 use crate::media::write_new_file;
@@ -18,30 +14,15 @@ use super::compression::decode_versioned;
 use super::media::extract_media_file;
 use super::media::is_media_entry;
 use super::media::read_media_entries;
-use super::read::entry_names;
+use super::read::open_package;
 use super::read::read_bytes;
-use super::read::read_version;
 
 pub fn extract_colpkg(
     package: &Path,
     destination_dir: &Path,
 ) -> Result<PathBuf, FormatError> {
-    let file = File::open(package).map_err(io_error(format!(
-        "cannot open package {}",
-        package.display()
-    )))?;
-    let mut archive = ZipArchive::new(file).map_err(zip_error(format!(
-        "malformed colpkg package {}",
-        package.display()
-    )))?;
-    let names = entry_names(&archive)?;
-    let version = read_version(&mut archive, &names)?;
-    let collection_name = version.collection_name();
-    if !names.contains(collection_name) {
-        return Err(FormatError::new(format!(
-            "package is missing {collection_name}"
-        )));
-    }
+    let (mut archive, names, version, collection_name) =
+        open_package(package, "malformed colpkg package")?;
 
     fs::create_dir_all(destination_dir).map_err(io_error(format!(
         "cannot create destination {}",

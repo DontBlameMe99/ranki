@@ -3,9 +3,9 @@
 use ranki_model::{
     image_occlusion::{ShapeKind, ShapeMask},
     occlusion::{
-        IMAGE_EXTENSIONS, MaskShape, NormalizedRect, OcclusionMask,
-        contain_rect, default_mask, import_image, label_rect, outline_bounds,
-        parse_ratio, parse_scale,
+        IMAGE_EXTENSIONS, NormalizedRect, OcclusionMask, contain_rect,
+        default_mask, import_image, label_rect, outline_bounds, parse_ratio,
+        parse_scale,
     },
     parse_image_occlusion_field,
 };
@@ -306,7 +306,7 @@ impl Occlusion {
                     let dy = top - snapshot.rect.top;
                     mask.rect.left = left;
                     mask.rect.top = top;
-                    if mask.shape == MaskShape::Polygon {
+                    if mask.shape == ShapeKind::Polygon {
                         mask.points = snapshot
                             .points
                             .iter()
@@ -460,7 +460,7 @@ impl Occlusion {
     }
 
     /// Turns the selected mask into `shape`, keeping the room it covers.
-    pub(super) fn set_shape(&mut self, shape: MaskShape) {
+    pub(super) fn set_shape(&mut self, shape: ShapeKind) {
         let Some(index) = self.selected else {
             return;
         };
@@ -481,10 +481,10 @@ impl Occlusion {
             return;
         };
         match shape {
-            MaskShape::Polygon => {
+            ShapeKind::Polygon => {
                 mask.points = rect_outline(mask.rect);
             }
-            MaskShape::Text => {
+            ShapeKind::Text => {
                 if mask.text.is_empty() {
                     mask.text = String::from("Label");
                 }
@@ -495,7 +495,7 @@ impl Occlusion {
                     mask.font_size,
                 );
             }
-            MaskShape::Rect | MaskShape::Ellipse => {}
+            ShapeKind::Rect | ShapeKind::Ellipse => {}
         }
         mask.shape = shape;
         mask.ordinal = ordinal;
@@ -595,13 +595,13 @@ fn remap_points(
 /// Resizes a mask from the room it covered when the gesture started.
 fn resize(mask: &mut OcclusionMask, before: &Snapshot, rect: NormalizedRect) {
     match mask.shape {
-        MaskShape::Polygon => {
+        ShapeKind::Polygon => {
             if before.rect.width > 0.0 && before.rect.height > 0.0 {
                 mask.points = remap_points(&before.points, before.rect, rect);
             }
             mask.rect = rect;
         }
-        MaskShape::Text => {
+        ShapeKind::Text => {
             let scale = if before.rect.height > 0.0 {
                 rect.height / before.rect.height
             } else {
@@ -612,7 +612,7 @@ fn resize(mask: &mut OcclusionMask, before: &Snapshot, rect: NormalizedRect) {
             mask.rect =
                 label_rect((rect.left, rect.top), &mask.text, mask.font_size);
         }
-        MaskShape::Rect | MaskShape::Ellipse => mask.rect = rect,
+        ShapeKind::Rect | ShapeKind::Ellipse => mask.rect = rect,
     }
 }
 
@@ -641,17 +641,12 @@ fn mask_from_shape(shape: &ShapeMask) -> OcclusionMask {
     let left = ratio("left", 0.0);
     let top = ratio("top", 0.0);
     let mut mask = OcclusionMask {
-        shape: match shape.shape {
-            ShapeKind::Rect => MaskShape::Rect,
-            ShapeKind::Ellipse => MaskShape::Ellipse,
-            ShapeKind::Polygon => MaskShape::Polygon,
-            ShapeKind::Text => MaskShape::Text,
-        },
+        shape: shape.shape,
         ordinal,
         ..OcclusionMask::default()
     };
     match mask.shape {
-        MaskShape::Rect | MaskShape::Polygon => {
+        ShapeKind::Rect | ShapeKind::Polygon => {
             mask.rect = NormalizedRect {
                 left,
                 top,
@@ -659,7 +654,7 @@ fn mask_from_shape(shape: &ShapeMask) -> OcclusionMask {
                 height: ratio("height", 0.1),
             };
         }
-        MaskShape::Ellipse => {
+        ShapeKind::Ellipse => {
             let width = ratio("width", 0.0);
             let height = ratio("height", 0.0);
             mask.rect = NormalizedRect {
@@ -677,7 +672,7 @@ fn mask_from_shape(shape: &ShapeMask) -> OcclusionMask {
                 },
             };
         }
-        MaskShape::Text => {
+        ShapeKind::Text => {
             let text =
                 shape.properties.get("text").cloned().unwrap_or_default();
             let scale = shape
@@ -690,7 +685,7 @@ fn mask_from_shape(shape: &ShapeMask) -> OcclusionMask {
             mask.text = text;
         }
     }
-    if mask.shape == MaskShape::Polygon {
+    if mask.shape == ShapeKind::Polygon {
         mask.points = shape
             .properties
             .get("points")
@@ -779,7 +774,7 @@ mod tests {
             Occlusion {
                 image: Some(String::from("diagram.png")),
                 masks: vec![OcclusionMask {
-                    shape: MaskShape::Rect,
+                    shape: ShapeKind::Rect,
                     rect: NormalizedRect {
                         left: 0.2,
                         top: 0.2,

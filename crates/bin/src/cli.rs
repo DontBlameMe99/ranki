@@ -43,12 +43,6 @@ impl FromStr for ModelRef {
     }
 }
 
-impl PartialEq<i64> for ModelRef {
-    fn eq(&self, other: &i64) -> bool {
-        matches!(self, Self::Id(id) if id == other)
-    }
-}
-
 impl Display for ModelRef {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

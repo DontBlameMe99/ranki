@@ -209,7 +209,7 @@ pub(super) fn merge_cards(
         }
         let _ = state.card_map.insert(row.id, Some(id));
         let _ = existing_ords.insert((note_id, ordinal));
-        MergeState::bump(&mut state.report.cards)?;
+        ImportCounts::increment(&mut state.report.cards)?;
     }
     flush_card_inserts(transaction, &mut pending)?;
     Ok(())
@@ -321,7 +321,7 @@ pub(super) fn merge_revlog(
                 row.kind,
             ])
             .map_err(db_error("cannot insert imported review log entry"))?;
-        MergeState::bump(&mut state.report.revlogs)?;
+        ImportCounts::increment(&mut state.report.revlogs)?;
     }
     Ok(())
 }

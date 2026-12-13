@@ -24,17 +24,9 @@ pub struct RecordedRequest {
 }
 
 /// Scripted response for [`MockTransport`].
-#[derive(Clone, Debug, PartialEq)]
-pub struct MockResponse {
-    /// HTTP status code.
-    pub status: u16,
-    /// Response headers.
-    pub headers: HeaderMap,
-    /// Raw response body.
-    pub body: Vec<u8>,
-}
+pub type MockResponse = SyncResponse;
 
-impl MockResponse {
+impl SyncResponse {
     /// Build a successful zstd-framed JSON response.
     ///
     /// # Errors
@@ -82,16 +74,6 @@ impl MockResponse {
             status,
             headers,
             body,
-        }
-    }
-}
-
-impl From<MockResponse> for SyncResponse {
-    fn from(response: MockResponse) -> Self {
-        Self {
-            status: response.status,
-            headers: response.headers,
-            body: response.body,
         }
     }
 }
@@ -166,8 +148,10 @@ impl MockTransport {
     pub const fn request_count(&self) -> usize {
         self.requests.len()
     }
+}
 
-    fn dispatch(
+impl SyncTransport for MockTransport {
+    fn call(
         &mut self,
         method: SyncMethod,
         body: &[u8],
@@ -186,20 +170,9 @@ impl MockTransport {
         self.responses
             .get_mut(&method)
             .and_then(VecDeque::pop_front)
-            .map(SyncResponse::from)
             .ok_or_else(|| {
                 SyncError::Network("no scripted response".to_owned())
             })
-    }
-}
-
-impl SyncTransport for MockTransport {
-    fn call(
-        &mut self,
-        method: SyncMethod,
-        body: &[u8],
-    ) -> Result<SyncResponse> {
-        self.dispatch(method, body)
     }
     fn set_endpoint(&mut self, endpoint: &str) -> Result<()> {
         self.endpoint = normalize_endpoint(endpoint)?;

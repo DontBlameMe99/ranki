@@ -1,6 +1,7 @@
 //! Exam date dialog: the phone sheet, and blocking an infeasible plan.
 
 use super::{Rt, click_key, no_save, press, seed};
+use crate::app::now_secs;
 use crate::exam;
 use ranki_model::ExamPlan;
 use rune::{Key, Mods};
@@ -18,13 +19,13 @@ fn open_with(
     days: i64,
     cap: u32,
 ) -> Result<(), String> {
-    let today = exam::local_day(exam::now_secs());
+    let today = exam::local_day(now_secs());
     let plan = ExamPlan {
         deck: f.deck,
         date: today.saturating_add(days),
         buffer_days: 0,
         review_cap: cap,
-        created_at: exam::now_secs(),
+        created_at: now_secs(),
     };
     f.rt.state
         .store
@@ -71,7 +72,7 @@ fn phone_sheet_cells_reach_the_touch_target() -> Result<(), String> {
         modal[0] <= 0.5 && modal[2] >= 389.5,
         "sheet spans the window: {modal:?}"
     );
-    let today = exam::local_day(exam::now_secs());
+    let today = exam::local_day(now_secs());
     let day = exam::date_of(today + 24).ok_or("day outside calendar")?;
     let cell = rect_of(&f.rt, &format!("exam-day-{}", day.format("%Y-%m-%d")))?;
     assert!(
