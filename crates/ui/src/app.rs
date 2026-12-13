@@ -33,16 +33,12 @@ pub use startup::{
 pub use state::{Launch, SchedulerUpdate, State, View};
 pub use toast::{MAX_TOASTS, TOAST_LIFETIME, Toast, ToastHold, ToastKind};
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 /// Seconds since the Unix epoch. A clock before the epoch reads 0.
 #[must_use]
 pub fn now_secs() -> i64 {
-    i64::try_from(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs(),
-    )
-    .unwrap_or(i64::MAX)
+    match ranki_model::now_secs() {
+        Ok(seconds) => seconds,
+        Err(ranki_model::ClockError::BeforeEpoch(_)) => 0,
+        Err(ranki_model::ClockError::OutOfRange) => i64::MAX,
+    }
 }

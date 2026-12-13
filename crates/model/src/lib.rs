@@ -4,6 +4,7 @@
 //! records can be read and written without conversion loss.
 
 mod card;
+mod clock;
 pub mod cloze;
 pub mod config;
 mod deck;
@@ -26,6 +27,7 @@ pub use card::Card;
 pub use card::CardQueue;
 pub use card::CardType;
 pub use card::CardWithNote;
+pub use clock::{ClockError, now_ms, now_secs, unix_duration};
 pub use cloze::cloze_markers;
 pub use cloze::cloze_ordinal;
 pub use cloze::cloze_ordinals;

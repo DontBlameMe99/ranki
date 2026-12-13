@@ -17,8 +17,6 @@ use serde_json::json;
 use std::env;
 use std::fs;
 use std::path::Path;
-use std::time::SystemTime;
-use std::time::UNIX_EPOCH;
 
 use crate::CliError;
 use crate::CliResult;
@@ -56,11 +54,6 @@ pub fn open_or_create(path: &Path) -> CliResult<Collection> {
     Ok(collection)
 }
 
-fn unix_i64(value: u128) -> CliResult<i64> {
-    i64::try_from(value)
-        .map_err(|_| CliError::Message("timestamp too large".into()))
-}
-
 pub fn now_secs() -> CliResult<i64> {
     let pinned = env::var("RANKI_DEV_NOW_SECS")
         .ok()
@@ -68,10 +61,14 @@ pub fn now_secs() -> CliResult<i64> {
     if let Some(seconds) = pinned {
         return Ok(seconds);
     }
-    let duration = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|error| CliError::Message(error.to_string()))?;
-    unix_i64(duration.as_secs().into())
+    ranki_model::now_secs().map_err(|clock_error| match clock_error {
+        ranki_model::ClockError::BeforeEpoch(error) => {
+            CliError::Message(error.to_string())
+        }
+        ranki_model::ClockError::OutOfRange => {
+            CliError::Message("timestamp too large".into())
+        }
+    })
 }
 
 pub fn find_deck_named<'a>(decks: &'a [Deck], name: &str) -> Option<&'a Deck> {

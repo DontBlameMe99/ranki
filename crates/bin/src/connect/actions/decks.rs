@@ -7,8 +7,6 @@ use ranki_storage::Collection;
 use ranki_storage::DeckPreset;
 use serde_json::Value;
 use serde_json::json;
-use std::time::SystemTime;
-use std::time::UNIX_EPOCH;
 
 use crate::connect::params::param_str;
 use crate::connect::rpc::RpcError;
@@ -380,10 +378,7 @@ pub fn deck_config_names(store: &Collection) -> Result<Value, RpcError> {
 }
 
 fn fresh_preset_id() -> Id {
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| i64::try_from(duration.as_millis()).unwrap_or_default())
-        .unwrap_or_default();
+    let now_ms = ranki_model::now_ms().unwrap_or_default();
     ranki_model::next_id(now_ms)
 }
 
