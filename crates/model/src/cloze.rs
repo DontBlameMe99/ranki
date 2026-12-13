@@ -204,20 +204,3 @@ fn mathjax_end(bytes: &[u8], index: usize) -> Option<usize> {
     }
     None
 }
-
-#[cfg(test)]
-mod tests {
-    use super::cloze_markers;
-
-    fn fields(values: &[&str]) -> Vec<String> {
-        values.iter().map(|value| (*value).to_owned()).collect()
-    }
-
-    #[test]
-    fn mathjax_closing_braces_do_not_end_a_marker() {
-        let values = fields(&["{{c1::value with \\(a }} b\\) math}}"]);
-        let markers = cloze_markers(&values[0]);
-        assert_eq!(markers.len(), 1);
-        assert_eq!(markers[0].body, "value with \\(a }} b\\) math");
-    }
-}

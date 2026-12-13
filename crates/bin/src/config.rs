@@ -406,43 +406,15 @@ pub fn resolve_settings(
 #[cfg(test)]
 mod tests {
 
-    #[cfg(feature = "desktop")]
-    use std::fs;
     use std::path::Path;
 
     use clap::Parser;
-
-    #[cfg(feature = "desktop")]
-    use super::UiState;
 
     use super::{Config, DataPaths, resolve_settings};
     use crate::cli::Cli;
 
     fn cli(args: &[&str]) -> Cli {
         Cli::try_parse_from(args).unwrap_or_else(|error| panic!("{error}"))
-    }
-
-    #[cfg(feature = "desktop")]
-    #[test]
-    fn ui_state_is_json_in_the_cache_dir_and_survives_reload() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let cache_dir = dir.path().join("cache/ranki");
-        assert_eq!(
-            super::ui_state_path(&cache_dir),
-            cache_dir.join("ui-state.json")
-        );
-        let state = UiState {
-            nav_width: Some(140.0),
-            add_card_deck: None,
-        };
-        super::write_ui_state(&cache_dir, &state).expect("write ui state");
-        assert_eq!(super::read_ui_state(&cache_dir), state);
-        let text = fs::read_to_string(super::ui_state_path(&cache_dir))
-            .expect("read ui state");
-        assert!(text.starts_with('{'), "{text}");
-        fs::write(super::ui_state_path(&cache_dir), "{\"nav_width\":\"wide\"}")
-            .expect("write invalid ui state");
-        assert_eq!(super::read_ui_state(&cache_dir), UiState::default());
     }
 
     #[test]
@@ -479,43 +451,42 @@ mod tests {
         );
         assert!(settings.sync.enabled);
         assert!(!settings.sync.auto);
-    }
+        {
+            // A new collection takes the configured defaults.
+            use ranki_model::Store;
 
-    #[test]
-    fn a_new_collection_takes_the_configured_defaults() {
-        use ranki_model::Store;
+            let dir = tempfile::tempdir().expect("temp dir");
+            let path = dir.path().join("collection.anki2");
+            let mut collection = ranki_storage::Collection::create(&path)
+                .expect("create collection");
+            let mut config = Config::default();
+            config.defaults.rollover = 9;
+            config.defaults.new_per_day = 5;
+            config.defaults.reviews_per_day = 50;
 
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = dir.path().join("collection.anki2");
-        let mut collection = ranki_storage::Collection::create(&path)
-            .expect("create collection");
-        let mut config = Config::default();
-        config.defaults.rollover = 9;
-        config.defaults.new_per_day = 5;
-        config.defaults.reviews_per_day = 50;
+            super::apply_defaults(&mut collection, &config.defaults)
+                .expect("apply defaults");
 
-        super::apply_defaults(&mut collection, &config.defaults)
-            .expect("apply defaults");
-
-        assert_eq!(collection.anki_config().expect("config").rollover, 9);
-        let settings = collection
-            .deck_settings(1)
-            .expect("deck settings")
-            .expect("default deck");
-        assert_eq!(settings.new_per_day, 5);
-        assert_eq!(settings.reviews_per_day, 50);
-
-        drop(collection);
-        let reopened =
-            ranki_storage::Collection::open(&path).expect("reopen collection");
-        assert_eq!(reopened.anki_config().expect("config").rollover, 9);
-        assert_eq!(
-            reopened
+            assert_eq!(collection.anki_config().expect("config").rollover, 9);
+            let settings = collection
                 .deck_settings(1)
                 .expect("deck settings")
-                .expect("default deck")
-                .new_per_day,
-            5
-        );
+                .expect("default deck");
+            assert_eq!(settings.new_per_day, 5);
+            assert_eq!(settings.reviews_per_day, 50);
+
+            drop(collection);
+            let reopened = ranki_storage::Collection::open(&path)
+                .expect("reopen collection");
+            assert_eq!(reopened.anki_config().expect("config").rollover, 9);
+            assert_eq!(
+                reopened
+                    .deck_settings(1)
+                    .expect("deck settings")
+                    .expect("default deck")
+                    .new_per_day,
+                5
+            );
+        }
     }
 }

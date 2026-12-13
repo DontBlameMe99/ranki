@@ -417,6 +417,12 @@ mod tests {
                 Some(value)
             );
         }
+        assert_eq!(parse_ratio(".2325"), Some(0.2325));
+        assert_eq!(parse_ratio("0.5"), Some(0.5));
+        assert_eq!(parse_ratio("25%"), Some(0.25));
+        assert_eq!(parse_ratio("25"), Some(0.25), "old notes hold percentages");
+        assert_eq!(parse_ratio(""), None);
+        assert_eq!(parse_ratio("wide"), None);
     }
 
     #[test]
@@ -440,20 +446,6 @@ mod tests {
             parsed.shapes[0].properties.get("text").map(String::as_str),
             Some("a:b \\ c")
         );
-    }
-
-    #[test]
-    fn stored_ratios_read_fractions_and_percentages() {
-        assert_eq!(parse_ratio(".2325"), Some(0.2325));
-        assert_eq!(parse_ratio("0.5"), Some(0.5));
-        assert_eq!(parse_ratio("25%"), Some(0.25));
-        assert_eq!(parse_ratio("25"), Some(0.25), "old notes hold percentages");
-        assert_eq!(parse_ratio(""), None);
-        assert_eq!(parse_ratio("wide"), None);
-    }
-
-    #[test]
-    fn unknown_marker_properties_survive_a_rebuild() {
         let mut mask = OcclusionMask::rect(rect(0.25, 0.125, 0.5, 0.25), 1);
         mask.extra_properties =
             vec![("futureKey".to_owned(), "future:value".to_owned())];

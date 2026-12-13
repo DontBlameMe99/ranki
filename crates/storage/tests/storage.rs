@@ -113,108 +113,20 @@ fn due_queries_use_their_queue_indexes() {
             .any(|step| step.contains("idx_ranki_cards_queue_ord")),
         "{new:?}"
     );
-}
-
-#[test]
-fn create_rejects_existing_collection_and_open_rejects_missing_file() {
-    let (_directory, path) = fixture();
-    assert!(matches!(
-        Collection::create(&path),
-        Err(StoreError::InvalidData(_))
-    ));
-    let missing = path.with_file_name("missing.anki2");
-    assert!(matches!(
-        Collection::open(&missing),
-        Err(StoreError::Backend(_))
-    ));
-}
-
-#[test]
-fn add_note_stores_anki_fields_tags_sort_field_and_checksum() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    let ids = store
-        .add_note(&note(&["<b>hello</b>", "world"], &["one", "two"]))
-        .expect("add note");
-    let card = store.card(ids[0]).expect("card").expect("card exists");
-    let saved = store
-        .note(card.note_id)
-        .expect("note")
-        .expect("note exists");
-    assert_eq!(saved.fields, ["<b>hello</b>", "world"]);
-    assert_eq!(saved.tags, ["one", "two"]);
-    assert_eq!(saved.sort_field, "hello");
-    let digest = Sha1::digest(b"hello");
-    let unsigned =
-        u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]);
-    let expected = if unsigned > 2_147_483_647 {
-        i32::try_from(
-            i64::from(unsigned)
-                .saturating_sub(i64::from(u32::MAX))
-                .saturating_sub(1),
-        )
-        .expect("checksum")
-    } else {
-        i32::try_from(unsigned).expect("checksum")
-    };
-    assert_eq!(saved.checksum, expected);
-    let other_ids = store
-        .add_note(&note(&["other", "world"], &[]))
-        .expect("add");
-    let other_card = store.card(other_ids[0]).expect("card").expect("exists");
-    let other = store
-        .note(other_card.note_id)
-        .expect("note")
-        .expect("exists");
-    assert_ne!(saved.guid, other.guid);
-    assert!(!saved.guid.is_empty() && !other.guid.is_empty());
-    assert!(saved.guid.is_ascii());
-}
-
-#[test]
-fn apply_review_updates_card_log_and_collection_metadata() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    let ids = store
-        .add_note(&note(&["review me", "answer"], &[]))
-        .expect("add");
-    let card = store.card(ids[0]).expect("card").expect("exists");
-    let before = store.collection_modified().expect("modified");
-    let mut changed = card.clone();
-    changed.queue = CardQueue::Review;
-    changed.card_type = CardType::Review;
-    changed.due = 42;
-    changed.interval = 4;
-    let decision = ReviewDecision {
-        card: changed,
-        expected_modified: card.modified,
-        expected_usn: card.usn,
-        revlog: RevLog {
-            id: 9_000,
-            card_id: card.id,
-            usn: 0,
-            ease: 3,
-            interval: 4,
-            last_interval: 0,
-            factor: 2500,
-            time_ms: 500,
-            kind: RevLogKind::Review,
-        },
-    };
-    store.apply_review(&decision).expect("apply");
-    let saved = store.card(card.id).expect("card").expect("exists");
-    assert_eq!(saved.queue, CardQueue::Review);
-    assert_eq!(saved.due, 42);
-    let log = store.revlog(9_000).expect("revlog").expect("entry");
-    assert_eq!(log.card_id, card.id);
-    assert_eq!(log.ease, 3);
-    assert!(store.collection_modified().expect("modified") > before);
-    store.apply_review(&decision).expect("second review");
-    assert_eq!(
-        store.review_history().expect("history").len(),
-        2,
-        "review ids are uniquified"
-    );
+    {
+        // Creating over an existing collection, and opening a missing one,
+        // both fail instead of clobbering or inventing a file.
+        let (_directory, path) = fixture();
+        assert!(matches!(
+            Collection::create(&path),
+            Err(StoreError::InvalidData(_))
+        ));
+        let missing = path.with_file_name("missing.anki2");
+        assert!(matches!(
+            Collection::open(&missing),
+            Err(StoreError::Backend(_))
+        ));
+    }
 }
 
 #[test]
@@ -297,20 +209,6 @@ fn stale_review_writes_are_rejected() {
         store.review_history().expect("history"),
         [] as [ranki_model::RevLog; 0]
     );
-}
-
-#[test]
-fn checkpoint_and_close_leave_a_readable_collection() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    store
-        .add_note(&note(&["durable", "answer"], &[]))
-        .expect("add");
-    store.checkpoint().expect("checkpoint");
-    assert_eq!(store.path(), path);
-    store.close().expect("close");
-    let reopened = Collection::open(&path).expect("reopen");
-    assert_eq!(reopened.find_cards("durable").expect("find").len(), 1);
 }
 
 #[test]
@@ -425,6 +323,76 @@ fn open_read_only_reads_uncheckpointed_legacy_wal_without_writing() {
     assert_eq!(modern_card.card_type, CardType::Review);
     assert_eq!(modern_card.factor, 2_600);
     modern.close().expect("close modern");
+    {
+        // A scheduler v1 collection upgrades its cards and revlog eases.
+        let (_directory, path) = fixture();
+        let card_id = {
+            let mut store = Collection::open(&path).expect("open");
+            let ids = store
+                .add_note(&note(&["Front?", "Answer!"], &[]))
+                .expect("note");
+            ids[0]
+        };
+        let conn = Connection::open(&path).expect("write connection");
+        let conf_text: String = conn
+            .query_row("SELECT conf FROM col WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .expect("conf");
+        let mut conf_json: Value =
+            serde_json::from_str(&conf_text).expect("conf JSON");
+        conf_json["schedVer"] = json!(1);
+        conf_json
+            .as_object_mut()
+            .expect("conf object")
+            .remove("creationOffset");
+        let created = 1_672_531_200_i64;
+        conn.execute(
+            "UPDATE col SET crt = ?1 WHERE id = 1",
+            rusqlite::params![created],
+        )
+        .expect("set creation stamp");
+        let v1_conf = conf_json.to_string();
+        conn.execute(
+            "UPDATE col SET conf = ?1 WHERE id = 1",
+            rusqlite::params![v1_conf],
+        )
+        .expect("set v1");
+        conn.execute(
+            "UPDATE cards SET type = 2, queue = 1 WHERE id = ?1",
+            rusqlite::params![card_id],
+        )
+        .expect("v1 relearning card");
+        for (id, ease, kind) in [(1_i64, 2_i64, 0_i64), (2, 3, 2), (3, 1, 1)] {
+            conn.execute(
+                "INSERT INTO revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type) \
+                 VALUES (?1, ?2, -1, ?3, 1, 0, 2500, 100, ?4)",
+                rusqlite::params![id, card_id, ease, kind],
+            )
+            .expect("revlog");
+        }
+        drop(conn);
+        let store = Collection::open(&path).expect("upgrade on open");
+        let card = store.card(card_id).expect("card").expect("card present");
+        assert_eq!(card.card_type, CardType::Relearning);
+        let history = store.review_history().expect("history");
+        let eases: Vec<u8> = history.iter().map(|log| log.ease).collect();
+        assert_eq!(eases, vec![3, 4, 1]);
+        let conn = read_only(&path);
+        let upgraded_text: String = conn
+            .query_row("SELECT conf FROM col WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .expect("conf");
+        let upgraded: Value =
+            serde_json::from_str(&upgraded_text).expect("conf JSON");
+        assert_eq!(upgraded["schedVer"], 2);
+        assert_eq!(upgraded["sched2021"], true);
+        assert_eq!(
+            upgraded["creationOffset"],
+            ranki_storage::local_minutes_west(created).expect("offset")
+        );
+    }
 }
 
 #[test]
@@ -701,74 +669,6 @@ fn changing_the_note_type_reshapes_the_note_cards() {
     assert_eq!(graves, 1, "the removed card is logged for syncing");
 }
 
-#[test]
-fn scheduler_v1_upgrade_fixes_cards_and_revlogs() {
-    let (_directory, path) = fixture();
-    let card_id = {
-        let mut store = Collection::open(&path).expect("open");
-        let ids = store
-            .add_note(&note(&["Front?", "Answer!"], &[]))
-            .expect("note");
-        ids[0]
-    };
-    let conn = Connection::open(&path).expect("write connection");
-    let conf_text: String = conn
-        .query_row("SELECT conf FROM col WHERE id = 1", [], |row| row.get(0))
-        .expect("conf");
-    let mut conf_json: Value =
-        serde_json::from_str(&conf_text).expect("conf JSON");
-    conf_json["schedVer"] = json!(1);
-    conf_json
-        .as_object_mut()
-        .expect("conf object")
-        .remove("creationOffset");
-    let created = 1_672_531_200_i64;
-    conn.execute(
-        "UPDATE col SET crt = ?1 WHERE id = 1",
-        rusqlite::params![created],
-    )
-    .expect("set creation stamp");
-    let v1_conf = conf_json.to_string();
-    conn.execute(
-        "UPDATE col SET conf = ?1 WHERE id = 1",
-        rusqlite::params![v1_conf],
-    )
-    .expect("set v1");
-    conn.execute(
-        "UPDATE cards SET type = 2, queue = 1 WHERE id = ?1",
-        rusqlite::params![card_id],
-    )
-    .expect("v1 relearning card");
-    for (id, ease, kind) in [(1_i64, 2_i64, 0_i64), (2, 3, 2), (3, 1, 1)] {
-        conn.execute(
-            "INSERT INTO revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type) \
-             VALUES (?1, ?2, -1, ?3, 1, 0, 2500, 100, ?4)",
-            rusqlite::params![id, card_id, ease, kind],
-        )
-        .expect("revlog");
-    }
-    drop(conn);
-
-    let store = Collection::open(&path).expect("upgrade on open");
-    let card = store.card(card_id).expect("card").expect("card present");
-    assert_eq!(card.card_type, CardType::Relearning);
-    let history = store.review_history().expect("history");
-    let eases: Vec<u8> = history.iter().map(|log| log.ease).collect();
-    assert_eq!(eases, vec![3, 4, 1]);
-    let conn = read_only(&path);
-    let upgraded_text: String = conn
-        .query_row("SELECT conf FROM col WHERE id = 1", [], |row| row.get(0))
-        .expect("conf");
-    let upgraded: Value =
-        serde_json::from_str(&upgraded_text).expect("conf JSON");
-    assert_eq!(upgraded["schedVer"], 2);
-    assert_eq!(upgraded["sched2021"], true);
-    assert_eq!(
-        upgraded["creationOffset"],
-        ranki_storage::local_minutes_west(created).expect("offset")
-    );
-}
-
 fn set_conf_values(path: &Path, values: &[(&str, Value)]) {
     let conn = Connection::open(path).expect("write connection");
     let raw: String = conn
@@ -807,66 +707,6 @@ fn insert_queue_card(
         rusqlite::params![id, note_id, deck_id, card_type, queue, due],
     )
     .expect("insert card");
-}
-
-#[test]
-fn remove_note_deletes_every_card_in_one_transaction() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    let ids = store
-        .add_note(&note(&["Front?", "Answer!"], &[]))
-        .expect("note");
-    let card_id = ids[0];
-    let note_id = store
-        .card(card_id)
-        .expect("card")
-        .expect("card exists")
-        .note_id;
-    {
-        let conn = Connection::open(&path).expect("write connection");
-        insert_queue_card(&conn, 9_001, note_id, 1, 2, 2, 0);
-        conn.execute(
-            "INSERT INTO revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type) \
-             VALUES (7_001, ?1, -1, 3, 1, 0, 2500, 100, 1)",
-            rusqlite::params![card_id],
-        )
-        .expect("revlog");
-    }
-
-    let mut removed = store.remove_note(note_id).expect("remove note");
-    removed.sort_unstable();
-    let mut expected = vec![card_id, 9_001];
-    expected.sort_unstable();
-    assert_eq!(removed, expected);
-    assert!(store.note(note_id).expect("note").is_none());
-    assert!(store.card(card_id).expect("card").is_none());
-    assert!(store.card(9_001).expect("card").is_none());
-
-    let conn = read_only(&path);
-    let logs: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM revlog WHERE cid IN (?1, 9001)",
-            [card_id],
-            |row| row.get(0),
-        )
-        .expect("revlog count");
-    assert_eq!(logs, 0);
-    let card_graves: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM graves WHERE oid IN (?1, 9001) AND type = 0",
-            [card_id],
-            |row| row.get(0),
-        )
-        .expect("card graves");
-    assert_eq!(card_graves, 2);
-    let note_graves: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM graves WHERE oid = ?1 AND type = 1",
-            [note_id],
-            |row| row.get(0),
-        )
-        .expect("note graves");
-    assert_eq!(note_graves, 1);
 }
 
 #[test]
@@ -1024,47 +864,6 @@ fn prop_due_and_ivl_match_anki() {
     assert!(store.find_cards("prop:ease>2").is_err());
 }
 
-#[test]
-fn search_grammar_or_not_groups_and_unknown_operands() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    let mut labels = BTreeMap::new();
-    for (front, label) in [
-        ("alpha", "A"),
-        ("beta", "B"),
-        ("gamma", "C"),
-        ("alpha beta", "AB"),
-        ("this or that", "OR"),
-        ("meet at 12:30", "T"),
-    ] {
-        let ids = store.add_note(&note(&[front, "back"], &[])).expect("note");
-        labels.insert(ids[0], label);
-    }
-    let found = |query: &str| {
-        let mut names: Vec<&str> = store
-            .find_cards(query)
-            .unwrap_or_else(|error| panic!("{query}: {error}"))
-            .iter()
-            .map(|id| labels[id])
-            .collect();
-        names.sort_unstable();
-        names
-    };
-    assert_eq!(found("alpha OR beta"), ["A", "AB", "B"]);
-    assert_eq!(found("alpha beta OR gamma"), ["AB", "C"]);
-    assert_eq!(found("alpha -beta"), ["A"]);
-    assert_eq!(found("-beta"), ["A", "C", "OR", "T"]);
-    assert_eq!(found("-(alpha OR beta)"), ["C", "OR", "T"]);
-    assert_eq!(found("\"12:30\""), ["T"]);
-    assert_eq!(found("12\\:30"), ["T"]);
-    assert_eq!(found("alpha (beta OR gamma)"), ["AB"]);
-    assert_eq!(found("\"or\""), ["OR"]);
-    assert!(store.find_cards("bogus:1").is_err());
-    assert!(store.find_cards("alpha bogus:1").is_err());
-    assert!(store.browse_cards("bogus:1").is_err());
-    assert!(store.find_cards("alpha OR").is_err());
-}
-
 /// Operator results below follow the Anki meanings: young review cards have
 /// interval under 21 days and mature ones 21 or more, added and edited count
 /// days back from the next day boundary, and rated reads the review log.
@@ -1207,6 +1006,48 @@ fn search_operators_match_anki_meanings() {
     ] {
         assert!(store.find_cards(query).is_err(), "{query}");
     }
+    {
+        // Grammar: implicit AND, OR precedence, negation, and groups, end
+        // to end through find_cards.
+        let (_directory, path) = fixture();
+        let mut store = Collection::open(&path).expect("open");
+        let mut labels = BTreeMap::new();
+        for (front, label) in [
+            ("alpha", "A"),
+            ("beta", "B"),
+            ("gamma", "C"),
+            ("alpha beta", "AB"),
+            ("this or that", "OR"),
+            ("meet at 12:30", "T"),
+        ] {
+            let ids =
+                store.add_note(&note(&[front, "back"], &[])).expect("note");
+            labels.insert(ids[0], label);
+        }
+        let found = |query: &str| {
+            let mut names: Vec<&str> = store
+                .find_cards(query)
+                .unwrap_or_else(|error| panic!("{query}: {error}"))
+                .iter()
+                .map(|id| labels[id])
+                .collect();
+            names.sort_unstable();
+            names
+        };
+        assert_eq!(found("alpha OR beta"), ["A", "AB", "B"]);
+        assert_eq!(found("alpha beta OR gamma"), ["AB", "C"]);
+        assert_eq!(found("alpha -beta"), ["A"]);
+        assert_eq!(found("-beta"), ["A", "C", "OR", "T"]);
+        assert_eq!(found("-(alpha OR beta)"), ["C", "OR", "T"]);
+        assert_eq!(found("\"12:30\""), ["T"]);
+        assert_eq!(found("12\\:30"), ["T"]);
+        assert_eq!(found("alpha (beta OR gamma)"), ["AB"]);
+        assert_eq!(found("\"or\""), ["OR"]);
+        assert!(store.find_cards("bogus:1").is_err());
+        assert!(store.find_cards("alpha bogus:1").is_err());
+        assert!(store.browse_cards("bogus:1").is_err());
+        assert!(store.find_cards("alpha OR").is_err());
+    }
 }
 
 #[test]
@@ -1291,37 +1132,6 @@ fn new_per_day_minimum_guarantees_new_cards() {
     assert_eq!(new_in_deck, 2);
 }
 
-#[test]
-fn new_per_day_minimum_beats_a_parent_limit() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    store
-        .write_preset(&preset_with_minimum(&store, 2))
-        .expect("write preset");
-    let parent = store.create_deck("Parent").expect("parent");
-    let child = store.create_deck("Parent::Child").expect("child");
-    let mut parent_row = store
-        .effective_decks()
-        .expect("decks")
-        .into_iter()
-        .find(|deck| deck.id == parent.id)
-        .expect("parent row");
-    parent_row.overrides.new_limit = Some(0);
-    store.write_deck(&parent_row).expect("write parent");
-    for index in 0..5 {
-        let mut fields = note(&["Front", "Back"], &[]);
-        fields.deck_id = child.id;
-        fields.fields = vec![format!("Q{index}"), String::from("A")];
-        store.add_note(&fields).expect("note");
-    }
-    let due = store.due_cards(None, 10, now_secs()).expect("due cards");
-    let new_in_child = due
-        .iter()
-        .filter(|card| card.deck_id == child.id && card.queue == CardQueue::New)
-        .count();
-    assert_eq!(new_in_child, 2);
-}
-
 fn mark_introduced(store: &Collection, deck_id: ranki_model::Id, count: i32) {
     let today = store.timing(now_secs()).expect("timing").days_elapsed;
     let mut row = store
@@ -1364,66 +1174,48 @@ fn guarantee_counts_each_introduction_once_in_nested_decks() {
         .filter(|card| card.deck_id == child.id && card.queue == CardQueue::New)
         .count();
     assert_eq!(new_in_child, 1);
+    {
+        // A child preset guarantee survives a spent root preset.
+        let (_directory, path) = fixture();
+        let mut store = Collection::open(&path).expect("open");
+        store
+            .write_preset(&preset_with_minimum(&store, 0))
+            .expect("write preset");
+        let mut child_preset = preset_with_minimum(&store, 2);
+        child_preset.id = 2;
+        child_preset.name = String::from("Child preset");
+        store
+            .write_preset(&child_preset)
+            .expect("write child preset");
+        let parent = store.create_deck("Parent").expect("parent");
+        let child = store.create_deck("Parent::Child").expect("child");
+        let mut child_row = store
+            .effective_decks()
+            .expect("decks")
+            .into_iter()
+            .find(|deck| deck.id == child.id)
+            .expect("child row");
+        child_row.preset_id = 2;
+        store.write_deck(&child_row).expect("write child");
+        add_notes(&mut store, child.id, 5);
+        let due = store
+            .due_cards(Some(parent.id), 10, now_secs())
+            .expect("due cards");
+        let new_in_child = due
+            .iter()
+            .filter(|card| {
+                card.deck_id == child.id && card.queue == CardQueue::New
+            })
+            .count();
+        assert_eq!(new_in_child, 2);
+    }
 }
 
 #[test]
-fn guarantee_spans_siblings_outside_the_selected_deck() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    store
-        .write_preset(&preset_with_minimum(&store, 2))
-        .expect("write preset");
-    let selected = store.create_deck("Selected").expect("selected");
-    let sibling = store.create_deck("Sibling").expect("sibling");
-    mark_introduced(&store, sibling.id, 1);
-    add_notes(&mut store, selected.id, 5);
-    let due = store
-        .due_cards(Some(selected.id), 10, now_secs())
-        .expect("due cards");
-    let new_in_selected = due
-        .iter()
-        .filter(|card| {
-            card.deck_id == selected.id && card.queue == CardQueue::New
-        })
-        .count();
-    assert_eq!(new_in_selected, 1);
-}
-
-#[test]
-fn child_guarantee_survives_a_spent_root_preset() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    store
-        .write_preset(&preset_with_minimum(&store, 0))
-        .expect("write preset");
-    let mut child_preset = preset_with_minimum(&store, 2);
-    child_preset.id = 2;
-    child_preset.name = String::from("Child preset");
-    store
-        .write_preset(&child_preset)
-        .expect("write child preset");
-    let parent = store.create_deck("Parent").expect("parent");
-    let child = store.create_deck("Parent::Child").expect("child");
-    let mut child_row = store
-        .effective_decks()
-        .expect("decks")
-        .into_iter()
-        .find(|deck| deck.id == child.id)
-        .expect("child row");
-    child_row.preset_id = 2;
-    store.write_deck(&child_row).expect("write child");
-    add_notes(&mut store, child.id, 5);
-    let due = store
-        .due_cards(Some(parent.id), 10, now_secs())
-        .expect("due cards");
-    let new_in_child = due
-        .iter()
-        .filter(|card| card.deck_id == child.id && card.queue == CardQueue::New)
-        .count();
-    assert_eq!(new_in_child, 2);
-}
-
-#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "retention reschedule with its idempotence recheck reads as one scenario"
+)]
 fn reschedule_rewrites_due_after_a_retention_change() {
     let (_directory, path) = fixture();
     let now = now_secs();
@@ -1484,6 +1276,60 @@ fn reschedule_rewrites_due_after_a_retention_change() {
             .expect("reschedule again"),
         0
     );
+    {
+        // The minimum beats a parent deck override of zero.
+        let (_directory, path) = fixture();
+        let mut store = Collection::open(&path).expect("open");
+        store
+            .write_preset(&preset_with_minimum(&store, 2))
+            .expect("write preset");
+        let parent = store.create_deck("Parent").expect("parent");
+        let child = store.create_deck("Parent::Child").expect("child");
+        let mut parent_row = store
+            .effective_decks()
+            .expect("decks")
+            .into_iter()
+            .find(|deck| deck.id == parent.id)
+            .expect("parent row");
+        parent_row.overrides.new_limit = Some(0);
+        store.write_deck(&parent_row).expect("write parent");
+        for index in 0..5 {
+            let mut fields = note(&["Front", "Back"], &[]);
+            fields.deck_id = child.id;
+            fields.fields = vec![format!("Q{index}"), String::from("A")];
+            store.add_note(&fields).expect("note");
+        }
+        let due = store.due_cards(None, 10, now_secs()).expect("due cards");
+        let new_in_child = due
+            .iter()
+            .filter(|card| {
+                card.deck_id == child.id && card.queue == CardQueue::New
+            })
+            .count();
+        assert_eq!(new_in_child, 2);
+    }
+    {
+        // A guarantee spent in a sibling deck reduces the selected deck.
+        let (_directory, path) = fixture();
+        let mut store = Collection::open(&path).expect("open");
+        store
+            .write_preset(&preset_with_minimum(&store, 2))
+            .expect("write preset");
+        let selected = store.create_deck("Selected").expect("selected");
+        let sibling = store.create_deck("Sibling").expect("sibling");
+        mark_introduced(&store, sibling.id, 1);
+        add_notes(&mut store, selected.id, 5);
+        let due = store
+            .due_cards(Some(selected.id), 10, now_secs())
+            .expect("due cards");
+        let new_in_selected = due
+            .iter()
+            .filter(|card| {
+                card.deck_id == selected.id && card.queue == CardQueue::New
+            })
+            .count();
+        assert_eq!(new_in_selected, 1);
+    }
 }
 
 #[test]

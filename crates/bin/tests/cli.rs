@@ -122,35 +122,10 @@ fn json_line(app: &Isolated, args: &[&str]) -> Value {
 }
 
 #[test]
-fn explicit_data_and_config_dirs_work_without_home() {
-    let dir = tempfile::tempdir().unwrap();
-    let data = dir.path().join("app-data");
-    let config = dir.path().join("app-config");
-    fs::create_dir_all(&config).unwrap();
-    fs::write(config.join("config.toml"), "[ui]\nthem = 'dark'\n").unwrap();
-
-    let output = Command::new(env!("CARGO_BIN_EXE_ranki"))
-        .env_remove("HOME")
-        .env_remove("XDG_DATA_HOME")
-        .env_remove("XDG_CONFIG_HOME")
-        .env_remove("XDG_CACHE_HOME")
-        .env("RANKI_DATA_DIR", &data)
-        .env("RANKI_CONFIG_DIR", &config)
-        .args(["check"])
-        .output()
-        .unwrap();
-
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(data.join("collection.anki2").is_file());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("ui.them"), "{stderr}");
-}
-
-#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the full workflow plus the explicit-dirs scenario read as one CLI flow"
+)]
 fn full_cli_workflow_exports_and_reimports_a_collection() {
     let dir = tempfile::tempdir().unwrap();
     let source = Isolated::new(&dir, "source");
@@ -219,6 +194,32 @@ fn full_cli_workflow_exports_and_reimports_a_collection() {
 
     assert_eq!(source.run(&["check"]).trim(), "ok");
     assert_eq!(destination.run(&["check"]).trim(), "ok");
+    {
+        // Explicit data and config dirs work without HOME.
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("app-data");
+        let config = dir.path().join("app-config");
+        fs::create_dir_all(&config).unwrap();
+        fs::write(config.join("config.toml"), "[ui]\nthem = 'dark'\n").unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_ranki"))
+            .env_remove("HOME")
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("XDG_CACHE_HOME")
+            .env("RANKI_DATA_DIR", &data)
+            .env("RANKI_CONFIG_DIR", &config)
+            .args(["check"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(data.join("collection.anki2").is_file());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("ui.them"), "{stderr}");
+    }
 }
 
 #[test]
@@ -290,26 +291,6 @@ fn colpkg_import_replaces_collection_and_restores_conflicting_media() {
     assert!(db_text.contains("pic-"), "{db_text}");
 }
 
-#[test]
-fn apkg_import_json_emits_one_status_object() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = Isolated::new(&dir, "json-source");
-    add_basic_note(&source, "json front", "back", &[]);
-    let package = dir.path().join("json.apkg");
-    source.run(&["export", package.to_str().unwrap()]);
-
-    let destination = Isolated::new(&dir, "json-destination");
-    let report =
-        destination.run(&["--json", "import", package.to_str().unwrap()]);
-    let status: serde_json::Value =
-        serde_json::from_str(report.trim()).unwrap();
-    assert_eq!(status["action"], "import");
-    assert_eq!(status["notes"], 1);
-    assert_eq!(status["new"], 1);
-    assert_eq!(status["cards"], 1);
-    assert_eq!(status["media"], 0);
-}
-
 #[cfg(unix)]
 #[test]
 fn exports_refuse_the_active_collection_even_with_force() {
@@ -337,45 +318,11 @@ fn exports_refuse_the_active_collection_even_with_force() {
     assert_eq!(fs::read(&collection).unwrap(), before);
 }
 
-#[cfg(unix)]
-#[cfg(unix)]
 #[test]
-fn json_cards_include_due_search_and_long_fields() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = Isolated::new(&dir, "app");
-    let card_id = add_basic_note(&app, "json front", "json back", &[]);
-
-    let due = json_output(&app.run(&["due", "--json"]));
-    assert!(due.is_object(), "{due}");
-    let due_card = json_card(&due, card_id);
-    assert!(due_card["deck_id"].is_number(), "{due}");
-    assert!(due_card["due"].is_number(), "{due}");
-
-    let search = json_output(&app.run(&["search", "--json", "deck:Default"]));
-    assert!(search.is_object(), "{search}");
-    json_card(&search, card_id);
-
-    for args in [
-        &["due", "--long", "--json"][..],
-        &["search", "--long", "--json", "deck:Default"][..],
-    ] {
-        let value = json_output(&app.run(args));
-        let card = json_card(&value, card_id);
-        let fields = card["fields"]
-            .as_object()
-            .unwrap_or_else(|| panic!("fields object missing: {value}"));
-        assert!(fields.contains_key("Front"), "{value}");
-        assert!(fields.contains_key("Back"), "{value}");
-        assert!(
-            card["question"]
-                .as_str()
-                .is_some_and(|question| !question.is_empty()),
-            "{value}"
-        );
-    }
-}
-
-#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "json positions plus the import status and --long scenarios"
+)]
 fn json_flag_positions_cover_read_commands_and_escape_user_text() {
     let dir = tempfile::tempdir().unwrap();
     let app = Isolated::new(&dir, "app");
@@ -439,6 +386,57 @@ fn json_flag_positions_cover_read_commands_and_escape_user_text() {
         json_output(&app.run(&["answer", &card_id.to_string(), "3", "--json"]));
     assert_eq!(answer["card_id"].as_i64(), Some(card_id));
     assert!(answer["due"].is_i64(), "{answer:?}");
+    {
+        // One apkg import emits one JSON status object.
+        let dir = tempfile::tempdir().unwrap();
+        let source = Isolated::new(&dir, "json-source");
+        add_basic_note(&source, "json front", "back", &[]);
+        let package = dir.path().join("json.apkg");
+        source.run(&["export", package.to_str().unwrap()]);
+        let destination = Isolated::new(&dir, "json-destination");
+        let report =
+            destination.run(&["--json", "import", package.to_str().unwrap()]);
+        let import_report: serde_json::Value =
+            serde_json::from_str(report.trim()).unwrap();
+        assert_eq!(import_report["action"], "import");
+        assert_eq!(import_report["notes"], 1);
+        assert_eq!(import_report["new"], 1);
+        assert_eq!(import_report["cards"], 1);
+        assert_eq!(import_report["media"], 0);
+    }
+    {
+        // --long adds the fields object and a non-empty question.
+        let dir = tempfile::tempdir().unwrap();
+        let app = Isolated::new(&dir, "app");
+        let card_id = add_basic_note(&app, "json front", "json back", &[]);
+        let due = json_output(&app.run(&["due", "--json"]));
+        assert!(due.is_object(), "{due}");
+        let due_card = json_card(&due, card_id);
+        assert!(due_card["deck_id"].is_number(), "{due}");
+        assert!(due_card["due"].is_number(), "{due}");
+        let search =
+            json_output(&app.run(&["search", "--json", "deck:Default"]));
+        assert!(search.is_object(), "{search}");
+        json_card(&search, card_id);
+        for args in [
+            &["due", "--long", "--json"][..],
+            &["search", "--long", "--json", "deck:Default"][..],
+        ] {
+            let value = json_output(&app.run(args));
+            let card = json_card(&value, card_id);
+            let fields = card["fields"]
+                .as_object()
+                .unwrap_or_else(|| panic!("fields object missing: {value}"));
+            assert!(fields.contains_key("Front"), "{value}");
+            assert!(fields.contains_key("Back"), "{value}");
+            assert!(
+                card["question"]
+                    .as_str()
+                    .is_some_and(|question| !question.is_empty()),
+                "{value}"
+            );
+        }
+    }
 }
 
 #[test]

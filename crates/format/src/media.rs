@@ -875,110 +875,42 @@ mod tests {
     }
 
     #[test]
-    fn a_case_variant_of_a_referenced_file_is_not_missing() {
-        let directory = tempfile::tempdir().unwrap();
-        let collection = directory.path().join("collection.anki2");
-        let media_dir = directory.path().join("collection.media");
-        fs::create_dir_all(&media_dir).unwrap();
-        let connection =
-            open_or_create_for_import(&collection, Some(1_700_000_000))
+    fn referenced_variants_match_their_files() {
+        for (reference, filename) in [
+            ("Photo.PNG", "photo.png"),
+            ("a%20b.png", "a b.png"),
+            ("Änderung.png", "änderung.png"),
+            ("a%3Ab.png", "ab.png"),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let collection = directory.path().join("collection.anki2");
+            let media_dir = directory.path().join("collection.media");
+            fs::create_dir_all(&media_dir).unwrap();
+            let connection =
+                open_or_create_for_import(&collection, Some(1_700_000_000))
+                    .unwrap();
+            connection
+                .execute(
+                    &format!(
+                        "INSERT INTO notes VALUES (1, 'guid', 1, 0, 0, '', '<img src=\"{reference}\">', '', 0, 0, '')"
+                    ),
+                    [],
+                )
                 .unwrap();
-        connection
-            .execute(
-                "INSERT INTO notes VALUES (1, 'guid', 1, 0, 0, '', '<img src=\"Photo.PNG\">', '', 0, 0, '')",
-                [],
-            )
-            .unwrap();
-        drop(connection);
-        fs::write(media_dir.join("photo.png"), b"photo").unwrap();
+            drop(connection);
+            fs::write(media_dir.join(filename), b"photo").unwrap();
 
-        let check = check_media(&collection, &media_dir).unwrap();
-        assert!(check.missing.is_empty(), "missing: {:?}", check.missing);
-        assert!(
-            check.unreferenced.is_empty(),
-            "unreferenced: {:?}",
-            check.unreferenced
-        );
-    }
-
-    #[test]
-    fn a_percent_encoded_reference_names_the_decoded_file() {
-        let directory = tempfile::tempdir().unwrap();
-        let collection = directory.path().join("collection.anki2");
-        let media_dir = directory.path().join("collection.media");
-        fs::create_dir_all(&media_dir).unwrap();
-        let connection =
-            open_or_create_for_import(&collection, Some(1_700_000_000))
-                .unwrap();
-        connection
-            .execute(
-                "INSERT INTO notes VALUES (1, 'guid', 1, 0, 0, '', '<img src=\"a%20b.png\">', '', 0, 0, '')",
-                [],
-            )
-            .unwrap();
-        drop(connection);
-        fs::write(media_dir.join("a b.png"), b"photo").unwrap();
-
-        let check = check_media(&collection, &media_dir).unwrap();
-        assert!(check.missing.is_empty(), "missing: {:?}", check.missing);
-        assert!(
-            check.unreferenced.is_empty(),
-            "unreferenced: {:?}",
-            check.unreferenced
-        );
-    }
-
-    #[test]
-    fn a_non_ascii_case_variant_of_a_reference_is_not_unreferenced() {
-        let directory = tempfile::tempdir().unwrap();
-        let collection = directory.path().join("collection.anki2");
-        let media_dir = directory.path().join("collection.media");
-        fs::create_dir_all(&media_dir).unwrap();
-        let connection =
-            open_or_create_for_import(&collection, Some(1_700_000_000))
-                .unwrap();
-        connection
-            .execute(
-                "INSERT INTO notes VALUES (1, 'guid', 1, 0, 0, '', '<img src=\"Änderung.png\">', '', 0, 0, '')",
-                [],
-            )
-            .unwrap();
-        drop(connection);
-        fs::write(media_dir.join("änderung.png"), b"photo").unwrap();
-
-        let check = check_media(&collection, &media_dir).unwrap();
-        assert!(check.missing.is_empty(), "missing: {:?}", check.missing);
-        assert!(
-            check.unreferenced.is_empty(),
-            "unreferenced: {:?}",
-            check.unreferenced
-        );
-    }
-
-    #[test]
-    fn a_reference_that_only_matches_after_decoding_is_not_unreferenced() {
-        let directory = tempfile::tempdir().unwrap();
-        let collection = directory.path().join("collection.anki2");
-        let media_dir = directory.path().join("collection.media");
-        fs::create_dir_all(&media_dir).unwrap();
-        let connection =
-            open_or_create_for_import(&collection, Some(1_700_000_000))
-                .unwrap();
-        connection
-            .execute(
-                "INSERT INTO notes VALUES (1, 'guid', 1, 0, 0, '', '<img src=\"a%3Ab.png\">', '', 0, 0, '')",
-                [],
-            )
-            .unwrap();
-        drop(connection);
-        fs::write(media_dir.join("ab.png"), b"photo").unwrap();
-
-        let check = check_media(&collection, &media_dir).unwrap();
-        assert!(check.missing.is_empty(), "missing: {:?}", check.missing);
-        assert!(
-            check.unreferenced.is_empty(),
-            "unreferenced: {:?}",
-            check.unreferenced
-        );
+            let check = check_media(&collection, &media_dir).unwrap();
+            assert!(
+                check.missing.is_empty(),
+                "{reference}: missing: {:?}",
+                check.missing
+            );
+            assert!(
+                check.unreferenced.is_empty(),
+                "{reference}: unreferenced: {:?}",
+                check.unreferenced
+            );
+        }
     }
 }

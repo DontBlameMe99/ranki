@@ -206,10 +206,6 @@ mod tests {
             .expect("settings")
             .expect("deck settings");
         assert_eq!(settings.new_per_day, 12);
-    }
-
-    #[test]
-    fn retention_change_offers_rescheduling() {
         let (_dir, mut state, deck) = seeded();
         open(&mut state, deck);
         state.deck_options.desired_retention = rune::TextEdit::new("0.95");

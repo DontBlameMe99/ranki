@@ -253,18 +253,18 @@ mod tests {
 
     #[test]
     fn renders_cloze_conditional_and_code_blocks() {
-        let model = model(
+        let cloze_model = model(
             &["Text", "Extra"],
             "{{Text}}{{#Extra}}<pre><code class=\"language-rust\">let x = 1;</code></pre>{{/Extra}}",
             "{{Text}}",
             true,
         );
-        let card = card(0);
+        let cloze_card = card(0);
         let rendered = render(
             &mut Cache::new(),
-            &model,
+            &cloze_model,
             &note(&["{{c1::hidden}}", "yes"]),
-            &card,
+            &cloze_card,
             Side::Question,
         );
         assert!(rendered.text.contains("[…]"), "cloze must be masked");
@@ -279,11 +279,7 @@ mod tests {
             rendered.text.contains("let x = 1;"),
             "conditional must be included"
         );
-    }
-
-    #[test]
-    fn occlusion_markers_draw_masks_without_the_stock_kind() {
-        let model = model(
+        let occlusion_model = model(
             &["Occlusion", "Image", "Header"],
             "<div style=\"display: none\">{{cloze:Occlusion}}</div>{{Image}}",
             "{{Image}}",
@@ -291,7 +287,7 @@ mod tests {
         );
         let rendered = render(
             &mut Cache::new(),
-            &model,
+            &occlusion_model,
             &note(&[
                 "{{c1::image-occlusion:rect:left=0.1:top=0.1:width=0.2:height=0.2}}",
                 "<img src=\"pic.png\">",

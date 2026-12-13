@@ -12,6 +12,22 @@ fn open_screen(rt: &mut Rt) {
     rt.frame(STEP);
 }
 
+fn stored(f: &Fixture) -> Vec<ranki_model::NoteModel> {
+    f.rt.state.store.models().expect("models")
+}
+
+/// A stored note type `name`, which the screen shows beside the seeded Basic.
+fn add_stored_type(f: &mut Fixture, name: &str) -> Result<Id, String> {
+    let mut model = StockModelKind::Basic.definition();
+    model.name = name.to_owned();
+    model.original_stock_kind = None;
+    f.rt.state
+        .store
+        .create_model(&model)
+        .map(|stored| stored.id)
+        .map_err(|error| error.to_string())
+}
+
 /// Scrolls the page until `key` is on screen, then clicks it.
 fn click_scrolled(rt: &mut Rt, key: &str) -> Result<(), String> {
     let bottom = rt.state.height - 48.0;
@@ -29,10 +45,6 @@ fn click_scrolled(rt: &mut Rt, key: &str) -> Result<(), String> {
     click_key(rt, key)
 }
 
-fn stored(f: &Fixture) -> Vec<ranki_model::NoteModel> {
-    f.rt.state.store.models().expect("models")
-}
-
 fn first_note(f: &Fixture) -> Result<Note, String> {
     let card =
         f.rt.state
@@ -46,133 +58,11 @@ fn first_note(f: &Fixture) -> Result<Note, String> {
         .map_err(|error| error.to_string())?
         .ok_or_else(|| String::from("the seeded note"))
 }
-
-/// A stored note type `name`, which the screen shows beside the seeded Basic.
-fn add_stored_type(f: &mut Fixture, name: &str) -> Result<Id, String> {
-    let mut model = StockModelKind::Basic.definition();
-    model.name = name.to_owned();
-    model.original_stock_kind = None;
-    f.rt.state
-        .store
-        .create_model(&model)
-        .map(|stored| stored.id)
-        .map_err(|error| error.to_string())
-}
-
 #[test]
-fn creating_a_note_type_through_the_dialog() -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
-    open_screen(&mut f.rt);
-    click_key(&mut f.rt, "note-types-new")?;
-    f.rt.frame(STEP);
-    click_key(&mut f.rt, "note-types-create-name")?;
-    text(&mut f.rt, "Vocab");
-    click_key(&mut f.rt, "note-types-create-submit")?;
-    f.rt.frame(STEP);
-
-    assert!(f.rt.state.note_types.create.is_none(), "the dialog closes");
-    let models = stored(&f);
-    let created = models
-        .iter()
-        .find(|model| model.name == "Vocab")
-        .ok_or("the note type is stored")?;
-    assert_eq!(created.fields, ["Front", "Back"]);
-    assert_eq!(created.templates.len(), 1);
-    assert_eq!(created.original_stock_kind, None);
-    assert_eq!(
-        f.rt.state.note_types.selection.primary().copied(),
-        Some(created.id),
-        "the new type is selected"
-    );
-    assert!(
-        f.rt.state
-            .toasts
-            .iter()
-            .any(|toast| toast.text == "Note type created")
-    );
-    by_key(&f.rt, "note-card-0");
-    Ok(())
-}
-
-#[test]
-fn removing_a_field_deletes_its_text() -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
-    open_screen(&mut f.rt);
-    click_key(&mut f.rt, "note-field-remove-1")?;
-    f.rt.frame(STEP);
-    assert!(
-        f.rt.find("note-field-remove-0").is_none(),
-        "the last field cannot be removed"
-    );
-    click_key(&mut f.rt, "note-type-save")?;
-    f.rt.frame(STEP);
-
-    assert_eq!(stored(&f)[0].fields, ["Front"]);
-    let note = first_note(&f)?;
-    assert_eq!(note.fields, ["Question 0?"], "the field's text is gone");
-    Ok(())
-}
-
-#[test]
-fn adding_a_card_fills_in_the_cards_of_existing_notes() -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
-    open_screen(&mut f.rt);
-    click_scrolled(&mut f.rt, "note-card-add")?;
-    f.rt.frame(STEP);
-    assert!(by_key(&f.rt, "note-card-front-1").rect[2] > 0.0);
-    click_scrolled(&mut f.rt, "note-type-save")?;
-    f.rt.frame(STEP);
-
-    assert_eq!(stored(&f)[0].templates.len(), 2);
-    let cards =
-        f.rt.state
-            .store
-            .find_cards("deck:Seeded")
-            .map_err(|error| error.to_string())?;
-    assert_eq!(cards.len(), 2, "the existing note gained its second card");
-    Ok(())
-}
-
-#[test]
-fn deleting_a_note_type_through_the_confirmation() -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
-    let spare = add_stored_type(&mut f, "Spare")?;
-    f.rt.update(|state, _tx| state.reload_collection());
-    open_screen(&mut f.rt);
-    click_key(&mut f.rt, &format!("note-types-row-{spare}"))?;
-    f.rt.frame(STEP);
-    click_scrolled(&mut f.rt, "note-type-delete")?;
-    f.rt.frame(STEP);
-    assert!(
-        matches!(
-            f.rt.state.confirmation,
-            Some(Confirmation::RemoveNoteType { ref ids, .. })
-                if ids.as_slice() == [spare]
-        ),
-        "{:?}",
-        f.rt.state.confirmation
-    );
-
-    click_key(&mut f.rt, "confirm-primary")?;
-    f.rt.frame(STEP);
-    let models = stored(&f);
-    assert!(models.iter().all(|model| model.id != spare));
-    assert_eq!(
-        f.rt.state.note_types.selection.primary().copied(),
-        models.first().map(|model| model.id),
-        "another type is selected"
-    );
-    assert!(
-        f.rt.state
-            .toasts
-            .iter()
-            .any(|toast| toast.text == "Note type removed")
-    );
-    assert!(f.rt.state.confirmation.is_none());
-    Ok(())
-}
-
-#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "create, field removal, card add, delete, and delete-unused are one editor scenario list"
+)]
 fn delete_unused_removes_genanki_and_cloned_types_but_keeps_stock_types()
 -> Result<(), String> {
     let mut f = seed(1, no_save())?;
@@ -227,6 +117,107 @@ fn delete_unused_removes_genanki_and_cloned_types_but_keeps_stock_types()
     }
     for gone in ["Basic (genanki)", "Basic++", "Spare"] {
         assert!(!names.iter().any(|name| name == gone), "{gone} goes");
+    }
+    {
+        // Creating a note type through the dialog.
+        let mut f = seed(1, no_save())?;
+        open_screen(&mut f.rt);
+        click_key(&mut f.rt, "note-types-new")?;
+        f.rt.frame(STEP);
+        click_key(&mut f.rt, "note-types-create-name")?;
+        text(&mut f.rt, "Vocab");
+        click_key(&mut f.rt, "note-types-create-submit")?;
+        f.rt.frame(STEP);
+        assert!(f.rt.state.note_types.create.is_none(), "the dialog closes");
+        let models = stored(&f);
+        let created = models
+            .iter()
+            .find(|model| model.name == "Vocab")
+            .ok_or("the note type is stored")?;
+        assert_eq!(created.fields, ["Front", "Back"]);
+        assert_eq!(created.templates.len(), 1);
+        assert_eq!(created.original_stock_kind, None);
+        assert_eq!(
+            f.rt.state.note_types.selection.primary().copied(),
+            Some(created.id),
+            "the new type is selected"
+        );
+        assert!(
+            f.rt.state
+                .toasts
+                .iter()
+                .any(|toast| toast.text == "Note type created")
+        );
+        by_key(&f.rt, "note-card-0");
+    }
+    {
+        // Removing a field deletes its text, and the last field stays.
+        let mut f = seed(1, no_save())?;
+        open_screen(&mut f.rt);
+        click_key(&mut f.rt, "note-field-remove-1")?;
+        f.rt.frame(STEP);
+        assert!(
+            f.rt.find("note-field-remove-0").is_none(),
+            "the last field cannot be removed"
+        );
+        click_key(&mut f.rt, "note-type-save")?;
+        f.rt.frame(STEP);
+        assert_eq!(stored(&f)[0].fields, ["Front"]);
+        let note = first_note(&f)?;
+        assert_eq!(note.fields, ["Question 0?"], "the field's text is gone");
+    }
+    {
+        // Adding a card template fills in cards for existing notes.
+        let mut f = seed(1, no_save())?;
+        open_screen(&mut f.rt);
+        click_scrolled(&mut f.rt, "note-card-add")?;
+        f.rt.frame(STEP);
+        assert!(by_key(&f.rt, "note-card-front-1").rect[2] > 0.0);
+        click_scrolled(&mut f.rt, "note-type-save")?;
+        f.rt.frame(STEP);
+        assert_eq!(stored(&f)[0].templates.len(), 2);
+        let cards =
+            f.rt.state
+                .store
+                .find_cards("deck:Seeded")
+                .map_err(|error| error.to_string())?;
+        assert_eq!(cards.len(), 2, "the existing note gained its second card");
+    }
+    {
+        // Deleting a note type through its confirmation.
+        let mut f = seed(1, no_save())?;
+        let spare = add_stored_type(&mut f, "Spare")?;
+        f.rt.update(|state, _tx| state.reload_collection());
+        open_screen(&mut f.rt);
+        click_key(&mut f.rt, &format!("note-types-row-{spare}"))?;
+        f.rt.frame(STEP);
+        click_scrolled(&mut f.rt, "note-type-delete")?;
+        f.rt.frame(STEP);
+        assert!(
+            matches!(
+                f.rt.state.confirmation,
+                Some(Confirmation::RemoveNoteType { ref ids, .. })
+                    if ids.as_slice() == [spare]
+            ),
+            "{:?}",
+            f.rt.state.confirmation
+        );
+        click_key(&mut f.rt, "confirm-primary")?;
+        f.rt.frame(STEP);
+        let models = stored(&f);
+        assert!(models.iter().all(|model| model.id != spare));
+        assert_eq!(
+            f.rt.state.note_types.selection.primary().copied(),
+            models.first().map(|model| model.id),
+            "another type is selected"
+        );
+        assert!(
+            f.rt.state
+                .toasts
+                .iter()
+                .any(|toast| toast.text == "Note type removed")
+        );
+        assert!(f.rt.state.confirmation.is_none());
     }
     Ok(())
 }

@@ -262,22 +262,8 @@ fn a_changed_package_updates_notes_and_keeps_review_state() {
     // One pass per file state: the second run has nothing left to do.
     let again = shared::update_linked(&collection, &fixture.media).unwrap();
     assert_eq!(again, UpdateSummary::default());
-}
 
-#[test]
-fn local_edits_newer_than_the_package_survive_an_update() {
-    let fixture = Fixture::new();
-    let source = fixture.source("source", "old", 100);
-    let package = fixture.package(&source, "shared");
-    let collection = fixture.import(&package, "target");
-    shared::record_link(
-        &collection,
-        &package,
-        shared::package_state(&package).unwrap(),
-    )
-    .expect("record the import");
-
-    // The user edited the note after the import, so the local copy is newer.
+    // A local edit newer than the package survives the next update.
     let connection = Connection::open(&collection).unwrap();
     connection
         .execute(
@@ -286,11 +272,9 @@ fn local_edits_newer_than_the_package_survive_an_update() {
         )
         .unwrap();
     drop(connection);
-
-    let newer = fixture.source("source", "a longer new text", 900);
+    let newer = fixture.source("source", "author changed it again", 900);
     let _package = fixture.package(&newer, "shared");
     let summary = shared::update_linked(&collection, &fixture.media).unwrap();
-
     assert_eq!(summary.updated.len(), 1);
     assert_eq!(summary.updated[0].report.note_outcomes.duplicate, 1);
     assert_eq!(note_text(&collection), "mine");

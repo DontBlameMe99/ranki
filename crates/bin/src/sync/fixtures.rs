@@ -2,11 +2,8 @@
 
 use std::fs;
 use std::path::Path;
-use std::time::SystemTime;
-use std::time::UNIX_EPOCH;
 
 use ranki_model::Settings;
-use ranki_sync::MockResponse;
 
 pub(super) fn settings(path: &Path) -> Settings {
     Settings {
@@ -21,36 +18,6 @@ pub(super) fn settings(path: &Path) -> Settings {
         },
         ..Settings::default()
     }
-}
-
-fn now_secs() -> i64 {
-    i64::try_from(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs(),
-    )
-    .unwrap_or(0)
-}
-
-pub(super) fn meta(empty: bool) -> MockResponse {
-    meta_with_media(empty, 0)
-}
-
-pub(super) fn meta_with_media(empty: bool, media_usn: i32) -> MockResponse {
-    MockResponse::ok_json(&serde_json::json!({
-        "mod": 1_700_000_000_000_i64,
-        "scm": 1_700_000_000_000_i64,
-        "usn": 7,
-        "ts": now_secs(),
-        "empty": empty,
-        "media_usn": media_usn,
-    }))
-    .unwrap()
-}
-
-pub(super) fn login() -> MockResponse {
-    MockResponse::ok_json(&serde_json::json!({"key": "cached-hkey"})).unwrap()
 }
 
 pub(super) fn seed_state(settings: &Settings) {

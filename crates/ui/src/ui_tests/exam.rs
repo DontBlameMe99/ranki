@@ -1,19 +1,18 @@
 //! Exam date dialog: the phone sheet, and blocking an infeasible plan.
 
-use super::{Rt, click_key, no_save, press, seed};
+use super::{click_key, no_save, press, seed};
 use crate::app::now_secs;
 use crate::exam;
 use ranki_model::ExamPlan;
 use rune::{Key, Mods};
 
-fn rect_of(rt: &Rt, key: &str) -> Result<[f32; 4], String> {
+fn rect_of(rt: &super::Rt, key: &str) -> Result<[f32; 4], String> {
     rt.elements()
         .into_iter()
         .find(|element| !element.exiting && element.key.as_deref() == Some(key))
         .map(|element| element.rect)
         .ok_or_else(|| format!("no element with key {key}"))
 }
-
 fn open_with(
     f: &mut super::Fixture,
     days: i64,
@@ -48,41 +47,38 @@ fn infeasible_plan_blocks_save_and_enter() -> Result<(), String> {
         f.rt.state.exam.error.is_none(),
         "refusal stays silent: save is already disabled"
     );
-    Ok(())
-}
-
-#[test]
-fn feasible_plan_saves() -> Result<(), String> {
-    let mut f = seed(3, no_save())?;
-    open_with(&mut f, 24, 200)?;
-    assert!(f.rt.find("exam-save-blocked").is_none());
-    click_key(&mut f.rt, "exam-save")?;
-    assert!(f.rt.state.exam.deck.is_none(), "Save closes the dialog");
-    Ok(())
-}
-
-#[test]
-fn phone_sheet_cells_reach_the_touch_target() -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
-    f.rt.set_viewport((390.0, 844.0), 1.0);
-    f.rt.frame(0.2);
-    open_with(&mut f, 24, 200)?;
-    let modal = rect_of(&f.rt, "exam-modal")?;
-    assert!(
-        modal[0] <= 0.5 && modal[2] >= 389.5,
-        "sheet spans the window: {modal:?}"
-    );
-    let today = exam::local_day(now_secs());
-    let day = exam::date_of(today + 24).ok_or("day outside calendar")?;
-    let cell = rect_of(&f.rt, &format!("exam-day-{}", day.format("%Y-%m-%d")))?;
-    assert!(
-        cell[2] >= 44.0 && cell[3] >= 44.0,
-        "day cell reaches 44px: {cell:?}"
-    );
-    let stepper = rect_of(&f.rt, "exam-month-prev")?;
-    assert!(
-        stepper[2] >= 44.0 && stepper[3] >= 44.0,
-        "month stepper reaches 44px: {stepper:?}"
-    );
+    {
+        // A feasible plan saves and closes the dialog.
+        let mut f = seed(3, no_save())?;
+        open_with(&mut f, 24, 200)?;
+        assert!(f.rt.find("exam-save-blocked").is_none());
+        click_key(&mut f.rt, "exam-save")?;
+        assert!(f.rt.state.exam.deck.is_none(), "Save closes the dialog");
+    }
+    {
+        // The phone sheet spans the window and its cells reach 44px.
+        let mut f = seed(1, no_save())?;
+        f.rt.set_viewport((390.0, 844.0), 1.0);
+        f.rt.frame(0.2);
+        open_with(&mut f, 24, 200)?;
+        let modal = rect_of(&f.rt, "exam-modal")?;
+        assert!(
+            modal[0] <= 0.5 && modal[2] >= 389.5,
+            "sheet spans the window: {modal:?}"
+        );
+        let today = exam::local_day(now_secs());
+        let day = exam::date_of(today + 24).ok_or("day outside calendar")?;
+        let cell =
+            rect_of(&f.rt, &format!("exam-day-{}", day.format("%Y-%m-%d")))?;
+        assert!(
+            cell[2] >= 44.0 && cell[3] >= 44.0,
+            "day cell reaches 44px: {cell:?}"
+        );
+        let stepper = rect_of(&f.rt, "exam-month-prev")?;
+        assert!(
+            stepper[2] >= 44.0 && stepper[3] >= 44.0,
+            "month stepper reaches 44px: {stepper:?}"
+        );
+    }
     Ok(())
 }

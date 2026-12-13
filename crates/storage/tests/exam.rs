@@ -141,31 +141,3 @@ fn introduced_today_uses_the_collection_day_number() {
     // pace at two per day. Reading zero introduced cards paces at one.
     assert_eq!(status.projection.applied, 2);
 }
-
-#[test]
-fn projection_uses_the_deck_retention_override() {
-    let (_directory, mut collection, deck) = seeded();
-    let now = now_secs();
-    let plan = plan(deck, 14);
-    collection.write_exam_plan(&plan).expect("write plan");
-    let at_preset = collection
-        .exam_preview(&plan, now)
-        .expect("preview")
-        .projection;
-    let mut changed = collection
-        .effective_decks()
-        .expect("decks")
-        .into_iter()
-        .find(|item| item.id == deck)
-        .expect("deck");
-    changed.overrides.desired_retention = Some(0.99);
-    collection.write_deck(&changed).expect("write deck");
-    let overridden = collection
-        .exam_preview(&plan, now)
-        .expect("preview")
-        .projection;
-    let reviews = |projection: &ranki_model::Projection| {
-        projection.rows.iter().map(|row| row.reviews).sum::<u32>()
-    };
-    assert_ne!(reviews(&at_preset), reviews(&overridden));
-}

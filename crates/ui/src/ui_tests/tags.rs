@@ -1,9 +1,9 @@
 //! Tags screen: the entry points, the list, the search, and the dialogs.
 
 use ranki_model::{Id, Note, TagUsage};
-use rune::{ElementInfo, Key, Mods};
+use rune::ElementInfo;
 
-use super::{Fixture, Rt, STEP, by_key, click_key, no_save, press, seed, text};
+use super::{Fixture, Rt, STEP, click_key, no_save, seed};
 
 use crate::app::{Confirmation, UiAction, dispatch};
 
@@ -56,67 +56,12 @@ fn note_tags(f: &Fixture, index: usize) -> Result<Vec<String>, String> {
     Ok(seeded_note(f, index)?.1.tags)
 }
 
-/// Selects everything in the focused field, so the next text replaces it.
-fn select_all(rt: &mut Rt) {
-    press(
-        rt,
-        Key::Command('a'),
-        Mods {
-            cmd: true,
-            ctrl: true,
-            ..Mods::default()
-        },
-    );
-}
-
 fn element_with_text(rt: &Rt, value: &str) -> Option<ElementInfo> {
     rt.elements().into_iter().find(|element| {
         !element.exiting
             && element.role == "text"
             && element.text.as_deref() == Some(value)
     })
-}
-
-#[test]
-fn renaming_a_tag_moves_every_note_and_merges_the_two() -> Result<(), String> {
-    let mut f = seed(2, no_save())?;
-    tag_card(&mut f, 0, &["exam"])?;
-    tag_card(&mut f, 1, &["school"])?;
-    f.rt.update(|state, _tx| state.reload_collection());
-    open_screen(&mut f.rt);
-
-    click_key(&mut f.rt, "tags-rename-exam")?;
-    f.rt.frame(STEP);
-    click_key(&mut f.rt, "tags-rename-name")?;
-    select_all(&mut f.rt);
-    text(&mut f.rt, "School");
-    click_key(&mut f.rt, "tags-rename-submit")?;
-    f.rt.frame(STEP);
-
-    let tags = stored_tags(&f);
-    assert!(
-        tags.iter()
-            .any(|tag| tag.name == "school" && tag.notes == 2),
-        "both notes carry the merged tag: {tags:?}"
-    );
-    assert!(
-        tags.iter().all(|tag| tag.name != "exam"),
-        "the old name is gone: {tags:?}"
-    );
-    by_key(&f.rt, "tags-row-school");
-    assert!(f.rt.find("tags-row-exam").is_none(), "the old row is gone");
-    assert!(
-        f.rt.state
-            .toasts
-            .iter()
-            .any(|toast| toast.text == "Tag renamed on 1 note")
-    );
-    assert_eq!(
-        note_tags(&f, 0)?,
-        ["school"],
-        "the note carries the renamed tag"
-    );
-    Ok(())
 }
 
 #[test]

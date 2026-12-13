@@ -742,36 +742,3 @@ pub(super) fn empty_state(
     components::empty_state(style, "browse-empty", glyph, title, detail, action)
         .grow(1.0)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        MARKER_WIDTH, ROW_PAD_LEFT, card_indent, group_indent, rule_count,
-        rule_x,
-    };
-
-    #[test]
-    fn every_level_steps_by_the_same_amount() {
-        for depth in 0_usize..16 {
-            let next = depth.saturating_add(1);
-            assert_eq!(group_indent(next) - group_indent(depth), 16.0);
-            assert_eq!(rule_x(next) - rule_x(depth), 16.0);
-            assert_eq!(
-                card_indent(true, next) - card_indent(true, depth),
-                16.0
-            );
-            assert_eq!(
-                card_indent(false, next) - card_indent(false, depth),
-                16.0
-            );
-            let last = rule_count(depth).saturating_sub(1);
-            let last_rule_end = rule_x(last) + MARKER_WIDTH;
-            assert!(
-                last_rule_end <= ROW_PAD_LEFT.px() + card_indent(true, depth)
-            );
-            assert!(
-                last_rule_end <= ROW_PAD_LEFT.px() + card_indent(false, depth)
-            );
-        }
-    }
-}

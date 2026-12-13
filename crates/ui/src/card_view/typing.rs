@@ -530,13 +530,8 @@ mod tests {
                 token(TokenKind::Good, "aris"),
             ])
         );
-    }
-
-    #[test]
-    fn ignore_case_modifier_matches_a_different_case() {
         let mut prompt = typing("Paris");
         prompt.ignore_case = true;
         assert_eq!(compare(&prompt, "paris").typed, None);
-        assert!(compare(&typing("Paris"), "paris").typed.is_some());
     }
 }

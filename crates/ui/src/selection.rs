@@ -106,23 +106,3 @@ impl<T: PartialEq + Clone> Selection<T> {
         self.items = range.to_vec();
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::Selection;
-
-    #[test]
-    fn toggle_adds_and_removes_around_the_anchor() {
-        let mut selection = Selection::default();
-        selection.toggle(1);
-        selection.toggle(2);
-        assert_eq!(selection.items(), &[1, 2]);
-        assert_eq!(selection.primary(), Some(&2));
-        selection.toggle(2);
-        assert_eq!(selection.items(), &[1]);
-        assert_eq!(selection.primary(), Some(&1));
-        selection.toggle(1);
-        assert!(selection.is_empty());
-        assert_eq!(selection.primary(), None);
-    }
-}

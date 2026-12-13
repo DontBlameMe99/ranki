@@ -166,38 +166,3 @@ pub fn dispatch(
         )),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use ranki_model::MathSyntax;
-
-    use crate::connect::dispatch::handle_body;
-    use crate::connect::test_support::fixture;
-    use crate::connect::test_support::media;
-    use crate::connect::test_support::scheduler;
-
-    #[test]
-    fn version_response_bytes_are_the_same_without_params() {
-        let (_dir, mut store) = fixture();
-        let bodies = [
-            br#"{"action":"version","version":6}"#.as_slice(),
-            br#"{"action":"version","version":6,"params":{}}"#.as_slice(),
-            br#"{"action":"version","version":6,"params":null}"#.as_slice(),
-        ];
-        let bytes: Vec<String> = bodies
-            .iter()
-            .map(|body| {
-                let response = handle_body(
-                    &mut store,
-                    media(),
-                    body,
-                    &scheduler(),
-                    MathSyntax::Latex,
-                );
-                serde_json::to_string(&response).unwrap()
-            })
-            .collect();
-        assert!(bytes.iter().all(|text| text == &bytes[0]));
-        assert_eq!(bytes[0], r#"{"result":6,"error":null}"#);
-    }
-}

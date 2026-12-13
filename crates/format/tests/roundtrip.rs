@@ -8,7 +8,6 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
-use ranki_format::ImportReport;
 use ranki_format::export_apkg;
 use ranki_format::export_colpkg;
 use ranki_format::import_apkg;
@@ -130,17 +129,6 @@ impl Fixture {
         let package = self.dir.path().join("deck.apkg");
         export_apkg(&self.source, &self.media, &package).unwrap();
         package
-    }
-
-    fn import(
-        &self,
-        package: &Path,
-        name: &str,
-    ) -> (PathBuf, PathBuf, ImportReport) {
-        let collection = self.dir.path().join(format!("{name}.anki2"));
-        let media = self.dir.path().join(format!("{name}-media"));
-        let report = import_apkg(package, &collection, &media).unwrap();
-        (collection, media, report)
     }
 }
 
@@ -289,23 +277,6 @@ fn write_review_source(path: &Path, crt: i64, due: i64) {
 }
 
 #[test]
-fn roundtrip_notes_cards_and_review_log() {
-    let fixture = Fixture::new();
-    let package = fixture.package();
-    let (collection, _media, report) = fixture.import(&package, "fresh");
-
-    assert_eq!(report.notes, 2);
-    assert_eq!(report.cards, 2);
-    assert_eq!(report.media, 0);
-    let connection = Connection::open(collection).unwrap();
-    assert_eq!(count(&connection, "notes"), 2);
-    assert_eq!(count(&connection, "cards"), 2);
-    assert_eq!(count(&connection, "revlog"), 1);
-    let guids = strings(&connection, "SELECT guid FROM notes ORDER BY guid");
-    assert_eq!(guids, vec!["guid-a", "guid-b"]);
-}
-
-#[test]
 fn fresh_import_preserves_source_crt_and_due_scale() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.anki2");
@@ -336,39 +307,6 @@ fn fresh_import_preserves_source_crt_and_due_scale() {
 }
 
 #[test]
-fn media_collision_uses_new_name_and_rewrites_notes() {
-    let fixture = Fixture::new();
-    fs::write(fixture.media.join("photo.png"), b"new").unwrap();
-    let package = fixture.package();
-
-    let collection = fixture.dir.path().join("collision.anki2");
-    let media = fixture.dir.path().join("collision-media");
-    fs::create_dir_all(&media).unwrap();
-    fs::write(media.join("photo.png"), b"old").unwrap();
-    import_apkg(&package, &collection, &media).unwrap();
-
-    assert_eq!(fs::read(media.join("photo.png")).unwrap(), b"old".to_vec());
-    let hashed = media
-        .read_dir()
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .find(|name| {
-            name.starts_with("photo-")
-                && Path::new(name).extension().and_then(|ext| ext.to_str())
-                    == Some("png")
-        })
-        .expect("conflicting media gets a hash suffix");
-    assert_eq!(fs::read(media.join(&hashed)).unwrap(), b"new".to_vec());
-    let connection = Connection::open(collection).unwrap();
-    let fields = query_string(
-        &connection,
-        "SELECT flds FROM notes WHERE guid = ?",
-        "guid-a",
-    );
-    assert!(fields.contains(&hashed));
-}
-
-#[test]
 fn colpkg_roundtrip_preserves_notes_cards_and_media() {
     let fixture = Fixture::new();
     fs::write(fixture.media.join("photo.png"), b"image").unwrap();
@@ -387,6 +325,39 @@ fn colpkg_roundtrip_preserves_notes_cards_and_media() {
         fs::read(destination.join("media/photo.png")).unwrap(),
         b"image".to_vec()
     );
+    {
+        // A media name collision on plain import keeps the existing file
+        // and rewrites the note to the hashed name.
+        let fixture = Fixture::new();
+        fs::write(fixture.media.join("photo.png"), b"new").unwrap();
+        let package = fixture.package();
+        let collection = fixture.dir.path().join("collision.anki2");
+        let media = fixture.dir.path().join("collision-media");
+        fs::create_dir_all(&media).unwrap();
+        fs::write(media.join("photo.png"), b"old").unwrap();
+        import_apkg(&package, &collection, &media).unwrap();
+        assert_eq!(fs::read(media.join("photo.png")).unwrap(), b"old".to_vec());
+        let hashed = media
+            .read_dir()
+            .unwrap()
+            .map(|entry| {
+                entry.unwrap().file_name().to_string_lossy().into_owned()
+            })
+            .find(|name| {
+                name.starts_with("photo-")
+                    && Path::new(name).extension().and_then(|ext| ext.to_str())
+                        == Some("png")
+            })
+            .expect("conflicting media gets a hash suffix");
+        assert_eq!(fs::read(media.join(&hashed)).unwrap(), b"new".to_vec());
+        let connection = Connection::open(collection).unwrap();
+        let fields = query_string(
+            &connection,
+            "SELECT flds FROM notes WHERE guid = ?",
+            "guid-a",
+        );
+        assert!(fields.contains(&hashed));
+    }
 }
 
 const PACKAGE_MODEL_ID: i64 = 500;

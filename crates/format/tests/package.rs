@@ -265,6 +265,8 @@ fn export_keeps_latex_images_and_underscored_template_media() {
     fs::write(fixture.media.join(&latex), b"latex").unwrap();
     fs::write(fixture.media.join("_kanji.js"), b"script").unwrap();
     fs::write(fixture.media.join("orphan.png"), b"orphan").unwrap();
+    fs::write(fixture.media.join("_unused.js"), b"script").unwrap();
+    fs::write(fixture.media.join("latex-unused.png"), b"latex").unwrap();
     {
         let connection = Connection::open(&fixture.collection).unwrap();
         let raw: String = connection
@@ -301,7 +303,16 @@ fn export_keeps_latex_images_and_underscored_template_media() {
         .map(|name| name.as_str().unwrap().to_owned())
         .collect();
     names.sort();
-    assert_eq!(names, ["_kanji.js", latex.as_str(), "pic.png"]);
+    assert_eq!(
+        names,
+        [
+            "_kanji.js",
+            "_unused.js",
+            latex.as_str(),
+            "latex-unused.png",
+            "pic.png"
+        ]
+    );
 }
 
 #[test]
@@ -343,6 +354,23 @@ fn schema11_export_has_legacy_envelope_and_referenced_media_only() {
         .unwrap(),
         serde_json::json!({"0": "pic.png"})
     );
+    {
+        // A colpkg uses the same layout: meta version bytes, both SQLite
+        // entries, and media by numeric index, as the desktop reader reads.
+        let fixture = Fixture::new("<img src=pic.png> front");
+        fs::write(fixture.media.join("pic.png"), b"image").unwrap();
+        let package = fixture.dir.path().join("layout.colpkg");
+        export_colpkg(&fixture.collection, &fixture.media, &package).unwrap();
+        assert_eq!(zip_bytes(&package, "meta"), vec![0x08, 0x02]);
+        assert!(
+            zip_bytes(&package, "collection.anki21").starts_with(b"SQLite")
+        );
+        assert!(zip_bytes(&package, "collection.anki2").starts_with(b"SQLite"));
+        assert_eq!(zip_bytes(&package, "0"), b"image");
+        let mapping: serde_json::Value =
+            serde_json::from_slice(&zip_bytes(&package, "media")).unwrap();
+        assert_eq!(mapping, serde_json::json!({"0": "pic.png"}));
+    }
 }
 
 #[test]
@@ -367,6 +395,13 @@ fn restore_replaces_collection_from_extracted_snapshot() {
     let destination_media = fixture.dir.path().join("replace.media");
     fs::create_dir_all(&destination_media).unwrap();
     fs::write(destination_media.join("photo.png"), b"old").unwrap();
+    for suffix in ["-wal", "-shm"] {
+        fs::write(
+            fixture.dir.path().join(format!("replace.anki2{suffix}")),
+            b"stale",
+        )
+        .unwrap();
+    }
 
     let report = restore_colpkg(&package, &target, &destination_media).unwrap();
     let hashed = hashed_name("photo.png", b"image");
@@ -390,90 +425,14 @@ fn restore_replaces_collection_from_extracted_snapshot() {
         })
         .collect();
     assert!(leftovers.is_empty(), "{leftovers:?}");
-}
-
-#[test]
-fn restore_removes_stale_wal_and_shm_sidecars() {
-    let fixture = Fixture::new("front");
-    let package = fixture.dir.path().join("sidecars.colpkg");
-    export_colpkg(&fixture.collection, &fixture.media, &package).unwrap();
-    let target = fixture.dir.path().join("sidecar-target.anki2");
-    {
-        let mut store = Collection::create(&target).unwrap();
-        store
-            .add_note(&NewNote {
-                model_id: 1,
-                deck_id: 1,
-                fields: vec!["old".to_owned(), "old".to_owned()],
-                tags: Vec::new(),
-            })
-            .unwrap();
-    }
-    for suffix in ["-wal", "-shm"] {
-        fs::write(
-            fixture
-                .dir
-                .path()
-                .join(format!("sidecar-target.anki2{suffix}")),
-            b"stale",
-        )
-        .unwrap();
-    }
-    let media = fixture.dir.path().join("sidecar.media");
-    restore_colpkg(&package, &target, &media).unwrap();
     for suffix in ["-wal", "-shm"] {
         assert!(
             !fixture
                 .dir
                 .path()
-                .join(format!("sidecar-target.anki2{suffix}"))
+                .join(format!("replace.anki2{suffix}"))
                 .exists(),
             "stale {suffix} sidecar must not survive the restore"
         );
     }
-}
-
-#[test]
-fn export_keeps_unreferenced_static_media() {
-    let fixture = Fixture::new("<img src=pic.png> front");
-    fs::write(fixture.media.join("pic.png"), b"image").unwrap();
-    fs::write(fixture.media.join("_unused.js"), b"script").unwrap();
-    fs::write(fixture.media.join("latex-unused.png"), b"latex").unwrap();
-    fs::write(fixture.media.join("orphan.png"), b"orphan").unwrap();
-    let package = fixture.dir.path().join("static.apkg");
-    export_apkg_with_options(
-        &fixture.collection,
-        &fixture.media,
-        &package,
-        ExportOptions::default(),
-    )
-    .unwrap();
-    let mapping: serde_json::Value =
-        serde_json::from_slice(&zip_bytes(&package, "media")).unwrap();
-    let mut names: Vec<&str> = mapping
-        .as_object()
-        .unwrap()
-        .values()
-        .map(|name| name.as_str().unwrap())
-        .collect();
-    names.sort_unstable();
-    assert_eq!(names, ["_unused.js", "latex-unused.png", "pic.png"]);
-}
-
-#[test]
-fn colpkg_layout_matches_the_desktop_reader() {
-    // Desktop Anki restore reads the meta entry for the collection name and
-    // version, then fetches each media file by its numeric index from the
-    // media map. Ranki writes that same apkg style layout inside a colpkg.
-    let fixture = Fixture::new("<img src=pic.png> front");
-    fs::write(fixture.media.join("pic.png"), b"image").unwrap();
-    let package = fixture.dir.path().join("layout.colpkg");
-    export_colpkg(&fixture.collection, &fixture.media, &package).unwrap();
-    assert_eq!(zip_bytes(&package, "meta"), vec![0x08, 0x02]);
-    assert!(zip_bytes(&package, "collection.anki21").starts_with(b"SQLite"));
-    assert!(zip_bytes(&package, "collection.anki2").starts_with(b"SQLite"));
-    assert_eq!(zip_bytes(&package, "0"), b"image");
-    let mapping: serde_json::Value =
-        serde_json::from_slice(&zip_bytes(&package, "media")).unwrap();
-    assert_eq!(mapping, serde_json::json!({"0": "pic.png"}));
 }
