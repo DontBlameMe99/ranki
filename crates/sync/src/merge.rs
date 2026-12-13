@@ -183,15 +183,7 @@ fn recent_graves(connection: &Connection, since_usn: i32) -> Result<Deleted> {
         cards: HashSet::new(),
         notes: HashSet::new(),
     };
-    if columns(connection, "graves")?.is_empty() {
-        return Ok(deleted);
-    }
-    let mut statement = connection
-        .prepare("SELECT oid, type FROM graves WHERE usn = -1 OR usn > ?1")?;
-    let mut rows = statement.query(params![since_usn])?;
-    while let Some(row) = rows.next()? {
-        let id: i64 = row.get(0)?;
-        let kind: i64 = row.get(1)?;
+    for (id, kind) in read_graves(connection, since_usn)? {
         if kind == NOTE_GRAVE {
             deleted.notes.insert(id);
         } else if kind == CARD_GRAVE {
@@ -839,7 +831,7 @@ fn delete_deck(connection: &Connection, id: i64) -> Result<()> {
     let mut card_ids = Vec::new();
     let mut note_ids = Vec::new();
     for chunk in subtree.chunks(500) {
-        let list = placeholders(1, chunk.len());
+        let list = placeholders(chunk.len());
         let mut statement = connection.prepare(&format!(
             "SELECT id, nid FROM cards WHERE did IN ({list})"
         ))?;
@@ -851,7 +843,7 @@ fn delete_deck(connection: &Connection, id: i64) -> Result<()> {
     }
     if !card_ids.is_empty() {
         for chunk in card_ids.chunks(500) {
-            let card_list = placeholders(1, chunk.len());
+            let card_list = placeholders(chunk.len());
             connection.execute(
                 &format!("DELETE FROM revlog WHERE cid IN ({card_list})"),
                 params_from_iter(chunk.iter()),
@@ -875,7 +867,7 @@ fn delete_deck(connection: &Connection, id: i64) -> Result<()> {
             "odid = 0"
         };
         for chunk in subtree.chunks(500) {
-            let list = placeholders(1, chunk.len());
+            let list = placeholders(chunk.len());
             connection.execute(
                 &format!("UPDATE cards SET {set} WHERE odid IN ({list})"),
                 params_from_iter(chunk.iter()),
@@ -898,7 +890,7 @@ fn return_guests(connection: &Connection, subtree: &[i64]) -> Result<()> {
         return Ok(());
     }
     for chunk in subtree.chunks(500) {
-        let list = placeholders(1, chunk.len());
+        let list = placeholders(chunk.len());
         connection.execute(
             &format!(
                 "UPDATE cards SET \
@@ -924,7 +916,7 @@ fn orphan_notes(connection: &Connection, note_ids: &[i64]) -> Result<Vec<i64>> {
     }
     let mut orphans = Vec::new();
     for chunk in distinct.chunks(500) {
-        let list = placeholders(1, chunk.len());
+        let list = placeholders(chunk.len());
         let mut statement = connection.prepare(&format!(
             "SELECT id FROM notes WHERE id IN ({list}) \
              AND NOT EXISTS (SELECT 1 FROM cards WHERE nid = notes.id)"
@@ -968,7 +960,7 @@ fn remove_decks(connection: &Connection, subtree: &[i64]) -> Result<()> {
             .is_ok_and(|count| count > 0);
     if in_table {
         for chunk in subtree.chunks(500) {
-            let list = placeholders(1, chunk.len());
+            let list = placeholders(chunk.len());
             connection.execute(
                 &format!("DELETE FROM decks WHERE id IN ({list})"),
                 params_from_iter(chunk.iter()),
@@ -996,8 +988,8 @@ fn remove_decks(connection: &Connection, subtree: &[i64]) -> Result<()> {
     Ok(())
 }
 
-fn placeholders(start: usize, count: usize) -> String {
-    (start..start.saturating_add(count))
+fn placeholders(count: usize) -> String {
+    (1..=count)
         .map(|index| format!("?{index}"))
         .collect::<Vec<_>>()
         .join(", ")

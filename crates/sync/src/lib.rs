@@ -56,8 +56,8 @@ pub use media::safe_media_name;
 pub use mock::{MockResponse, MockTransport, RecordedRequest};
 pub use state::{SyncState, clear_host_key, set_endpoint, set_host_key};
 pub use transport::{
-    DEFAULT_ENDPOINT, HttpTransport, ORIGINAL_SIZE_HEADER, RetryPolicy,
-    SYNC_PLATFORM, SyncMethod, SyncResponse, SyncTransport, TransportConfig,
+    DEFAULT_ENDPOINT, HttpTransport, RetryPolicy, SyncMethod, SyncResponse,
+    SyncTransport, TransportConfig,
 };
 
 #[cfg(test)]

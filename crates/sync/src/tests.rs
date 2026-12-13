@@ -1,10 +1,11 @@
 use crate::media::sha1_hex;
 use crate::media_db::MediaDb;
 use crate::media_db::db_path as media_db_path;
+use crate::transport::ORIGINAL_SIZE_HEADER;
 use crate::{
-    Credentials, MockResponse, MockTransport, ORIGINAL_SIZE_HEADER,
-    RecordedRequest, RetryPolicy, SyncClient, SyncError, SyncMethod,
-    SyncOutcome, SyncResponse, SyncState, SyncTransport, wire,
+    Credentials, MockResponse, MockTransport, RecordedRequest, RetryPolicy,
+    SyncClient, SyncError, SyncMethod, SyncOutcome, SyncResponse, SyncState,
+    SyncTransport, wire,
 };
 use http::HeaderMap;
 use http::HeaderName;

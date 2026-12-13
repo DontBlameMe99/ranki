@@ -15,22 +15,17 @@ use crate::media::sanitize_filename;
 use crate::text::latex_media_names;
 use crate::text::media_reference_names;
 
-type TextRef = (String, bool);
-
 fn collection_text(
     connection: &Connection,
-) -> Result<Vec<TextRef>, FormatError> {
+) -> Result<Vec<String>, FormatError> {
     let rows = query_all(
         connection,
         "SELECT flds FROM notes",
         "cannot read package notes",
         |row| row.get::<_, String>(0),
     )?;
-    let mut result = rows
-        .into_iter()
-        .map(|text| (text, true))
-        .collect::<Vec<_>>();
-    result.extend(model_text(connection)?.into_iter().map(|text| (text, true)));
+    let mut result = rows;
+    result.extend(model_text(connection)?);
     Ok(result)
 }
 
@@ -38,8 +33,8 @@ pub fn collection_reference_index(
     connection: &Connection,
 ) -> Result<ReferenceIndex, FormatError> {
     let mut names = Vec::new();
-    for (text, css) in collection_text(connection)? {
-        names.extend(media_reference_names(&text, css));
+    for text in collection_text(connection)? {
+        names.extend(media_reference_names(&text));
         names.extend(latex_media_names(&text));
     }
     Ok(ReferenceIndex::new(&names))
