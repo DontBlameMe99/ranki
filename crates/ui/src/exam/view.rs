@@ -25,10 +25,10 @@ use crate::theme::{BUTTON_HEIGHT, Bordered, Rounding};
 use super::State;
 use super::calendar::calendar;
 use super::local_day;
-use super::now_secs;
 use super::refresh_preview;
 use super::remove;
 use super::save;
+use crate::app::now_secs;
 use crate::theme::Pad;
 use crate::theme::Space;
 

@@ -20,8 +20,7 @@ use super::{
         submit_create, submit_rename,
     },
     archive::{export_dialog, import_deck, import_dialog, open_export},
-    csv_import, refresh,
-    style::state_colors,
+    csv_import, refresh, state_colors,
     tree::{due_total, forecast_segments},
 };
 
@@ -63,7 +62,7 @@ pub fn menu_overlay(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
         return;
     };
     let filtered = state.store.filtered_deck(menu.id).ok().flatten().is_some();
-    let today = crate::exam::local_day(crate::exam::now_secs());
+    let today = crate::exam::local_day(crate::app::now_secs());
     let planned = state.decks_ui.exam.iter().any(|status| {
         status.plan.deck == menu.id
             && crate::exam::cram_allowed(&status.plan, today)
@@ -227,7 +226,7 @@ impl State {
         let create = components::button(
             style,
             Tone::Primary,
-            &icons::DECK_PLUS,
+            &icons::PLUS_THIN,
             "Create deck",
         )
         .key("decks-create-button")

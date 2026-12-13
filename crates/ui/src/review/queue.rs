@@ -4,12 +4,15 @@ use std::collections::{HashMap, VecDeque};
 
 use ranki_model::{Card, CardQueue, DeckSteps, Id};
 
-use crate::{app::State as AppState, study_ahead};
+use crate::{
+    app::{State as AppState, now_secs},
+    study_ahead,
+};
 
 use super::{
     LEARN_AHEAD_SECS,
     cards::{clear_stage, load_card},
-    progress::{card_weight, now_secs, progress_fraction},
+    progress::{card_weight, progress_fraction},
 };
 
 /// Splits the due cards into the queue and the pending learning steps.

@@ -3,7 +3,6 @@
 mod actions;
 mod data;
 mod detail;
-mod icons;
 mod metrics;
 mod query;
 mod table;

@@ -14,7 +14,7 @@ use super::style as s;
 use crate::theme::Pad;
 use crate::theme::Space;
 
-pub(super) fn deck_button(state: &AppState, _kit: &kit::Kit) -> El {
+pub(super) fn deck_button(state: &AppState) -> El {
     let colors = state.colors();
     let deck = state
         .add
@@ -74,7 +74,11 @@ pub(super) fn deck_button(state: &AppState, _kit: &kit::Kit) -> El {
                         ),
                 ),
         )
-        .child(components::icon(&icons::CHEVRON_THIN, 20.0, colors.text))
+        .child(components::icon(
+            &icons::DECK_CHEVRON_DOWN,
+            20.0,
+            colors.text,
+        ))
 }
 
 /// Searchable deck list, anchored under the deck button.

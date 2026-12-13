@@ -19,7 +19,7 @@ use crate::theme::{Pad, Space, TEXT_CAPTION, TEXT_LABEL};
 
 use super::csv_import::{self, write_notes};
 use super::state::{ArchiveJob, ArchiveResult, Export, Import};
-use super::style::state_colors;
+use super::state_colors;
 
 fn run_archive(job: ArchiveJob) -> ArchiveResult {
     match job {

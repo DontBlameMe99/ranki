@@ -1,9 +1,10 @@
 //! Card bodies: one prepared body per note side, cached across frames.
 
-use std::path::Path;
-
 #[cfg(test)]
 use crate::card_view::content::MathKind;
+use ranki_model::template::{
+    FieldValues, TypePrompt, find_field, render_template,
+};
 use ranki_model::{Card, Note, NoteModel};
 
 use crate::card_view::{
@@ -12,7 +13,6 @@ use crate::card_view::{
     media::{MediaKind, MediaRef, media_refs},
     occlusion::{MaskOverlay, occlusion_overlays},
     runs::parse_content,
-    template::{FieldValues, TypePrompt, find_field, render_template},
     typing::{Typing, strip_expected},
 };
 
@@ -84,7 +84,6 @@ pub fn render(
     note: &Note,
     card: &Card,
     side: Side,
-    _media_dir: &Path,
 ) -> Rendered {
     let key = (note.id, note.modified, card.ordinal, side);
     if let Some((_, _, _, _, rendered)) =
@@ -245,7 +244,6 @@ fn template_output(
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
 
     use super::{Cache, render};
     use crate::card_view::{
@@ -268,7 +266,6 @@ mod tests {
             &note(&["{{c1::hidden}}", "yes"]),
             &card,
             Side::Question,
-            Path::new(""),
         );
         assert!(rendered.text.contains("[…]"), "cloze must be masked");
         assert!(
@@ -302,7 +299,6 @@ mod tests {
             ]),
             &card(0),
             Side::Question,
-            Path::new(""),
         );
         assert_eq!(rendered.masks.len(), 1);
         assert!(!rendered.text.contains("image-occlusion:"));

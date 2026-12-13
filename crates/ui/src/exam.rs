@@ -6,7 +6,7 @@
 mod calendar;
 mod view;
 
-pub use crate::app::now_secs;
+use crate::app::now_secs;
 
 use chrono::Datelike as _;
 

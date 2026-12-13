@@ -13,13 +13,15 @@ use super::{
         press_point, set_sort, tap_card, toggle_group,
     },
     data::{BrowseEntry, BrowseGroup, BrowserRow, LEECH_TAG},
-    icons::{BOOK, CHEVRON_DOWN, CHEVRON_RIGHT, LAYERS, MORE},
     metrics::{
         BUTTON_SIZE, CARD_INDENT, HEADER_ROW_HEIGHT, MARKER_WIDTH,
         MOBILE_CARD_INDENT, NAME_GAP, ROW_GAP, ROW_MIN_HEIGHT, ROW_PAD_LEFT,
         ROW_PAD_RIGHT, SUB_STEP, TILE_ICON_SIZE, TILE_SIZE,
         TILE_SMALL_ICON_SIZE, TILE_SMALL_SIZE,
     },
+};
+use crate::icons::{
+    DECK_BOOK, DECK_CHEVRON_DOWN, DECK_CHEVRON_RIGHT, DECK_LAYERS, MORE,
 };
 use crate::{
     app::{DeckRowHit, RowHit, State as AppState, UiAction, dispatch},
@@ -347,7 +349,11 @@ pub(super) fn group_row(
     let sub = depth > 0;
     let indent = group_indent(depth);
     let name_gap = if wide { NAME_GAP.px() } else { ROW_GAP.px() };
-    let glyph = if group.has_children { &LAYERS } else { &BOOK };
+    let glyph = if group.has_children {
+        &DECK_LAYERS
+    } else {
+        &DECK_BOOK
+    };
     let fill = group_fill(group, sub, colors);
     let chevron_shades = components::Shades {
         border: theme::alpha(colors.text, 0.0),
@@ -399,9 +405,9 @@ pub(super) fn group_row(
                 })
                 .child(components::icon(
                     if group.expanded {
-                        &CHEVRON_DOWN
+                        &DECK_CHEVRON_DOWN
                     } else {
-                        &CHEVRON_RIGHT
+                        &DECK_CHEVRON_RIGHT
                     },
                     TILE_ICON_SIZE,
                     colors.subtext,

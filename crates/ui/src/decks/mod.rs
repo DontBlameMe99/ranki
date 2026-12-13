@@ -22,7 +22,6 @@ mod archive;
 mod csv_import;
 mod screen;
 mod state;
-mod style;
 mod tree;
 mod view;
 
@@ -35,5 +34,9 @@ pub use self::{
     screen::{dialogs_overlay, menu_overlay},
     state::{Counts, MenuState, State, apply, needs_refresh, poll, refresh},
 };
+use crate::app::State as AppState;
+use crate::theme::Style;
 
-pub use self::style::unix_now;
+fn state_colors(state: &AppState) -> Style {
+    Style::new(state.colors(), state.theme())
+}

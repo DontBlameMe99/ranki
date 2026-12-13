@@ -17,7 +17,7 @@ use crate::{
     theme::{self, Bordered, TEXT_CAPTION, TEXT_LABEL},
 };
 
-use super::{archive::spawn_archive, state::ArchiveJob, style::state_colors};
+use super::{archive::spawn_archive, state::ArchiveJob, state_colors};
 use crate::theme::Pad;
 use crate::theme::Space;
 

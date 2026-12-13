@@ -5,12 +5,11 @@ use std::collections::HashMap;
 use ranki_model::Id;
 use rune::Tx;
 
-use crate::app::{State as AppState, ToastKind, View};
+use crate::app::{State as AppState, ToastKind, View, now_secs};
 
 use super::{
     Phase, State,
     cards::{apply_loaded, clear_stage, render_state},
-    progress::now_secs,
     queue::{ensure_current, seed_session},
     store::{begin_store_session, end_store_session, reopen_store_session},
 };
