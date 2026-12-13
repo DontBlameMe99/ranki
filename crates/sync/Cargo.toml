@@ -10,8 +10,8 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tempfile.workspace = true
-ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
-zstd = "0.13.5"
+ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
+zstd = "0.14.5"
 rusqlite = { workspace = true, features = ["collation"] }
 sha1 = { workspace = true }
 zip = { workspace = true }

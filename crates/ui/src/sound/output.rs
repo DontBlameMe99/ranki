@@ -11,14 +11,13 @@ use std::time::{Duration, Instant};
 
 use opuscule::{Channels, Decoder as OpusDecoder, SampleRate};
 use rune::{AudioOutput, AudioOutputSpec, AudioOutputState, SampleFormat};
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{
-    CODEC_TYPE_NULL, CODEC_TYPE_OPUS, DecoderOptions,
+use symphonia::core::codecs::audio::{
+    AudioDecoderOptions, CODEC_ID_NULL_AUDIO, well_known::CODEC_ID_OPUS,
 };
+use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader};
 use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
 use symphonia::default::{get_codecs, get_probe};
 
 /// The rate every sound mixes to, so one device serves them all.
@@ -294,22 +293,20 @@ fn decode(path: &Path) -> Option<Vec<f32>> {
     if let Some(extension) = path.extension().and_then(OsStr::to_str) {
         hint.with_extension(extension);
     }
-    let probed = get_probe()
-        .format(
+    let mut format = get_probe()
+        .probe(
             &hint,
             source,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
+            FormatOptions::default(),
+            MetadataOptions::default(),
         )
         .ok()?;
-    let mut format = probed.format;
-    let track = format
-        .tracks()
-        .iter()
-        .find(|track| track.codec_params.codec != CODEC_TYPE_NULL)?;
-    let track_id = track.id;
-    let params = track.codec_params.clone();
-    if params.codec == CODEC_TYPE_OPUS {
+    let (track_id, params) = format.tracks().iter().find_map(|track| {
+        let params = track.codec_params.as_ref()?.audio()?;
+        (params.codec != CODEC_ID_NULL_AUDIO)
+            .then(|| (track.id, params.clone()))
+    })?;
+    if params.codec == CODEC_ID_OPUS {
         return opus_stream(
             format.as_mut(),
             track_id,
@@ -317,25 +314,23 @@ fn decode(path: &Path) -> Option<Vec<f32>> {
         );
     }
     let mut decoder = get_codecs()
-        .make(&params, &DecoderOptions::default())
+        .make_audio_decoder(&params, &AudioDecoderOptions::default())
         .ok()?;
     let mut interleaved = Vec::new();
     let mut channels = 0usize;
     let mut rate = SAMPLE_RATE;
-    while let Ok(packet) = format.next_packet() {
-        if packet.track_id() != track_id {
+    while let Ok(Some(packet)) = format.next_packet() {
+        if packet.track_id != track_id {
             continue;
         }
         let Ok(audio_buffer) = decoder.decode(&packet) else {
             continue;
         };
-        let spec = *audio_buffer.spec();
-        channels = spec.channels.count();
-        rate = spec.rate;
-        let mut buffer =
-            SampleBuffer::<f32>::new(audio_buffer.capacity() as u64, spec);
-        buffer.copy_interleaved_ref(audio_buffer);
-        interleaved.extend_from_slice(buffer.samples());
+        channels = audio_buffer.spec().channels().count();
+        rate = audio_buffer.spec().rate();
+        let mut samples = Vec::new();
+        audio_buffer.copy_to_vec_interleaved::<f32>(&mut samples);
+        interleaved.extend(samples);
     }
     if interleaved.is_empty() || channels == 0 {
         return None;
@@ -354,8 +349,8 @@ fn opus_stream(
 ) -> Option<Vec<f32>> {
     let mut opus = Opus::new(head)?;
     let mut interleaved = Vec::new();
-    while let Ok(packet) = format.next_packet() {
-        if packet.track_id() == track_id {
+    while let Ok(Some(packet)) = format.next_packet() {
+        if packet.track_id == track_id {
             interleaved.extend_from_slice(opus.decode(&packet.data));
         }
     }

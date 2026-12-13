@@ -23,14 +23,14 @@ ranki-motion = { path = "crates/motion" }
 ranki-ui = { path = "crates/ui" }
 ranki-sync = { path = "crates/sync" }
 
-base64 = "0.22"
+base64 = "0.23"
 chrono = { version = "0.4", features = ["serde"] }
 fsrs = "=6.6.2"
 clap = { version = "4", features = ["derive"] }
 hex = "0.4"
 html5gum = "0.9"
 http = "1"
-imagesize = "0.13"
+imagesize = "0.15"
 # Rune is pinned to a `dev` revision. `dev` is never rewritten, and the
 # `[patch.crates-io]` block below must use the same revision. `rune check`
 # verifies both.
@@ -47,16 +47,16 @@ prost-reflect = "0.16"
 protox = "0.10"
 rand = "=0.10.1"
 rayon = "1"
-sha1 = "0.10"
-rusqlite = { version = "0.43", features = ["bundled"] }
+sha1 = "0.11"
+rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Card sound files decode in Rust; Rune owns the output device.
-symphonia = { version = "0.5", features = ["mp3"] }
+symphonia = { version = "0.6", features = ["mp3"] }
 # Symphonia demuxes Ogg Opus but ships no Opus decoder.
 opuscule = "0.2"
 tempfile = "3"
-toml = "0.9"
+toml = "1.2"
 unicode-normalization = "0.1"
 unicase = "2"
 thiserror = "2"
