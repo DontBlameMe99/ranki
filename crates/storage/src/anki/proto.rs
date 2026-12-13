@@ -71,7 +71,7 @@ fn bytes_field(bytes: &mut Vec<u8>, field: u32, value: &[u8]) {
     bytes.extend_from_slice(value);
 }
 
-pub(crate) fn append_varint(bytes: &mut Vec<u8>, mut value: u64) {
+pub fn append_varint(bytes: &mut Vec<u8>, mut value: u64) {
     while value >= 0x80 {
         let byte = u8::try_from(value & 0x7f).unwrap_or(0) | 0x80;
         bytes.push(byte);
@@ -362,7 +362,7 @@ pub(crate) fn put_f32s(bytes: &mut Vec<u8>, field: u32, values: &[f32]) {
     put_bytes(bytes, field, &payload);
 }
 
-fn read_varint(bytes: &[u8], pos: &mut usize) -> Option<u64> {
+pub fn read_varint(bytes: &[u8], pos: &mut usize) -> Option<u64> {
     let mut result = 0u64;
     let mut shift = 0u32;
     loop {

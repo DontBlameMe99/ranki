@@ -143,16 +143,17 @@ impl ReopeningCollection {
         &self,
         call: impl FnOnce(&Collection) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        if let Some(collection) = self.session.borrow_mut().as_mut() {
-            return call(collection);
-        }
-        let collection = self.open()?;
-        let result = call(&collection);
-        drop(collection);
-        result
+        self.with_collection(|collection| call(collection))
     }
 
     fn write<T>(
+        &self,
+        call: impl FnOnce(&mut Collection) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        self.with_collection(call)
+    }
+
+    fn with_collection<T>(
         &self,
         call: impl FnOnce(&mut Collection) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {

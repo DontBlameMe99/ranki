@@ -17,7 +17,7 @@ use super::CardRow;
 use super::MergeState;
 use super::RevlogRow;
 use super::claim_id;
-use super::text_value;
+use ranki_storage::sql_text;
 
 fn read_cards(
     connection: &Connection,
@@ -46,7 +46,7 @@ fn read_cards(
             original_due: row.get(13)?,
             original_deck_id: row.get(14)?,
             flags: row.get(15)?,
-            data: text_value(row.get::<_, SqlValue>(16)?),
+            data: sql_text(row.get::<_, SqlValue>(16)?),
         })
     })
 }

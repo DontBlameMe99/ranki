@@ -101,7 +101,7 @@ fn bar(colors: Palette, index: usize, count: usize, peak: usize) -> El {
         .tip(bar_help(index, count))
         .child(
             el().w_full()
-                .h(height(count, peak))
+                .h(theme::bar_height(count, peak, CHART_HEIGHT, BAR_MIN_HEIGHT))
                 .rounded(Rounding::Mark)
                 .fill(hue(count, colors)),
         )
@@ -119,17 +119,6 @@ fn bar_help(index: usize, count: usize) -> String {
         1 => format!("{day}: 1 review predicted."),
         _ => format!("{day}: {count} reviews predicted."),
     }
-}
-
-fn height(count: usize, peak: usize) -> f32 {
-    if peak == 0 || count == 0 {
-        return BAR_MIN_HEIGHT;
-    }
-    let filled = u16::try_from(count).unwrap_or(u16::MAX);
-    let top = u16::try_from(peak).unwrap_or(u16::MAX);
-    (CHART_HEIGHT * f32::from(filled) / f32::from(top))
-        .round()
-        .max(BAR_MIN_HEIGHT)
 }
 
 const fn hue(count: usize, colors: Palette) -> rune::Color {

@@ -26,7 +26,6 @@ use ranki_model::EffectiveDeck;
 use ranki_model::NoteModel;
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
-use rusqlite::types::Value as SqlValue;
 use serde_json::Value;
 
 use crate::FormatError;
@@ -425,14 +424,4 @@ fn raw_stamps(raw: Option<&str>) -> (Option<i64>, i64) {
         .filter(|id| *id > 0);
     let mtime = value.get("mod").and_then(Value::as_i64).unwrap_or_default();
     (original, mtime)
-}
-
-fn text_value(value: SqlValue) -> String {
-    match value {
-        SqlValue::Text(text) => text,
-        SqlValue::Blob(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-        SqlValue::Integer(number) => number.to_string(),
-        SqlValue::Real(number) => number.to_string(),
-        SqlValue::Null => String::new(),
-    }
 }

@@ -92,6 +92,25 @@ pub struct Outcome {
     pub toast: Option<(ToastKind, String)>,
 }
 
+impl Outcome {
+    /// A write that stopped on `error`, reported as `failed`.
+    pub fn failed(error: StoreError, failed: &'static str) -> Self {
+        Self {
+            error: Some(error),
+            failed: Some(failed),
+            ..Self::default()
+        }
+    }
+
+    /// A write that landed and reports `message` under `kind`.
+    pub fn toast(kind: ToastKind, message: String) -> Self {
+        Self {
+            toast: Some((kind, message)),
+            ..Self::default()
+        }
+    }
+}
+
 /// A review undo a failed write must give back: the card it staged again,
 /// what reversing it wound down, and the entry it spent.
 pub enum UndoBack {

@@ -11,8 +11,9 @@ use ranki_model::DeckPreset;
 
 use crate::FormatError;
 use crate::error::db_error;
-use crate::proto::{append_varint, read_varint};
 use crate::schema::encode_json;
+use ranki_storage::append_varint;
+use ranki_storage::read_varint;
 
 use super::Layout;
 use super::MergeState;

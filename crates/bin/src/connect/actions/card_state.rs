@@ -20,23 +20,13 @@ pub fn set_suspended(
     suspend: bool,
 ) -> Result<Value, RpcError> {
     let now_secs = store::now_secs()?;
-    let mut cards = Vec::new();
-    let mut seen = HashSet::new();
-    for id in param_ids(params, "cards")? {
-        if !seen.insert(id) {
-            continue;
-        }
-        let Some(mut card) = store.card(id)? else {
-            continue;
-        };
+    mutate_cards(store, params, now_secs, |card| {
         card.queue = if suspend {
             CardQueue::Suspended
         } else {
             ranki_model::restored_queue(card.card_type, card.due)
         };
-        cards.push(card);
-    }
-    store.update_cards(&cards, now_secs)?;
+    })?;
     Ok(json!(suspend))
 }
 
@@ -46,9 +36,28 @@ pub fn change_deck(
 ) -> Result<Value, RpcError> {
     let deck_name = param_str(params, "deck")?;
     let decks = store.deck_list()?;
-    let deck = find_deck_named(&decks, deck_name)
-        .ok_or_else(|| format!("deck not found: {deck_name}"))?;
+    let deck_id = find_deck_named(&decks, deck_name)
+        .ok_or_else(|| format!("deck not found: {deck_name}"))?
+        .id;
     let now_secs = store::now_secs()?;
+    mutate_cards(store, params, now_secs, |card| {
+        card.move_out_of_filtered_deck(deck_id);
+    })?;
+    Ok(Value::Null)
+}
+
+/// Applies `mutate` to each distinct existing card in `params`, skipping
+/// ids with no card, then writes the batch back once.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the batch takes its store, params, stamp, and mutation"
+)]
+fn mutate_cards(
+    store: &mut Collection,
+    params: &Value,
+    now_secs: i64,
+    mutate: impl Fn(&mut ranki_model::Card),
+) -> Result<(), RpcError> {
     let mut cards = Vec::new();
     let mut seen = HashSet::new();
     for id in param_ids(params, "cards")? {
@@ -58,11 +67,11 @@ pub fn change_deck(
         let Some(mut card) = store.card(id)? else {
             continue;
         };
-        card.move_out_of_filtered_deck(deck.id);
+        mutate(&mut card);
         cards.push(card);
     }
     store.update_cards(&cards, now_secs)?;
-    Ok(Value::Null)
+    Ok(())
 }
 
 #[cfg(test)]

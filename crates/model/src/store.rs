@@ -124,12 +124,16 @@ pub struct DueForecast {
 }
 
 /// Synchronous collection access. Implementations must be atomic per call.
+///
+/// Every method returns [`StoreError`] when the collection cannot be read
+/// or written. Method docs name only the conditions beyond that.
+#[expect(
+    clippy::missing_errors_doc,
+    reason = "the trait doc states the read and write failure once for every method"
+)]
 pub trait Store {
     /// Lists the decks shown to the user. An empty default deck with no
     /// subdecks is omitted, as in Anki.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn decks(&self) -> Result<Vec<Deck>, StoreError>;
 
     /// Creates a deck and returns it.
@@ -176,9 +180,6 @@ pub trait Store {
     }
 
     /// Reads a deck's filtered definition, when it is a filtered deck.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn filtered_deck(
         &self,
         _deck_id: Id,
@@ -248,18 +249,12 @@ pub trait Store {
     }
 
     /// Lists note models with their templates.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn models(&self) -> Result<Vec<NoteModel>, StoreError>;
 
     /// Lists the ids of the note types that at least one card belongs to.
     ///
     /// Implementations without note type storage return
     /// [`StoreError::Unsupported`].
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn models_with_cards(&self) -> Result<Vec<Id>, StoreError> {
         unsupported("note type usage is not supported by this store".to_owned())
     }
@@ -269,9 +264,6 @@ pub trait Store {
     ///
     /// Implementations without note storage return
     /// [`StoreError::Unsupported`].
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn model_note_counts(&self) -> Result<HashMap<Id, usize>, StoreError> {
         unsupported("note counts are not supported by this store".to_owned())
     }
@@ -280,9 +272,6 @@ pub trait Store {
     ///
     /// Implementations without tag storage return
     /// [`StoreError::Unsupported`].
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn tags(&self) -> Result<Vec<String>, StoreError> {
         unsupported("tags are not supported by this store".to_owned())
     }
@@ -290,9 +279,6 @@ pub trait Store {
     ///
     /// Implementations without tag storage return
     /// [`StoreError::Unsupported`].
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn tag_counts(&self) -> Result<Vec<TagUsage>, StoreError> {
         unsupported("tag counts are not supported by this store".to_owned())
     }
@@ -312,18 +298,12 @@ pub trait Store {
 
     /// Removes a tag and the tags under it from every note that carries them.
     /// Returns how many notes changed.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the write fails.
     fn remove_tag(&mut self, _tag: &str) -> Result<usize, StoreError> {
         unsupported("tag removal is not supported by this store".to_owned())
     }
 
     /// Removes several tags and the tags under them, in one pass when the
     /// store can. Returns how many notes changed.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if a write fails.
     fn remove_tags(&mut self, tags: &[String]) -> Result<usize, StoreError> {
         let mut changed = 0_usize;
         for tag in tags {
@@ -337,18 +317,12 @@ pub trait Store {
     ///
     /// Implementations without tag storage return
     /// [`StoreError::Unsupported`].
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn unused_tags(&self) -> Result<Vec<String>, StoreError> {
         unsupported("tag reads are not supported by this store".to_owned())
     }
 
     /// Deletes every tag that no note carries, and returns how many were
     /// deleted. A parent tag stays while a note carries a tag under it.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the write fails.
     fn remove_unused_tags(&mut self) -> Result<usize, StoreError> {
         unsupported("tag removal is not supported by this store".to_owned())
     }
@@ -372,9 +346,6 @@ pub trait Store {
     ///
     /// Implementations that cannot install models return
     /// [`StoreError::Unsupported`].
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the write fails.
     fn ensure_model(
         &mut self,
         kind: StockModelKind,
@@ -452,9 +423,6 @@ pub trait Store {
     fn browse_cards(&self, query: &str) -> Result<Vec<BrowseCard>, StoreError>;
 
     /// Returns cards due in a deck, including subdecks.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     #[expect(
         clippy::too_many_arguments,
         reason = "the store contract fixes these arguments"
@@ -470,9 +438,6 @@ pub trait Store {
     ///
     /// The deck options estimate reads the FSRS state of these cards. Stores
     /// without a bulk card read return an empty list.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn deck_cards(&self, _deck_id: Id) -> Result<Vec<Card>, StoreError> {
         Ok(Vec::new())
     }
@@ -480,18 +445,11 @@ pub trait Store {
     /// Returns Anki's learn-ahead window in seconds, `collapseTime`.
     ///
     /// Stores without collection config use the default of 1200 seconds.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn learn_ahead_secs(&self) -> Result<i64, StoreError> {
         Ok(1200)
     }
 
     /// Returns the collection-wide Anki config, including the rollover hour.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn anki_config(&self) -> Result<AnkiConfig, StoreError> {
         Ok(AnkiConfig::default())
     }
@@ -565,9 +523,6 @@ pub trait Store {
     /// across, starting today.
     ///
     /// `note_id` is the note whose siblings the balancer should avoid.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     #[expect(
         clippy::too_many_arguments,
         reason = "a window needs the deck, the note and the day boundaries"
@@ -582,25 +537,16 @@ pub trait Store {
     }
 
     /// Returns whether the collection allows load balancing.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn load_balancer_enabled(&self) -> Result<bool, StoreError> {
         Ok(true)
     }
 
     /// Returns whether the collection config enables FSRS.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn fsrs_enabled(&self) -> Result<bool, StoreError> {
         Ok(true)
     }
 
     /// Scheduling decisions a user should see at startup.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn collection_warnings(&self) -> Result<Vec<String>, StoreError> {
         Ok(Vec::new())
     }
@@ -632,17 +578,12 @@ pub trait Store {
     ///
     /// Returns how many cards changed due. Stores without scheduling
     /// support return [`StoreError::Unsupported`].
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read or written.
     fn reschedule_deck(
         &mut self,
         _deck_id: Id,
         _settings: &Settings,
     ) -> Result<usize, StoreError> {
-        Err(StoreError::Unsupported(
-            "rescheduling is not supported by this store".to_owned(),
-        ))
+        unsupported("rescheduling is not supported by this store")
     }
 
     /// Returns the Anki deck presets available in this collection.
@@ -692,9 +633,6 @@ pub trait Store {
     }
 
     /// Projects every stored plan as of `now_secs`.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn exam_status(
         &self,
         _now_secs: i64,
@@ -730,9 +668,6 @@ pub trait Store {
     }
 
     /// Returns the time of a card's last review log, in Unix seconds.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn last_review_secs(
         &self,
         _card_id: Id,
@@ -741,24 +676,14 @@ pub trait Store {
     }
 
     /// Loads one card by id.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn card(&self, id: Id) -> Result<Option<Card>, StoreError>;
 
     /// Loads one note by id.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn note(&self, id: Id) -> Result<Option<Note>, StoreError>;
     /// Loads cards and their notes in one store call.
     ///
     /// Missing cards or notes are skipped. Stores may override this to avoid
     /// reopening or requerying the collection for every id.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError`] if the collection cannot be read.
     #[expect(
         clippy::excessive_nesting,
         reason = "batch loading skips missing cards and notes in one loop"
@@ -900,9 +825,7 @@ pub trait Store {
         _ids: &[Id],
         _reset_counts: bool,
     ) -> Result<usize, StoreError> {
-        Err(StoreError::Unsupported(
-            "forget_cards is not supported by this store".to_owned(),
-        ))
+        unsupported("forget_cards is not supported by this store")
     }
 
     /// Sets each card's interval to `interval_days` and its due day to that
@@ -918,9 +841,7 @@ pub trait Store {
         _ids: &[Id],
         _interval_days: i32,
     ) -> Result<usize, StoreError> {
-        Err(StoreError::Unsupported(
-            "reschedule_cards is not supported by this store".to_owned(),
-        ))
+        unsupported("reschedule_cards is not supported by this store")
     }
 
     /// Turns each card into a review card due on `due_day`, an Anki day
@@ -936,17 +857,11 @@ pub trait Store {
         _ids: &[Id],
         _due_day: i64,
     ) -> Result<usize, StoreError> {
-        Err(StoreError::Unsupported(
-            "set_due_cards is not supported by this store".to_owned(),
-        ))
+        unsupported("set_due_cards is not supported by this store")
     }
 
     /// Returns a card's most recent review logs, newest first, up to
     /// `limit`. Stores without a review history return an empty list.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn card_history(
         &self,
         _card_id: Id,
@@ -957,10 +872,6 @@ pub trait Store {
 
     /// Returns up to `limit_per_card` recent review logs for each id,
     /// newest first per card, in one read where the store can.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn card_histories(
         &self,
         ids: &[Id],
@@ -977,10 +888,6 @@ pub trait Store {
     /// Returns the last rated review time in Unix seconds per card id,
     /// skipping manual, rescheduled, and cramming rows. Cards with no
     /// rated row are absent from the map.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError`] if the collection cannot be read.
     #[expect(
         clippy::excessive_nesting,
         reason = "the default read loops ids and skips cards with no rated row"
@@ -1029,9 +936,6 @@ pub trait Store {
     /// Notes still in the collection are left as they are, and the graves the
     /// removal wrote are dropped. Implementations that cannot put cards back
     /// return [`StoreError::Unsupported`].
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the write fails.
     fn restore_removed(
         &mut self,
         _removed: &RemovedCards,
@@ -1114,17 +1018,10 @@ pub trait Store {
     ///
     /// Implementations without a review history return
     /// [`StoreError::Unsupported`].
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn review_history(&self) -> Result<Vec<RevLog>, StoreError> {
         unsupported("review_history is not supported by this store".to_owned())
     }
     /// Counts review logs newer than `cutoff_ms`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn review_count_since(&self, cutoff_ms: i64) -> Result<u32, StoreError> {
         let count = self
             .review_history()?
@@ -1139,9 +1036,6 @@ pub trait Store {
     /// The first entry is today. It includes overdue cards and learning cards
     /// due before the next day rollover. New cards have no scheduled day and
     /// are excluded.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn due_forecast(
         &self,
         _days: usize,
@@ -1151,9 +1045,6 @@ pub trait Store {
     }
 
     /// Returns card counts for a deck.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn stats(
         &self,
         deck_id: Option<Id>,
@@ -1165,9 +1056,6 @@ pub trait Store {
     ///
     /// Implementations without a batch query return
     /// [`StoreError::Unsupported`].
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn deck_stats(&self, _now_secs: i64) -> Result<DeckTotals, StoreError> {
         unsupported("deck_stats is not supported by this store".to_owned())
     }
@@ -1186,16 +1074,9 @@ pub trait Store {
     fn end_session(&self) {}
 
     /// Returns the collection modification timestamp in seconds.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn collection_modified(&self) -> Result<i64, StoreError>;
 
     /// Returns the collection creation time in Unix seconds.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError`] if the collection cannot be read.
     fn collection_created(&self) -> Result<i64, StoreError>;
 
     /// Returns Anki's current day boundary information.

@@ -5,11 +5,11 @@
 //! Rescheduled log entry in one transaction. Deck counters stay untouched,
 //! because a rescheduled card remains a review card.
 
+use crate::records::insert_revlog_row;
 use ranki_model::Id;
 use ranki_model::Settings;
 use ranki_model::Store as _;
 use ranki_model::StoreError;
-use rusqlite::params;
 
 use crate::Collection;
 use crate::anki;
@@ -56,23 +56,7 @@ impl Collection {
             )?;
             let log = &decision.revlog;
             let log_id = fresh_revlog_id(&transaction, log.id)?;
-            transaction
-                .execute(
-                    "INSERT INTO revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                    params![
-                        log_id,
-                        log.card_id,
-                        log.usn,
-                        log.ease,
-                        log.interval,
-                        log.last_interval,
-                        log.factor,
-                        log.time_ms,
-                        log.kind.code(),
-                    ],
-                )
-                .map_err(backend)?;
+            insert_revlog_row(&transaction, log_id, log.card_id, log.usn, log)?;
         }
         let _ = update_col(&transaction, false)?;
         transaction.commit().map_err(backend)?;

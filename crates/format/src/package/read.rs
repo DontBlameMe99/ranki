@@ -21,7 +21,7 @@ use crate::FormatError;
 use crate::error::io_error;
 use crate::error::zip_error;
 use crate::media::MediaEntry;
-use crate::proto::read_varint;
+use ranki_storage::read_varint;
 
 use super::compression::MAX_ENTRY_BYTES;
 use super::media::read_media_entries;

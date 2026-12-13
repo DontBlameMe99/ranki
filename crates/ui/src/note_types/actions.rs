@@ -209,24 +209,20 @@ pub fn remove_unused(state: &mut AppState, ids: &[Id], _tx: &mut Tx) {
         if targets.is_empty() {
             return Outcome {
                 after: AfterWrite::NoteTypes,
-                toast: Some((
+                ..Outcome::toast(
                     ToastKind::Warning,
                     String::from("No unused note types"),
-                )),
-                ..Outcome::default()
+                )
             };
         }
         match remove_models(store, &targets) {
             Ok(count) => Outcome {
                 after: AfterWrite::NoteTypes,
-                toast: Some((ToastKind::Success, removed(count))),
-                ..Outcome::default()
+                ..Outcome::toast(ToastKind::Success, removed(count))
             },
             Err(error) => Outcome {
-                error: Some(error),
-                failed: Some("remove note type"),
                 after: AfterWrite::NoteTypes,
-                ..Outcome::default()
+                ..Outcome::failed(error, "remove note type")
             },
         }
     });
@@ -261,14 +257,14 @@ pub fn save(state: &mut AppState) {
     queue_write(state, move |store| match store.update_model(&model) {
         Ok(()) => Outcome {
             after: AfterWrite::NoteTypes,
-            toast: Some((ToastKind::Success, String::from("Note type saved"))),
-            ..Outcome::default()
+            ..Outcome::toast(
+                ToastKind::Success,
+                String::from("Note type saved"),
+            )
         },
         Err(error) => Outcome {
-            error: Some(error),
-            failed: Some("save note type"),
             after: AfterWrite::NoteTypes,
-            ..Outcome::default()
+            ..Outcome::failed(error, "save note type")
         },
     });
 }
@@ -414,14 +410,11 @@ pub fn submit_create(state: &mut AppState) {
         // A name the store refuses reads as its own message.
         Err(StoreError::InvalidData(message)) => Outcome {
             after: AfterWrite::NoteTypes,
-            toast: Some((ToastKind::Error, message)),
-            ..Outcome::default()
+            ..Outcome::toast(ToastKind::Error, message)
         },
         Err(error) => Outcome {
-            error: Some(error),
-            failed: Some("create note type"),
             after: AfterWrite::NoteTypes,
-            ..Outcome::default()
+            ..Outcome::failed(error, "create note type")
         },
     });
 }
@@ -435,14 +428,11 @@ pub fn remove_note_types(state: &mut AppState, ids: &[Id], _tx: &mut Tx) {
     queue_write(state, move |store| match remove_models(store, &owned) {
         Ok(count) => Outcome {
             after: AfterWrite::NoteTypes,
-            toast: Some((ToastKind::Success, removed(count))),
-            ..Outcome::default()
+            ..Outcome::toast(ToastKind::Success, removed(count))
         },
         Err(error) => Outcome {
-            error: Some(error),
-            failed: Some("remove note type"),
             after: AfterWrite::NoteTypes,
-            ..Outcome::default()
+            ..Outcome::failed(error, "remove note type")
         },
     });
 }

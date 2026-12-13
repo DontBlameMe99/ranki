@@ -663,10 +663,7 @@ fn insert_plan(
         .iter()
         .map(|index| table.columns.get(*index).map_or("", String::as_str))
         .collect::<Vec<_>>();
-    let placeholders = (1..=names.len())
-        .map(|index| format!("?{index}"))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let placeholders = placeholders(1, names.len());
     let columns = names.join(", ");
     let sql = if upsert {
         let updates = names

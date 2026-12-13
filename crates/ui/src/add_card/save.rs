@@ -149,21 +149,14 @@ pub(super) fn save_note(state: &mut AppState, tx: &mut Tx) {
                 let duplicate = matches!(&error, StoreError::InvalidData(message)
                     if message.eq_ignore_ascii_case("duplicate"));
                 if duplicate {
-                    Outcome {
-                        toast: Some((
-                            ToastKind::Error,
-                            String::from(
-                                "A note with this first field already exists",
-                            ),
-                        )),
-                        ..Outcome::default()
-                    }
+                    Outcome::toast(
+                        ToastKind::Error,
+                        String::from(
+                            "A note with this first field already exists",
+                        ),
+                    )
                 } else {
-                    Outcome {
-                        error: Some(error),
-                        failed: Some("add note"),
-                        ..Outcome::default()
-                    }
+                    Outcome::failed(error, "add note")
                 }
             }
         });

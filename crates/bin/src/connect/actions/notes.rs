@@ -331,7 +331,7 @@ pub fn notes_info(
             continue;
         };
         let model = models.iter().find(|model| model.id == note.model_id);
-        let fields = note_field_values(model, &note);
+        let fields = super::cards::field_values(model, Some(&note));
         result.push(json!({
             "noteId": note.id,
             "id": note.id,
@@ -345,23 +345,6 @@ pub fn notes_info(
         }));
     }
     Ok(json!(result))
-}
-
-fn note_field_values(
-    found_model: Option<&ranki_model::NoteModel>,
-    note: &ranki_model::Note,
-) -> Map<String, Value> {
-    let mut fields = Map::new();
-    let Some(model) = found_model else {
-        return fields;
-    };
-    for (ord, (name, value)) in
-        model.fields.iter().zip(note.fields.iter()).enumerate()
-    {
-        let order = i64::try_from(ord).unwrap_or_default();
-        fields.insert(name.clone(), json!({"value": value, "order": order}));
-    }
-    fields
 }
 
 pub fn delete_notes(

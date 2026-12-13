@@ -31,7 +31,7 @@ pub fn find_cards(
     Ok(json!(store.find_cards(param_str(params, "query")?)?))
 }
 
-fn field_values(
+pub(super) fn field_values(
     model: Option<&NoteModel>,
     note: Option<&Note>,
 ) -> Map<String, Value> {

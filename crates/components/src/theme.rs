@@ -410,6 +410,29 @@ pub fn tag_ink(hue: Color, colors: Palette) -> Color {
     }
 }
 
+/// How tall one chart bar stands: `count` scaled against the busiest
+/// day's `peak`, rounded, never below `min_height`, and `min_height`
+/// itself for an empty day or an empty chart.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a bar height needs its count, peak, and both height bounds"
+)]
+#[must_use]
+pub fn bar_height(
+    count: usize,
+    peak: usize,
+    peak_height: f32,
+    min_height: f32,
+) -> f32 {
+    if peak == 0 || count == 0 {
+        return min_height;
+    }
+    let filled = u16::try_from(count).unwrap_or(u16::MAX);
+    let top = u16::try_from(peak).unwrap_or(u16::MAX);
+    (peak_height * f32::from(filled) / f32::from(top))
+        .round()
+        .max(min_height)
+}
 pub const FONT_FAMILY: &str = "Inter";
 pub const MONO_FAMILY: &str = "JetBrains Mono";
 

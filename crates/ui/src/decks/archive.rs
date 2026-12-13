@@ -8,14 +8,14 @@ use std::{
 
 use ranki_format::backup::data_dir;
 use ranki_model::Id;
-use rune::{Cursor, El, FileDialogOptions, Tx, col, row, text};
+use rune::{El, FileDialogOptions, Tx, col, row, text};
 use rune_kit as kit;
 
 use crate::app::{State as AppState, ToastKind};
-use crate::components::{self, Tip, Tone};
+use crate::components::{self, Tone};
 use crate::icons;
 use crate::save;
-use crate::theme::{Pad, Space, Style, TEXT_CAPTION, TEXT_LABEL};
+use crate::theme::{Pad, Space, TEXT_CAPTION, TEXT_LABEL};
 
 use super::csv_import::{self, write_notes};
 use super::state::{ArchiveJob, ArchiveResult, Export, Import};
@@ -135,11 +135,14 @@ pub(super) fn export_dialog(
         .pad(Space::SECTION)
         .pad_t(Space::NONE)
         .gap_by(Space::BLOCK)
-        .child(choice(
+        .child(components::toggle_row(
             kit,
-            style,
             "deck-export-scheduling",
             "Include scheduling information",
+            text("Include scheduling information")
+                .font(TEXT_LABEL)
+                .color(style.colors.text)
+                .wrap(),
             "Keeps each card's due date and review history. Off starts the cards fresh in Anki.",
             export.with_scheduling,
             |state: &mut AppState, _tx: &mut Tx| {
@@ -148,11 +151,14 @@ pub(super) fn export_dialog(
                 }
             },
         ))
-        .child(choice(
+        .child(components::toggle_row(
             kit,
-            style,
             "deck-export-media",
             "Include media",
+            text("Include media")
+                .font(TEXT_LABEL)
+                .color(style.colors.text)
+                .wrap(),
             "Adds the images and sounds the cards use.",
             export.with_media,
             |state: &mut AppState, _tx: &mut Tx| {
@@ -181,45 +187,6 @@ pub(super) fn export_dialog(
         .on_close(|state: &mut AppState| state.decks_ui.export = None)
         .child(body)
         .build(kit, layer);
-}
-
-/// A labelled switch, with its explanation as the row's tooltip.
-fn choice<F>(
-    kit: &kit::Kit,
-    style: Style,
-    key: &'static str,
-    label: &'static str,
-    help: &'static str,
-    on: bool,
-    toggle: F,
-) -> El
-where
-    F: Fn(&mut AppState, &mut Tx) + 'static,
-{
-    let toggle = std::sync::Arc::new(toggle);
-    let row_toggle = std::sync::Arc::clone(&toggle);
-    // The whole labelled row is the tap target. The switch track alone is
-    // 52x32, under the 44px floor, and its label is the bigger target.
-    row()
-        .on_press_tx(move |state, tx| row_toggle(state, tx))
-        .w_full()
-        .min_h(44.0)
-        .items_center()
-        .justify_between()
-        .gap_by(Space::BLOCK)
-        .tip(help)
-        .child(col().grow(1.0).min_w(0.0).child(
-            text(label).font(TEXT_LABEL).color(style.colors.text).wrap(),
-        ))
-        .child(
-            kit::Switch::new(on)
-                .label(label)
-                .hide_label()
-                .on_toggle_tx(move |state, tx| toggle(state, tx))
-                .build(kit)
-                .cursor(Cursor::Pointer)
-                .key(key),
-        )
 }
 
 /// Asks where the package goes and starts writing it.
@@ -410,11 +377,14 @@ pub(super) fn import_dialog(
                 .color(style.colors.subtext)
                 .wrap_anywhere(),
         )
-        .child(choice(
+        .child(components::toggle_row(
             kit,
-            style,
             "deck-import-scheduling",
             "Include scheduling information",
+            text("Include scheduling information")
+                .font(TEXT_LABEL)
+                .color(style.colors.text)
+                .wrap(),
             "Keeps each card's due date and review history from the package. Off starts the cards fresh.",
             import.with_scheduling,
             |state: &mut AppState, _tx: &mut Tx| {
@@ -423,11 +393,14 @@ pub(super) fn import_dialog(
                 }
             },
         ))
-        .child(choice(
+        .child(components::toggle_row(
             kit,
-            style,
             "deck-import-media",
             "Include media",
+            text("Include media")
+                .font(TEXT_LABEL)
+                .color(style.colors.text)
+                .wrap(),
             "Copies the images and sounds the cards use.",
             import.with_media,
             |state: &mut AppState, _tx: &mut Tx| {

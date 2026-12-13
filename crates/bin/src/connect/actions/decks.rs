@@ -62,6 +62,8 @@ fn named_deck_id(
                 .into()
         })
 }
+/// Resolves a deck by the `id` or `deck` param. Reads the full deck list
+/// so the empty Default deck stays reachable by name.
 fn deck_id_param(store: &Collection, params: &Value) -> Result<Id, RpcError> {
     if let Some(id) = params.get("id").and_then(Value::as_i64) {
         return Ok(id);
@@ -89,21 +91,6 @@ pub fn delete_deck(
     Ok(Value::Null)
 }
 
-/// Resolves a deck config request by id or by name.
-///
-/// `decks()` hides an empty Default deck, and its config is still reachable, so
-/// this reads the full deck list.
-fn deck_config_target(
-    store: &Collection,
-    params: &Value,
-) -> Result<Id, RpcError> {
-    if let Some(id) = params.get("id").and_then(Value::as_i64) {
-        return Ok(id);
-    }
-    let name = required_string(params, "deck")?;
-    named_deck_id(&store.deck_list()?, name)
-}
-
 fn deck_preset(
     store: &Collection,
     deck_id: Id,
@@ -122,7 +109,7 @@ pub fn get_deck_config(
     store: &Collection,
     params: &Value,
 ) -> Result<Value, RpcError> {
-    let deck_id = deck_config_target(store, params)?;
+    let deck_id = deck_id_param(store, params)?;
     let preset = deck_preset(store, deck_id)?.ok_or_else(|| {
         ranki_model::StoreError::NotFound(format!(
             "deck config for deck {deck_id}"

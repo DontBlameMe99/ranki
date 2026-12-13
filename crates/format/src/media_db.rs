@@ -204,14 +204,7 @@ pub fn media_checksums(
         "cannot open media database {}",
         path.display()
     )))?;
-    let exists: bool = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'media')",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(db_error("cannot inspect media database"))?;
-    if !exists {
+    if !media_table_exists(&connection)? {
         return Ok(HashMap::new());
     }
     let mut statement = connection

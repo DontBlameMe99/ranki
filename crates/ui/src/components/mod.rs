@@ -175,3 +175,49 @@ pub fn dialog_size(
     let height = (viewport - 32.0 - reserved).clamp(0.0, max_height);
     (width, height, mobile)
 }
+
+/// A switch row whose whole labelled surface is the tap target, with
+/// `help` as the row's tooltip. The caller builds `label_el` so each
+/// screen keeps its own label style.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a toggle row takes its kit, style, key, label, help, state and action"
+)]
+#[must_use]
+pub fn toggle_row(
+    kit: &rune_kit::Kit,
+    key: impl Into<String>,
+    label: &'static str,
+    label_el: El,
+    help: &'static str,
+    on: bool,
+    toggle: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    use crate::theme::Pad as _;
+    use crate::theme::Space;
+    use std::sync::Arc;
+
+    let shared = Arc::new(toggle);
+    let row_toggle = Arc::clone(&shared);
+    // The whole labelled row is the tap target. The switch track alone is
+    // 52x32, under the 44px floor, and its label is the bigger target.
+    rune::row()
+        .on_press_tx(move |state, tx| row_toggle(state, tx))
+        .min_h(44.0)
+        .w_full()
+        .min_w(0.0)
+        .items_center()
+        .justify_between()
+        .gap_by(Space::BLOCK)
+        .tip(help)
+        .child(rune::col().grow(1.0).min_w(0.0).child(label_el))
+        .child(
+            rune_kit::Switch::new(on)
+                .label(label)
+                .hide_label()
+                .on_toggle_tx(move |state, tx| shared(state, tx))
+                .build(kit)
+                .cursor(Cursor::Pointer)
+                .key(key.into()),
+        )
+}

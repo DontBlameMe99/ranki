@@ -109,11 +109,7 @@ fn write_global_preset_values(
         Ok(()) => Outcome {
             ..Outcome::default()
         },
-        Err(error) => Outcome {
-            error: Some(error),
-            failed: Some("save study options"),
-            ..Outcome::default()
-        },
+        Err(error) => Outcome::failed(error, "save study options"),
     });
 }
 
@@ -203,11 +199,7 @@ pub fn set_rollover(state: &mut AppState, hour: u8) {
         Ok(()) => Outcome {
             ..Outcome::default()
         },
-        Err(error) => Outcome {
-            error: Some(error),
-            failed: Some("save rollover hour"),
-            ..Outcome::default()
-        },
+        Err(error) => Outcome::failed(error, "save rollover hour"),
     });
 }
 

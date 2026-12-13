@@ -20,7 +20,7 @@ use super::MergeState;
 use super::NoteRow;
 use super::claim_id;
 use super::should_update;
-use super::text_value;
+use ranki_storage::sql_text;
 
 pub(super) fn rewrite_incoming_notes(
     connection: &Connection,
@@ -38,7 +38,7 @@ pub(super) fn rewrite_incoming_notes(
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, String>(1)?,
-                text_value(row.get::<_, SqlValue>(2)?),
+                sql_text(row.get::<_, SqlValue>(2)?),
             ))
         },
     )?;
@@ -77,11 +77,11 @@ fn read_notes(
             mid: row.get(2)?,
             modified: row.get(3)?,
             tags: row.get(4)?,
-            fields: text_value(row.get::<_, SqlValue>(5)?),
-            sort_field: text_value(row.get::<_, SqlValue>(6)?),
+            fields: sql_text(row.get::<_, SqlValue>(5)?),
+            sort_field: sql_text(row.get::<_, SqlValue>(6)?),
             checksum: row.get(7)?,
             flags: row.get(8)?,
-            data: text_value(row.get::<_, SqlValue>(9)?),
+            data: sql_text(row.get::<_, SqlValue>(9)?),
         })
     })
 }
