@@ -196,8 +196,10 @@ impl FsrsScheduler {
             }
             answered.original_due = 0;
             if card.queue.is_due() {
-                answered.queue =
-                    restored_queue(answered.card_type, answered.due);
+                answered.queue = ranki_model::restored_queue(
+                    answered.card_type,
+                    answered.due,
+                );
             }
         } else {
             answered.queue = CardQueue::Preview;
@@ -834,21 +836,6 @@ fn preview_seconds(deck: &FilteredDeck, rating: Rating) -> i32 {
         Rating::Easy => 0,
     };
     i32::try_from(delay).unwrap_or(i32::MAX).wrapping_neg()
-}
-
-/// The queue a card returns to, derived from its type and restored due.
-const fn restored_queue(card_type: CardType, due: i64) -> CardQueue {
-    match card_type {
-        CardType::New => CardQueue::New,
-        CardType::Review => CardQueue::Review,
-        CardType::Learning | CardType::Relearning => {
-            if due > 1_000_000_000 {
-                CardQueue::Learning
-            } else {
-                CardQueue::DayLearning
-            }
-        }
-    }
 }
 
 fn step_preview_interval(

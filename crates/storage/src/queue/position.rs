@@ -17,14 +17,8 @@ use crate::col::update_col;
 const UNIX_DUE_THRESHOLD: i64 = 1_000_000_000;
 
 #[must_use]
-pub const fn restore_queue(card_type: CardType, due: i64) -> i64 {
-    match card_type {
-        CardType::New => 0,
-        CardType::Review => 2,
-        CardType::Learning | CardType::Relearning => {
-            if due > UNIX_DUE_THRESHOLD { 1 } else { 3 }
-        }
-    }
+pub fn restore_queue(card_type: CardType, due: i64) -> i64 {
+    ranki_model::restored_queue(card_type, due).code()
 }
 
 pub(super) fn unbury_if_day_rolled_over(

@@ -533,12 +533,39 @@ impl Collection {
             )
             .map_err(backend)?;
         if let Some(target) = deck_id {
-            transaction
-                .execute(
-                    "UPDATE cards SET did = ?1, mod = ?2, usn = ?3 WHERE nid = ?4",
-                    params![target, modified, usn, note.id],
-                )
+            let mut statement = transaction
+                .prepare(&format!(
+                    "SELECT {} FROM cards WHERE nid = ?1",
+                    records::CARD_COLUMNS
+                ))
                 .map_err(backend)?;
+            let rows = statement
+                .query_map([note.id], records::card_from_row)
+                .map_err(backend)?;
+            let mut cards = Vec::new();
+            for row in rows {
+                cards.push(row.map_err(backend)?);
+            }
+            drop(statement);
+            for mut card in cards {
+                card.move_out_of_filtered_deck(target);
+                transaction
+                    .execute(
+                        "UPDATE cards SET did = ?1, due = ?2, queue = ?3, odue = ?4, \
+                         odid = ?5, mod = ?6, usn = ?7 WHERE id = ?8",
+                        params![
+                            card.deck_id,
+                            card.due,
+                            card.queue.code(),
+                            card.original_due,
+                            card.original_deck_id,
+                            modified,
+                            usn,
+                            card.id,
+                        ],
+                    )
+                    .map_err(backend)?;
+            }
         }
         let mut removed = Vec::new();
         if model_changed && expected != stored_ordinals {

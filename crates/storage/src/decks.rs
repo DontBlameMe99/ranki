@@ -198,6 +198,12 @@ pub fn deck_creation_plan(
     plan
 }
 
+/// Validates a deck name, returning the trimmed name.
+///
+/// # Errors
+///
+/// Returns an error when the name is empty, has an empty hierarchy part, or
+/// contains the U+001F hierarchy separator.
 pub fn validate_deck_name(name: &str) -> Result<&str, StoreError> {
     let trimmed = name.trim();
     // U+001F is the schema 18 hierarchy separator, so a literal one in a

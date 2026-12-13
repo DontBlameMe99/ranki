@@ -20,9 +20,7 @@ use crate::output::model_fields_map;
 use crate::output::print_fields;
 use crate::output::write_json;
 use crate::output::write_line;
-use crate::store::{
-    deck_by_id, model_by_id, now_secs, resolve_deck_ref, restored_queue,
-};
+use crate::store::{deck_by_id, model_by_id, now_secs, resolve_deck_ref};
 
 #[expect(
     clippy::too_many_arguments,
@@ -163,7 +161,7 @@ pub fn unsuspend_card(
     let unchanged = card.queue != CardQueue::Suspended;
     if !unchanged {
         let mut card = card;
-        card.queue = restored_queue(&card);
+        card.queue = ranki_model::restored_queue(card.card_type, card.due);
         collection.update_card(&card, now_secs()?)?;
     }
     let (status, text) = unsuspend_status(card_id, unchanged);
@@ -253,17 +251,7 @@ pub fn move_card(
 ) -> CliResult<()> {
     let deck_id = resolve_deck_ref(collection, deck)?;
     let mut card = load_card(collection, card_id)?;
-    if card.original_deck_id != 0 {
-        if card.original_due != 0 {
-            card.due = card.original_due;
-        }
-        card.original_due = 0;
-        if card.queue == CardQueue::Preview {
-            card.queue = restored_queue(&card);
-        }
-    }
-    card.deck_id = deck_id;
-    card.original_deck_id = 0;
+    card.move_out_of_filtered_deck(deck_id);
     collection.update_card(&card, now_secs()?)?;
     emit_status(
         json,

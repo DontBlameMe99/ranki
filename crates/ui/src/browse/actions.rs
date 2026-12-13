@@ -604,9 +604,7 @@ fn move_cards_in(store: &mut dyn Store, ids: &[Id], deck_id: Id) -> Outcome {
             continue;
         }
         let mut moved = card.clone();
-        restore_home(&mut moved);
-        moved.deck_id = deck_id;
-        moved.original_deck_id = 0;
+        moved.move_out_of_filtered_deck(deck_id);
         match store.update_card(&moved, now_secs()) {
             Ok(()) => {
                 outcome.cards.push(moved.id);
@@ -1479,23 +1477,6 @@ impl TagChange {
 fn has_tag(tags: &[String], wanted: &str) -> bool {
     let key = wanted.to_lowercase();
     tags.iter().any(|tag| tag.to_lowercase() == key)
-}
-
-/// Restores a card that lives in a filtered deck to its home deck's queue.
-fn restore_home(card: &mut Card) {
-    if card.original_deck_id == 0 {
-        return;
-    }
-    if card.original_due != 0 {
-        card.due = card.original_due;
-    }
-    card.original_due = 0;
-    if card.queue == CardQueue::Preview {
-        card.queue = CardQueue::from_code(ranki_storage::restore_queue(
-            card.card_type,
-            card.due,
-        ));
-    }
 }
 
 /// The message one bulk write reports, from the count it changed.

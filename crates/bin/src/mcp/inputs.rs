@@ -147,13 +147,8 @@ pub(super) fn resolve_deck_id(
 }
 
 pub(super) fn validate_deck_name(name: &str) -> Result<&str, ErrorData> {
-    let trimmed = name.trim();
-    if trimmed.is_empty()
-        || trimmed.split("::").any(|part| part.trim().is_empty())
-    {
-        return Err(invalid("invalid deck name"));
-    }
-    Ok(trimmed)
+    ranki_storage::validate_deck_name(name)
+        .map_err(|_| invalid("invalid deck name"))
 }
 
 pub(super) fn validate_daily_limit(limit: u32) -> Result<u32, ErrorData> {

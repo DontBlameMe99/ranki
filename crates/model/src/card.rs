@@ -107,3 +107,42 @@ pub struct Card {
     pub flags: i32,
     pub data: String,
 }
+
+impl Card {
+    /// Moves this card to `deck_id`, leaving any filtered deck it guests in.
+    ///
+    /// A filtered guest restores its home due time and, for a preview card,
+    /// the queue for its type and restored due. A card that is not a guest
+    /// keeps its due and original due.
+    pub fn move_out_of_filtered_deck(&mut self, deck_id: Id) {
+        if self.original_deck_id == 0 {
+            self.deck_id = deck_id;
+            return;
+        }
+        if self.original_due != 0 {
+            self.due = self.original_due;
+        }
+        self.original_due = 0;
+        if self.queue == CardQueue::Preview {
+            self.queue = restored_queue(self.card_type, self.due);
+        }
+        self.deck_id = deck_id;
+        self.original_deck_id = 0;
+    }
+}
+
+/// The queue a card returns to from preview or suspension, from its type and due.
+#[must_use]
+pub const fn restored_queue(card_type: CardType, due: i64) -> CardQueue {
+    match card_type {
+        CardType::New => CardQueue::New,
+        CardType::Review => CardQueue::Review,
+        CardType::Learning | CardType::Relearning => {
+            if crate::Timing::is_unix_due(due) {
+                CardQueue::Learning
+            } else {
+                CardQueue::DayLearning
+            }
+        }
+    }
+}
