@@ -1,8 +1,7 @@
 use ranki_model::{Card, CardQueue, CardType, Rating, RevLogKind, Timing};
 
-use super::{
-    ANKI_DEFAULT_PARAMS, DEFAULT_DECAY, FsrsParams, FsrsPreset, FsrsScheduler,
-};
+use super::{ANKI_DEFAULT_PARAMS, FsrsParams, FsrsPreset, FsrsScheduler};
+use crate::fsrs::params::DEFAULT_DECAY;
 
 use crate::fsrs::RATINGS;
 use crate::fsrs::{

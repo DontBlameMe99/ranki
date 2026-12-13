@@ -2,12 +2,11 @@
 
 use fsrs::MemoryState;
 use ranki_model::Card;
-use ranki_model::Rating;
 use ranki_model::Timing;
 
 use super::interval::interval_days_for_stability;
 use super::memory::CardData;
-use super::memory::next_states;
+use super::memory::next_state_one;
 use super::params::FsrsParams;
 
 /// The FSRS state the estimate needs from one card.
@@ -78,9 +77,10 @@ pub fn estimated_reviews(
             };
             *slot = slot.saturating_add(1);
             let answered = elapsed.max(interval_days);
-            memory = next_states(params, Some(memory), retention, answered)
-                .get(usize::from(Rating::Good.code()).saturating_sub(1))
-                .map_or(memory, |state| state.memory);
+            // Good is rating index 2.
+            memory =
+                next_state_one(params, Some(memory), retention, answered, 2)
+                    .memory;
             elapsed = 0;
         }
     }
