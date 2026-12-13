@@ -284,13 +284,10 @@ pub fn submit(state: &mut AppState, tx: &mut Tx) {
         // Resolved here by ID, behind every write queued before this one,
         // so a rename still owed pairs this deck with its own cards.
         let Some(name) = deck_name(store, deck) else {
-            return Outcome {
-                error: Some(ranki_model::StoreError::NotFound(format!(
-                    "deck {deck}"
-                ))),
-                failed: Some("gather the study ahead deck"),
-                ..Outcome::default()
-            };
+            return Outcome::failed(
+                ranki_model::StoreError::NotFound(format!("deck {deck}")),
+                "gather the study ahead deck",
+            );
         };
         let deck_name = format!("Study ahead: {name}");
         let search = search(&name, days);
@@ -309,11 +306,10 @@ pub fn submit(state: &mut AppState, tx: &mut Tx) {
                 )),
                 ..Outcome::default()
             },
-            Err(message) => Outcome {
-                error: Some(ranki_model::StoreError::Backend(message)),
-                failed: Some("gather the study ahead deck"),
-                ..Outcome::default()
-            },
+            Err(message) => Outcome::failed(
+                ranki_model::StoreError::Backend(message),
+                "gather the study ahead deck",
+            ),
         }
     });
     if let Some((created, started_generation)) = started
@@ -551,18 +547,6 @@ fn day_label(day: u32) -> String {
     }
 }
 
-/// How tall a bar stands against the busiest day.
-fn bar_height(count: usize, peak: usize) -> f32 {
-    if peak == 0 || count == 0 {
-        return CHART_MIN_BAR_HEIGHT;
-    }
-    let value = u16::try_from(count).unwrap_or(u16::MAX);
-    let top = u16::try_from(peak).unwrap_or(u16::MAX);
-    (CHART_PEAK_HEIGHT * f32::from(value) / f32::from(top))
-        .round()
-        .max(CHART_MIN_BAR_HEIGHT)
-}
-
 /// One bar of the split: its count above, the bar, and its day below.
 #[expect(
     clippy::too_many_arguments,
@@ -616,7 +600,12 @@ fn count_bar(
         .child(
             el().w_full()
                 .max_w(CHART_BAR_WIDTH)
-                .h(bar_height(count, peak))
+                .h(theme::bar_height(
+                    count,
+                    peak,
+                    CHART_PEAK_HEIGHT,
+                    CHART_MIN_BAR_HEIGHT,
+                ))
                 .rounded(Rounding::Chip)
                 .fill(if count == 0 {
                     colors.surface0

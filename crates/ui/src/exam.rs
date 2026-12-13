@@ -269,26 +269,24 @@ pub fn save(state: &mut AppState) {
             && let Some(reason) = view::blocked_reason(Some(&status))
         {
             return Outcome {
-                error: Some(StoreError::Backend(reason)),
-                failed: Some("save the exam date"),
                 after: AfterWrite::Decks,
-                ..Outcome::default()
+                ..Outcome::failed(
+                    StoreError::Backend(reason),
+                    "save the exam date",
+                )
             };
         }
         match store.write_exam_plan(&plan) {
             Ok(()) => Outcome {
                 after: AfterWrite::Decks,
-                toast: Some((
+                ..Outcome::toast(
                     ToastKind::Success,
                     String::from("Exam date saved"),
-                )),
-                ..Outcome::default()
+                )
             },
             Err(error) => Outcome {
-                error: Some(error),
-                failed: Some("save the exam date"),
                 after: AfterWrite::Decks,
-                ..Outcome::default()
+                ..Outcome::failed(error, "save the exam date")
             },
         }
     });
@@ -303,17 +301,14 @@ pub fn remove(state: &mut AppState) {
     queue_write(state, move |store| match store.delete_exam_plan(deck) {
         Ok(_) => Outcome {
             after: AfterWrite::Decks,
-            toast: Some((
+            ..Outcome::toast(
                 ToastKind::Success,
                 String::from("Exam date removed"),
-            )),
-            ..Outcome::default()
+            )
         },
         Err(error) => Outcome {
-            error: Some(error),
-            failed: Some("remove the exam date"),
             after: AfterWrite::Decks,
-            ..Outcome::default()
+            ..Outcome::failed(error, "remove the exam date")
         },
     });
 }
@@ -463,17 +458,14 @@ pub fn start_cram(state: &mut AppState, deck: Id) {
         match result {
             Ok(count) => Outcome {
                 after: AfterWrite::Decks,
-                toast: Some((
+                ..Outcome::toast(
                     ToastKind::Success,
                     format!("{count} cards due by the exam date"),
-                )),
-                ..Outcome::default()
+                )
             },
             Err(error) => Outcome {
-                error: Some(error),
-                failed: Some("build the cram deck"),
                 after: AfterWrite::Decks,
-                ..Outcome::default()
+                ..Outcome::failed(error, "build the cram deck")
             },
         }
     });

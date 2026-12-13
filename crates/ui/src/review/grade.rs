@@ -246,10 +246,8 @@ pub fn set_aside(state: &mut AppState, action: SetAside, tx: &mut Tx) {
                 ..Outcome::default()
             },
             Err(error) => Outcome {
-                error: Some(error),
-                failed: Some(failed),
                 after: AfterWrite::Session,
-                ..Outcome::default()
+                ..Outcome::failed(error, failed)
             },
         }
     });

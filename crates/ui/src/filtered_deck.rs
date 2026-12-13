@@ -163,10 +163,8 @@ pub fn save(state: &mut AppState, _tx: &mut Tx) {
                 ..Outcome::default()
             },
             Err(error) => Outcome {
-                error: Some(error),
-                failed: Some("save the filtered deck"),
                 after: AfterWrite::Decks,
-                ..Outcome::default()
+                ..Outcome::failed(error, "save the filtered deck")
             },
         }
     });
@@ -177,18 +175,11 @@ pub fn save(state: &mut AppState, _tx: &mut Tx) {
 pub fn rebuild(state: &mut AppState, deck_id: Id) {
     queue_write(state, move |store| {
         match store.rebuild_filtered_deck(deck_id) {
-            Ok(cards) => Outcome {
-                toast: Some((
-                    ToastKind::Success,
-                    format!("Rebuilt with {cards} cards"),
-                )),
-                ..Outcome::default()
-            },
-            Err(error) => Outcome {
-                error: Some(error),
-                failed: Some("rebuild the deck"),
-                ..Outcome::default()
-            },
+            Ok(cards) => Outcome::toast(
+                ToastKind::Success,
+                format!("Rebuilt with {cards} cards"),
+            ),
+            Err(error) => Outcome::failed(error, "rebuild the deck"),
         }
     });
 }
@@ -197,18 +188,11 @@ pub fn rebuild(state: &mut AppState, deck_id: Id) {
 pub fn empty(state: &mut AppState, deck_id: Id) {
     queue_write(state, move |store| {
         match store.empty_filtered_deck(deck_id) {
-            Ok(cards) => Outcome {
-                toast: Some((
-                    ToastKind::Success,
-                    format!("{cards} cards returned to their home decks"),
-                )),
-                ..Outcome::default()
-            },
-            Err(error) => Outcome {
-                error: Some(error),
-                failed: Some("empty the deck"),
-                ..Outcome::default()
-            },
+            Ok(cards) => Outcome::toast(
+                ToastKind::Success,
+                format!("{cards} cards returned to their home decks"),
+            ),
+            Err(error) => Outcome::failed(error, "empty the deck"),
         }
     });
 }

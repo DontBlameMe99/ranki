@@ -59,10 +59,8 @@ pub(super) fn submit_create(state: &mut AppState, _tx: &mut Tx) {
             ..Outcome::default()
         },
         Err(error) => Outcome {
-            error: Some(error),
-            failed: Some("create deck"),
             after: AfterWrite::Decks,
-            ..Outcome::default()
+            ..Outcome::failed(error, "create deck")
         },
     });
     state.persist_ui();
@@ -105,14 +103,11 @@ pub(super) fn submit_rename(state: &mut AppState, id: Id, _tx: &mut Tx) {
     queue_write(state, move |store| match store.rename_deck(id, &name) {
         Ok(_) => Outcome {
             after: AfterWrite::Decks,
-            toast: Some((ToastKind::Success, String::from("Deck renamed"))),
-            ..Outcome::default()
+            ..Outcome::toast(ToastKind::Success, String::from("Deck renamed"))
         },
         Err(error) => Outcome {
-            error: Some(error),
-            failed: Some("rename deck"),
             after: AfterWrite::Decks,
-            ..Outcome::default()
+            ..Outcome::failed(error, "rename deck")
         },
     });
     state.persist_ui();
@@ -168,14 +163,11 @@ pub fn remove_deck(state: &mut AppState, id: Id, _tx: &mut Tx) {
     queue_write(state, move |store| match store.remove_deck(id) {
         Ok(()) => Outcome {
             after: AfterWrite::Decks,
-            toast: Some((ToastKind::Success, String::from("Deck removed"))),
-            ..Outcome::default()
+            ..Outcome::toast(ToastKind::Success, String::from("Deck removed"))
         },
         Err(error) => Outcome {
-            error: Some(error),
-            failed: Some("remove deck"),
             after: AfterWrite::Decks,
-            ..Outcome::default()
+            ..Outcome::failed(error, "remove deck")
         },
     });
     state.persist_ui();

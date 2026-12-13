@@ -119,20 +119,16 @@ pub fn submit(state: &mut AppState) {
         match written {
             Ok(notes) => Outcome {
                 after: AfterWrite::Tags,
-                toast: Some((ToastKind::Success, saved(&kind, notes))),
-                ..Outcome::default()
+                ..Outcome::toast(ToastKind::Success, saved(&kind, notes))
             },
             // A name the store refuses reads as its own message.
             Err(StoreError::InvalidData(message)) => Outcome {
                 after: AfterWrite::Tags,
-                toast: Some((ToastKind::Error, message)),
-                ..Outcome::default()
+                ..Outcome::toast(ToastKind::Error, message)
             },
             Err(error) => Outcome {
-                error: Some(error),
-                failed: Some("save tag"),
                 after: AfterWrite::Tags,
-                ..Outcome::default()
+                ..Outcome::failed(error, "save tag")
             },
         }
     });
@@ -201,14 +197,11 @@ pub fn remove_tags(state: &mut AppState, names: &[String], _tx: &mut Tx) {
     queue_write(state, move |store| match store.remove_tags(&owned) {
         Ok(notes) => Outcome {
             after: AfterWrite::Tags,
-            toast: Some((ToastKind::Success, removing(count, notes))),
-            ..Outcome::default()
+            ..Outcome::toast(ToastKind::Success, removing(count, notes))
         },
         Err(error) => Outcome {
-            error: Some(error),
-            failed: Some("remove tag"),
             after: AfterWrite::Tags,
-            ..Outcome::default()
+            ..Outcome::failed(error, "remove tag")
         },
     });
 }
@@ -240,14 +233,11 @@ pub fn remove_unused(state: &mut AppState) {
     queue_write(state, move |store| match store.remove_unused_tags() {
         Ok(tags) => Outcome {
             after: AfterWrite::Tags,
-            toast: Some((ToastKind::Success, removing_unused(tags))),
-            ..Outcome::default()
+            ..Outcome::toast(ToastKind::Success, removing_unused(tags))
         },
         Err(error) => Outcome {
-            error: Some(error),
-            failed: Some("remove tags"),
             after: AfterWrite::Tags,
-            ..Outcome::default()
+            ..Outcome::failed(error, "remove tags")
         },
     });
 }

@@ -82,11 +82,7 @@ pub(super) fn save(state: &mut AppState) {
                 }),
                 ..Outcome::default()
             },
-            Err(error) => Outcome {
-                error: Some(error),
-                failed: Some("save options"),
-                ..Outcome::default()
-            },
+            Err(error) => Outcome::failed(error, "save options"),
         }
     });
 }
@@ -96,25 +92,15 @@ pub(super) fn reschedule(state: &mut AppState, deck: Id) {
     let options = state.options.clone();
     queue_write(state, move |store| {
         match store.reschedule_deck(deck, &options) {
-            Ok(0) => Outcome {
-                toast: Some((
-                    ToastKind::Success,
-                    String::from("No cards needed rescheduling"),
-                )),
-                ..Outcome::default()
-            },
-            Ok(count) => Outcome {
-                toast: Some((
-                    ToastKind::Success,
-                    format!("Rescheduled {count} cards"),
-                )),
-                ..Outcome::default()
-            },
-            Err(error) => Outcome {
-                error: Some(error),
-                failed: Some("reschedule cards"),
-                ..Outcome::default()
-            },
+            Ok(0) => Outcome::toast(
+                ToastKind::Success,
+                String::from("No cards needed rescheduling"),
+            ),
+            Ok(count) => Outcome::toast(
+                ToastKind::Success,
+                format!("Rescheduled {count} cards"),
+            ),
+            Err(error) => Outcome::failed(error, "reschedule cards"),
         }
     });
 }
