@@ -116,12 +116,16 @@
         };
 
         vendoredSources = pkgs.stdenvNoCC.mkDerivation {
-          name = "ranki-cargo-vendor-sources";
+          # A fixed-output path is keyed by name and outputHash only, so a
+          # warm store would reuse the old tree after a lockfile-only change
+          # and build success would hide the stale hash. Tie the name to the
+          # lockfile so a moved lock always rebuilds and mismatches loudly.
+          name = "ranki-cargo-vendor-sources-${builtins.substring 0 12 (builtins.hashFile "sha256" ./Cargo.lock)}";
           src = manifestSrc;
           nativeBuildInputs = [rustToolchain pkgs.git pkgs.cacert];
           outputHashMode = "recursive";
           outputHashAlgo = "sha256";
-          outputHash = "sha256-7m78SP4kJpR+c8Xd0yvM6MI5c+6Jwlhex4qodrBpXEk=";
+          outputHash = "sha256-DFA7oic690ie0FAtpUcPgAZoENFllm+YkCKgLvi3PvQ=";
           SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
           impureEnvVars = pkgs.lib.fetchers.proxyImpureEnvVars;
           buildPhase = ''
