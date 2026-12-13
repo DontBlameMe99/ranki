@@ -607,7 +607,7 @@ fn collect(
 ) -> Result<(), String> {
     let start = *cursor;
     if node.kind() == SyntaxKind::Equation {
-        let length = node.clone().into_text().len();
+        let length = node.len();
         *cursor = (*cursor).saturating_add(length);
         if !inside(scan.tags, start) {
             scan.found.push(read_equation(node, start..*cursor)?);
@@ -615,7 +615,7 @@ fn collect(
         return Ok(());
     }
     if node.children().len() == 0 {
-        *cursor = (*cursor).saturating_add(node.clone().into_text().len());
+        *cursor = (*cursor).saturating_add(node.len());
         return Ok(());
     }
     for child in node.children() {
@@ -642,7 +642,7 @@ fn read_equation(
         return Err(String::from("unreadable math span"));
     };
     let body = equation.body().to_untyped();
-    if body.clone().into_text().trim().is_empty() {
+    if body.full_text().trim().is_empty() {
         return Err(String::from(
             "empty math: put an expression between the $ signs, or delete the math block",
         ));
@@ -658,7 +658,7 @@ fn read_equation(
 /// Rejects cloze braces inside math, which move a marker when the field is
 /// read back by Anki.
 fn reject_cloze_braces(body: &SyntaxNode) -> Result<(), String> {
-    let text = body.clone().into_text();
+    let text = body.full_text();
     if text.contains("{{") || text.contains("}}") {
         return Err(String::from(
             "cloze braces cannot be inside math: keep each marker outside the $ signs",
