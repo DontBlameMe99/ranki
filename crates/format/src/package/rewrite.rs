@@ -17,7 +17,8 @@ use crate::error::query_all;
 use crate::media::MediaRename;
 use crate::media::ReferenceMatcher;
 use crate::media::sha1_bytes;
-use crate::proto::{append_varint, read_varint};
+use ranki_storage::append_varint;
+use ranki_storage::read_varint;
 
 pub fn rewrite_note_media(
     connection: &Connection,

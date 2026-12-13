@@ -13,6 +13,7 @@ use crate::options::f32_to_ease;
 use crate::queue::restore_queue;
 use crate::records::CARD_COLUMNS;
 use crate::records::card_from_row;
+use crate::records::insert_revlog_row;
 use crate::records::table_exists;
 use crate::scheduling::next_position;
 use crate::scheduling::set_next_position;
@@ -25,6 +26,7 @@ use ranki_model::DeckPreset;
 use ranki_model::EffectiveDeck;
 use ranki_model::Id;
 use ranki_model::LeechAction;
+use ranki_model::RevLog;
 use ranki_model::ReviewDecision;
 use ranki_model::StoreError;
 use rusqlite::Connection;
@@ -507,21 +509,18 @@ fn insert_manual_revlog(
     kind: ranki_model::RevLogKind,
 ) -> Result<(), StoreError> {
     let log_id = fresh_revlog_id(conn, anki::now_ms()?)?;
-    conn.execute(
-        "INSERT INTO revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type) VALUES \
-         (?1, ?2, ?3, 0, ?4, ?5, ?6, 0, ?7)",
-        params![
-            log_id,
-            card_id,
-            usn,
-            interval,
-            last_interval,
-            factor,
-            kind.code()
-        ],
-    )
-    .map_err(backend)?;
-    Ok(())
+    let log = RevLog {
+        id: log_id,
+        card_id,
+        usn,
+        ease: 0,
+        interval,
+        last_interval,
+        factor,
+        time_ms: 0,
+        kind,
+    };
+    insert_revlog_row(conn, log_id, card_id, usn, &log)
 }
 
 /// Returns cards to the new queue at fresh positions, writing a manual
@@ -723,25 +722,7 @@ pub fn write_review(
     write_card_row(transaction, card, card.modified, usn)?;
     let log = &decision.revlog;
     let log_id = fresh_revlog_id(transaction, log.id)?;
-    let mut statement = transaction
-        .prepare_cached(
-            "INSERT INTO revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type) VALUES \
-             (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        )
-        .map_err(backend)?;
-    statement
-        .execute(params![
-            log_id,
-            card.id,
-            usn,
-            log.ease,
-            log.interval,
-            log.last_interval,
-            log.factor,
-            log.time_ms,
-            log.kind.code(),
-        ])
-        .map_err(backend)?;
+    insert_revlog_row(transaction, log_id, card.id, usn, log)?;
     let (new_delta, review_delta) = match from_queue {
         CardQueue::New => (1_i64, 0_i64),
         CardQueue::Review | CardQueue::DayLearning => (0, 1),

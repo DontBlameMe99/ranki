@@ -106,6 +106,7 @@ use ranki_model::Timing;
 use rusqlite::Connection;
 use rusqlite::OpenFlags;
 use rusqlite::OptionalExtension;
+use rusqlite::Transaction;
 use rusqlite::TransactionBehavior;
 use rusqlite::params;
 use rusqlite::params_from_iter;
@@ -121,6 +122,19 @@ use std::fs::File;
 use std::io;
 use std::path::Path;
 use std::str;
+
+impl Collection {
+    /// Runs `run` in one transaction and commits when it succeeds.
+    fn with_transaction<T>(
+        &mut self,
+        run: impl FnOnce(&Transaction) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let transaction = self.conn.transaction().map_err(backend)?;
+        let value = run(&transaction)?;
+        transaction.commit().map_err(backend)?;
+        Ok(value)
+    }
+}
 
 impl Store for Collection {
     fn decks(&self) -> Result<Vec<Deck>, StoreError> {
@@ -881,17 +895,11 @@ impl Store for Collection {
     }
 
     fn bury_cards(&mut self, ids: &[Id]) -> Result<usize, StoreError> {
-        let transaction = self.conn.transaction().map_err(backend)?;
-        let buried = bury_cards(&transaction, ids)?;
-        transaction.commit().map_err(backend)?;
-        Ok(buried)
+        self.with_transaction(|transaction| bury_cards(transaction, ids))
     }
 
     fn unbury_cards(&mut self, ids: &[Id]) -> Result<usize, StoreError> {
-        let transaction = self.conn.transaction().map_err(backend)?;
-        let restored = unbury_cards(&transaction, ids)?;
-        transaction.commit().map_err(backend)?;
-        Ok(restored)
+        self.with_transaction(|transaction| unbury_cards(transaction, ids))
     }
 
     fn forget_cards(
@@ -899,10 +907,9 @@ impl Store for Collection {
         ids: &[Id],
         reset_counts: bool,
     ) -> Result<usize, StoreError> {
-        let transaction = self.conn.transaction().map_err(backend)?;
-        let changed = forget_cards(&transaction, ids, reset_counts)?;
-        transaction.commit().map_err(backend)?;
-        Ok(changed)
+        self.with_transaction(|transaction| {
+            forget_cards(transaction, ids, reset_counts)
+        })
     }
 
     fn reschedule_cards(
@@ -917,11 +924,9 @@ impl Store for Collection {
             return Err(invalid("reschedule due day is out of range"));
         }
         let due_day = timing.due_from_days(interval_days);
-        let transaction = self.conn.transaction().map_err(backend)?;
-        let changed =
-            reschedule_cards(&transaction, ids, interval_days, due_day)?;
-        transaction.commit().map_err(backend)?;
-        Ok(changed)
+        self.with_transaction(|transaction| {
+            reschedule_cards(transaction, ids, interval_days, due_day)
+        })
     }
 
     fn set_due_cards(
@@ -934,10 +939,9 @@ impl Store for Collection {
         }
         let timing = self.timing(anki::now_secs()?)?;
         let today = i64::from(timing.days_elapsed);
-        let transaction = self.conn.transaction().map_err(backend)?;
-        let changed = set_due_cards(&transaction, ids, due_day, today)?;
-        transaction.commit().map_err(backend)?;
-        Ok(changed)
+        self.with_transaction(|transaction| {
+            set_due_cards(transaction, ids, due_day, today)
+        })
     }
 
     fn card_history(
@@ -1064,9 +1068,9 @@ impl Store for Collection {
         &mut self,
         removed: &RemovedCards,
     ) -> Result<(), StoreError> {
-        let transaction = self.conn.transaction().map_err(backend)?;
-        restore::restore_removed(&transaction, removed)?;
-        transaction.commit().map_err(backend)
+        self.with_transaction(|transaction| {
+            restore::restore_removed(transaction, removed)
+        })
     }
 
     fn apply_review(
@@ -1082,23 +1086,21 @@ impl Store for Collection {
         card: &Card,
         now_secs: i64,
     ) -> Result<(), StoreError> {
-        let transaction = self.conn.transaction().map_err(backend)?;
-        write_card(&transaction, card, now_secs)?;
-        transaction.commit().map_err(backend)
+        self.with_transaction(|transaction| {
+            write_card(transaction, card, now_secs)
+        })
     }
 
     fn suspend_card(&mut self, card: &Card) -> Result<(), StoreError> {
         let now = anki::now_secs()?;
-        let transaction = self.conn.transaction().map_err(backend)?;
-        suspend_card(&transaction, card, now)?;
-        transaction.commit().map_err(backend)
+        self.with_transaction(|transaction| {
+            suspend_card(transaction, card, now)
+        })
     }
 
     fn bury_card(&mut self, card: &Card) -> Result<(), StoreError> {
         let now = anki::now_secs()?;
-        let transaction = self.conn.transaction().map_err(backend)?;
-        bury_card(&transaction, card, now)?;
-        transaction.commit().map_err(backend)
+        self.with_transaction(|transaction| bury_card(transaction, card, now))
     }
 
     fn undo_review(

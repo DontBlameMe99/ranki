@@ -58,8 +58,10 @@ pub use ranki_model::EffectiveDeck;
 pub use ranki_model::StoreError;
 pub use ranki_model::stock_models;
 
+pub use anki::append_varint;
 pub use anki::encode_deck_name;
 pub use anki::local_minutes_west;
+pub use anki::read_varint;
 pub use anki::{
     checksum, checksum_and_sort_field, csum_value, html_to_text_line,
     sort_field, strip_html_preserving_media_filenames, stripped_field,
@@ -76,6 +78,7 @@ pub use queue::restore_queue;
 pub use records::models_from_json;
 pub use records::models_from_tables_with_prefix;
 pub use records::models_to_json;
+pub use records::text as sql_text;
 pub use reopening::ReopeningCollection;
 pub use scheduling::due_day_for_date;
 pub use schema::ANKI_DEFAULT_FSRS6_PARAMS_F64;
