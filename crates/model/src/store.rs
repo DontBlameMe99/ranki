@@ -127,6 +127,10 @@ pub struct DueForecast {
 ///
 /// Every method returns [`StoreError`] when the collection cannot be read
 /// or written. Method docs name only the conditions beyond that.
+#[expect(
+    clippy::missing_errors_doc,
+    reason = "the trait doc states the read and write failure once for every method"
+)]
 pub trait Store {
     /// Lists the decks shown to the user. An empty default deck with no
     /// subdecks is omitted, as in Anki.
