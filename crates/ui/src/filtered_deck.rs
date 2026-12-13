@@ -1,13 +1,11 @@
 //! The filtered deck dialog: saved searches, limits, order and preview delays.
 
-use crate::components::Tip;
 use ranki_model::FilteredDeck;
 use ranki_model::FilteredOrder;
 use ranki_model::FilteredSearchTerm;
 use ranki_model::Id;
-use rune::{Cursor, Cx, El, TextEdit, Tx, col, row, text};
+use rune::{Cx, El, TextEdit, Tx, col, row, text};
 use rune_kit as kit;
-use std::sync::Arc;
 
 use crate::app::{State as AppState, ToastKind};
 use crate::browse::{AfterWrite, Outcome, queue_write};
@@ -286,10 +284,16 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
                 )),
         )
         .child(order_select(state, &kit, &mut popups, order_width))
-        .child(toggle_row(
+        .child(components::toggle_row(
             &kit,
-            style,
+            format!(
+                "filtered-deck-toggle-Reschedule cards based on my answers"
+            ),
             "Reschedule cards based on my answers",
+            text("Reschedule cards based on my answers")
+                .font(theme::text_style(14.0, 400.0))
+                .color(style.colors.text)
+                .wrap(),
             "Whether your answers change the cards' real intervals. Off keeps their schedule.",
             form.reschedule,
             |state: &mut AppState, _tx: &mut Tx| {
@@ -477,50 +481,4 @@ fn order_select(
         .label("Ordering")
         .control(select.build(kit, popups))
         .build(kit)
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a toggle row is its kit, style, label, help, state and action"
-)]
-fn toggle_row<F>(
-    kit: &kit::Kit,
-    style: Style,
-    label: &'static str,
-    help: &'static str,
-    on: bool,
-    toggle: F,
-) -> El
-where
-    F: Fn(&mut AppState, &mut Tx) + 'static,
-{
-    let colors = style.colors;
-    let shared = Arc::new(toggle);
-    let row_toggle = Arc::clone(&shared);
-    row()
-        .on_press_tx(move |state, tx| row_toggle(state, tx))
-        .min_h(44.0)
-        .w_full()
-        .min_w(0.0)
-        .items_center()
-        .justify_between()
-        .gap_by(Space::BLOCK)
-        .tip(help)
-        .child(
-            col().grow(1.0).min_w(0.0).child(
-                text(label)
-                    .font(theme::text_style(14.0, 400.0))
-                    .color(colors.text)
-                    .wrap(),
-            ),
-        )
-        .child(
-            kit::Switch::new(on)
-                .label(label)
-                .hide_label()
-                .on_toggle_tx(move |state, tx| shared(state, tx))
-                .build(kit)
-                .cursor(Cursor::Pointer)
-                .key(format!("filtered-deck-toggle-{label}")),
-        )
 }
