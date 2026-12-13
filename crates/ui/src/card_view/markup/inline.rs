@@ -1,16 +1,10 @@
-//! Inline markup: hidden elements, tags, colors, entities, and line breaks.
-
 use rune::Color;
 
 use crate::card_view::content::TextRun;
 use crate::theme::parse_hex_color;
 
-const HIDDEN_TAGS: [(&str, &str); 2] = [
-    ("<script", "</script>"),
-    ("<style", "</style>"),
-    // Button labels stay as inert text. A button does nothing here, and
-    // its label is safer visible than gone.
-];
+const HIDDEN_TAGS: [(&str, &str); 2] =
+    [("<script", "</script>"), ("<style", "</style>")];
 
 pub(super) fn hidden_at(
     rest: &str,
@@ -23,7 +17,6 @@ pub(super) fn hidden_at(
         .min_by_key(|(at, _, _)| *at)
 }
 
-/// Whether `tag` opens or closes an anchor, as `Some(true)` for a close.
 fn anchor_tag(tag: &str) -> Option<bool> {
     let (closing, rest) = tag
         .strip_prefix("</a")
@@ -36,9 +29,6 @@ fn anchor_tag(tag: &str) -> Option<bool> {
     .then_some(closing)
 }
 
-/// `href` as the address a press opens, when the system can open it. An
-/// anchor naming another scheme, or the `#` Anki's hint buttons use, stays
-/// plain text.
 fn openable(href: &str) -> Option<String> {
     let href = decode_entities(href.trim());
     let lower = href.to_ascii_lowercase();
@@ -54,13 +44,11 @@ fn hidden_closing_at_start(rest: &str) -> Option<&'static str> {
     })
 }
 
-/// Converts supported markup to colored text runs.
 #[must_use]
 pub fn styled_text(input: &str) -> Vec<TextRun> {
     let mut runs = Vec::new();
     let mut style = Style::default();
     let mut stack = Vec::new();
-    // Inside an element hidden with `display: none`: its name and depth.
     let mut hidden: Option<(String, usize)> = None;
     let mut cursor = 0usize;
     while let Some(rest) = input.get(cursor..) {
@@ -100,7 +88,6 @@ pub fn styled_text(input: &str) -> Vec<TextRun> {
             }
             continue;
         }
-        // Anki hides the sound tag; the media row stands in for it.
         if rest.starts_with("[sound:")
             && let Some(end) = rest.find(']')
         {
@@ -267,7 +254,6 @@ fn push_text(runs: &mut Vec<TextRun>, text: &str, style: &Style, code: bool) {
     }
 }
 
-/// Reads the two CSS properties the card color picker writes.
 fn style_from_tag(tag: &str, lower: &str, parent: &Style) -> Style {
     let mut style = parent.clone();
     if let Some(declarations) = attribute(tag, lower, "style") {
@@ -331,7 +317,6 @@ fn font_weight_bold(value: &str) -> bool {
         || value.parse::<u32>().is_ok_and(|weight| weight >= 600)
 }
 
-/// The element name and closing flag of a lowercased tag.
 pub(in crate::card_view) fn tag_name(lower: &str) -> (&str, bool) {
     let closing = lower.starts_with("</");
     let rest = lower
@@ -347,7 +332,6 @@ pub(in crate::card_view) fn tag_name(lower: &str) -> (&str, bool) {
     (name, closing)
 }
 
-/// Whether a tag hides itself with an inline `display: none`.
 pub(in crate::card_view) fn hides_element(tag: &str, lower: &str) -> bool {
     attribute(tag, lower, "style").is_some_and(|declarations| {
         declarations.split(';').any(|declaration| {
@@ -365,7 +349,6 @@ pub(in crate::card_view) fn hides_element(tag: &str, lower: &str) -> bool {
     })
 }
 
-/// Whether a tag name is a void element with no closing tag or content.
 pub(in crate::card_view) fn is_void_element(name: &str) -> bool {
     matches!(
         name,
@@ -393,7 +376,6 @@ fn css_color(value: &str, inherited: Option<Color>) -> Option<Color> {
     }
 }
 
-/// Converts the supported markup subset to plain text with line breaks.
 #[must_use]
 pub fn strip_tags(input: &str) -> String {
     let text = styled_text(input)
@@ -403,7 +385,6 @@ pub fn strip_tags(input: &str) -> String {
     normalize_newlines(&text)
 }
 
-/// Decodes the HTML entities Anki fields use for displayed characters.
 pub fn decode_entities(input: &str) -> String {
     let mut output = String::with_capacity(input.len());
     let mut cursor = 0usize;

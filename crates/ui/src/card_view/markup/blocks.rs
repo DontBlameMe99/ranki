@@ -1,5 +1,3 @@
-//! Card text split into plain text and `<pre>` or fenced code blocks.
-
 use super::highlight::highlight_code;
 use super::inline::{
     decode_entities, hidden_at, hides_element, is_void_element, styled_text,
@@ -9,7 +7,6 @@ use crate::card_view::content::{
     CardBlock, CardLine, TextRun, TextSpan, TextSpanKind,
 };
 
-/// Parses Anki and fenced code blocks, leaving the rest as text spans.
 #[must_use]
 pub fn card_blocks(input: &str) -> Vec<CardBlock> {
     let source = input;
@@ -112,8 +109,6 @@ fn next_block_marker(input: &str, cursor: usize) -> Option<(usize, bool)> {
     }
     None
 }
-/// The offset of the closing tag that ends a hidden region, tracking
-/// nested elements with the same name so their closers do not end it early.
 fn hidden_end(tail: &str, at: usize, closing: &str) -> Option<usize> {
     let name = closing.trim_start_matches("</").trim_end_matches('>');
     let mut depth = 0usize;
@@ -141,8 +136,6 @@ fn hidden_end(tail: &str, at: usize, closing: &str) -> Option<usize> {
     }
     None
 }
-/// The first element hidden with `display: none` and its closing tag, so
-/// blocks inside it stay hidden instead of becoming visible code.
 fn display_none_at(tail: &str) -> Option<(usize, String)> {
     let mut offset = 0usize;
     while let Some(rest) = tail.get(offset..) {

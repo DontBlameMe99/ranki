@@ -1,5 +1,3 @@
-//! Deck overrides and day limits in their stored JSON and protobuf forms.
-
 use super::codec::i32_from_u32;
 use super::codec::pair;
 use super::codec::parse_json;
@@ -26,7 +24,6 @@ use ranki_model::Id;
 use serde_json::Value as Json;
 use serde_json::json;
 
-/// Reads a deck from its schema-11 JSON entry.
 #[must_use]
 pub fn deck_from_json(id: Id, value: &Json) -> EffectiveDeck {
     let preset_id = value.get("conf").and_then(Json::as_i64).unwrap_or(1);
@@ -111,8 +108,6 @@ pub fn deck_from_json(id: Id, value: &Json) -> EffectiveDeck {
     }
 }
 
-/// Anki accepts resched as a boolean or as 0/1, and terms as
-/// [limit, search, order] triples.
 fn filtered_from_json(value: &Json) -> FilteredDeck {
     let reschedule = match value.get("resched") {
         Some(Json::Bool(flag)) => *flag,
@@ -160,7 +155,6 @@ fn filtered_from_json(value: &Json) -> FilteredDeck {
     }
 }
 
-/// Decodes the Deck.Filtered message from the protobuf kind blob.
 fn filtered_from_proto(bytes: &[u8]) -> FilteredDeck {
     FilteredDeck {
         reschedule: anki::protobuf_varint(bytes, 1).unwrap_or_default() != 0,
@@ -184,7 +178,6 @@ fn filtered_from_proto(bytes: &[u8]) -> FilteredDeck {
     }
 }
 
-/// Encodes the Deck.Filtered message in field order, the way Anki writes it.
 fn filtered_to_proto(filtered: &FilteredDeck) -> Vec<u8> {
     let mut bytes = Vec::new();
     if filtered.reschedule {
@@ -220,7 +213,6 @@ fn filtered_to_proto(filtered: &FilteredDeck) -> Vec<u8> {
     bytes
 }
 
-/// Reads a deck from schema-18 `decks.common` and `decks.kind` blobs.
 #[must_use]
 pub fn deck_from_proto(
     id: Id,
@@ -297,7 +289,6 @@ pub fn deck_from_proto(
     deck
 }
 
-/// Encodes a deck into the schema-18 `common` and `kind` blobs.
 #[must_use]
 pub fn deck_to_proto(deck: &EffectiveDeck) -> (Vec<u8>, Vec<u8>) {
     let mut common = Vec::new();
@@ -378,7 +369,6 @@ fn missing_day_limit(studied: u32, day: u32) -> DayLimit {
     }
 }
 
-/// `newLimitToday` and `reviewLimitToday` are `[limit, day]`, not counts.
 fn json_day_limit(
     entry: Option<&Json>,
     studied_day: u32,
@@ -393,7 +383,6 @@ fn json_day_limit(
     }
 }
 
-/// Preserves unknown keys from a schema-11 deck entry.
 #[must_use]
 pub fn deck_to_json(deck: &EffectiveDeck) -> Json {
     let mut entry = deck

@@ -1,5 +1,3 @@
-//! Rewriting and merging the notes of an incoming collection.
-
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -227,8 +225,6 @@ pub(super) fn merge_notes(
                 );
                 continue;
             }
-            // A duplicate-guid note may still sit in `pending`; the
-            // update must see its row.
             flush_note_inserts(transaction, &mut pending)?;
             update
                 .execute(params![
@@ -300,8 +296,6 @@ type NoteInsert = (
     String,
 );
 
-/// Inserts collected notes with one cached statement. Measured
-/// slower as multi-row VALUES on CI runners, so rows stay single.
 fn flush_note_inserts(
     transaction: &Transaction<'_>,
     pending: &mut Vec<NoteInsert>,

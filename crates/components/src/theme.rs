@@ -1,7 +1,3 @@
-//! Catppuccin palette and layout tokens for the Rune UI.
-//!
-//! The shared vocabulary lands before every screen adopts it.
-
 mod border;
 mod space;
 mod swatches;
@@ -18,27 +14,20 @@ pub use border::{
 pub use space::{Pad, Space};
 pub use swatches::card_colors;
 
-/// The appearance a view draws in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Theme {
-    /// Dark Mocha on a true black backdrop, for OLED screens.
     Amoled,
     Dark,
     Light,
 }
 
 impl Theme {
-    /// Whether the appearance paints light ink on dark surfaces.
     #[must_use]
     pub const fn is_dark(self) -> bool {
         !matches!(self, Self::Light)
     }
 }
 
-/// Resolves the configured choice against the current window appearance.
-///
-/// `amoled` only changes a dark appearance, because the light one has no page
-/// to darken.
 #[expect(
     clippy::fn_params_excessive_bools,
     reason = "the two flags answer different questions: the desktop's look, and the user's OLED choice"
@@ -61,7 +50,6 @@ pub const fn resolve_theme(
     }
 }
 
-/// A flat Catppuccin role set. Every view reads colors from here.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub base: Color,
@@ -84,8 +72,6 @@ fn h(value: &str) -> Color {
     hex(value).unwrap_or(Color::TRANSPARENT)
 }
 
-/// Dark Catppuccin Mocha. Views ask for a palette many times per frame, so the
-/// fourteen colours are parsed once.
 #[must_use]
 pub fn mocha() -> Palette {
     static PARSED: OnceLock<Palette> = OnceLock::new();
@@ -107,7 +93,6 @@ pub fn mocha() -> Palette {
     })
 }
 
-/// Light Catppuccin Latte, parsed once like [`mocha`].
 #[must_use]
 pub fn latte() -> Palette {
     static PARSED: OnceLock<Palette> = OnceLock::new();
@@ -129,12 +114,6 @@ pub fn latte() -> Palette {
     })
 }
 
-/// Dark Mocha on a true black backdrop, for OLED screens.
-///
-/// The page, the panels, and the deep layer all drop to black, because the
-/// window fills with one role and a screen's page with another: leaving either
-/// lit would keep most of the window's pixels on. Surface roles keep Mocha's,
-/// so the stage, the controls, and every rim hold their contrast.
 #[must_use]
 pub fn amoled() -> Palette {
     static PARSED: OnceLock<Palette> = OnceLock::new();
@@ -155,7 +134,6 @@ pub fn palette(theme: Theme) -> Palette {
     }
 }
 
-/// Parses `#rgb`, `rgb`, `#rrggbb`, and `rrggbb` into an opaque linear color.
 #[must_use]
 pub fn parse_hex_color(input: &str) -> Option<Color> {
     let trimmed = input.trim();
@@ -173,7 +151,6 @@ pub fn parse_hex_color(input: &str) -> Option<Color> {
     hex(&value)
 }
 
-/// Applies alpha to a role color without introducing a new hue.
 #[must_use]
 pub fn alpha(color: Color, amount: f32) -> Color {
     color.alpha(amount)
@@ -187,7 +164,6 @@ pub fn accent_ink(theme: Theme) -> Color {
     }
 }
 
-/// Mixes two roles in sRGB light, matching the original token arithmetic.
 #[must_use]
 pub fn blend(from: Color, to: Color, amount: f32) -> Color {
     let t = amount.clamp(0.0, 1.0);
@@ -203,8 +179,6 @@ pub fn blend(from: Color, to: Color, amount: f32) -> Color {
     }
 }
 
-/// Hover shade for an accent fill: mauve lifted toward white in Mocha and
-/// pulled toward the text in Latte, so the label keeps its contrast either way.
 #[must_use]
 pub fn accent_hover(theme: Theme) -> Color {
     let colors = palette(theme);
@@ -214,29 +188,23 @@ pub fn accent_hover(theme: Theme) -> Color {
     }
 }
 
-/// Pressed shade for an accent fill: mauve pulled toward crust.
 #[must_use]
 pub fn accent_press(theme: Theme) -> Color {
     let colors = palette(theme);
     blend(colors.mauve, colors.crust, 0.14)
 }
 
-/// Hover shade for a red fill: red lifted toward white.
 #[must_use]
 pub fn danger_hover(theme: Theme) -> Color {
     blend(palette(theme).red, h("#ffffff"), 0.12)
 }
 
-/// Pressed shade for a red fill: red pulled toward crust.
 #[must_use]
 pub fn danger_press(theme: Theme) -> Color {
     let colors = palette(theme);
     blend(colors.red, colors.crust, 0.14)
 }
 
-/// Keycap ink on a `surface1` notch. Mockup `subtext` reaches 4.2:1 at 11px,
-/// below WCAG AA. `text` clears it in Mocha, and Latte needs a 15% darker
-/// shade of the same role to clear 4.5:1 on the light notch.
 #[must_use]
 pub fn keycap_ink(colors: Palette) -> Color {
     if srgb_encode(colors.base.r) > 0.5 {
@@ -255,7 +223,6 @@ pub fn keycap_ink(colors: Palette) -> Color {
     }
 }
 
-/// Palette plus resolved theme, passed by value to shared element helpers.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Style {
     pub colors: Palette,
@@ -268,33 +235,23 @@ impl Style {
         Self { colors, theme }
     }
 
-    /// Ink used on mauve fills.
     #[must_use]
     pub fn ink(self) -> Color {
         accent_ink(self.theme)
     }
 }
 
-/// Field placeholder ink. Latte `subtext` reaches only 3.2:1 on a `surface0`
-/// input, so light placeholders use a darker ink that clears 4.5:1 on both
-/// input roles.
 #[must_use]
 pub fn placeholder_color(theme: Theme) -> Color {
     match theme {
         Theme::Amoled | Theme::Dark => mocha().subtext,
         Theme::Light => {
-            // A screen asks for this many times per pass, so the literal is
-            // parsed once instead of on every call.
             static LIGHT: OnceLock<Color> = OnceLock::new();
             *LIGHT.get_or_init(|| h("#545869"))
         }
     }
 }
 
-/// Rim of a bounded control: a text field, the number stepper, or a segmented
-/// track. WCAG 1.4.11 asks for 3:1 against the surface the control sits on,
-/// and both Catppuccin flavors stop below 2.5:1 at `surface2`, so the rim uses
-/// the first overlay that clears it.
 #[must_use]
 pub fn control_border(colors: Palette) -> Color {
     static DARK_RIM: OnceLock<Color> = OnceLock::new();
@@ -306,9 +263,6 @@ pub fn control_border(colors: Palette) -> Color {
     }
 }
 
-/// Body ink for captions, descriptions, and unselected control labels. Latte
-/// `subtext` reaches only 4.37:1 on base, below AA, so light text steps down to
-/// `subtext1` at 5.5:1. Mocha `subtext` already clears 7.3:1.
 #[must_use]
 pub fn muted_ink(colors: Palette) -> Color {
     static LIGHT_INK: OnceLock<Color> = OnceLock::new();
@@ -319,7 +273,6 @@ pub fn muted_ink(colors: Palette) -> Color {
     }
 }
 
-/// Rating hue: Again red, Hard peach, Good green, Easy blue.
 #[must_use]
 pub fn rating_fill(code: u8, theme: Theme) -> Color {
     let colors = palette(theme);
@@ -332,7 +285,6 @@ pub fn rating_fill(code: u8, theme: Theme) -> Color {
     }
 }
 
-/// Solid label color. Latte keeps labels readable instead of tinting them.
 #[must_use]
 pub fn rating_label(code: u8, theme: Theme) -> Color {
     match theme {
@@ -352,7 +304,6 @@ pub fn queue_color(code: u8, theme: Theme) -> Color {
     }
 }
 
-/// Text-safe queue color. Latte green fails 4.5:1 on raised surfaces.
 #[must_use]
 pub fn queue_text(code: u8, theme: Theme) -> Color {
     match (theme, code) {
@@ -361,14 +312,8 @@ pub fn queue_text(code: u8, theme: Theme) -> Color {
     }
 }
 
-/// How many accents a deck can take.
 const DECK_HUES: u32 = 6;
 
-/// The hue a deck carries on every screen. The first letter of the deck's own
-/// name picks it, so the deck table, the browser, and the add-card deck picker
-/// agree, and a reader can guess a deck's color from its name. Another
-/// character takes its hue from its own code point, so an accented name keeps
-/// one hue in either case.
 #[must_use]
 pub fn deck_hue(path: &str, colors: Palette) -> Color {
     let name = path.rsplit("::").next().unwrap_or(path);
@@ -390,17 +335,11 @@ pub fn deck_hue(path: &str, colors: Palette) -> Color {
     }
 }
 
-/// The hue a tag carries on every screen. A tag takes the hue from its own
-/// name by the rule decks follow, so the tag list, the browser's tags, and the
-/// tag field all agree, and a reader can guess a tag's color from its name.
 #[must_use]
 pub fn tag_hue(name: &str, colors: Palette) -> Color {
     deck_hue(name, colors)
 }
 
-/// Ink for a hue on its tinted tag chip. Mocha accents draw on the tint as
-/// they are. Every Latte accent falls short of 4.5:1 there, peach, green, and
-/// teal worst, so light themes pull the hue toward the body text.
 #[must_use]
 pub fn tag_ink(hue: Color, colors: Palette) -> Color {
     if srgb_encode(colors.base.r) > 0.5 {
@@ -410,9 +349,6 @@ pub fn tag_ink(hue: Color, colors: Palette) -> Color {
     }
 }
 
-/// How tall one chart bar stands: `count` scaled against the busiest
-/// day's `peak`, rounded, never below `min_height`, and `min_height`
-/// itself for an empty day or an empty chart.
 #[expect(
     clippy::too_many_arguments,
     reason = "a bar height needs its count, peak, and both height bounds"
@@ -436,8 +372,6 @@ pub fn bar_height(
 pub const FONT_FAMILY: &str = "Inter";
 pub const MONO_FAMILY: &str = "JetBrains Mono";
 
-/// Shared text roles. The line heights follow the Inter metrics used by the
-/// mockups, so screens can drop their private per-size maps.
 pub const TEXT_HEADING: TextStyle =
     TextStyle::new(28.0, 700.0).lh(34.0).tracking(-0.28);
 pub const TEXT_SECTION: TextStyle = TextStyle::new(18.0, 700.0).lh(21.0);
@@ -445,7 +379,6 @@ pub const TEXT_LABEL: TextStyle = TextStyle::new(15.0, 600.0).lh(19.0);
 pub const TEXT_CAPTION: TextStyle = TextStyle::new(13.0, 400.0).lh(16.0);
 pub const TEXT_OVERLINE: TextStyle = TextStyle::new(11.0, 700.0).tracking(1.0);
 
-/// Applies the shared line-height scale to a size and weight pair.
 #[must_use]
 pub fn text_style(size: f32, weight: f32) -> TextStyle {
     let line = match size {
@@ -465,36 +398,22 @@ pub fn text_style(size: f32, weight: f32) -> TextStyle {
     TextStyle::new(size, weight).lh(line)
 }
 
-/// Shared geometry for action buttons. Height and padding stay on the
-/// four-pixel grid; only color and label distinguish primary from secondary.
 pub const BUTTON_HEIGHT: f32 = 44.0;
 pub const BUTTON_PADDING_X: Space = Space::BLOCK;
 pub const BUTTON_TEXT_SIZE: f32 = 14.0;
 
-/// Padding inside a panel. Its corners come from [`Rounding`].
 pub const PANEL_PADDING: Space = Space::SECTION;
 
-/// Compact actions sit below the standard button.
 pub const COMPACT_BUTTON_HEIGHT: f32 = 36.0;
 
-/// Sidebar width. Dragging the rail's divider picks any width between the
-/// icon-only minimum and the maximum, which is about a fifth wider.
 pub const NAV_WIDTH: f32 = 232.0;
 pub const NAV_WIDTH_MIN: f32 = 72.0;
 pub const NAV_WIDTH_MAX: f32 = 280.0;
-/// Windows narrower than this always show the icon-only rail.
 pub const NAV_AUTO_COMPACT_WIDTH: f32 = 840.0;
-/// Below this width the rail becomes a bottom bar with no side gutter.
 pub const MOBILE_WIDTH: f32 = 640.0;
-/// Height of the bottom navigation bar, including the space it keeps clear of
-/// the phone's system gesture area.
 pub const MOBILE_NAV_HEIGHT: f32 = 64.0;
-/// Bottom padding inside the bottom bar, keeping its tabs off the phone's
-/// system gesture area.
 pub const MOBILE_NAV_INSET: Space = Space::GROUP;
-/// Smallest tappable side of a mobile navigation item.
 pub const MOBILE_TOUCH_TARGET: f32 = 44.0;
-/// Grab strip on the rail's right edge.
 pub const NAV_DIVIDER_WIDTH: f32 = 4.0;
 pub const TOPBAR_HEIGHT: f32 = 72.0;
 pub const FOOTER_HEIGHT: f32 = 64.0;
@@ -506,24 +425,15 @@ pub const RATING_GAP: Space = Space::RELATED;
 pub const PROGRESS_WIDTH: f32 = 420.0;
 pub const PROGRESS_HEIGHT: f32 = 6.0;
 pub const PAGE_X: Space = Space::GUTTER;
-/// Page content switches to its compact layout at or below this width.
-/// Navigation and review use their own breakpoints.
 pub const CONTENT_COMPACT_WIDTH: f32 = 960.0;
-/// Fixed width of one queue-count column in the deck table.
 pub const COUNT_COLUMN_WIDTH: f32 = 72.0;
-/// Reserved width of the deck table action column, so rows never shift.
 pub const ACTION_COLUMN_WIDTH: f32 = 120.0;
 
-/// Clamps a dragged sidebar width to the rail's allowed range.
 #[must_use]
 pub const fn nav_width(width: f32) -> f32 {
     width.clamp(NAV_WIDTH_MIN, NAV_WIDTH_MAX)
 }
 
-/// Horizontal, top, and bottom page padding for one layout density.
-///
-/// The compact side gutter holds the page's scroll bar, which rides in it, so
-/// an action against the trailing edge keeps clear of the thumb.
 #[must_use]
 pub const fn page_padding(compact: bool) -> (Space, Space, Space) {
     if compact {
@@ -533,20 +443,16 @@ pub const fn page_padding(compact: bool) -> (Space, Space, Space) {
     }
 }
 
-/// True when page content uses the compact layout at this width.
 #[must_use]
 pub const fn compact_content(width: f32) -> bool {
     width <= CONTENT_COMPACT_WIDTH
 }
 
-/// True when a window is narrow enough to use the bottom navigation bar.
 #[must_use]
 pub const fn is_mobile_width(viewport_width: f32) -> bool {
     viewport_width < MOBILE_WIDTH
 }
 
-/// Width the side rail gets in this window. Phone widths use a bottom bar
-/// instead, so the page keeps its full width; the saved width stays intact.
 #[must_use]
 pub fn visible_nav_width(viewport_width: f32, nav_width: f32) -> f32 {
     if is_mobile_width(viewport_width) {
@@ -558,7 +464,6 @@ pub fn visible_nav_width(viewport_width: f32, nav_width: f32) -> f32 {
     }
 }
 
-/// Width left for a page after the rail and its page padding.
 #[must_use]
 pub fn page_width(viewport_width: f32, nav_width: f32) -> f32 {
     (viewport_width
@@ -567,13 +472,11 @@ pub fn page_width(viewport_width: f32, nav_width: f32) -> f32 {
     .max(0.0)
 }
 
-/// Fits the card into the window while keeping the desktop width as a cap.
 #[must_use]
 pub fn stage_width(viewport_width: f32) -> f32 {
     (viewport_width - PAGE_X.times(2).px()).clamp(0.0, STAGE_WIDTH)
 }
 
-/// A count with the word it counts, pluralized: `1 card`, else `2 cards`.
 #[must_use]
 pub fn counted(count: usize, noun: &str) -> String {
     if count == 1 {
@@ -583,8 +486,6 @@ pub fn counted(count: usize, noun: &str) -> String {
     }
 }
 
-/// The label a preview rating shows: a delay, or `(end)` when the card goes
-/// home instead of coming back.
 #[must_use]
 pub fn preview_label(interval: i32) -> String {
     if interval == 0 {
@@ -594,7 +495,6 @@ pub fn preview_label(interval: i32) -> String {
     }
 }
 
-/// Converts an interval in days or negative seconds into an Anki-style label.
 #[must_use]
 #[expect(
     clippy::integer_division,
@@ -617,8 +517,6 @@ pub fn interval_label(interval: i32) -> String {
     }
 }
 
-/// WCAG 2.1 relative luminance ratio for two opaque roles. Rune colors are
-/// linear light already, so their luminance is the WCAG relative luminance.
 #[must_use]
 pub fn contrast(a: Color, b: Color) -> f32 {
     let (high, low) = {

@@ -1,5 +1,3 @@
-//! Removing cards so they can be put back, and putting them back.
-
 use ranki_model::Card;
 use ranki_model::Id;
 use ranki_model::Note;
@@ -21,10 +19,6 @@ use crate::ids::placeholders;
 use crate::notes::delete_orphan_notes;
 use crate::records;
 
-/// Deletes `cards` and the notes left without cards, returning what it deleted.
-///
-/// The caller writes the graves and the collection stamps in the same
-/// transaction.
 pub fn take_removed(
     conn: &Connection,
     cards: &[Card],
@@ -50,10 +44,6 @@ pub fn take_removed(
     })
 }
 
-/// Puts back the cards, notes, and review logs of a removal, and drops the
-/// graves it wrote.
-///
-/// A note the collection still holds is left as it is.
 pub fn restore_removed(
     conn: &Connection,
     removed: &RemovedCards,
@@ -71,7 +61,6 @@ pub fn restore_removed(
     write_modification(conn, &stamp)
 }
 
-/// Inserts each note, keeping a note the collection still holds.
 fn insert_notes(
     conn: &Connection,
     notes: &[Note],
@@ -104,7 +93,6 @@ fn insert_notes(
     Ok(())
 }
 
-/// Inserts each card with the scheduling it had.
 fn insert_cards(
     conn: &Connection,
     cards: &[Card],
@@ -145,7 +133,6 @@ fn insert_cards(
     Ok(())
 }
 
-/// Inserts each review log with the id it had.
 fn insert_logs(
     conn: &Connection,
     logs: &[RevLog],
@@ -157,7 +144,6 @@ fn insert_logs(
     Ok(())
 }
 
-/// Removes the card and note graves a removal wrote.
 fn drop_graves(
     conn: &Connection,
     cards: &[Card],

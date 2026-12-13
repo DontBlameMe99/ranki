@@ -1,5 +1,3 @@
-//! Sync credentials, host-key policy, and the client they build.
-
 use std::env;
 use std::fs;
 use std::path::Path;
@@ -17,20 +15,17 @@ use ranki_sync::SyncTransport;
 #[cfg(feature = "desktop")]
 use ranki_sync::set_host_key;
 
-/// Credentials loaded for one process. Passwords are only held for login.
 pub(crate) struct SyncAuth {
     pub(super) host_key: Option<String>,
     pub(super) login: Option<Credentials>,
 }
 
-/// Environment values used by [`load_auth`], kept separate for testing.
 pub(super) struct SyncEnv {
     pub username: Option<String>,
     pub password: Option<String>,
     pub hkey: Option<String>,
 }
 
-/// Reads the credential environment variables without ever echoing them.
 #[must_use]
 pub(super) fn read_env() -> SyncEnv {
     SyncEnv {
@@ -48,18 +43,12 @@ fn read_state(path: &Path) -> Option<SyncState> {
         .and_then(|text| serde_json::from_str::<SyncState>(&text).ok())
 }
 
-/// Whether a previous login left a host key in the local sync state.
 #[must_use]
 pub(crate) fn has_stored_key(settings: &Settings) -> bool {
     read_state(&settings.paths.sync_state)
         .is_some_and(|state| !state.host_key.is_empty())
 }
 
-/// Hands the host key this command resolved to the state file, so the window's
-/// own startup sync can use it, and reports whether the window can sign in.
-///
-/// A one-time username and password is the one credential the window cannot
-/// take over, so that command still syncs before it opens.
 #[cfg(feature = "desktop")]
 #[must_use]
 pub(crate) fn hand_key_to_window(
@@ -76,7 +65,6 @@ pub(crate) fn hand_key_to_window(
 }
 
 #[cfg(test)]
-/// Chooses a stored host key or a one-time username and password login.
 #[must_use]
 pub(super) fn load_auth(
     settings: &Settings,
@@ -132,12 +120,6 @@ fn load_auth_with(
     Some(SyncAuth { host_key, login })
 }
 
-/// Loads sync credentials only when a command can actually sync.
-///
-/// Disabled sync and ordinary commands never read the environment or the
-/// state file. Auto sync is enabled only with credentials, stored or supplied.
-/// An unusable key file turns auto sync off unless a CLI or environment host
-/// key supplies credentials.
 pub(crate) fn startup_credentials(
     settings: &Settings,
     manual: bool,

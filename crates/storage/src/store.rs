@@ -2,8 +2,6 @@
     clippy::redundant_pub_crate,
     reason = "the scratch directory helper is crate visible for the lifecycle tests"
 )]
-//! The [`Store`] implementation for [`Collection`], plus the
-//! collection file lifecycle.
 
 use crate::Collection;
 use crate::TagsCache;
@@ -124,7 +122,6 @@ use std::path::Path;
 use std::str;
 
 impl Collection {
-    /// Runs `run` in one transaction and commits when it succeeds.
     fn with_transaction<T>(
         &mut self,
         run: impl FnOnce(&Transaction) -> Result<T, StoreError>,
@@ -248,8 +245,7 @@ impl Store for Collection {
 
     fn create_deck(&mut self, name: &str) -> Result<Deck, StoreError> {
         let requested = validate_deck_name(name)?;
-        // Snapshot inside the write transaction. Reading first and writing
-        // the stale decks document later would erase a concurrent deck.
+        // Snapshot inside the write transaction: writing a stale decks document later would erase a concurrent deck.
         let transaction = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -372,8 +368,6 @@ impl Store for Collection {
         if id == DEFAULT_DECK_ID {
             return Err(invalid("the Default deck cannot be removed"));
         }
-        // Removing a filtered deck never deletes cards: it puts them back in
-        // their home decks first, so the rest of this path finds none here.
         if self
             .effective_decks()?
             .iter()
@@ -565,10 +559,9 @@ impl Store for Collection {
         let rows = statement
             .query_map(params_from_iter(search.params), |row| {
                 Ok(ranki_model::BrowseCard {
+                    // sfld has integer affinity, so a numeric-looking sort field comes back as a number, not text.
                     card_id: row.get(0)?,
                     deck_id: row.get(1)?,
-                    // `sfld` has integer affinity, so a numeric-looking sort
-                    // field comes back as a number, not text.
                     sort_field: records::text(row.get::<_, SqlValue>(2)?),
                     due: row.get(3)?,
                     due_key: row.get(6)?,
@@ -665,11 +658,10 @@ impl Store for Collection {
     }
 
     fn cards_with_notes(
+        // One bound parameter per id stays under SQLite's variable limit when an unpaged search matches a whole collection.
         &self,
         ids: &[Id],
     ) -> Result<Vec<CardWithNote>, StoreError> {
-        // One bound parameter per id stays well under SQLite's variable
-        // limit when an unpaged search matches a whole collection.
         const CHUNK: usize = 1_000;
         let unique_ids: Vec<Id> = ids
             .iter()
@@ -1450,12 +1442,6 @@ impl Store for Collection {
 }
 
 impl Collection {
-    /// Creates a new Anki collection at `path`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the file already exists or SQLite cannot create
-    /// the schema, the default collection row, or the stock note types.
     pub fn create(path: &Path) -> Result<Self, StoreError> {
         if path.exists() {
             return Err(StoreError::InvalidData(format!(
@@ -1496,6 +1482,7 @@ impl Collection {
                     col.get("crt").and_then(Json::as_i64).unwrap_or(now_secs),
                     col.get("mod").and_then(Json::as_i64).unwrap_or_default(),
                     col.get("scm").and_then(Json::as_i64).unwrap_or_default(),
+                    // A fresh Anki collection carries every stock type, so an imported type never takes a stock name.
                     col.get("ver").and_then(Json::as_i64).unwrap_or_default(),
                     col.get("ls").and_then(Json::as_i64).unwrap_or_default(),
                     text("conf")?,
@@ -1507,8 +1494,6 @@ impl Collection {
             )
             .map_err(backend)?;
         transaction.commit().map_err(backend)?;
-        // A fresh Anki collection carries every stock type, so an imported
-        // type never takes a stock name.
         let mut collection = Self::open(path)?;
         for kind in StockModelKind::ALL {
             let _ = collection.install_model(kind)?;
@@ -1516,12 +1501,6 @@ impl Collection {
         Ok(collection)
     }
 
-    /// Opens an existing collection for reading and writing.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the file is missing, locked, or has no `col`
-    /// table.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
         let mut conn = Connection::open_with_flags(
             path,
@@ -1552,12 +1531,6 @@ impl Collection {
         })
     }
 
-    /// Opens `path`, creating an empty collection when nothing is there.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Collection::open`]'s error for a collection that is there,
-    /// and [`Collection::create`]'s error otherwise.
     pub fn open_or_create(path: &Path) -> Result<Self, StoreError> {
         if path.exists() {
             Self::open(path)
@@ -1566,21 +1539,6 @@ impl Collection {
         }
     }
 
-    /// Copies `path` and its WAL into a scratch directory and opens that copy
-    /// with `query_only` enabled. Unlike [`Collection::open`], this skips
-    /// journal setup and index creation on the original. The scheduler
-    /// migration runs on the copy, so reads interpret a legacy collection the
-    /// same way writes do without changing the original collection. The one
-    /// exception is the day-rollover unbury: it is write-only state, so a
-    /// read-only view leaves buried cards buried until the next writable
-    /// command restores them.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::NotFound`] naming `path` when the file is missing.
-    /// Other errors are returned when the copy or read-only connection cannot
-    /// be created, connection setup fails, or the file is not an Anki
-    /// collection. These errors do not necessarily name `path`.
     #[expect(
         clippy::too_many_lines,
         reason = "copying the collection and its sidecars stays in one place"
@@ -1646,8 +1604,6 @@ impl Collection {
                 path.display()
             ))
         })?;
-        // Reads interpret scheduling exactly like writes do. The upgrade runs
-        // on the private copy, so the collection on disk keeps its rows.
         let _ = upgrade_scheduler_v2(&mut conn)?;
         conn.set_prepared_statement_cache_capacity(64);
         conn.execute_batch("PRAGMA query_only = ON;")
@@ -1676,21 +1632,14 @@ impl Collection {
         })
     }
 
-    /// Returns the collection's file path.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// Returns whether this collection was opened without write access.
     pub const fn is_read_only(&self) -> bool {
         self.read_only
     }
 
-    /// Installs a stock note type and returns the stored model.
-    ///
-    /// The existing model is returned when the collection already has that
-    /// stock type. Schema-18 collections that keep note types in normalized
-    /// tables get rows there instead of `col.models`.
     fn install_model(
         &mut self,
         kind: StockModelKind,
@@ -1740,11 +1689,6 @@ params![stamp.modified, stamp.scm, json],
         Ok(model)
     }
 
-    /// Returns the collection creation time in Unix seconds.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the database cannot be read.
     pub fn collection_created(&self) -> Result<i64, StoreError> {
         if let Some(created) = self.created.get() {
             return Ok(*created);
@@ -1765,12 +1709,6 @@ params![stamp.modified, stamp.scm, json],
         records::models_from_json(&col.models)
     }
 
-    /// Checkpoints the write-ahead log, if the collection uses one.
-    /// Read-only collections have nothing to checkpoint.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when SQLite cannot report or checkpoint the journal.
     pub fn checkpoint(&self) -> Result<(), StoreError> {
         if self.read_only {
             return Ok(());
@@ -1792,11 +1730,6 @@ params![stamp.modified, stamp.scm, json],
         Ok(())
     }
 
-    /// Checkpoints and closes the collection.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the checkpoint or the SQLite close fails.
     pub fn close(self) -> Result<(), StoreError> {
         self.checkpoint()?;
         let Self { conn, scratch, .. } = self;

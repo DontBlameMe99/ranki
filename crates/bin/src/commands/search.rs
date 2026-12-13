@@ -1,5 +1,3 @@
-//! Card search over Anki-style queries.
-
 use ranki_model::Store;
 use ranki_storage::Collection;
 use serde_json::json;

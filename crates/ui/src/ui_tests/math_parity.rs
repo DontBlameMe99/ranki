@@ -1,17 +1,8 @@
-//! Card math parity across the screens that draw a field.
-//!
-//! The math crate proves a `MathJax` span renders. These checks prove the study
-//! screen actually draws it: every span in a card becomes a picture on both
-//! sides, and a field reads as the characters `MathJax` draws instead of its
-//! LaTeX.
-
 use super::{question_seed, start_review};
 use crate::card_view::Rendered;
 
-/// One span in a card body: the source the view keeps and whether it displays.
 type Span = (&'static str, bool);
 
-/// The math a studied card draws.
 const STUDIED: &[Span] = &[
     (r"\frac{a + b}{c - d} \leq \alpha^{2}", false),
     (
@@ -21,7 +12,6 @@ const STUDIED: &[Span] = &[
     (r"\subseteq", false),
 ];
 
-/// The spans a body did not draw.
 fn undrawn(body: &Rendered, spans: &[Span]) -> Vec<&'static str> {
     spans
         .iter()
@@ -30,7 +20,6 @@ fn undrawn(body: &Rendered, spans: &[Span]) -> Vec<&'static str> {
         .collect()
 }
 
-/// The question and answer bodies of one studied card.
 fn studied(
     question: &str,
     answer: &str,

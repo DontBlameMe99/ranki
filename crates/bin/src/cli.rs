@@ -1,5 +1,3 @@
-//! Clap definitions, argument value parsers, and id-or-name references for the command line.
-
 use clap::CommandFactory;
 use clap::Parser;
 use clap::Subcommand;

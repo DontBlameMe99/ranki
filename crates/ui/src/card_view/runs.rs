@@ -1,5 +1,3 @@
-//! Card text to drawable runs: cloze masking, math splitting, and lines.
-
 use crate::card_view::{
     content::{
         CardBlock, ClozeKind, MathKind, Side, TextRun, TextSpan, TextSpanKind,
@@ -60,7 +58,6 @@ pub(super) fn parse_content(
     (text, runs, blocks)
 }
 
-/// Applies cloze labels to styled runs without losing their colors.
 fn cloze_runs(styled: &[TextRun], spans: &[ClozeSpan]) -> Vec<TextRun> {
     let map = RunMap::new(styled);
     let mut result = Vec::new();
@@ -104,7 +101,6 @@ fn cloze_runs(styled: &[TextRun], spans: &[ClozeSpan]) -> Vec<TextRun> {
     result
 }
 
-/// Byte offsets of each styled run inside the rendered source text.
 struct RunMap<'a> {
     runs: &'a [TextRun],
     bounds: Vec<(usize, usize, usize)>,
@@ -195,7 +191,6 @@ impl<'a> RunMap<'a> {
     }
 }
 
-/// Drops blank lines and merges adjacent runs with the same style.
 fn normalize_runs(runs: Vec<TextRun>) -> Vec<TextRun> {
     let lines = split_lines(&runs);
     let mut output = Vec::new();
@@ -214,7 +209,6 @@ fn normalize_runs(runs: Vec<TextRun>) -> Vec<TextRun> {
     output
 }
 
-/// Splits math delimiters into runs that keep the raw TeX for typesetting.
 fn apply_math(
     runs: Vec<TextRun>,
     mut preparer: Option<&mut math::MathPreparer>,
@@ -265,7 +259,6 @@ fn apply_math(
     output
 }
 
-/// Prepares math inside text blocks before any frame is drawn.
 pub(super) fn prepare_blocks(
     blocks: &mut [CardBlock],
     mut preparer: Option<&mut math::MathPreparer>,

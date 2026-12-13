@@ -1,10 +1,3 @@
-//! Anki's load balancer: pick the day a review card lands on.
-//!
-//! Every day inside the fuzz window gets a weight. Days that already hold
-//! reviews weigh less, and the preset's easy days can turn a day off. One
-//! seeded draw then picks the day, so the answer buttons and the stored due
-//! date always agree.
-
 use rand::SeedableRng as _;
 use rand::distr::Distribution as _;
 use rand::distr::weighted::WeightedIndex;
@@ -15,15 +8,12 @@ use ranki_model::LoadBalanceDay;
 use crate::shared::as_f32_u32;
 use crate::shared::fuzz_window;
 
-/// Past this many days Anki stops balancing; reviews are sparse there.
 const MAX_LOAD_BALANCE_INTERVAL: u32 = 90;
 
-/// Anki's weight multipliers for days near a sibling note.
 const SIBLING_DISTANCE: [i32; 11] = [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5];
 const SIBLING_WEIGHT: [f32; 11] =
     [1.0, 0.8, 0.6, 0.4, 0.2, 0.000_001, 0.2, 0.4, 0.6, 0.8, 1.0];
 
-/// Anki's three choices for one weekday.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EasyDay {
     Minimum,
@@ -32,10 +22,8 @@ enum EasyDay {
 }
 
 impl EasyDay {
-    /// The multiplier this choice applies to a day's weight.
     const fn weight(self) -> f32 {
         match self {
-            // Not zero, so a preset with every day at minimum still balances.
             Self::Minimum => 0.000_1,
             Self::Reduced => 0.5,
             Self::Normal => 1.0,
@@ -43,10 +31,6 @@ impl EasyDay {
     }
 }
 
-/// Picks a due day for `interval` from the days in its fuzz window.
-///
-/// `None` leaves the interval to plain fuzzing: an interval past the load
-/// balancer's reach, or a window with no days to spread over.
 #[expect(
     clippy::too_many_arguments,
     reason = "balancing one interval needs its day bounds and seed"
@@ -85,8 +69,6 @@ pub fn balanced_interval(
     before.checked_add(u32::try_from(picked).ok()?)
 }
 
-/// Anki weighs a day down by its review count and by how soon it is, then
-/// scales that by the easy-days and sibling multipliers.
 #[expect(
     clippy::too_many_arguments,
     reason = "one day's weight needs its count, day and both modifiers"
@@ -105,7 +87,6 @@ fn interval_weight(
     count_weight * target_weight * sibling_weight * easy_weight
 }
 
-/// Turns the preset's easy days into one weight per day in the window.
 fn easy_day_weights(
     load: &LoadBalance,
     days: &[LoadBalanceDay],
@@ -131,8 +112,6 @@ fn easy_day_weights(
         .collect()
 }
 
-/// A reduced day gives up once it holds more than the share the week leaves
-/// it, so easy days lower a day instead of moving its reviews elsewhere.
 fn reduced_day_is_full(total_cards: u32, cards: u32, total_share: f32) -> bool {
     let reduced = EasyDay::Reduced.weight();
     let other_cards = as_f32_u32(total_cards.saturating_sub(cards));
@@ -140,8 +119,6 @@ fn reduced_day_is_full(total_cards: u32, cards: u32, total_share: f32) -> bool {
     as_f32_u32(cards) / reduced > other_cards / other_share
 }
 
-/// Days around a sibling are nudged away from it, so two cards of one note
-/// rarely land together.
 fn sibling_weights(
     days: &[LoadBalanceDay],
     before: u32,
@@ -158,7 +135,6 @@ fn sibling_weights(
     weights
 }
 
-/// Multiplies the weight of the days within reach of one sibling day.
 fn nudge_around_sibling(weights: &mut [f32], index: usize, start: i32) {
     let day = i32::try_from(index).unwrap_or(i32::MAX);
     for (distance, factor) in SIBLING_DISTANCE.iter().zip(SIBLING_WEIGHT) {
@@ -173,7 +149,6 @@ fn nudge_around_sibling(weights: &mut [f32], index: usize, start: i32) {
     }
 }
 
-/// Anki's three-valued reading of one weekday's percentage.
 #[expect(
     clippy::float_cmp,
     reason = "Anki matches the stored percentage exactly"

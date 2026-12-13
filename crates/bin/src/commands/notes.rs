@@ -1,5 +1,3 @@
-//! Note creation, in-place editing, and deletion.
-
 use std::path::Path;
 
 use ranki_model::Id;

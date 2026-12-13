@@ -1,10 +1,5 @@
-//! `MathJax` markup in card text, converted to glyphs a text run can show.
-
 use crate::card_view::content::{MathKind, MathSegment};
 
-/// Anki enables only these two delimiters, so a dollar sign stays text.
-/// The bracket forms are the legacy LaTeX markers Anki stored before
-/// `MathJax` delimiters, converted here at view time so storage is untouched.
 const MATH_DELIMITERS: [(&str, &str, MathKind); 5] = [
     ("\\(", "\\)", MathKind::Inline),
     ("\\[", "\\]", MathKind::Block),
@@ -13,12 +8,8 @@ const MATH_DELIMITERS: [(&str, &str, MathKind); 5] = [
     ("[$$]", "[/$$]", MathKind::Block),
 ];
 
-/// Splits card text into plain runs and `MathJax` expressions.
 #[must_use]
 pub fn math_segments(input: &str) -> Vec<MathSegment> {
-    // ASCII lowercasing keeps byte offsets, so legacy markers match in
-    // any case at the same positions. Lowercasing once keeps a run of
-    // unmatched openers from rescanning the suffix for every marker.
     let lower_input = input.to_ascii_lowercase();
     let mut exhausted = [false; MATH_DELIMITERS.len()];
     let mut segments = Vec::new();
@@ -46,8 +37,6 @@ pub fn math_segments(input: &str) -> Vec<MathSegment> {
         };
         let lower_body = lower_input.get(body_start..).unwrap_or("");
         let Some(end) = lower_body.find(close) else {
-            // No closer remains in the suffix, so this delimiter can
-            // never match again at a later cursor.
             if let Some(slot) = exhausted.get_mut(index) {
                 *slot = true;
             }
@@ -62,9 +51,6 @@ pub fn math_segments(input: &str) -> Vec<MathSegment> {
             &mut segments,
             input.get(cursor..start).unwrap_or(""),
         );
-        // Callers pass text that already went through styled markup, so
-        // entities are decoded. Parsing it as HTML again would eat real
-        // angle brackets out of the expression.
         let expression = body.get(..end).unwrap_or("");
         segments.push(MathSegment {
             text: display_math(expression),
@@ -87,7 +73,6 @@ fn push_plain_segment(segments: &mut Vec<MathSegment>, text: &str) {
     }
 }
 
-/// Converts the common `MathJax` subset to glyphs a native text run can show.
 fn display_math(expression: &str) -> String {
     let mut output = String::with_capacity(expression.len());
     let mut cursor = 0usize;
@@ -140,8 +125,6 @@ fn display_math(expression: &str) -> String {
                 .count();
             if styled_command(rest.get(1..name.saturating_add(1)).unwrap_or(""))
             {
-                // A font or an operator name draws its argument, so the plain
-                // text shows the argument and not the command around it.
                 cursor = cursor.saturating_add(name.saturating_add(1));
                 let (body, next) = math_argument(expression, cursor);
                 cursor = next;
@@ -199,7 +182,6 @@ fn display_math(expression: &str) -> String {
     output
 }
 
-/// Keeps slash fractions and radicals unambiguous for compound operands.
 fn group_part(text: &str) -> String {
     let compound = text.chars().any(|character| {
         character.is_whitespace()
@@ -212,7 +194,6 @@ fn group_part(text: &str) -> String {
     }
 }
 
-/// Reads a braced group or the next single token as a math argument.
 fn math_argument(input: &str, start: usize) -> (String, usize) {
     let mut cursor = start;
     while input.get(cursor..).is_some_and(|rest| {
@@ -231,7 +212,6 @@ fn math_argument(input: &str, start: usize) -> (String, usize) {
     }
 }
 
-/// Copies a braced group verbatim, including its braces.
 fn raw_group(input: &str, start: usize) -> (String, usize) {
     let mut depth = 0usize;
     let mut cursor = start;
@@ -259,7 +239,6 @@ fn raw_group(input: &str, start: usize) -> (String, usize) {
     (input.get(start..).unwrap_or("").to_owned(), input.len())
 }
 
-/// Reads one brace-balanced group and renders its contents.
 fn math_group(input: &str, start: usize) -> (String, usize) {
     let mut depth = 0usize;
     let mut cursor = start;
@@ -288,7 +267,6 @@ fn math_group(input: &str, start: usize) -> (String, usize) {
     (display_math(input.get(start..).unwrap_or("")), input.len())
 }
 
-/// Reads a command or a single character used as a script.
 fn math_token(input: &str, start: usize) -> (String, usize) {
     let Some(rest) = input.get(start..) else {
         return (String::new(), input.len());
@@ -313,13 +291,7 @@ fn math_token(input: &str, start: usize) -> (String, usize) {
     )
 }
 
-/// The character `MathJax` draws for the command at the start of `input`, and
-/// the bytes the command takes.
-///
-/// The table is the same one the renderer draws from, so a field's plain text
-/// and its typeset picture describe the same formula.
 fn math_symbol(input: &str) -> Option<(usize, Option<char>)> {
-    /// Spacing and layout, which no single character stands for.
     const LAYOUT: &[(&str, &str)] = &[
         ("\\nobreakspace", " "),
         ("\\negthickspace", ""),
@@ -357,7 +329,6 @@ fn math_symbol(input: &str) -> Option<(usize, Option<char>)> {
     ];
     if let Some((command, gap)) = layout_command(input, LAYOUT) {
         let mut length = command.len();
-        // `\left.` and `\right.` draw nothing, so the dot is not text.
         if matches!(command, "\\left" | "\\right")
             && input
                 .get(length..)
@@ -383,8 +354,6 @@ fn math_symbol(input: &str) -> Option<(usize, Option<char>)> {
     ))
 }
 
-/// The first command of `table` that starts `input`, where a control word only
-/// ends at a character that cannot continue it.
 fn layout_command<'a>(
     input: &str,
     table: &'a [(&'a str, &'a str)],
@@ -404,7 +373,6 @@ fn layout_command<'a>(
     })
 }
 
-/// Whether a command draws its argument, leaving only the argument to show.
 fn styled_command(name: &str) -> bool {
     const STYLED: &[&str] = &[
         "mathbb",
@@ -433,7 +401,6 @@ fn styled_command(name: &str) -> bool {
     STYLED.contains(&name)
 }
 
-/// Converts scripts into Unicode where the alphabet has matching glyphs.
 fn script_glyph(token: &str, superscript: bool) -> Option<String> {
     let digit = if superscript {
         "⁰¹²³⁴⁵⁶⁷⁸⁹"

@@ -23,8 +23,6 @@ const require = createRequire(
     process.env.MATHJAX_FULL ?? join(process.cwd(), "package.json"),
 );
 
-// Captured before anything else is required: `tex.js` loads the base maps on
-// its own, and a map registered earlier than this hook would be invisible.
 const {MapHandler} = require("mathjax-full/js/input/tex/MapHandler.js");
 const grabbed = [];
 const register = MapHandler.register;
@@ -68,8 +66,6 @@ for (const entry of readdirSync(texDirectory)) {
     }
 }
 
-// Every control sequence the enabled packages define, with the character
-// MathJax draws for the ones that stand for a single glyph.
 const commands = {};
 for (const map of grabbed) {
     if (!map.map) {
@@ -79,8 +75,6 @@ for (const map of grabbed) {
         map.constructor.name,
     );
     for (const [raw, value] of map.map) {
-        // Only control words: a bare `=` or `#` is a character, not a command.
-        // A delimiter map writes some of them with their backslash.
         const name = raw.startsWith("\\") ? raw.slice(1) : raw;
         if (!/^[A-Za-z]+$/.test(name)) {
             continue;
@@ -88,8 +82,6 @@ for (const map of grabbed) {
         const glyph = glyphs && value?._char;
         const found =
             typeof glyph === "string" && [...glyph].length === 1 ? glyph : null;
-        // The same name can arrive with and without its backslash; a glyph
-        // from either spelling wins over none.
         commands[name] = commands[name] ?? found;
     }
 }
@@ -116,7 +108,6 @@ const unescape = (text) =>
         .replace(/&quot;/g, '"')
         .replace(/&amp;/g, "&");
 
-// The characters a reader sees drawn, taken from the MathML leaves.
 const drawnText = (mml) => {
     const leaves = [...mml.matchAll(/<(mi|mn|mo|mtext)\b[^>]*>(.*?)<\/\1>/gs)];
     return unescape(leaves.map((leaf) => leaf[2]).join(""));
@@ -141,7 +132,6 @@ const inspect = (source) => {
 const corpus = JSON.parse(
     readFileSync(join(root, "crates/math/tests/parity/corpus.json"), "utf8"),
 );
-// The body of every stored math span in a field, which is what MathJax typesets.
 const bodies = (field) => {
     const found = [];
     const pattern = /\\\(([\s\S]*?)\\\)|\\\[([\s\S]*?)\\\]/g;
@@ -160,8 +150,6 @@ for (const [group, sources] of Object.entries(corpus.groups)) {
         expressions[source] = inspect(source);
     }
 }
-// LaTeX Ranki generates from Typst has to be typeset by MathJax too, or the
-// same note would look different in Anki.
 for (const stored of Object.values(corpus.typst ?? {})) {
     for (const converted of bodies(stored)) {
         if (!expressions[converted]) {
@@ -185,10 +173,6 @@ writeFileSync(
     `${JSON.stringify(output, null, 2)}\n`,
 );
 
-// The shipped table: every control word MathJax draws as one character. Cards
-// show math as a picture, but a field read as plain text (a browse row, a typed
-// answer) needs the same character, and LaTeX the in-app renderer cannot parse
-// is drawn as this character instead.
 const glyphTable = Object.entries(commands)
     .filter(([name, glyph]) => glyph && /^[A-Za-z]+$/.test(name))
     .sort(([left], [right]) => left.localeCompare(right, "en"))

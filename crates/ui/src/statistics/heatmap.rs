@@ -1,5 +1,3 @@
-//! Review activity card: the day heatmap, its legend, and the hover metrics.
-
 use crate::components::Tip;
 use crate::theme::Pad;
 use crate::theme::Space;
@@ -56,8 +54,6 @@ impl State {
         if let Some(error) = &self.error {
             return panel.child(error_state(state, error));
         }
-        // The KPI column sits beside the grid only when both fit, and only
-        // then does the grid owe it a gutter.
         let inner = width - 2.0 * CARD_PADDING_X.px();
         let viewport = inner.min(HEATMAP_VIEWPORT_MAX);
         let beside = viewport + HEATMAP_SIDE_GAP.px() + KPI_MIN_WIDTH <= inner;
@@ -131,9 +127,6 @@ impl State {
             );
         }
         let inner = width - 2.0 * CARD_PADDING_X.px();
-        // The whole 24-week grid is the primary content: give it every point
-        // it needs (today sits in the last week) and let the KPI wrap below
-        // when it no longer fits beside it.
         let viewport = inner.min(HEATMAP_VIEWPORT_MAX);
         let scroller =
             (viewport - HEATMAP_LABEL_WIDTH - HEATMAP_GAP.px()).max(0.0);
@@ -162,8 +155,6 @@ impl State {
 
     fn align_heatmap(state: &mut AppState, scroller_width: f32, tx: &mut Tx) {
         if scroller_width >= HEATMAP_GRID_WIDTH {
-            // The whole grid fits, so the next narrow layout owes a fresh
-            // alignment instead of trusting the width aligned before.
             state.statistics.heatmap_aligned_width = 0.0;
             return;
         }
@@ -243,8 +234,6 @@ impl State {
             .rounded(Rounding::Chip)
             .fill(fill)
             .label(name.clone());
-        // A day names itself and the reviews it holds. The pointer fills the
-        // metrics above, so it also needs to know which day it rests on.
         if entry.is_some() {
             heat = heat.tip(name);
         }
@@ -254,13 +243,9 @@ impl State {
             heat = heat.outline(2.0, -2.0, colors.peach);
         }
         if entry.is_some() {
-            // A press picks the day for pointers that cannot hover, and
-            // picks it again to put the metrics back on today.
             heat = with_press(heat, day);
         }
         if entry.is_some() {
-            // The tip takes the cell's hover callback for itself, so the hover
-            // state the metrics above read sits on a wrapper around the cell.
             with_hover(el().child(heat), day)
         } else {
             heat
@@ -295,8 +280,6 @@ impl State {
     }
 
     fn kpi(&self, colors: Palette) -> El {
-        // Hover picks the day while the pointer rests on it. A tap picks it
-        // until the next tap, which is how a finger reads the same metrics.
         let focused = self.hover.or(self.selected_day).and_then(|day| {
             self.stats.days.iter().find(|entry| entry.day == day)
         });
@@ -358,8 +341,6 @@ impl State {
 }
 
 fn with_hover(cell: El, day: i64) -> El {
-    // The press that picks the day sits on the cell itself (see with_press).
-    // This wrapper only tracks a hovering pointer resting on it.
     cell.cursor(rune::Cursor::Pointer).on_hover_change(
         move |state, inside, _tx| {
             set_hover(state, day, inside);
@@ -374,8 +355,6 @@ fn with_press(cell: El, day: i64) -> El {
 }
 
 fn set_hover(state: &mut AppState, day: i64, inside: bool) {
-    // A finger presses but never hovers, so only a hovering pointer picks
-    // the day by resting on it. The press picks it on touch.
     if inside {
         if pointer::hovers() {
             state.statistics.hover = Some(day);
@@ -389,8 +368,6 @@ fn toggle_selected_day(state: &mut AppState, day: i64) {
     let cache = &mut state.statistics;
     cache.selected_day = (cache.selected_day != Some(day)).then_some(day);
     if cache.selected_day.is_none() && cache.hover == Some(day) {
-        // Clearing the pick must clear the resting hover on this day too,
-        // or the metrics stay on it until the pointer leaves.
         cache.hover = None;
     }
 }
@@ -489,8 +466,6 @@ fn activity_summary(total_days: usize, total: usize, peak: usize) -> String {
     )
 }
 
-/// The month a week starts a new one in, or an empty label for the rest.
-/// Narrow cells have no room for a label.
 #[expect(
     clippy::too_many_arguments,
     reason = "a month label needs the week, its predecessor and the cell size"

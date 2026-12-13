@@ -1,5 +1,3 @@
-//! Starting, restarting, and leaving a study session.
-
 use std::collections::HashMap;
 
 use ranki_model::Id;
@@ -14,7 +12,6 @@ use super::{
     store::{begin_store_session, end_store_session, reopen_store_session},
 };
 
-/// Starts a session for one deck, or every deck when `deck` is `None`.
 pub fn start(state: &mut AppState, deck: Option<Id>, tx: &mut Tx) {
     let scope_all = deck.is_none();
     if let Err(error) = begin_store_session(state) {
@@ -59,7 +56,6 @@ pub fn start(state: &mut AppState, deck: Option<Id>, tx: &mut Tx) {
     ensure_current(state);
 }
 
-/// Restarts the session the summary just ended, with the same scope.
 pub fn study_again(state: &mut AppState, tx: &mut Tx) {
     let deck = if state.review.scope_all {
         None
@@ -71,7 +67,6 @@ pub fn study_again(state: &mut AppState, tx: &mut Tx) {
     start(state, deck, tx);
 }
 
-/// Moves to the next deck with cards due, matching the `shift+n` shortcut.
 pub fn next_deck(state: &mut AppState, tx: &mut Tx) {
     let now = now_secs();
     let totals = state
@@ -98,12 +93,6 @@ pub fn next_deck(state: &mut AppState, tx: &mut Tx) {
     }
 }
 
-/// Returns to the study screen after an edit that started there.
-///
-/// The form closes the store session, so a live stage reopens it. A stage that
-/// draws cards of the edited note `note` is rendered again, and the screen
-/// shows whatever the session has left: the next card, the summary, or the
-/// caught-up panel.
 pub fn resume(state: &mut AppState, note: Id, tx: &mut Tx) {
     if state.review.current.is_some() {
         let _ = reopen_store_session(state);
@@ -119,7 +108,6 @@ pub fn resume(state: &mut AppState, note: Id, tx: &mut Tx) {
     state.goto(View::Review, tx);
 }
 
-/// Reads the staged card again, so the stage draws the note an edit saved.
 fn reload_stage(state: &mut AppState) {
     let Some(staged) = state.review.current.clone() else {
         return;
@@ -130,8 +118,6 @@ fn reload_stage(state: &mut AppState) {
     }
 }
 
-/// Re-reads the stage when an edit changed the note it draws, so the study
-/// screen shows the new note type instead of the template it staged.
 pub fn reload_stage_for(state: &mut AppState, notes: &[Id]) {
     if state
         .review
@@ -143,7 +129,6 @@ pub fn reload_stage_for(state: &mut AppState, notes: &[Id]) {
     }
 }
 
-/// Leaves the study screen and clears everything owned by the session.
 pub fn end(state: &mut AppState, tx: &mut Tx) {
     end_store_session(state);
     state.review.queue.clear();

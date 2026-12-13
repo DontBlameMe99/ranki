@@ -1,5 +1,3 @@
-//! Package tools and the blocking workers they run on.
-
 use std::fs;
 
 use ranki_model::MathSyntax;
@@ -47,7 +45,6 @@ fn package_paths_reject_a_final_component_symlink() {
     assert!(error.to_string().contains("must not be a symlink"));
     assert_eq!(fs::read(&target).unwrap(), b"outside");
     {
-        // Package tools export and import inside the collection directory.
         use super::add_card;
         use super::find_input;
         use super::mcp_server;
@@ -104,7 +101,6 @@ fn package_paths_reject_a_final_component_symlink() {
         assert!(error.to_string().contains("package not found"));
     }
     {
-        // Deck config and rollover tools round trip.
         use crate::mcp::inputs::CreateDeckInput;
         use crate::mcp::inputs::GetDeckConfigInput;
         use crate::mcp::inputs::GetRolloverInput;

@@ -1,5 +1,3 @@
-//! Android entry point. Rune's Kotlin host loads this crate and calls `start`.
-
 use std::env;
 use std::ffi::OsString;
 use std::ffi::c_void;
@@ -18,11 +16,7 @@ use ranki_model::config::parse;
 use ranki_storage::ReopeningCollection;
 use ranki_sync::SyncOutcome;
 
-/// Starts Ranki from `rune::android_main!`.
 pub fn start() {
-    // The first frame waits for Rune's renderer and its shader compile, which
-    // is most of a cold start. Start both on Rune's own thread while Android is
-    // still making the window.
     rune::embed::prewarm();
     let Some(data_dir) = data_dir() else {
         eprintln!("ranki: cannot resolve the data directory on Android");
@@ -32,8 +26,6 @@ pub fn start() {
         eprintln!("ranki: cannot resolve the config directory on Android");
         return;
     };
-    // Window state is not worth refusing to start over, which is also how the
-    // desktop build treats a missing cache directory.
     let cache_dir = cache_dir();
     if cache_dir.is_none() {
         eprintln!(
@@ -76,20 +68,13 @@ pub fn start() {
         Box::new(store),
         settings,
         save_settings,
-        // Android has no command line to sync before the window, so the
-        // window runs the sync itself.
         true,
         Arc::new(Mutex::new(None::<SyncOutcome>)),
         shared_update,
-        // Android runs no optimizer pass, so the slot stays empty.
         ranki_ui::SchedulerUpdate::default(),
     );
 }
 
-/// Tells the window the activity came back to the foreground.
-///
-/// Rune's Android host reports no window focus, so `RuneActivity` says so
-/// itself, before it hands the resume to Rune. The frame that follows syncs.
 #[expect(unsafe_code, reason = "the JVM looks the function up by this name")]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_ranki_android_RankiLifecycle_nativeForeground(
@@ -99,8 +84,6 @@ pub extern "system" fn Java_dev_ranki_android_RankiLifecycle_nativeForeground(
     ranki_ui::foreground();
 }
 
-/// Merges newer copies of the packages imports recorded, before the window
-/// opens, and returns the line it shows when it does.
 fn linked_update(paths: &DataPaths) -> Option<String> {
     match ranki_format::shared::update_linked(
         &paths.collection,
@@ -114,9 +97,7 @@ fn linked_update(paths: &DataPaths) -> Option<String> {
     }
 }
 
-// Rune's Kotlin host does not pass Context files to Rust, so Android resolves
-// the app's private folder from the process name, as the platform names it.
-
+// Rune's Kotlin host does not pass Context files to Rust, so resolve its private folder from the process name.
 fn data_dir() -> Option<PathBuf> {
     explicit_dir("RANKI_DATA_DIR")
         .or_else(|| package_files_dir().map(|files| files.join("ranki")))
@@ -142,10 +123,6 @@ fn cache_dir() -> Option<PathBuf> {
         .or_else(|| home_dir(Path::new(".cache/ranki")))
 }
 
-/// The app's private files folder. Android names the process after the
-/// package, and the same folder lives under `/data/user/0` and `/data/data`.
-/// The package folder exists once the app is installed. `files` appears only
-/// after the framework creates it, so a first launch resolves it from here.
 fn package_files_dir() -> Option<PathBuf> {
     let cmdline = fs::read_to_string("/proc/self/cmdline").ok()?;
     let package = cmdline.split('\0').next()?.trim();
@@ -179,8 +156,6 @@ fn non_empty(value: &OsString) -> bool {
     !value.is_empty()
 }
 
-/// Creates the folders the app writes to. The collection itself is opened by
-/// the launch read, on its own thread, so the window never waits for SQLite.
 fn prepare(data_dir: &Path, config_dir: &Path) -> Result<(), String> {
     let paths = DataPaths::new(data_dir);
     fs::create_dir_all(data_dir).map_err(|error| error.to_string())?;
@@ -215,7 +190,6 @@ fn load_ui_state(cache_dir: &Path) -> UiState {
     }
 }
 
-/// Reads a config file that may be absent, reporting only real I/O failures.
 fn read_text(path: &Path, label: &str) -> Option<String> {
     match fs::read_to_string(path) {
         Ok(text) => Some(text),
@@ -242,7 +216,6 @@ fn save_settings(
     config.sync.auto_sync = current.sync.auto;
     config.sync.username.clone_from(&current.sync.username);
     config.sync.endpoint.clone_from(&current.sync.endpoint);
-    // Android writes the whole file on every save, so the change flag is moot.
     let _ = ranki_model::config::apply_ui_settings(&mut config, current);
     let _ = ranki_model::config::apply_shortcuts_settings(&mut config, current);
     write_toml(&config_path, &config)?;

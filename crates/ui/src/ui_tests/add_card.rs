@@ -1,6 +1,3 @@
-//! Add and edit card screen: note types, math toolbar, occlusion modes
-//! and the edit session.
-
 use super::{Fixture, Rt, STEP, click_key, no_save, press, seed, text};
 use crate::{
     add_card,
@@ -78,7 +75,6 @@ fn ctrl_enter_saves_the_add_card_form() -> Result<(), String> {
         "the save reports what was written"
     );
     {
-        // A duplicate first field refuses the save and keeps the draft.
         let mut f = seed(1, no_save())?;
         f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
         f.rt.frame(STEP);
@@ -114,7 +110,6 @@ fn ctrl_enter_saves_the_add_card_form() -> Result<(), String> {
         );
     }
     {
-        // Typst math is stored as LaTeX when saving a note.
         let mut f = math_fixture(0, MathSyntax::Typst)?;
         f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
         f.rt.frame(STEP);
@@ -137,7 +132,6 @@ fn ctrl_enter_saves_the_add_card_form() -> Result<(), String> {
         );
     }
     {
-        // Unclosed Typst math blocks the save.
         let mut f = math_fixture(1, MathSyntax::Typst)?;
         let before =
             f.rt.state
@@ -193,7 +187,6 @@ fn saved_note(f: &Fixture, index: usize) -> Result<Note, String> {
         .ok_or_else(|| "missing note".to_owned())
 }
 
-/// A collection holding one image-occlusion note drawn with every shape.
 #[expect(
     clippy::too_many_lines,
     reason = "one fixture builds the note every shape test edits"

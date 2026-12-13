@@ -1,10 +1,3 @@
-//! Action buttons: a leading icon, a label, and one of the five tones.
-//!
-//! A button always carries an icon. The icon says what the action does before
-//! the label is read, and every button on a screen lines its words up the same
-//! way. Labels shrink and truncate inside the button instead of pushing their
-//! neighbours out of the row.
-
 use rune::{Cursor, El, Icon, TextStyle, Tx, row, text};
 
 use crate::theme::Pad;
@@ -19,11 +12,8 @@ use super::{
     tone::{Tone, interaction, pressable, shades},
 };
 
-/// The square an icon takes inside a button.
 const GLYPH: f32 = 18.0;
 
-/// A filled action button with a leading icon, `label` wide. Attach its
-/// handler with `.on_press`.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,
@@ -47,14 +37,11 @@ pub fn button<S: 'static>(
                     .color(shades.ink)
                     .min_w(0.0)
                     .truncate()
-                    // A cut label gets its whole words back on hover. A label that
-                    // fits says nothing the button does not already say.
                     .help_when_truncated(words),
             ),
     )
 }
 
-/// The box every action button shares, without its content.
 fn boxed(fill: rune::Color, ink: rune::Color) -> El {
     row()
         .min_w(0.0)
@@ -71,8 +58,6 @@ fn boxed(fill: rune::Color, ink: rune::Color) -> El {
         .cursor(Cursor::Pointer)
 }
 
-/// The quiet action in a screen's header: a leading icon, `label` text, and
-/// key `key`. It keeps no fill until the pointer reaches it.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,
@@ -116,7 +101,6 @@ pub fn toolbar_button<S: 'static>(
     )
 }
 
-/// Keycap tinted for the ink of a button with this tone.
 #[must_use]
 pub fn button_keycap(
     colors: Palette,
@@ -126,9 +110,6 @@ pub fn button_keycap(
     keycap(colors, tone.uses_accent_ink(), label)
 }
 
-/// A dialog action: a leading icon, `label`, its key, and an optional trailing
-/// keycap. It sits beside another dialog action, so it keeps a rim and no fill
-/// unless the caller asks for more weight.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,

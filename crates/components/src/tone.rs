@@ -1,9 +1,3 @@
-//! How much an action button asks of the reader: its tones and their shades.
-//!
-//! A tone says what a control does, not where it sits. Every screen picks from
-//! the same five, so the loudest action on a page is the one the page leads
-//! with, and a quiet action never borrows the accent.
-
 use ranki_motion::animations;
 use rune::{Color, El};
 
@@ -13,15 +7,6 @@ use crate::theme::{
     control_border, danger_hover, danger_press,
 };
 
-/// Visual weight of an action button.
-///
-/// * [`Tone::Primary`]: the one action a panel leads with, on the accent fill.
-/// * [`Tone::Neutral`]: a filled secondary action, on a raised surface.
-/// * [`Tone::Destructive`]: an action that deletes, on the danger fill.
-/// * [`Tone::Ghost`]: a quiet action with no container until the pointer
-///   reaches it, for headers, toolbars, and rows.
-/// * [`Tone::Outline`]: a secondary action that keeps a rim and no fill, for
-///   dialogs and anything beside a filled button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Primary,
@@ -32,7 +17,6 @@ pub enum Tone {
 }
 
 impl Tone {
-    /// Every tone, in the order from loudest to quietest.
     pub const ALL: [Self; 5] = [
         Self::Primary,
         Self::Neutral,
@@ -41,15 +25,12 @@ impl Tone {
         Self::Outline,
     ];
 
-    /// Whether the ink on this tone is the accent ink, which the keycap
-    /// tint and the hover shades follow.
     #[must_use]
     pub const fn uses_accent_ink(self) -> bool {
         matches!(self, Self::Primary | Self::Destructive)
     }
 }
 
-/// Outline, rest fill, ink, hover fill, pressed fill, and focus ring.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shades {
     pub border: Color,
@@ -60,7 +41,6 @@ pub struct Shades {
     pub focus: Color,
 }
 
-/// The shades a tone paints with.
 #[must_use]
 pub fn shades(tone: Tone, style: Style) -> Shades {
     let colors = style.colors;
@@ -102,8 +82,7 @@ pub fn shades(tone: Tone, style: Style) -> Shades {
 }
 
 fn neutral(colors: Palette) -> Shades {
-    // The hover stops short of surface1: Latte body text only clears 4.5:1
-    // on a fill that stays between surface0 and surface1.
+    // Latte body text only clears 4.5:1 between surface0 and surface1, so hover stops short of surface1.
     Shades {
         border: control_border(colors),
         fill: colors.surface0,
@@ -114,14 +93,8 @@ fn neutral(colors: Palette) -> Shades {
     }
 }
 
-/// Applies one interaction's rest, hover, pressed, and focus visuals. The
-/// element records the button that presses it, so only the left one shows the
-/// pressed fill. A finger has no hover, so it shows the pressed fill alone.
 #[must_use]
 pub fn interaction<S: 'static>(shades: Shades, element: El) -> El {
-    // Every tone draws its rim, even the transparent one: the border is part
-    // of the box, so a label sits the same distance from the edge whichever
-    // tone it carries.
     let mut sized = pointer::watch::<S>(element)
         .rim(shades.border)
         .focus_ring(2.0, 2.0, shades.focus)
@@ -134,8 +107,6 @@ pub fn interaction<S: 'static>(shades: Shades, element: El) -> El {
     motion.press.press_at(motion.hover.hover(sized), on)
 }
 
-/// Applies one interaction and the pointer cursor used by pressable controls.
-/// Controls that keep the default cursor call [`interaction`] directly.
 #[must_use]
 pub fn pressable<S: 'static>(shades: Shades, element: El) -> El {
     interaction::<S>(shades, element).cursor(rune::Cursor::Pointer)

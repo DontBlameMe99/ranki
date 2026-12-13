@@ -1,5 +1,3 @@
-//! Study settings: global study values, rollover, and easy days.
-
 use ranki_model::{DeckPreset, LeechAction, Store, StoreError};
 use rune_kit::NumberFieldState;
 
@@ -11,7 +9,6 @@ pub const EASY_AMOUNTS: [f32; 3] = [0.0, 0.5, 1.0];
 
 pub(super) const MAX_LEECH_THRESHOLD: u32 = 9999;
 
-/// Cached values for the study panel. Refreshed when the screen opens.
 pub struct State {
     pub loaded: bool,
     pub leech_threshold: u32,
@@ -19,11 +16,8 @@ pub struct State {
     pub easy_days_percentages: Vec<f32>,
     pub rollover: u8,
     pub export: super::export::Job,
-    /// The leech threshold field, mirroring `leech_threshold`.
     pub threshold: NumberFieldState,
-    /// The rollover hour field, mirroring `rollover`.
     pub rollover_hour: NumberFieldState,
-    /// The backup retention field, mirroring `options.backup.keep`.
     pub backup_keep: NumberFieldState,
 }
 
@@ -48,7 +42,6 @@ impl Default for State {
     }
 }
 
-/// The key saved for one shortcut.
 fn easy_days(preset: &DeckPreset) -> Vec<f32> {
     if preset.easy_days_percentages.is_empty() {
         vec![1.0; DAYS.len()]
@@ -56,7 +49,6 @@ fn easy_days(preset: &DeckPreset) -> Vec<f32> {
         preset.easy_days_percentages.clone()
     }
 }
-/// Reads global study values and the rollover hour when the screen opens.
 pub fn refresh(state: &mut AppState) {
     match state.store.deck_presets() {
         Ok(presets) => {
@@ -113,7 +105,6 @@ fn write_global_preset_values(
     });
 }
 
-/// Applies one change to every preset the collection holds.
 fn write_presets(
     store: &mut dyn Store,
     change: &impl Fn(&mut DeckPreset),
@@ -124,7 +115,6 @@ fn write_presets(
     }
     Ok(())
 }
-/// Turns leech marking on or off for future reviews.
 pub fn set_leech_enabled(state: &mut AppState, enabled: bool) {
     if state.options.study.leech_enabled == enabled {
         return;
@@ -133,7 +123,6 @@ pub fn set_leech_enabled(state: &mut AppState, enabled: bool) {
     state.save_toast("Could not save study options");
 }
 
-/// Sets the number of Again presses that marks a review card as a leech.
 pub fn set_leech_threshold(state: &mut AppState, threshold: u32) {
     let bounded = threshold.clamp(1, MAX_LEECH_THRESHOLD);
     if bounded == state.settings.leech_threshold {
@@ -145,7 +134,6 @@ pub fn set_leech_threshold(state: &mut AppState, threshold: u32) {
     });
 }
 
-/// Chooses tagging or suspending when a card becomes a leech.
 pub fn set_leech_action(state: &mut AppState, action: LeechAction) {
     if action == state.settings.leech_action {
         return;
@@ -156,7 +144,6 @@ pub fn set_leech_action(state: &mut AppState, action: LeechAction) {
     });
 }
 
-/// Sets one weekday's easy-day percentage, from 0 to 7 for Mon to Sun.
 pub fn set_easy_day(state: &mut AppState, day: usize, value: f32) {
     if day >= DAYS.len() {
         return;
@@ -180,7 +167,6 @@ pub fn set_easy_day(state: &mut AppState, day: usize, value: f32) {
     });
 }
 
-/// Sets an easy-day value by its position in the segmented control.
 pub fn set_easy_amount(state: &mut AppState, day: usize, index: usize) {
     let Some(amount) = EASY_AMOUNTS.get(index).copied() else {
         return;
@@ -188,7 +174,6 @@ pub fn set_easy_amount(state: &mut AppState, day: usize, index: usize) {
     set_easy_day(state, day, amount);
 }
 
-/// Sets the collection-wide hour at which the next Anki day starts.
 pub fn set_rollover(state: &mut AppState, hour: u8) {
     let bounded_hour = hour.min(23);
     if bounded_hour == state.settings.rollover {
@@ -203,7 +188,6 @@ pub fn set_rollover(state: &mut AppState, hour: u8) {
     });
 }
 
-/// The segment index for a stored easy-day percentage.
 #[must_use]
 pub const fn easy_day_choice(value: f32) -> usize {
     if value < 0.25 {

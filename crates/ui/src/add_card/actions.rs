@@ -1,5 +1,3 @@
-//! Action routing and the shortcuts that work while a field has focus.
-
 use ranki_model::NoteModel;
 use rune::{Key, KeyEvent, Tx};
 
@@ -9,7 +7,6 @@ use super::markup::wrap_markup;
 use super::open::discard;
 use super::save::save_note;
 
-/// Shortcuts that work even while a text field has focus.
 #[expect(
     clippy::excessive_nesting,
     reason = "shortcut branches mirror the old key contexts"
@@ -62,8 +59,6 @@ pub(super) fn add_shortcuts(
         }
         return false;
     }
-    // The field keeps bare keys: a modified Save note is the only one that
-    // runs before typing.
     let modified = event.mods.cmd || event.mods.ctrl || event.mods.alt;
     if modified
         && state.add.color_picker.is_none()
@@ -90,7 +85,6 @@ pub(super) fn add_shortcuts(
     false
 }
 
-/// Routes the form's actions.
 #[expect(
     clippy::needless_pass_by_value,
     clippy::wildcard_enum_match_arm,

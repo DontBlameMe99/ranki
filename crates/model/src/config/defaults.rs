@@ -1,5 +1,3 @@
-//! The `[defaults]` table: the values a new collection starts with.
-
 use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;
@@ -7,11 +5,6 @@ use serde::Serialize;
 use super::checked;
 use super::checked_field;
 
-/// Starting values for a collection Ranki creates.
-///
-/// The collection stores these itself: the rollover hour in collection config
-/// and the limits on the deck presets. An existing collection keeps the values
-/// it has, because they are the ones `AnkiWeb` and `.apkg` files carry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DefaultsConfig {
@@ -33,7 +26,6 @@ impl Default for DefaultsConfig {
     }
 }
 
-/// Largest daily limit the deck options editor accepts.
 pub const MAX_LIMIT: u32 = 9999;
 
 checked_field!(rollover_field, u8, "defaults.rollover", 4, |value| *value

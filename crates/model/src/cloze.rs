@@ -1,27 +1,18 @@
-//! Cloze marker detection shared by card generation and image occlusion.
-
 use std::collections::BTreeSet;
 
-/// Maximum card ordinal Anki assigns to a cloze deletion.
 pub const MAX_CLOZE_ORDINAL: u16 = 499;
 
-/// A cloze marker and the numbers listed before its `::` separator.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClozeMarker<'a> {
-    /// One-based cloze numbers, kept in the order written by the author.
+    /// One-based, in the order the author wrote them.
     pub numbers: Vec<u32>,
-    /// Text between `::` and the closing braces.
     pub body: &'a str,
-    /// Byte offset of the opening `{{` in the field text.
+    /// Byte offset of the opening {{ in the field text.
     pub start: usize,
-    /// Byte offset just past the closing `}}`.
+    /// Byte offset just past the closing }}.
     pub end: usize,
 }
 
-/// Finds `{{cN::...}}` markers in field HTML.
-///
-/// Nested markers are returned separately. `MathJax` delimiters need no
-/// special handling because the scan starts at `{{c` and stops at `::`.
 #[must_use]
 pub fn cloze_markers(text: &str) -> Vec<ClozeMarker<'_>> {
     let bytes = text.as_bytes();
@@ -59,9 +50,6 @@ pub fn cloze_markers(text: &str) -> Vec<ClozeMarker<'_>> {
     markers
 }
 
-/// Distinct card ordinals for all positive cloze numbers in the fields.
-///
-/// Anki ignores `c0` and caps ordinals at 499.
 #[must_use]
 pub fn cloze_ordinals(fields: &[String]) -> BTreeSet<u16> {
     let mut ordinals = BTreeSet::new();
@@ -81,7 +69,6 @@ fn add_ordinals(ordinals: &mut BTreeSet<u16>, numbers: &[u32]) {
     }
 }
 
-/// Card ordinal for a one-based cloze number. `c0` yields no card.
 #[must_use]
 pub fn cloze_ordinal(number: u32) -> Option<u16> {
     if number == 0 {

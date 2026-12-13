@@ -1,5 +1,3 @@
-//! Browse queries: the debounced worker read and the result it publishes.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::thread;
@@ -18,7 +16,6 @@ use super::{
     },
 };
 
-/// Restarts the debounce so one query runs after the last search edit.
 pub(super) fn schedule_refresh(state: &mut AppState, tx: &mut Tx) {
     let due = state.clock + DEBOUNCE;
     state.browse.generation = state.browse.generation.wrapping_add(1);
@@ -29,7 +26,6 @@ pub(super) fn schedule_refresh(state: &mut AppState, tx: &mut Tx) {
     tx.wake_at(due);
 }
 
-/// Reads the current query on the UI thread, skipping a result that is cached.
 pub(super) fn refresh_browse(state: &mut AppState) {
     let generation = state.browse.generation;
     let query = state.browse.search.text.clone();
@@ -60,9 +56,6 @@ pub(super) fn refresh_browse(state: &mut AppState) {
     );
 }
 
-/// Starts one worker read on the debounced path. The store is opened inside the
-/// worker and dropped as soon as the call returns, so no connection is held
-/// while the window is idle.
 pub(super) fn dispatch_query(state: &mut AppState) {
     let generation = state.browse.generation;
     let query = state.browse.search.text.clone();
@@ -124,7 +117,6 @@ fn publish(slot: &PendingResult, payload: QueryResult) {
     }
 }
 
-/// Commits a finished worker result on the UI thread, if it is still current.
 pub(super) fn poll(state: &mut AppState) -> bool {
     let received = state
         .browse
@@ -177,9 +169,6 @@ fn apply_query(state: &mut AppState, generation: u64, payload: QueryResult) {
             state.browse.selection.clear();
             state.browse.error =
                 Some(format!("Could not search cards: {error}"));
-            // Cache the failed pair the way the success path does. Clearing
-            // it would make needs_query true again next tick and redispatch
-            // the same failing query forever.
             state.browse.query = Some(query);
             state.browse.modified = Some(modified);
             state.browse.loading = false;
@@ -239,7 +228,6 @@ fn apply_query(state: &mut AppState, generation: u64, payload: QueryResult) {
     state.browse.loading = false;
 }
 
-/// Opens the decks above the selected card, so its row is in the table.
 fn reveal_selected_card(state: &mut AppState) {
     let Some(path) = state.browse.selection.primary().and_then(|id| {
         state

@@ -1,5 +1,3 @@
-//! Tool failures mapped to JSON-RPC protocol errors and tool-call results.
-
 use std::borrow::Cow;
 
 use rmcp::ErrorData;
@@ -13,7 +11,6 @@ use crate::error::ErrorCode;
 use crate::error::InterfaceError;
 use crate::store::math_error_value;
 
-/// Protocol errors stay protocol errors; operational failures become tool errors.
 pub(super) enum ToolError {
     Protocol(ErrorData),
     Call(InterfaceError),

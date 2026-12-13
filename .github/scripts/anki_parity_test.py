@@ -639,8 +639,6 @@ class FilteredOrderTest(unittest.TestCase):
 
 def unicase_deck_collection(path):
     """A collection whose decks table carries Anki's collation and index."""
-    # Anki's collation, spelled out so the fixture cannot inherit the bug the
-    # tests below exist to catch.
     connection = sqlite3.connect(path)
     connection.create_collation(
         "unicase",
@@ -671,8 +669,6 @@ class UnicaseIndexTest(unittest.TestCase):
             self.assertEqual(harness.deck_id_by_name(path, "APPLE"), 3)
 
     def test_a_seek_on_a_unicase_index_finds_the_row(self):
-        # Anki builds the index case insensitively, so a case sensitive
-        # collation in the harness walks the wrong order and misses rows.
         with tempfile.TemporaryDirectory() as root:
             path = unicase_deck_collection(Path(root) / "collection.anki2")
             connection = harness.sqlite_connection(path)

@@ -1,5 +1,3 @@
-//! Rows, columns, and panels drawn by the browse screen.
-
 use crate::components::Tip;
 use crate::theme::Pad;
 use crate::theme::Space;
@@ -57,8 +55,6 @@ fn header_cell(
     }
 }
 
-/// A header cell that sorts by its column on press. The active sort gains
-/// an arrow so the order reads without hovering.
 #[expect(
     clippy::too_many_arguments,
     reason = "a sortable header needs its key, label, width, palette, and sort state"
@@ -112,9 +108,6 @@ pub(super) fn header_row(
     descending: bool,
 ) -> El {
     let wide = columns.0 > 0.0;
-    // NAME sits where a top-level deck name starts: past the chevron, its
-    // gap, the tile, and the gap after it. A phone row trades the wide gap
-    // and tile for the small ones, so its name starts sooner.
     let name_leading = if wide {
         Space::nearest(BUTTON_SIZE + TILE_SIZE + 2.0 * NAME_GAP.px())
     } else {
@@ -193,19 +186,14 @@ fn marker(x: f32, colors: theme::Palette) -> El {
         .a11y_hidden()
 }
 
-/// A depth as a count of indent steps.
 fn steps(depth: usize) -> f32 {
     f32::from(u16::try_from(depth).unwrap_or(u16::MAX))
 }
 
-/// How far in a group row at this depth sits. Every level steps the same
-/// amount, so the rules stay evenly spaced no matter how deep a deck is.
 fn group_indent(depth: usize) -> f32 {
     SUB_STEP * steps(depth)
 }
 
-/// How far in a card whose deck is this deep sits. It steps with its deck,
-/// on top of the base offset a top level card starts at.
 fn card_indent(wide: bool, depth: usize) -> f32 {
     let base = if wide {
         CARD_INDENT.px()
@@ -215,13 +203,10 @@ fn card_indent(wide: bool, depth: usize) -> f32 {
     base + SUB_STEP * steps(depth)
 }
 
-/// X of the rule that marks where one level of nesting starts: the middle
-/// of that level's chevron.
 fn rule_x(level: usize) -> f32 {
     ROW_PAD_LEFT.px() + group_indent(level) + BUTTON_SIZE * 0.5
 }
 
-/// Every level a row hangs from, so a deck three levels down shows the chain.
 const fn rule_count(depth: usize) -> usize {
     depth.saturating_add(1)
 }
@@ -263,9 +248,6 @@ fn group_fill(group: &BrowseGroup, sub: bool, colors: theme::Palette) -> Color {
     }
 }
 
-/// The three-dot button a deck row carries, as the decks screen draws it: it
-/// opens the deck menu lit, so the button holds its open shade while the
-/// menu is up. A group with no deck of its own keeps the empty cell.
 #[expect(
     clippy::too_many_arguments,
     reason = "a row action is its deck, shade, width, and palette"
@@ -307,13 +289,10 @@ fn deck_action(
                 let at = tx.press_point().map(|press| press.window());
                 open_deck_menu(state, id, at, true);
             })
-            // Opens on press down, like the row's right click.
             .press_on_down()
             .child(components::icon(&MORE, TILE_ICON_SIZE, colors.subtext)),
     ))
 }
-/// The fill a row lifts to under the pointer, the shade the deck table uses.
-/// A row that paints nothing lifts from the table's own background.
 fn row_hover_fill(fill: Color, colors: theme::Palette) -> Color {
     let rest = if fill.a > 0.0 { fill } else { colors.base };
     theme::blend(rest, colors.surface1, 0.5)
@@ -441,9 +420,6 @@ pub(super) fn group_row(
             toggle_group(state, &toggle_path, tx);
         })
         .child(first);
-    // A group with no deck of its own, a parent the cards sit under, has no
-    // menu, as on the decks screen. The tag lets the table's own press pick
-    // route a right click here to the deck menu instead of the card menu.
     if let Some(id) = deck_id {
         line = line
             .on_secondary_press(move |state: &mut AppState, press, _tx| {
@@ -571,8 +547,6 @@ pub(super) fn card_row(
             tap_card(state, id, tx);
         })
         .on_secondary_press(move |state: &mut AppState, press, _tx| {
-            // At a phone width this press is a touch long-press, which enters
-            // touch selection mode. Wider windows keep the right-click menu.
             if theme::is_mobile_width(state.width) {
                 long_press_card(state, id);
             } else {
@@ -580,9 +554,6 @@ pub(super) fn card_row(
             }
         })
         .on_double_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-            // A double press whose taps toggled in touch selection mode
-            // must not edit: the mode may already have ended by the second
-            // tap when it toggled the last selected card out.
             let toggled = state.browse.toggled_tap;
             state.browse.toggled_tap = false;
             let selecting_now =
@@ -661,7 +632,6 @@ pub(super) fn card_row(
                         let at = press_point(state, tx);
                         open_card_menu(state, id, at);
                     })
-                    // Opens on press down, like the row's right click.
                     .press_on_down()
                     .child(components::icon(
                         &MORE,
@@ -676,8 +646,6 @@ pub(super) fn card_row(
     components::fold::row(line, fold_offset, animations)
 }
 
-/// How far each visible row sits toward its deck header when that deck opens
-/// or closes.
 pub(super) fn row_offsets(state: &AppState) -> Vec<f32> {
     let hits = &state.browse.hits;
     components::fold::offsets(
@@ -697,9 +665,6 @@ pub(super) fn empty_state(
     style: Style,
     problem: Option<&str>,
 ) -> El {
-    // The panel describes the query behind the hits, so clearing a search
-    // keeps it until the unfiltered results land. A hit list whose query was
-    // dropped with the cache, or a field that still holds text, keeps it too.
     let filtered = state
         .browse
         .query

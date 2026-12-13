@@ -1,5 +1,3 @@
-//! Action handlers, grouped by the store objects they work on.
-
 pub mod card_state;
 pub mod cards;
 pub mod decks;

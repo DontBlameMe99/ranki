@@ -1,5 +1,3 @@
-//! Drawing one prepared card body with Rune elements.
-
 use crate::components::Tip;
 use crate::theme::Pad;
 use crate::theme::Space;
@@ -28,10 +26,6 @@ use crate::{
     theme::{Bordered, Palette, Rounding},
 };
 
-/// Draws one prepared card body. `stage_height` is the room the reviewer gives
-/// the card, and `reveal` draws occlusion masks as revealed. Every line gets
-/// the stage's inner width, so wide math shrinks instead of being clipped at
-/// the sides.
 #[must_use]
 pub fn view(
     state: &AppState,
@@ -103,11 +97,6 @@ pub fn view(
     body
 }
 
-/// One element per drawn line or code block of a prepared body, without media.
-///
-/// Each expression shrinks as a whole when it would pass `max_width`, so it
-/// stays inside the surface the body is drawn on. A code block keeps its own
-/// width.
 #[must_use]
 pub fn body_parts(
     state: &AppState,
@@ -179,12 +168,6 @@ pub fn body_parts(
     parts
 }
 
-/// Whether a line of a prepared body draws any ink, given its pieces.
-///
-/// Template markup and blank lines leave lines that hold only whitespace. HTML
-/// collapses them, and the stage measures the body without them, so drawing
-/// them would add a row the reviewer can scroll into for nothing. A background
-/// or a link still inks the line, so those keep it.
 fn draws<T>(
     pieces: &[T],
     parts: impl Fn(&T) -> (&str, &str, Option<Color>, Option<&str>),
@@ -198,12 +181,6 @@ fn draws<T>(
     })
 }
 
-/// The box Anki draws where a `{{type:Field}}` filter was, holding `content`.
-///
-/// The reviewer fills it with a text field; the add-card preview shows an
-/// empty one so authors see the card's shape. Its focus line is drawn just
-/// inside the box, like the other text fields, so the stage's width does not
-/// clip it at the sides.
 #[must_use]
 pub fn typing_box(state: &AppState, width: f32, content: El) -> El {
     let colors = state.colors();
@@ -220,8 +197,6 @@ pub fn typing_box(state: &AppState, width: f32, content: El) -> El {
         .child(content)
 }
 
-/// Anki's comparison of a typed answer with the expected one: what was typed,
-/// then the expected answer, each character marked as matched or not.
 #[must_use]
 pub fn typing_comparison(
     state: &AppState,
@@ -392,8 +367,6 @@ fn spans_line(
     styled_line(state, &styled, prepared, base, style, max_width, align)
 }
 
-/// Draws one note field with the same markup and math pipeline as a card body,
-/// keeping every expression inside `max_width`.
 #[must_use]
 pub fn field_view(
     state: &AppState,
@@ -520,8 +493,6 @@ pub fn field_view(
     body
 }
 
-/// One run of a field's text. A word with no break of its own, such as a deck
-/// path, is split so the line stays inside the box that holds the field.
 #[expect(
     clippy::too_many_arguments,
     reason = "one run's text, face, palette, and place"
@@ -568,8 +539,6 @@ struct SpanStyle<'a> {
     link: Option<&'a str>,
 }
 
-/// The ink a span draws in: its own, the link color inside an anchor, or the
-/// body's.
 fn span_color(
     foreground: Option<Color>,
     link: Option<&str>,
@@ -580,7 +549,6 @@ fn span_color(
     foreground.unwrap_or(fallback)
 }
 
-/// Makes each link pressable, opening its address in the system's browser.
 fn linked(mut el: El, links: &[Link], colors: Palette) -> El {
     if links.is_empty() {
         return el;
@@ -594,7 +562,6 @@ fn linked(mut el: El, links: &[Link], colors: Palette) -> El {
     })
 }
 
-/// Builds one centered line, grouping plain spans into one rich text element.
 fn styled_line(
     state: &AppState,
     spans: &[SpanStyle<'_>],

@@ -1,5 +1,3 @@
-//! Routing of a parsed subcommand to the handler that runs it.
-
 use ranki_core::FsrsScheduler;
 use ranki_format::ExportOptions;
 use ranki_format::shared::record_link;
@@ -87,7 +85,6 @@ pub fn dispatch_command(
     let media_dir = run.settings.paths.media_dir.as_path();
     match command {
         Command::SyncAfterQuit => {
-            // Nothing reads this result: the window it belongs to is gone.
             let _ = sync::sync_once(
                 sync::TransportRef(transport),
                 &run.settings,
@@ -101,7 +98,6 @@ pub fn dispatch_command(
         Command::Completions { .. } => Ok(()),
         #[cfg(feature = "desktop")]
         Command::Gui { rune_args } => {
-            // Rune reads its flags from the process argv; clap only absorbs them.
             drop(rune_args);
             match open_gui(
                 &run.settings,

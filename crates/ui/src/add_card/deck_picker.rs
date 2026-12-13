@@ -1,5 +1,3 @@
-//! Deck picker: the header button and the searchable deck list it opens.
-
 use crate::components::Tip;
 use rune::{El, Tx, col, row, text};
 use rune_kit as kit;
@@ -81,7 +79,6 @@ pub(super) fn deck_button(state: &AppState) -> El {
         ))
 }
 
-/// Searchable deck list, anchored under the deck button.
 pub(super) fn deck_popup(state: &AppState, kit: &kit::Kit) -> El {
     let colors = state.colors();
     let query = state.add.deck_filter.text.trim().to_lowercase();

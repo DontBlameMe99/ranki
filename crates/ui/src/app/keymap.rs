@@ -1,12 +1,8 @@
-//! Keyboard shortcuts: the actions the sheet lists, the key each one uses,
-//! and how a key event binds to an action.
-
 use ranki_model::{Rating, Shortcuts};
 use rune::{Key, KeyEvent, Mods};
 
 use super::{SetAside, State, UiAction, View};
 
-/// One shortcut the sheet lists and can rebind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     ShowAnswer,
@@ -34,8 +30,6 @@ pub enum Action {
     SaveNote,
 }
 
-/// The section a shortcut belongs to, for the sheet's headings. A key is
-/// unique across every section, so the section is presentation only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
     Review,
@@ -44,10 +38,8 @@ pub enum Group {
 }
 
 impl Group {
-    /// Every group, in the order the sheet lists them.
     pub const ALL: [Self; 3] = [Self::Review, Self::Navigation, Self::AddCard];
 
-    /// Its stable name, for the sheet's element keys.
     #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
@@ -57,7 +49,6 @@ impl Group {
         }
     }
 
-    /// The heading above the group.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
@@ -69,7 +60,6 @@ impl Group {
 }
 
 impl Action {
-    /// Every rebindable action, in matching and display order.
     pub const ALL: [Self; 23] = [
         Self::ShowAnswer,
         Self::Again,
@@ -96,7 +86,6 @@ impl Action {
         Self::SaveNote,
     ];
 
-    /// Its stable name in `[shortcuts]`.
     #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
@@ -126,7 +115,6 @@ impl Action {
         }
     }
 
-    /// The row's name in the sheet.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
@@ -156,7 +144,6 @@ impl Action {
         }
     }
 
-    /// The key it uses until the collection owner changes it.
     #[must_use]
     pub const fn default_key(self) -> &'static str {
         match self {
@@ -186,7 +173,6 @@ impl Action {
         }
     }
 
-    /// The section it sits in.
     #[must_use]
     pub const fn group(self) -> Group {
         match self {
@@ -216,7 +202,6 @@ impl Action {
         }
     }
 
-    /// The action that grades a rating.
     #[must_use]
     pub const fn for_rating(rating: Rating) -> Self {
         match rating {
@@ -227,13 +212,11 @@ impl Action {
         }
     }
 
-    /// Whether the shortcut does anything on `view`.
     #[must_use]
     pub const fn applies(self, view: View) -> bool {
         let review = matches!(view, View::Review);
         let adding = matches!(view, View::AddCard);
         match self {
-            // Space starts the focused deck on the decks screen too.
             Self::ShowAnswer => review || matches!(view, View::Decks),
             Self::Suspend | Self::Bury => {
                 review || matches!(view, View::Browse)
@@ -258,7 +241,6 @@ impl Action {
         }
     }
 
-    /// The action this shortcut raises.
     #[must_use]
     pub const fn ui_action(self) -> UiAction {
         match self {
@@ -289,7 +271,6 @@ impl Action {
     }
 }
 
-/// The key one action uses, its override or its default.
 #[must_use]
 pub fn key(shortcuts: &Shortcuts, action: Action) -> &str {
     shortcuts
@@ -297,21 +278,17 @@ pub fn key(shortcuts: &Shortcuts, action: Action) -> &str {
         .unwrap_or_else(|| action.default_key())
 }
 
-/// The key label a control shows for an action, empty when it is off.
 #[must_use]
 pub fn hint(state: &State, action: Action) -> String {
     display(key(&state.options.shortcuts, action))
 }
 
-/// The action a key event raises, if the view offers one.
 #[must_use]
 pub fn action_for(state: &State, event: &KeyEvent) -> Option<Action> {
     let matches_action = |action: Action| {
         action.applies(state.view)
             && matches(key(&state.options.shortcuts, action), event)
     };
-    // A saved binding wins over a default that now names the same key, so
-    // changing defaults never steals a key its owner already chose.
     Action::ALL
         .into_iter()
         .find(|action| {
@@ -325,7 +302,6 @@ pub fn action_for(state: &State, event: &KeyEvent) -> Option<Action> {
         })
 }
 
-/// Whether another action already uses `sequence`.
 #[must_use]
 pub fn holder(state: &State, action: Action, sequence: &str) -> Option<Action> {
     Action::ALL.into_iter().find(|other| {
@@ -334,9 +310,6 @@ pub fn holder(state: &State, action: Action, sequence: &str) -> Option<Action> {
     })
 }
 
-/// Whether one key event could raise both bindings. A bare symbol matches
-/// whatever produced it, Shift+2 or AltGr+Q, so it overlaps the same symbol
-/// with any modifiers.
 #[must_use]
 pub fn overlaps(left: &str, right: &str) -> bool {
     let Some((left_mods, left_key)) = split_sequence(left) else {
@@ -370,8 +343,6 @@ pub fn overlaps(left: &str, right: &str) -> bool {
     left_mods.shift == right_mods.shift && left_mods.alt == right_mods.alt
 }
 
-/// Saves a shortcut, unless it is already its default. Returns whether the
-/// sequence fit the stored limit.
 pub fn set_key(state: &mut State, action: Action, sequence: &str) -> bool {
     if sequence == action.default_key() {
         state.options.shortcuts.remove(action.id());
@@ -382,8 +353,6 @@ pub fn set_key(state: &mut State, action: Action, sequence: &str) -> bool {
     true
 }
 
-/// Returns one shortcut to its default key, unless another action has taken
-/// that default since this one was bound elsewhere.
 pub fn reset(state: &mut State, action: Action) {
     let default = action.default_key();
     if let Some(taken) = holder(state, action, default) {
@@ -397,30 +366,23 @@ pub fn reset(state: &mut State, action: Action) {
     state.save_toast("Could not save shortcuts");
 }
 
-/// A row listening for its new key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Capture {
     pub action: Action,
-    /// Why the last key did not bind, if it did not.
     pub refusal: Option<Refusal>,
-    /// A touch device types the sequence into a field instead of pressing it.
     pub typed: bool,
 }
 
-/// Why a listening row kept listening.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// Another action already uses the key.
-    Held { sequence: String, holder: Action },
-    /// The action needs a modifier so typing stays in a text field.
+    Held {
+        sequence: String,
+        holder: Action,
+    },
     NeedsModifier(String),
-    /// The sequence is longer than a stored binding may be.
     TooLong(String),
-    /// The typed text is not one key with optional modifiers.
     NotAKey(String),
-    /// A shifted symbol names the character it types, not the key it is on.
     ShiftedSymbol(String),
-    /// The app takes this key before any shortcut can see it.
     Reserved {
         sequence: String,
         reason: &'static str,
@@ -428,7 +390,6 @@ pub enum Refusal {
 }
 
 impl Refusal {
-    /// What the row says under its refused key.
     #[must_use]
     pub fn reason(&self) -> String {
         match self {
@@ -441,7 +402,6 @@ impl Refusal {
         }
     }
 
-    /// The refused key itself.
     #[must_use]
     pub fn sequence(&self) -> &str {
         match self {
@@ -455,12 +415,10 @@ impl Refusal {
     }
 }
 
-/// Handles a key while a row listens. Returns whether the key was consumed.
 pub fn capture(state: &mut State, event: &KeyEvent) -> bool {
     let Some(listening) = state.nav.help_capture.clone() else {
         return false;
     };
-    // A typed sequence arrives through the row's field, not as a key event.
     if listening.typed {
         return false;
     }
@@ -469,7 +427,6 @@ pub fn capture(state: &mut State, event: &KeyEvent) -> bool {
         state.nav.help_capture = None;
         return true;
     }
-    // Tab gives the keyboard back, so it still moves focus.
     if matches!(event.key, Key::Tab) {
         state.nav.help_capture = None;
         return false;
@@ -493,7 +450,6 @@ pub fn capture(state: &mut State, event: &KeyEvent) -> bool {
     true
 }
 
-/// Binds one written sequence, reporting why it was refused.
 pub fn bind(state: &mut State, action: Action, text: &str) -> Option<Refusal> {
     let typed = text.trim();
     let Some((mods, key)) = split_sequence(typed) else {
@@ -502,7 +458,6 @@ pub fn bind(state: &mut State, action: Action, text: &str) -> Option<Refusal> {
     if !is_key(typed) {
         return Some(Refusal::NotAKey(typed.to_owned()));
     }
-    // A shifted digit already names the symbol it types: "@", not "shift+2".
     if mods.shift && key.chars().count() == 1 {
         let shifted = key
             .chars()
@@ -525,8 +480,6 @@ pub fn bind(state: &mut State, action: Action, text: &str) -> Option<Refusal> {
             reason: "Enter shows the answer",
         });
     }
-    // Save note runs before a focused field edits keys, so a bare letter
-    // would make that letter impossible to type, and Escape cancels the edit.
     if action == Action::SaveNote {
         if !(mods.cmd || mods.ctrl || mods.alt) {
             return Some(Refusal::NeedsModifier(sequence));
@@ -548,7 +501,6 @@ pub fn bind(state: &mut State, action: Action, text: &str) -> Option<Refusal> {
     None
 }
 
-/// Binds the sequence a touch device typed into the row's field.
 pub fn submit_typed(state: &mut State, action: Action) {
     let typed = state.nav.help_draft.text.trim().to_owned();
     if typed.is_empty() {
@@ -586,8 +538,6 @@ fn refuse(
     true
 }
 
-/// Starts or stops listening for a row's new key. A touch device types the
-/// sequence instead, because it has no key to press.
 pub fn listen(state: &mut State, action: Action, typed: bool) {
     state.nav.help_draft = rune::TextEdit::new(String::new());
     state.nav.help_capture = (state.nav.help_capture.is_none()
@@ -604,7 +554,6 @@ pub fn listen(state: &mut State, action: Action, typed: bool) {
     });
 }
 
-/// The `QKeySequence` one key event binds, e.g. `ctrl+shift+k` or `escape`.
 #[must_use]
 #[expect(
     clippy::wildcard_enum_match_arm,
@@ -612,7 +561,6 @@ pub fn listen(state: &mut State, action: Action, typed: bool) {
 )]
 fn sequence(event: &KeyEvent) -> Option<String> {
     let mut parts = Vec::new();
-    // `cmd` is the platform's primary modifier: ⌘ on macOS, Ctrl elsewhere.
     if event.mods.cmd || matches!(event.key, Key::Command(_)) {
         parts.push(String::from("ctrl"));
     }
@@ -625,7 +573,6 @@ fn sequence(event: &KeyEvent) -> Option<String> {
         Key::Command(ch) => (!ch.is_ascii_alphanumeric()).then_some(*ch),
         _ => None,
     };
-    // A symbol carries the modifiers that typed it, so Shift stays out of it.
     if event.mods.shift && symbol.is_none() {
         parts.push(String::from("shift"));
     }
@@ -658,8 +605,6 @@ fn sequence(event: &KeyEvent) -> Option<String> {
     Some(parts.join("+"))
 }
 
-/// One spelling of a binding, so `esc` and `escape`, or `cmd+k` and
-/// `ctrl+k`, compare and store as the same key.
 #[must_use]
 pub fn canonical(sequence: &str) -> Option<String> {
     let (mods, key) = split_sequence(sequence)?;
@@ -688,7 +633,6 @@ fn canonical_key(key: &str) -> Option<String> {
     Some(String::from(*named_key(&lower)?.aliases.first()?))
 }
 
-/// Parses the modifier names of one `QKeySequence`, in order.
 fn parse_modifiers(parts: &[&str]) -> Option<Mods> {
     let mut mods = Mods::default();
     for modifier in parts {
@@ -703,13 +647,11 @@ fn parse_modifiers(parts: &[&str]) -> Option<Mods> {
     Some(mods)
 }
 
-/// Splits one Anki `QKeySequence` into its modifiers and key name.
 fn split_sequence(sequence: &str) -> Option<(Mods, &str)> {
     let trimmed = sequence.trim();
     if trimmed.is_empty() {
         return None;
     }
-    // A trailing "+" is the plus key itself: "Ctrl++".
     if trimmed == "+" {
         return Some((Mods::default(), "+"));
     }
@@ -770,7 +712,6 @@ impl NamedKey {
     }
 }
 
-/// Aliases, key variant, and display label for every named key.
 struct NamedEntry {
     aliases: &'static [&'static str],
     key: NamedKey,
@@ -860,7 +801,6 @@ fn function_key_number(lower_name: &str) -> Option<u8> {
     lower_name.strip_prefix('f')?.parse().ok()
 }
 
-/// Whether a sequence names one key, with optional modifiers.
 #[must_use]
 pub fn is_key(sequence: &str) -> bool {
     let Some((_, key)) = split_sequence(sequence) else {
@@ -873,9 +813,6 @@ pub fn is_key(sequence: &str) -> bool {
     function_key_number(&lower).is_some() || named_key(&lower).is_some()
 }
 
-/// Matches one `QKeySequence` against a key event. The modifiers the sequence
-/// names must be held and the rest must not; the primary modifier is `cmd` on
-/// macOS and Ctrl elsewhere.
 #[expect(
     clippy::wildcard_enum_match_arm,
     reason = "only the named keys can match; every other key falls through"
@@ -890,10 +827,7 @@ pub fn matches(sequence: &str, event: &KeyEvent) -> bool {
     }
     if key.chars().count() == 1 {
         let wanted_char = key.chars().next().map(|ch| ch.to_ascii_lowercase());
-        // A symbol carries the modifiers that typed it: Shift+2 types "@" on a
-        // US layout, AltGr+Q on a German one. So a symbol the sequence names
-        // without Shift or Alt matches whatever produced that character, while
-        // letters, digits and the primary modifier stay exact.
+        // Shift+2 types @ on a US layout and AltGr+Q on a German one, so a named symbol matches whatever produced that character.
         let symbol = wanted_char.is_some_and(|ch| !ch.is_ascii_alphanumeric());
         let bare = !wanted.shift && !wanted.alt;
         if !(symbol && bare)
@@ -918,8 +852,6 @@ pub fn matches(sequence: &str, event: &KeyEvent) -> bool {
     named_key(&named).is_some_and(|entry| entry.key.matches(event))
 }
 
-/// The label a shortcut shows on a button and in the sheet: "ctrl+shift+k"
-/// reads as "Ctrl+Shift+K".
 #[must_use]
 pub fn display(sequence: &str) -> String {
     let Some((mods, key)) = split_sequence(sequence) else {

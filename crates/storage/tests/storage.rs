@@ -1,5 +1,4 @@
 #![expect(clippy::expect_used, reason = "test setup panics on failure")]
-//! Integration tests for the Anki-compatible collection store.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -90,8 +89,6 @@ fn due_queries_use_their_queue_indexes() {
             .map(|row| row.expect("row"))
             .collect()
     };
-    // Learning cards order by due and time window, new cards by template then
-    // position. Both walk an index instead of sorting the whole queue.
     let learning = plan(
         "EXPLAIN QUERY PLAN SELECT id FROM cards WHERE queue = ?1 AND due <= ?2 \
          ORDER BY due, id LIMIT ?3",
@@ -114,8 +111,6 @@ fn due_queries_use_their_queue_indexes() {
         "{new:?}"
     );
     {
-        // Creating over an existing collection, and opening a missing one,
-        // both fail instead of clobbering or inventing a file.
         let (_directory, path) = fixture();
         assert!(matches!(
             Collection::create(&path),
@@ -255,16 +250,12 @@ fn open_read_only_reads_uncheckpointed_legacy_wal_without_writing() {
     let store = Collection::open_read_only(&path).expect("open read only");
     assert!(store.is_read_only());
     assert_eq!(store.path(), path);
-    // The legacy upgrade runs on the private copy, so reads see the same
-    // scheduler rows a writable open would produce.
     let card = store.card(card_id).expect("card").expect("card exists");
     assert_eq!(card.card_type, CardType::Relearning);
     assert_eq!(card.queue, CardQueue::Learning);
     assert_eq!(card.factor, 2_500);
     let log = store.revlog(log_id).expect("revlog").expect("log exists");
     assert_eq!(log.ease, 3);
-    // Scheduler interpretation is compared with a writable open below, which
-    // avoids host-timezone assumptions about when v1 and v2 timings differ.
     let timing = store.timing(1_685_412_000).expect("timing");
     assert_eq!(file_hashes(directory.path()), before);
 
@@ -293,7 +284,6 @@ fn open_read_only_reads_uncheckpointed_legacy_wal_without_writing() {
     assert_eq!(configuration["schedVer"], 1);
     drop(conn);
 
-    // A writable open performs the same upgrade on disk and must agree.
     let writable = Collection::open(&path).expect("writable open");
     assert_eq!(writable.timing(1_685_412_000).expect("timing"), timing);
     let writable_card = writable.card(card_id).expect("card").expect("card");
@@ -301,8 +291,6 @@ fn open_read_only_reads_uncheckpointed_legacy_wal_without_writing() {
     let writable_log = writable.revlog(log_id).expect("revlog").expect("log");
     assert_eq!(writable_log.ease, 3);
 
-    // A modern collection needs no upgrade, so only the live-WAL check can
-    // route this read to the copy. The uncheckpointed card must be visible.
     let modern_id = 42_i64;
     writer
         .execute_batch(
@@ -324,7 +312,6 @@ fn open_read_only_reads_uncheckpointed_legacy_wal_without_writing() {
     assert_eq!(modern_card.factor, 2_600);
     modern.close().expect("close modern");
     {
-        // A scheduler v1 collection upgrades its cards and revlog eases.
         let (_directory, path) = fixture();
         let card_id = {
             let mut store = Collection::open(&path).expect("open");
@@ -399,9 +386,6 @@ fn open_read_only_reads_uncheckpointed_legacy_wal_without_writing() {
 fn create_deck_skips_an_id_already_used_by_a_deck() {
     let (_directory, path) = fixture();
 
-    // A notes row far in the future makes fresh_id return first_id
-    // deterministically, which is what a second process at the same
-    // frozen millisecond would allocate. A deck already holds that id.
     let first_id = now_secs()
         .saturating_mul(1_000)
         .saturating_add(1_000_000_001);
@@ -780,8 +764,6 @@ pub const fn decision_time(decision: &ReviewDecision, fallback: i64) -> i64 {
     secs.saturating_mul(1_000)
 }
 
-/// The expected matches below come from running the same card shapes through
-/// Anki 26.09 and asking it for each query.
 #[test]
 fn prop_due_and_ivl_match_anki() {
     let (_directory, path) = fixture();
@@ -864,9 +846,6 @@ fn prop_due_and_ivl_match_anki() {
     assert!(store.find_cards("prop:ease>2").is_err());
 }
 
-/// Operator results below follow the Anki meanings: young review cards have
-/// interval under 21 days and mature ones 21 or more, added and edited count
-/// days back from the next day boundary, and rated reads the review log.
 #[test]
 #[expect(
     clippy::too_many_lines,
@@ -907,7 +886,6 @@ fn search_operators_match_anki_meanings() {
     let card = |label: &str| card_ids[label];
     {
         let conn = Connection::open(&path).expect("write connection");
-        // (label, type, ivl, reps, lapses)
         for (label, card_type, ivl, reps, lapses) in [
             ("A", 2, 25, 12, 3),
             ("B", 2, 10, 4, 1),
@@ -1007,8 +985,6 @@ fn search_operators_match_anki_meanings() {
         assert!(store.find_cards(query).is_err(), "{query}");
     }
     {
-        // Grammar: implicit AND, OR precedence, negation, and groups, end
-        // to end through find_cards.
         let (_directory, path) = fixture();
         let mut store = Collection::open(&path).expect("open");
         let mut labels = BTreeMap::new();
@@ -1163,8 +1139,6 @@ fn guarantee_counts_each_introduction_once_in_nested_decks() {
         .expect("write preset");
     let parent = store.create_deck("Parent").expect("parent");
     let child = store.create_deck("Parent::Child").expect("child");
-    // Answers increment the studied deck and every ancestor. One card
-    // introduced in the child today shows as one on both decks.
     mark_introduced(&store, child.id, 1);
     mark_introduced(&store, parent.id, 1);
     add_notes(&mut store, child.id, 5);
@@ -1175,7 +1149,6 @@ fn guarantee_counts_each_introduction_once_in_nested_decks() {
         .count();
     assert_eq!(new_in_child, 1);
     {
-        // A child preset guarantee survives a spent root preset.
         let (_directory, path) = fixture();
         let mut store = Collection::open(&path).expect("open");
         store
@@ -1277,7 +1250,6 @@ fn reschedule_rewrites_due_after_a_retention_change() {
         0
     );
     {
-        // The minimum beats a parent deck override of zero.
         let (_directory, path) = fixture();
         let mut store = Collection::open(&path).expect("open");
         store
@@ -1309,7 +1281,6 @@ fn reschedule_rewrites_due_after_a_retention_change() {
         assert_eq!(new_in_child, 2);
     }
     {
-        // A guarantee spent in a sibling deck reduces the selected deck.
         let (_directory, path) = fixture();
         let mut store = Collection::open(&path).expect("open");
         store
@@ -1350,8 +1321,6 @@ fn forecast_counts_cards_done_today_once() {
         .saturating_sub(86_400)
         .saturating_mul(1_000);
     let conn = Connection::open(&path).expect("connection");
-    // The done card was answered twice today and rescheduled out of today. The
-    // later card is still due today and only has manual and rescheduled rows today.
     conn.execute(
         "UPDATE cards SET type = 2, queue = 2, due = ?1 WHERE id = ?2",
         rusqlite::params![today.saturating_add(5), done],

@@ -1,5 +1,3 @@
-//! Measured layout and type tokens for the new-card form.
-
 use crate::theme::Space;
 use rune::tok::{Family, TextStyle};
 
@@ -23,7 +21,6 @@ pub const TYPE_GAP: Space = Space::RELATED;
 pub const TYPE_MIN_W: f32 = 180.0;
 pub const TYPE_CARD_H: f32 = 88.0;
 pub const TYPE_PAD: Space = Space::BLOCK;
-/// Side padding of a note type card, tight enough that a stock name fits.
 pub const TYPE_SIDE_PAD: Space = Space::RELATED;
 pub const PREVIEW_W: f32 = 400.0;
 pub const PREVIEW_PAD: Space = Space::SECTION;
@@ -36,8 +33,6 @@ pub const TOOLBAR_PAD_Y: Space = Space::RELATED;
 pub const TOOLBAR_BUTTON_H: f32 = 44.0;
 pub const FIELD_PAD: Space = Space::BLOCK;
 pub const FIELD_MIN_H: f32 = 104.0;
-/// A field's label row and the gap under it. The preview rail clears this much
-/// so its outline sits level with the first field's outline.
 pub const FIELD_LABEL_OFFSET: Space = Space::SECTION;
 pub const BACK_MIN_H: f32 = 80.0;
 pub const FOOTER_PAD_TOP: Space = Space::units(5);
@@ -58,101 +53,83 @@ pub const OCCLUSION_HEADER_MB: Space = Space::BLOCK;
 pub const OCCLUSION_LABEL_GAP: Space = Space::GROUP;
 pub const MASK_HANDLE_SIZE: f32 = 22.0;
 pub const CLOZE_SPAN_PAD_X: f32 = 6.0;
-/// Hit size of the remove handle. Rune hit-tests the element rect itself, so the
-/// 44px target is a transparent wrapper around the 22px visual circle.
 pub const MASK_HIT_SIZE: f32 = 44.0;
 
-/// Any size and weight in the form's font stack.
 #[must_use]
 pub(super) const fn font(size: f32, weight: f32) -> TextStyle {
     TextStyle::new(size, weight).family(Family::Named("Inter, Liberation Sans"))
 }
 
-/// Page title.
 #[must_use]
 pub const fn title() -> TextStyle {
     font(28.0, 700.0).lh(34.0).tracking(-0.28)
 }
 
-/// Section label, rendered in uppercase by the caller.
 #[must_use]
 pub const fn section() -> TextStyle {
     font(13.0, 600.0).lh(16.0).tracking(0.78)
 }
 
-/// Deck button eyebrow, rendered in uppercase by the caller.
 #[must_use]
 pub const fn deck_eyebrow() -> TextStyle {
     font(11.0, 600.0).tracking(0.66)
 }
 
-/// Note type card title.
 #[must_use]
 pub const fn type_title() -> TextStyle {
     font(15.0, 600.0).lh(19.0)
 }
 
-/// Deck name.
 #[must_use]
 pub const fn deck_name() -> TextStyle {
     font(15.0, 600.0).lh(19.0)
 }
 
-/// Field label.
 #[must_use]
 pub const fn field_label() -> TextStyle {
     font(13.0, 600.0).lh(16.0)
 }
 
-/// Field editor text.
 #[must_use]
 pub const fn field_text() -> TextStyle {
     font(16.0, 400.0).lh(27.2)
 }
 
-/// Toolbar button label.
 #[must_use]
 pub const fn toolbar_button() -> TextStyle {
     font(14.0, 600.0).lh(17.0)
 }
 
-/// Keyboard shortcut label.
 #[must_use]
 pub const fn keycap() -> TextStyle {
     font(12.0, 500.0)
 }
 
-/// Preview panel heading.
 #[must_use]
 pub const fn preview_heading() -> TextStyle {
     font(18.0, 600.0).lh(21.0)
 }
 
-/// Preview question and answer text.
 #[must_use]
 pub const fn preview_body() -> TextStyle {
     font(22.0, 400.0).lh(33.0)
 }
 
-/// Footer helper text.
 #[must_use]
 pub const fn footer_muted() -> TextStyle {
     font(14.0, 400.0).lh(17.0)
 }
 
-/// Occlusion editor heading, rendered in uppercase by the caller.
 #[must_use]
 pub const fn occlusion_heading() -> TextStyle {
     font(13.0, 600.0).tracking(0.78)
 }
 
-/// Occlusion mode title.
 #[must_use]
 pub const fn mode_title() -> TextStyle {
     font(14.0, 600.0).lh(17.0)
 }
 
-/// Occlusion text editor text.
 #[must_use]
 pub const fn occlusion_text() -> TextStyle {
     font(16.0, 400.0).lh(25.6)

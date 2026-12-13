@@ -301,8 +301,6 @@ def main():
     try:
         if command == "import":
             col.set_config("fsrs", True)
-            # Both sides balance reviews, so replay compares the same
-            # scheduling rules.
             col.set_config("loadBalancerEnabled", True)
             request = ImportAnkiPackageRequest(
                 package_path=sys.argv[3],
@@ -1408,9 +1406,6 @@ def filtered_scenario(plan, helper, python, anki_collection, ranki_bin,
     checkpoint("filtered empty")
     rebuild("Parity filtered")
     checkpoint("filtered rebuild")
-    # A filtered deck only draws cards that are not in another one, and Anki
-    # refuses the build when the search matches nothing. Hand the cards back
-    # first, so a small deck still fills the preview deck.
     empty("Parity filtered")
     checkpoint("filtered handed back")
     create(filtered_spec("Parity preview",
@@ -1490,9 +1485,6 @@ def run_stage(plan, stage, deck, ranki_bin, work, base_env):
             "ranki_sha256": sha256_file(ranki_export),
         }
         if stage == "export":
-            # Judge both packages with the reference importer. Anki reads its
-            # own package and Ranki's, so archive layout and the stub
-            # collection neither help nor hurt the comparison.
             imported = {}
             for name, package in (("anki", anki_export), ("ranki", ranki_export)):
                 target = work / f"export-{name}"
@@ -1741,8 +1733,6 @@ def command_report(args):
                                     signature_for(findings)), {}).get("occurrences", 0) + 1,
                                 plan.get("repository", ""))
         if payload["key"] in current:
-            # The key already covers stage, deck bytes and signature, so two
-            # shards that reach it describe one finding.
             continue
         current[payload["key"]] = payload
         write_json(payload_dir / f"{payload['key']}.json", payload)

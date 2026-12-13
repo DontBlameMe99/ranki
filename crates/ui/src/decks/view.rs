@@ -1,5 +1,3 @@
-//! Deck table: visible rows, row rendering, and the empty state.
-
 use crate::components::Tip;
 use std::{borrow::Cow, collections::HashSet, sync::Arc};
 
@@ -25,11 +23,9 @@ use super::{
 };
 
 const ROW_HEIGHT_ESTIMATE: f32 = 60.0;
-/// Height of a deck at the top level, and of a subdeck under it.
 const TOP_ROW_HEIGHT: f32 = 68.0;
 const SUB_ROW_HEIGHT: f32 = 56.0;
 
-/// How tall the row for a deck at this depth stands.
 const fn row_height(depth: usize) -> f32 {
     if depth == 0 {
         TOP_ROW_HEIGHT
@@ -37,20 +33,12 @@ const fn row_height(depth: usize) -> f32 {
         SUB_ROW_HEIGHT
     }
 }
-/// Horizontal padding inside a deck row.
 const ROW_PAD_LEFT: Space = Space::BLOCK;
 const ROW_PAD_RIGHT: Space = Space::RELATED;
-/// Width of the chevron column. Every nested row keeps it, child or not, so
-/// names at one depth line up.
 const CHEVRON_COLUMN: f32 = 44.0;
-/// Side of the deck's color tile, drawn on every row.
 const DECK_TILE: f32 = 36.0;
-/// Offset each level of nesting adds.
 const INDENT_STEP: f32 = 16.0;
-/// Width of the rule that marks one level of nesting.
 const GUIDE_WIDTH: f32 = 2.0;
-/// Room a deck name keeps, so a deep chain never squeezes it off the row.
-/// A phone has less width to give, and takes the smaller figure.
 const NAME_MIN_WIDTH: f32 = 96.0;
 const COMPACT_NAME_MIN_WIDTH: f32 = 72.0;
 
@@ -81,8 +69,6 @@ impl State {
         self.sync_rows(state);
         let count = self.rows.borrow().len();
         if count == 0 {
-            // A read that is still in flight holds the panel open instead of
-            // offering to create the first deck.
             return if state.startup_load.pending() {
                 pending(style)
             } else {
@@ -135,9 +121,6 @@ impl State {
                     );
                 },
             );
-        // Rows sit in a growth stack keyed by deck path, the shape the browse
-        // table uses, so a deck folds its subdecks shut instead of dropping
-        // them on the row below. The stack draws only the rows it shows.
         let offsets = { self.offsets.borrow().clone() };
         let rows = col()
             .key("decks-rows")
@@ -277,9 +260,6 @@ fn deck_row(
     if let Some(id) = row_id {
         line = line.data(RowHit(id));
     }
-    // A rule per level from this row's own up, so the level a deck hangs
-    // from keeps its column marked. Levels past the room share an offset, so
-    // equal positions draw one rule.
     let mut drawn = None;
     for level in 1..=depth {
         let x = columns.guide(level);
@@ -404,8 +384,6 @@ fn name_cell(
                 }),
         ));
     } else {
-        // A deck with nothing to fold keeps the chevron's room, so its name
-        // starts where a parent's does.
         name = name.child(el().w(CHEVRON_COLUMN));
     }
     name = name.child(components::icon_tile(
@@ -416,8 +394,6 @@ fn name_cell(
             &icons::DECK_BOOK
         },
     ));
-    // The exam chip rides with the name so the date reads as part of the
-    // title.
     let label = row()
         .items_center()
         .gap_by(Space::GROUP)
@@ -436,8 +412,6 @@ fn name_cell(
         .children(chip.map(|label| {
             chip_pill(format!("exam-chip-{}", deck_row.path), label, colors)
         }));
-    // A grown line takes no height in a column, so the stacked lines stay
-    // ungrown and only a line that shares the row with a count grows.
     let meta = || {
         text(&deck_row.meta)
             .font(theme::text_style(13.0, 400.0))
@@ -446,8 +420,6 @@ fn name_cell(
             .min_w(0.0)
             .help_when_truncated(deck_row.meta.clone())
     };
-    // A phone has no room for a card count beside the name, and a deck at the
-    // top level stacks it under the name, so the name keeps the width.
     if depth == 0 || columns.compact {
         name.child(
             col()
@@ -462,13 +434,10 @@ fn name_cell(
     }
 }
 
-/// The chip at phone width: the days left, without the pace detail, so the
-/// deck name keeps room on its line.
 fn chip_days(label: &str) -> String {
     label.split(" - ").next().unwrap_or(label).to_owned()
 }
 
-/// The exam chip a deck row shows.
 fn chip_pill(key: String, label: &str, colors: theme::Palette) -> El {
     row()
         .key(key)
@@ -553,7 +522,6 @@ fn row_actions(
                     let at = tx.press_point().map(|press| press.window());
                     open_menu(state, id, at, true);
                 })
-                // Opens on press down, like the row's right click.
                 .press_on_down(),
         ));
     }
@@ -567,7 +535,6 @@ struct Columns {
     review: f32,
     compact: bool,
     action: f32,
-    /// Furthest a nested name moves right before the name loses its room.
     max_indent: f32,
 }
 
@@ -596,9 +563,6 @@ impl Columns {
         columns
     }
 
-    /// How far the indent can reach in this row width, once the chevron and a
-    /// readable name have their room. A chain deeper than this shares the last
-    /// offset instead of pushing the name out of the row.
     fn indent_room(&self, content: f32) -> f32 {
         let counts = if self.compact {
             self.action
@@ -625,15 +589,10 @@ impl Columns {
             .max(0.0)
     }
 
-    /// X of the rule that marks where one level of nesting starts: the left
-    /// of that level's chevron slot. A pin is placed from the row's padding
-    /// box, so this is 16 points left of the chevron's own middle.
     fn guide(&self, level: usize) -> f32 {
         self.indent(level) + CHEVRON_COLUMN * 0.5
     }
 
-    /// Where a row's chevron column starts, so each level of nesting sits one
-    /// step right of the level above it.
     fn indent(&self, depth: usize) -> f32 {
         let levels = f32::from(u16::try_from(depth).unwrap_or(u16::MAX));
         (INDENT_STEP * levels).min(self.max_indent)

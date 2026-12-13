@@ -1,5 +1,3 @@
-//! CSV import: preview the rows, choose a deck and note type, map columns.
-
 use std::{
     cmp::Reverse,
     path::{Path, PathBuf},
@@ -21,10 +19,8 @@ use super::{archive::spawn_archive, state::ArchiveJob, state_colors};
 use crate::theme::Pad;
 use crate::theme::Space;
 
-/// How many records the preview shows under the header.
 const PREVIEW_ROWS: usize = 3;
 
-/// A parsed note file waiting for a deck, a note type, and a column mapping.
 pub struct Import {
     pub path: PathBuf,
     pub csv: Csv,
@@ -33,7 +29,6 @@ pub struct Import {
     pub mapping: Vec<Option<usize>>,
 }
 
-/// Reads the file and opens the import dialog.
 pub(super) fn open(state: &mut AppState, path: &Path) {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
@@ -72,8 +67,6 @@ pub(super) fn open(state: &mut AppState, path: &Path) {
         return;
     };
     if csv.has_header && !header_matches_fields(&csv.header, &model.fields) {
-        // No header name matches a field of the chosen note type, so the
-        // first record is data. The dialog says so instead of eating it.
         let mut first = csv.header.clone();
         if csv.directives.html == Some(false) {
             for field in &mut first {
@@ -128,8 +121,6 @@ fn header_matches_fields(header: &[String], fields: &[String]) -> bool {
     })
 }
 
-/// The note type whose fields match the most header names, preferring the
-/// earlier one on a tie.
 fn matching_model<'a>(
     models: &'a [NoteModel],
     header: &[String],
@@ -152,7 +143,6 @@ fn matching_model<'a>(
         .map(|(_, model)| model)
 }
 
-/// Seeds the dialog for the headless renderer, without touching the disk.
 pub fn seed_scene(state: &mut AppState) {
     let Ok(csv) = ranki_format::csv::parse(
         b"Front,Back\nCasa,House\nPerro,Dog\nGato,Cat\nLa ventana,The window\n",
@@ -204,7 +194,6 @@ fn close(state: &mut AppState) {
     state.decks_ui.csv = None;
 }
 
-/// What keeps the import from running, in the order the dialog checks it.
 fn blocking(state: &AppState, import: &Import) -> Option<String> {
     if !state.decks.iter().any(|deck| deck.id == import.deck_id) {
         return Some(String::from("Choose a deck"));
@@ -225,9 +214,6 @@ fn blocking(state: &AppState, import: &Import) -> Option<String> {
     .map(|error| error.to_string())
 }
 
-/// One imported note: the dialog choices, overridden per row by any deck or
-/// note type column the file declared, with tags from the file directives
-/// and tags column.
 fn row_note(state: &AppState, import: &Import, columns: &[String]) -> NewNote {
     let deck_id = import
         .csv
@@ -273,7 +259,6 @@ fn row_note(state: &AppState, import: &Import, columns: &[String]) -> NewNote {
         tags: ranki_format::csv::row_tags(&import.csv, columns),
     }
 }
-/// Writes the mapped rows into the collection on a worker thread.
 fn submit(state: &mut AppState) {
     if state.import_running {
         state.toast(
@@ -314,10 +299,6 @@ fn submit(state: &mut AppState) {
     );
 }
 
-/// Adds every note through the store, so the note type makes the cards.
-///
-/// A row that stores as a duplicate or without a first field is skipped. Any
-/// other failure stops the import and says how far it got.
 pub(super) fn write_notes(
     collection: &Path,
     notes: &[NewNote],
@@ -372,7 +353,6 @@ fn is_row_problem(error: &ranki_model::StoreError) -> bool {
     }
 }
 
-/// The import dialog, or nothing while it is closed.
 pub(super) fn dialog(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
     let Some(import) = state.decks_ui.csv.as_ref() else {
         return;
@@ -383,8 +363,6 @@ pub(super) fn dialog(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
         .w_full()
         .gap_by(Space::BLOCK)
         .pad_x(Space::SECTION)
-        // A scroll viewport sizes its scrollable height to its last child, so
-        // the space above the buttons sits on the content it scrolls.
         .pad_b(Space::BLOCK)
         .child(
             text(format!(
@@ -652,7 +630,6 @@ fn file_name(path: &Path) -> String {
     )
 }
 
-/// What the preview must not hide: which reading mode ran for this file.
 fn mode_suffix(csv: &Csv) -> String {
     let mut suffix = String::new();
     if csv.directives.named_columns {
@@ -759,8 +736,6 @@ mod tests {
         assert_eq!(store.stats(Some(deck), 0).unwrap().total_cards, 2);
         assert!(dir.path().join("collection.anki2").is_file());
         {
-            // Directives and headerless files land tags and fields through
-            // the screen's open path.
             use std::fs;
 
             use super::open;

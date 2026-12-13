@@ -1,19 +1,12 @@
-//! Right-click menu rows.
-
 use rune::{Icon, Tx};
 use rune_kit as kit;
 
 use crate::app::State as AppState;
 
-/// A menu row with the icon that sits before its label.
-///
-/// Every row in this crate is built here, so each one gets an icon and shares
-/// the same left edge.
 pub fn item(label: impl Into<String>, icon: &'static Icon) -> kit::MenuItem {
     kit::MenuItem::new(label).icon(icon)
 }
 
-/// A menu row that closes the Browse card menu, then runs `handler`.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,

@@ -5,7 +5,6 @@ use rusqlite::Error as DbError;
 use serde_json::Error as JsonError;
 use zip::result::ZipError;
 
-/// An error produced while reading or writing an Anki package.
 #[derive(Debug, thiserror::Error)]
 #[error("{message}{}", source.as_ref().map(|error| format!(": {error}")).unwrap_or_default())]
 pub struct FormatError {
@@ -45,10 +44,6 @@ pub fn db_error(
     move |error| FormatError::with_source(context, error)
 }
 
-/// Every row `sql` returns on `connection`, mapped by `mapper`.
-///
-/// Prepare, query, and row errors all carry `label`, matching the sites this
-/// replaces.
 #[expect(
     clippy::too_many_arguments,
     reason = "a query needs the connection, the sql, its error label and the row mapper"

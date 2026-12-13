@@ -1,5 +1,3 @@
-//! The review window subcommand.
-
 use ranki_storage::ReopeningCollection;
 use ranki_sync::SyncOutcome;
 use std::sync::{Arc, Mutex};
@@ -88,12 +86,6 @@ pub fn open_gui(
     Ok(latest_guard.clone())
 }
 
-/// Runs the launch backup and any due optimizer pass beside the window.
-///
-/// Both work on the whole collection and can take seconds on a large one, so
-/// they start after the window is up instead of holding it shut. The pass
-/// publishes the weights it fitted, and the window adopts them for the rest of
-/// this session, which is what the pass is for.
 fn spawn_startup_work(
     config_state: &Arc<Mutex<config::Config>>,
     config: &config::Config,
@@ -125,10 +117,6 @@ fn spawn_startup_work(
     update
 }
 
-/// Fits new scheduler weights from the review log and stores them.
-///
-/// The fit runs on a copy of the config, so a settings write from the window
-/// never waits for it. Only the fitted section is written back.
 fn fit_scheduler(
     shared: &Arc<Mutex<config::Config>>,
     settings: &config::Settings,

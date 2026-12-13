@@ -1,19 +1,14 @@
-//! Cloze deletions: masking, revealing, and inactive text for one card side.
-
 use crate::card_view::content::{ClozeKind, ClozeSegment, Side};
 
-/// A cloze match together with its source range in the rendered markup.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClozeSpan {
     pub start: usize,
     pub end: usize,
-    /// Source range whose text matches `segment.text`, when it does.
     pub label_start: usize,
     pub label_end: usize,
     pub segment: ClozeSegment,
 }
 
-/// Renders a cloze field for a one-based card number and side, keeping ranges.
 #[must_use]
 pub fn cloze_spans(text: &str, ordinal: u16, side: Side) -> Vec<ClozeSpan> {
     let number = ordinal.saturating_add(1);
@@ -94,7 +89,6 @@ pub fn cloze_spans(text: &str, ordinal: u16, side: Side) -> Vec<ClozeSpan> {
     spans
 }
 
-/// Renders a cloze field for a one-based card number and side.
 #[must_use]
 pub fn cloze_segments(
     text: &str,

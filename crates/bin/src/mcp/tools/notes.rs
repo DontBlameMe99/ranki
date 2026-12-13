@@ -1,5 +1,3 @@
-//! Note tools: reading, adding, and updating notes.
-
 use ranki_model::Store;
 use rmcp::Json;
 

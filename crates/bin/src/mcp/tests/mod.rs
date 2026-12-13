@@ -1,5 +1,3 @@
-//! Shared fixtures and the registry-level checks for the MCP server.
-
 mod errors;
 mod package;
 mod serve;

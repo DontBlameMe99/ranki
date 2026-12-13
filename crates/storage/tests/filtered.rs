@@ -1,5 +1,4 @@
 #![expect(clippy::expect_used, reason = "test setup panics on failure")]
-//! Filtered deck behaviour: gathering, ordering, preview and emptying.
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -54,7 +53,6 @@ fn term(search: &str, limit: u32, order: FilteredOrder) -> FilteredSearchTerm {
     }
 }
 
-/// The columns that decide whether a card is in a filtered deck.
 #[derive(Debug, PartialEq)]
 struct CardState {
     deck: Id,
@@ -123,10 +121,6 @@ fn now_secs() -> i64 {
     .expect("timestamp")
 }
 
-/// Builds three review cards and returns their ids in gather order.
-///
-/// A is stable and recently reviewed. B is fragile and reviewed long ago.
-/// C sits between them on both axes. D is new, without memory state.
 fn ordered_ids(order: FilteredOrder) -> Vec<usize> {
     let (_directory, path) = fixture();
     let now = now_secs();
@@ -208,7 +202,6 @@ fn ordered_ids(order: FilteredOrder) -> Vec<usize> {
 
 #[test]
 fn retrievability_orders_use_memory_state() {
-    // Creation order is A, B, C. Ascending retrievability is B, C, A.
     assert_eq!(
         ordered_ids(FilteredOrder::RetrievabilityAscending),
         [3, 1, 2, 0]
@@ -217,8 +210,6 @@ fn retrievability_orders_use_memory_state() {
         ordered_ids(FilteredOrder::RetrievabilityDescending),
         [0, 2, 1, 3]
     );
-    // Stored retentions are A 0.9, B 0.7, and C 0.99, so relative
-    // retrievability puts C first despite middling retrievability.
     assert_eq!(
         ordered_ids(FilteredOrder::RelativeOverdueness),
         [2, 1, 0, 3]

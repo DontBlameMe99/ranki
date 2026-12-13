@@ -1,5 +1,3 @@
-//! Markup toolbar that wraps the selected field text in Anki markup.
-
 use crate::components::Tip;
 use ranki_model::{MathSyntax, NoteModel};
 use rune::{Color, El, Icon, Span, Tx, el, rich, row, text};
@@ -35,7 +33,6 @@ pub(super) fn wrap_markup(
     }
 }
 
-/// Formatting buttons that wrap the current selection in Anki markup.
 pub(super) fn toolbar(state: &AppState, colors: Palette, index: usize) -> El {
     let mut row_el = row()
         .pad_y(s::TOOLBAR_PAD_Y)
@@ -97,7 +94,6 @@ pub(super) fn toolbar(state: &AppState, colors: Palette, index: usize) -> El {
     row_el
 }
 
-/// The shades every plain toolbar button wears.
 pub(super) fn plain_shades(colors: Palette) -> components::Shades {
     components::Shades {
         border: colors.surface0,

@@ -1,6 +1,3 @@
-//! Markup links: the dialog that wraps text in an anchor, and the anchor it
-//! writes.
-
 use rune::{El, Key, KeyEvent, TextStyle, Tx, row, text};
 use rune_kit as kit;
 
@@ -16,7 +13,6 @@ use super::preview::update_preview;
 use crate::theme::Pad;
 use crate::theme::Space;
 
-/// The toolbar button that opens the link dialog for one field.
 pub(super) fn link_button(colors: Palette, index: usize) -> El {
     tool_button(
         "Link",
@@ -43,7 +39,6 @@ pub(super) fn link_button(colors: Palette, index: usize) -> El {
     })
 }
 
-/// The field's selected text, which becomes the link's name.
 fn selected(state: &AppState, index: usize) -> String {
     let Some(field) = state.add.fields.get(index) else {
         return String::new();
@@ -52,8 +47,6 @@ fn selected(state: &AppState, index: usize) -> String {
     field.text.get(start..end).unwrap_or_default().to_owned()
 }
 
-/// Wraps the selection, or inserts the anchor, in field `index`, and hands the
-/// caret back to that field.
 pub(super) fn apply_link(state: &mut AppState, index: usize, tx: &mut Tx) {
     let entered = state.add.link_dest.text.trim();
     if entered.is_empty() {
@@ -75,8 +68,6 @@ pub(super) fn apply_link(state: &mut AppState, index: usize, tx: &mut Tx) {
     tx.focus(format!("add-field-{index}"), false);
 }
 
-/// The address as the anchor stores it: a bare domain gets `https://`, so it
-/// is a link rather than a relative path.
 fn with_scheme(destination: &str) -> String {
     if destination.contains("://")
         || destination.to_ascii_lowercase().starts_with("mailto:")
@@ -87,7 +78,6 @@ fn with_scheme(destination: &str) -> String {
     }
 }
 
-/// The name and destination fields, and the button that writes the anchor.
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,

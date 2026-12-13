@@ -1,8 +1,3 @@
-//! Study ahead: a filtered deck of the cards a deck has coming up next.
-//!
-//! Opening it previews how many cards each day adds, so a week of reviews
-//! cannot turn into one 400 card session by surprise.
-
 use ranki_model::FilteredDeck;
 use ranki_model::FilteredOrder;
 use ranki_model::FilteredSearchTerm;
@@ -21,28 +16,17 @@ use crate::theme::Pad;
 use crate::theme::Space;
 use crate::theme::{self, Bordered, Rounding, Style};
 
-/// Days ahead the dialog opens with.
 const DEFAULT_DAYS: u32 = 7;
-/// Most days ahead the dialog accepts.
 const MAX_DAYS: u32 = 365;
-/// Most cards one filtered deck gathers.
 const MAX_LIMIT: u32 = 9_999;
-/// Day columns the split draws before it folds the rest into one.
 const MAX_DAYS_SHOWN: u32 = 8;
-/// Height of the per-day bars.
 const CHART_HEIGHT: f32 = 148.0;
-/// Height of the tallest bar.
 const CHART_PEAK_HEIGHT: f32 = 92.0;
-/// Height a bar keeps when its day has nothing, so the row stays an axis.
 const CHART_MIN_BAR_HEIGHT: f32 = 6.0;
-/// Widest a bar grows; a narrow dialog just shrinks them.
 const CHART_BAR_WIDTH: f32 = 28.0;
-/// Room the count above a bar takes, so every bar starts at one baseline.
 const CHART_VALUE_HEIGHT: f32 = 16.0;
-/// Room the day label takes, so every label sits on one line.
 const CHART_LABEL_HEIGHT: f32 = 14.0;
 
-/// The dialog's editable form. Closed while `deck` is `None`.
 #[derive(Default)]
 pub struct State {
     deck: Option<Id>,
@@ -55,32 +39,25 @@ pub struct State {
 }
 
 impl State {
-    /// Whether the dialog is on screen.
     #[must_use]
     pub const fn is_open(&self) -> bool {
         self.deck.is_some()
     }
 }
 
-/// What the current days and limit would gather.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Preview {
-    /// Days ahead these counts cover.
     days: u32,
-    /// Cards due on each shown day, starting with today.
     per_day: Vec<usize>,
-    /// Every card due within the chosen days, including the days not shown.
     matched: usize,
 }
 
 impl Preview {
-    /// Cards the filtered deck keeps in total.
     fn gathered(&self, limit: usize) -> usize {
         self.matched.min(limit)
     }
 }
 
-/// Cards the filtered deck keeps, day by day, once the limit applies.
 fn kept_days(per_day: &[usize], limit: usize) -> Vec<usize> {
     let mut left = limit;
     per_day
@@ -93,7 +70,6 @@ fn kept_days(per_day: &[usize], limit: usize) -> Vec<usize> {
         .collect()
 }
 
-/// Opens the dialog for a deck that has nothing due today.
 pub fn open(state: &mut AppState, deck: Id) {
     let Some(name) = state
         .decks
@@ -122,17 +98,10 @@ pub fn open(state: &mut AppState, deck: Id) {
     reload_preview(state);
 }
 
-/// Closes the dialog and drops what it gathered.
 pub fn close(state: &mut AppState) {
     state.study_ahead = State::default();
 }
 
-/// The deck a finished session can study ahead in, when it has cards coming.
-///
-/// Read once, when the stage empties: a deck with nothing left today but
-/// something due tomorrow still gets the offer, and a filtered deck never
-/// does, since gathering from it would borrow its cards again.
-/// The name `store` holds for `deck` right now.
 fn deck_name(store: &dyn Store, deck: Id) -> Option<String> {
     store
         .decks()
@@ -146,8 +115,6 @@ pub fn offer(state: &AppState) -> Option<Id> {
         return None;
     }
     let deck = state.selected?;
-    // Resolved by ID from the store, so a rename still owed cannot pair
-    // this deck with another deck's cards.
     let name = deck_name(state.store.as_ref(), deck)?;
     if state.store.filtered_deck(deck).ok().flatten().is_some() {
         return None;
@@ -160,7 +127,6 @@ pub fn offer(state: &AppState) -> Option<Id> {
         .then_some(deck)
 }
 
-/// Re-reads the days and limit, then recounts the matching cards.
 pub fn reload_preview(state: &mut AppState) {
     let (days, _limit) = match settings(state) {
         Ok(values) => values,
@@ -191,12 +157,10 @@ pub fn reload_preview(state: &mut AppState) {
     }
 }
 
-/// A deck name as a quoted search token.
 fn quoted(name: &str) -> String {
     format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// The search the filtered deck gathers, matching Anki's review ahead.
 fn search(name: &str, days: u32) -> String {
     format!("deck:{} prop:due<={days}", quoted(name))
 }
@@ -219,7 +183,6 @@ fn settings(state: &AppState) -> Result<(u32, u32), String> {
     Ok((days, limit))
 }
 
-/// Counts the cards due on each shown day and in total.
 fn preview(
     store: &dyn Store,
     name: &str,
@@ -251,7 +214,6 @@ fn preview(
     })
 }
 
-/// Builds the filtered deck and opens the session on it.
 pub fn submit(state: &mut AppState, tx: &mut Tx) {
     let (days, limit) = match settings(state) {
         Ok(values) => values,
@@ -278,11 +240,7 @@ pub fn submit(state: &mut AppState, tx: &mut Tx) {
     }
     let reschedule = state.study_ahead.reschedule;
     close(state);
-    // The session opens when the write reports, so it reads the gathered
-    // cards. Inline writes report here, threaded ones in the poll.
     let started = queue_write(state, move |store| {
-        // Resolved here by ID, behind every write queued before this one,
-        // so a rename still owed pairs this deck with its own cards.
         let Some(name) = deck_name(store, deck) else {
             return Outcome::failed(
                 ranki_model::StoreError::NotFound(format!("deck {deck}")),
@@ -319,7 +277,6 @@ pub fn submit(state: &mut AppState, tx: &mut Tx) {
     }
 }
 
-/// What [`create_deck`] asks the store for.
 struct CreateRequest<'a> {
     name: &'a str,
     search: &'a str,
@@ -327,10 +284,6 @@ struct CreateRequest<'a> {
     reschedule: bool,
 }
 
-/// Gathers the cards into a filtered deck and returns its id and card count.
-///
-/// A second run for the same deck refills the deck it made last time instead of
-/// failing on the name.
 fn create_deck(
     store: &mut dyn Store,
     request: &CreateRequest<'_>,
@@ -368,7 +321,6 @@ fn create_deck(
         .map_err(|error| error.to_string())
 }
 
-/// Seeds the dialog with fixture counts, for the headless renderer.
 #[expect(
     clippy::too_many_arguments,
     reason = "the scene fixture passes the deck and the counts it draws"
@@ -389,7 +341,6 @@ pub fn seed_scene(
     }
 }
 
-/// Mounts the dialog above the shell while it is open.
 pub fn overlays(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     if !state.study_ahead.is_open() {
         return;
@@ -401,9 +352,6 @@ pub fn overlays(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
         components::dialog_size(state, cx, 460.0, 720.0);
     let title = format!("Study ahead: {}", state.study_ahead.name);
 
-    // The body scrolls: the split, the fields, and the footer do not fit a
-    // short window, and a dialog that grew past it would push its own actions
-    // off the screen.
     let mut body = col()
         .w_full()
         .gap_by(Space::SECTION)
@@ -475,7 +423,6 @@ fn fields(app: &AppState, kit: &kit::Kit) -> El {
         )
 }
 
-/// The per-day split as bars, then what the limit does to it.
 fn chart(state: &AppState, style: Style) -> El {
     let colors = style.colors;
     let Preview {
@@ -547,7 +494,6 @@ fn day_label(day: u32) -> String {
     }
 }
 
-/// One bar of the split: its count above, the bar, and its day below.
 #[expect(
     clippy::too_many_arguments,
     reason = "a bar is its colors, key, label, count, and the row's peak"

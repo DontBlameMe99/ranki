@@ -21,16 +21,10 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # Nothing in the repository is tracked by LFS at head, and a runner that tries
-  # to smudge a pointer from an old commit fails the checkout.
   GIT_LFS_SKIP_SMUDGE: "1"
-  # Debuginfo and incremental state make the cached build tree several times
-  # larger and slower to produce, and CI never debugs a build.
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
-  # The development profile is optimized for the window, not for a test run: leaving it at
-  # `opt-level = 0` here keeps the job at its speed instead of tripling the compile.
   CARGO_PROFILE_DEV_OPT_LEVEL: "0"
   CARGO_PROFILE_TEST_OPT_LEVEL: "0"
 
@@ -218,11 +212,6 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      # The checks above stub out Gradle, so a failure that only a release build
-      # hits (lint's resource cycle check, for one) would otherwise wait for the
-      # release workflow to surface it. This assembles resources, Kotlin and dex.
-      # The native libraries stay out of it: cargo-ndk packs those for real in
-      # the release workflow.
       - name: Release APK
         run: android/gradlew -p android --no-daemon assembleRelease
 
@@ -232,11 +221,6 @@ jobs:
           shell="$(nix build --no-link --print-out-paths .#devShells.x86_64-linux.ci)"
           nix path-info -r "$shell" | xargs nix-store --export | zstd -3 -T0 > nix-store.zst
 
-  # The flake job only runs after a merge, so a lockfile that moves without
-  # its vendor hash lands on main broken. The fixed-output derivation behind
-  # the hash builds in a couple of minutes, short enough to hold every pull
-  # request to it. It imports no store cache like its siblings do: the output
-  # path is the hash, so a cached path could only ever repeat a right answer.
   vendor:
     name: Vendor hash
     runs-on: ubuntu-24.04
@@ -252,8 +236,6 @@ jobs:
 
       - run: nix build .#checks.x86_64-linux.vendor --print-build-logs
 
-  # The ruleset on main requires a check named exactly `CI`. The work moved
-  # into five jobs, so this one reports their outcome as a single check.
   ci:
     name: CI
     if: always()
@@ -287,8 +269,6 @@ jobs:
       group: ${{ github.event_name == 'pull_request' && format('flake-check-{0}', github.ref) || 'cachix-mutation' }}
       queue: max
     steps:
-      # A manual run can name another ref here, for example the latest
-      # tag, so that exact commit gets built and pushed to the cache.
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.cache_ref }}
@@ -301,11 +281,8 @@ jobs:
             extra-substituters = https://ranki.cachix.org
             extra-trusted-public-keys = ranki.cachix.org-1:HdY7BA6Tc2OMjMlsT/G37gVMOcPPCdRNs5FDX+SRP5k=
 
-      # A pull request never pushes to the cache, so a full build there
-      # would only repeat the build on main after the merge. The dry run
-      # evaluates the package and its whole derivation graph instead. The
-      # vendor hash has its own job above, and the jobs above compile and
-      # test the code itself.
+      # Pull requests never push to the cache, so they evaluate instead of
+      # building for a push that never runs.
       - name: Evaluate the package
         if: github.event_name == 'pull_request'
         run: nix build .#packages.x86_64-linux.default --dry-run --no-link
@@ -315,11 +292,6 @@ jobs:
       # Pushes are explicit and final:
       # one `cachix push` of ./result after the build, uploading its closure
       # minus paths the cache already holds, then a pin for the kept root.
-      # The daemon mode this replaces pushed every path as it was built,
-      # intermediates included. The 857 MiB cargo vendor tree and the
-      # deps-only build rode along inside another path's closure even
-      # though pushFilter excluded them by name, so each lockfile change
-      # added well over a gigabyte to a cache capped at 5 GiB.
       - name: Build the package
         if: github.event_name != 'pull_request'
         run: nix build .#packages.x86_64-linux.default --print-build-logs -o result

@@ -1,4 +1,3 @@
-//! Tags screen: the page header beside the tag list, and the dialog above it.
 #![expect(
     clippy::too_many_arguments,
     reason = "the screen renders one tree of builder elements"
@@ -28,7 +27,6 @@ use super::state::State;
 use crate::theme::Pad;
 use crate::theme::Space;
 
-/// Height of one row, so the virtual list places and measures it exactly.
 const ROW_HEIGHT: f32 = 64.0;
 
 impl State {
@@ -42,7 +40,6 @@ impl State {
             .build(&kit)
     }
 
-    /// The row menu and the add and rename dialog, mounted above the shell.
     pub fn overlays(
         &self,
         state: &AppState,
@@ -53,9 +50,6 @@ impl State {
         self.dialog_overlay(state, layer, kit);
     }
 
-    /// The menu a right click on a row opened, anchored at the press. It acts
-    /// on what the search leaves of the selection: one name offers a rename,
-    /// several only a removal.
     fn menu_overlay(&self, layer: &mut Vec<El>, kit: &kit::Kit) {
         let Some(at) = self.menu else {
             return;
@@ -78,7 +72,6 @@ impl State {
         clippy::too_many_lines,
         reason = "the dialog builds its field, error, and actions in one place"
     )]
-    /// The add and rename dialog.
     fn dialog_overlay(
         &self,
         state: &AppState,
@@ -187,8 +180,6 @@ impl State {
                 ))
                 .child(search)
         } else {
-            // The search sits between the title and the actions, so the
-            // filled action keeps the row's trailing edge.
             let actions = row()
                 .items_center()
                 .gap_by(Space::RELATED)
@@ -233,8 +224,6 @@ impl State {
             .rim(colors.surface0)
             .clipped(Rounding::Panel)
             .child(
-                // Only the rows the window shows are built, so a collection
-                // with thousands of tags scrolls like one with ten.
                 col()
                     .key("tags-rows")
                     .w_full()
@@ -253,7 +242,6 @@ impl State {
     }
 }
 
-/// The menu of one picked tag: a rename, and its removal.
 fn one_tag_menu(builder: kit::Menu, name: &str) -> kit::Menu {
     let rename = name.to_owned();
     let remove = name.to_owned();
@@ -275,7 +263,6 @@ fn one_tag_menu(builder: kit::Menu, name: &str) -> kit::Menu {
         )
 }
 
-/// The menu of several picked tags: only their removal.
 fn many_tags_menu(builder: kit::Menu, count: usize) -> kit::Menu {
     builder.item(
         menu::item(format!("Remove {count} tags"), &icons::TRASH)
@@ -286,8 +273,6 @@ fn many_tags_menu(builder: kit::Menu, count: usize) -> kit::Menu {
             }),
     )
 }
-/// The key a row of the list carries, so a row keeps its measured height while
-/// the tags around it change.
 fn row_key(state: &AppState, index: usize) -> Cow<'_, str> {
     state
         .tags
@@ -297,7 +282,6 @@ fn row_key(state: &AppState, index: usize) -> Cow<'_, str> {
         })
 }
 
-/// The button that opens the add dialog.
 fn add_button(style: Style) -> El {
     components::button(style, Tone::Primary, &icons::PLUS_THIN, "Add tag")
         .key("tags-add")
@@ -306,7 +290,6 @@ fn add_button(style: Style) -> El {
         })
 }
 
-/// The button that deletes every tag no note carries.
 fn delete_unused_button(style: Style) -> El {
     components::button(style, Tone::Ghost, &icons::TRASH, "Delete unused")
         .key("tags-delete-unused")
@@ -316,10 +299,6 @@ fn delete_unused_button(style: Style) -> El {
         })
 }
 
-/// One tag: its icon and its name over its note count, then its actions. A
-/// press on the tile or the name selects the tag and a double click renames
-/// it, the row's search action opens Browse on the cards it tags, and a right
-/// click anywhere on the row opens its menu.
 fn list_row(state: &AppState, index: usize, count: usize, style: Style) -> El {
     let Some(tag) = state.tags.tag(index) else {
         return el().h(ROW_HEIGHT).w_full();
@@ -332,8 +311,6 @@ fn list_row(state: &AppState, index: usize, count: usize, style: Style) -> El {
         .w_full()
         .min_w(0.0)
         .h(ROW_HEIGHT)
-        // A rule between rows, never under the last one, so the list reads as
-        // one panel.
         .rim_on(last_rule(index, count), colors.surface0)
         .on_secondary_press(
             move |state: &mut AppState, press: rune::PointerPress, _tx| {
@@ -343,10 +320,6 @@ fn list_row(state: &AppState, index: usize, count: usize, style: Style) -> El {
         .child(tag_card(tag, selected, style))
 }
 
-/// The card a tag fills: its tile and its name over its note count, then its
-/// actions. The card's body is one press target, so a click on it selects the
-/// tag and a double click renames it, while the actions keep their own clicks.
-/// The pointer fills the whole card, as it fills a deck or a card row.
 fn tag_card(tag: &TagUsage, selected: bool, style: Style) -> El {
     let colors = style.colors;
     let hue = theme::tag_hue(&tag.name, colors);
@@ -392,8 +365,6 @@ fn tag_card(tag: &TagUsage, selected: bool, style: Style) -> El {
                             .help_when_truncated(name),
                     )
                     .child(
-                        // The row already says "3 notes", so the count adds no
-                        // words of its own.
                         text(notes_label(tag.notes))
                             .font(theme::text_style(12.0, 400.0))
                             .color(colors.subtext)
@@ -407,7 +378,6 @@ fn tag_card(tag: &TagUsage, selected: bool, style: Style) -> El {
     )
 }
 
-/// The action that opens Browse on the cards carrying the tag.
 fn search_action(tag: &TagUsage, style: Style) -> El {
     let name = tag.name.clone();
     components::icon_action(
@@ -421,7 +391,6 @@ fn search_action(tag: &TagUsage, style: Style) -> El {
     )
 }
 
-/// The action that renames the tag.
 fn rename_action(tag: &TagUsage, style: Style) -> El {
     let name = tag.name.clone();
     components::icon_action(
@@ -435,7 +404,6 @@ fn rename_action(tag: &TagUsage, style: Style) -> El {
     )
 }
 
-/// The action that removes the tag, once the confirmation asks.
 fn remove_action(tag: &TagUsage, style: Style) -> El {
     let name = tag.name.clone();
     let remove = name.clone();
@@ -450,7 +418,6 @@ fn remove_action(tag: &TagUsage, style: Style) -> El {
     )
 }
 
-/// The edge a row rules, so the list ends without one.
 const fn last_rule(index: usize, count: usize) -> Edge {
     if index.saturating_add(1) == count {
         Edge::None
@@ -459,8 +426,6 @@ const fn last_rule(index: usize, count: usize) -> Edge {
     }
 }
 
-/// A card's interaction: a selected tag keeps its tint, and the pointer lifts
-/// the card halfway to the raised surface, as a deck or card row lifts.
 fn card_shades(colors: Palette, selected: bool) -> Shades {
     let rest = if selected {
         theme::blend(colors.base, colors.mauve, 0.16)
@@ -478,7 +443,6 @@ fn card_shades(colors: Palette, selected: bool) -> Shades {
     }
 }
 
-/// Enter saves the tag the dialog names.
 #[expect(
     clippy::wildcard_enum_match_arm,
     reason = "only the dialog's own key is consumed"
@@ -509,7 +473,6 @@ fn empty_state(
     components::empty_state(style, key, &icons::TAG_THIN, title, detail, None)
 }
 
-/// A tag's note count as its row's quiet line shows it.
 fn notes_label(notes: usize) -> String {
     match notes {
         0 => String::from("No notes"),

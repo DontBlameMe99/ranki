@@ -1,6 +1,3 @@
-//! Collection self-check: integrity, orphans, dangling model references,
-//! duplicate GUIDs, and empty cards.
-
 use std::collections::HashMap;
 
 use ranki_model::{Id, NoteModel, StoreError};
@@ -15,22 +12,14 @@ use crate::conn::backend;
 use crate::ids::placeholders;
 use crate::records;
 
-/// What the check found. Counts are the lengths of the id lists.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CheckReport {
-    /// `PRAGMA integrity_check` rows other than `ok`.
     pub integrity_errors: Vec<String>,
-    /// Cards whose note is gone.
     pub orphan_cards: Vec<Id>,
-    /// Notes no card points at.
     pub orphan_notes: Vec<Id>,
-    /// Notes whose model is not in the collection.
     pub notes_missing_model: Vec<Id>,
-    /// Review logs whose card is gone.
     pub orphan_revlog: Vec<Id>,
-    /// GUIDs more than one note carries, with those notes' ids.
     pub duplicate_guids: Vec<(String, Vec<Id>)>,
-    /// Cards whose ordinal the note's model would not generate.
     pub empty_cards: Vec<Id>,
 }
 
@@ -47,7 +36,6 @@ impl CheckReport {
     }
 }
 
-/// What a repair removed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CheckFix {
     pub removed_revlog: usize,
@@ -67,11 +55,6 @@ fn id_list(conn: &Connection, sql: &str) -> Result<Vec<Id>, StoreError> {
 }
 
 impl Collection {
-    /// Runs the database check without changing the collection.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the collection cannot be read.
     pub fn check_database(&self) -> Result<CheckReport, StoreError> {
         let mut report = CheckReport::default();
         {
@@ -152,13 +135,6 @@ impl Collection {
         Ok(report)
     }
 
-    /// Deletes the rows a check can remove safely: review logs whose card
-    /// is gone, and empty cards with their review logs. Everything else is
-    /// left for a person to look at.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the collection cannot be written.
     pub fn fix_database(&mut self) -> Result<CheckFix, StoreError> {
         let report = self.check_database()?;
         let transaction = self.conn.transaction().map_err(backend)?;
@@ -245,8 +221,6 @@ fn empty_cards(
         };
         let decoded = anki::decode_fields(fields);
         let ordinals = model.card_ordinals(&decoded);
-        // A note the model would leave cardless keeps one fallback card, so
-        // its only card is not empty even at an ordinal nothing generates.
         let fallback_only = ordinals.is_empty() && cards.len() == 1;
         if fallback_only {
             continue;
@@ -276,7 +250,6 @@ mod tests {
         let model = store
             .ensure_model(StockModelKind::BasicOptionalReversed)
             .unwrap();
-        // Empty Add Reverse: only the front card exists.
         let front_only = store
             .add_note(&NewNote {
                 model_id: model.id,
@@ -289,7 +262,6 @@ mod tests {
                 tags: Vec::new(),
             })
             .unwrap();
-        // Filled Add Reverse: both cards exist.
         let both = store
             .add_note(&NewNote {
                 model_id: model.id,
@@ -305,8 +277,6 @@ mod tests {
         assert_eq!(front_only.len(), 1);
         assert_eq!(both.len(), 2);
 
-        // An imported reverse card for the front-only note is empty. Its
-        // sibling cards on the filled note are not.
         let connection = rusqlite::Connection::open(&path).unwrap();
         connection
             .execute(

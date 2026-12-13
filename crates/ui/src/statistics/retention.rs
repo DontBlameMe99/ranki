@@ -1,6 +1,3 @@
-//! Retention card: what share of the reviews you actually remembered over the
-//! chosen range, and young against mature cards.
-
 use crate::components::Tip;
 use rune::{Color, El, col, row, text};
 
@@ -14,7 +11,6 @@ use super::{Range, State, card, dot_label, grouped, strong};
 use crate::theme::Pad;
 use crate::theme::Space;
 
-/// Width one retention tile needs, since each names the window it covers.
 const TILE_MIN_WIDTH: f32 = 200.0;
 
 impl State {
@@ -60,7 +56,6 @@ impl State {
     }
 }
 
-/// What the range tile counts, in the words of the picker above it.
 const fn window_help(range: Range) -> &'static str {
     match range {
         Range::Month => "Only the reviews of the last month count.",
@@ -69,7 +64,6 @@ const fn window_help(range: Range) -> &'static str {
     }
 }
 
-/// A row of tiles: they share the width and wrap when they no longer fit.
 fn row_of(tiles: impl IntoIterator<Item = El>, min_width: f32) -> El {
     tiles
         .into_iter()

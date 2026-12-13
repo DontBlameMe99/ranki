@@ -1,6 +1,3 @@
-//! Collection files as package inputs: schema version, identifier checks,
-//! snapshots and backups.
-
 use std::path::Path;
 
 use rusqlite::Connection;
@@ -34,8 +31,6 @@ pub fn collection_schema_version(
     schema_version_of(&connection)
 }
 
-/// The schema version from an open connection, for callers that already
-/// hold one on the snapshot.
 pub fn schema_version_of(connection: &Connection) -> Result<i64, FormatError> {
     let version: Option<i64> = connection
         .query_row("SELECT ver FROM col WHERE id = 1", [], |row| row.get(0))

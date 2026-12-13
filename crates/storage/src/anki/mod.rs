@@ -3,7 +3,6 @@
     clippy::redundant_pub_crate,
     reason = "protobuf decoding walks nested Anki messages"
 )]
-//! Anki's value encodings: ids, guids, field separators and checksums.
 
 mod deck;
 mod fields;

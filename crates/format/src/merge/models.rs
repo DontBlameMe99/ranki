@@ -1,5 +1,3 @@
-//! Matching incoming note types to existing ones and merging their fields and templates.
-
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
@@ -42,7 +40,6 @@ struct ModelIdentity {
     original_id: Option<i64>,
     ascii_name: String,
     ascii_fields: Vec<String>,
-    /// True for a stock note type the collection installed itself.
     stock: bool,
     mtime: i64,
 }
@@ -130,11 +127,6 @@ impl ModelIndex {
         by_id.intersection(by_schema).next().copied()
     }
 
-    /// Finds an existing note type with the same name and the whole same
-    /// schema that did not come from the collection itself.
-    ///
-    /// Anki never matches an imported note type against one of its own stock
-    /// note types: the ids differ, so it adds a second note type instead.
     fn first_same_name(
         &self,
         name: &str,
@@ -226,12 +218,6 @@ fn same_names_identity(left: &ModelIdentity, right: &ModelIdentity) -> bool {
         && left.ascii_fields == right.ascii_fields
 }
 
-/// Finds the existing note type a package note type stands for.
-///
-/// Anki knows a note type by its id, or by the original id it left on a note
-/// type it duplicated earlier. A name and a matching schema are the next best
-/// thing when a package rebuilt its ids, but the collection's own stock note
-/// types are not import targets: Anki always adds a second note type for those.
 fn find_model_match(
     index: &ModelIndex,
     identities: &[ModelIdentity],
@@ -575,11 +561,6 @@ fn unique_model_name(index: &ModelIndex, name: &str) -> String {
     candidate
 }
 
-/// Mutates the JSON object in `model.raw_json` and writes it back.
-///
-/// With `empty_on_invalid`, a missing or unparsable value starts from an
-/// empty object instead of leaving `raw_json` untouched. A parsed non-object
-/// never writes back either way.
 fn with_raw_object(
     model: &mut NoteModel,
     empty_on_invalid: bool,
@@ -606,7 +587,6 @@ fn set_original_id(model: &mut NoteModel, id: i64) {
     });
 }
 
-/// A token of a question template, before conditionals are nested.
 enum TemplateToken<'a> {
     Text,
     Replacement(&'a str),
@@ -615,7 +595,6 @@ enum TemplateToken<'a> {
     CloseConditional(&'a str),
 }
 
-/// A parsed template node that can affect whether a card renders.
 enum TemplateNode {
     Replacement(String),
     Conditional {
@@ -640,8 +619,6 @@ impl TemplateMode {
     }
 }
 
-/// Parses a question template the way Anki does, returning `None` when the
-/// conditionals are malformed, which makes the card unsatisfiable.
 fn parse_template(format: &str) -> Option<Vec<TemplateNode>> {
     let (mut rest, mode) = if format.trim_start().starts_with("{{=<% %>=}}") {
         (
@@ -660,8 +637,6 @@ fn parse_template(format: &str) -> Option<Vec<TemplateNode>> {
     parse_template_nodes(&tokens, &mut position, None)
 }
 
-/// Returns the next token and the rest of the template after it. Comments are
-/// skipped because they never affect a rendered card.
 fn next_template_token(
     input: &str,
     mode: TemplateMode,
@@ -770,13 +745,10 @@ fn parse_template_nodes<'a>(
     if open.is_some() { None } else { Some(nodes) }
 }
 
-/// True when the template shows something with only the given fields filled.
 fn template_renders(nodes: &[TemplateNode], nonempty: &BTreeSet<&str>) -> bool {
     !template_is_blank(nodes, nonempty)
 }
 
-/// Mirrors Anki's legacy cache: a negated conditional resolves to its children,
-/// so the requirement may say a field is needed when only its absence matters.
 fn template_is_blank(
     nodes: &[TemplateNode],
     nonempty: &BTreeSet<&str>,
@@ -805,9 +777,6 @@ fn template_is_blank(
     true
 }
 
-/// The requirements Anki caches for a template: the fields that fill it on
-/// their own, or all the fields it needs together, or none when it cannot
-/// render at all.
 fn template_requirements(
     nodes: Option<&[TemplateNode]>,
     fields: &BTreeMap<&str, u16>,
@@ -843,8 +812,6 @@ fn template_requirements(
     }
 }
 
-/// Replaces the requirements a package stores with the ones Anki derives from
-/// the question templates.
 fn set_requirements(model: &mut NoteModel) {
     let fields: BTreeMap<&str, u16> = model
         .fields
@@ -870,9 +837,6 @@ fn set_requirements(model: &mut NoteModel) {
     });
 }
 
-/// Takes the field tags of an imported note type from the package, one per
-/// field. A field Anki stores no tag for keeps none, and a cloze field tag is
-/// not invented from the question template.
 fn set_field_tags(model: &mut NoteModel) {
     let Some(raw) = model.raw_json.as_deref() else {
         return;

@@ -99,7 +99,6 @@ internal class RuneDisplayFeatures(
             try {
                 resolved.removeMethod.invoke(resolved.component, listener)
             } catch (_: Throwable) {
-                // Ignore vendor teardown exceptions when the activity is finishing.
             }
         }
     }
@@ -193,7 +192,6 @@ internal class RuneDisplayFeatures(
         componentClass: Class<*>,
         loader: ClassLoader,
     ): Triple<Class<*>, Method, Method>? {
-        // Vendor API >= 2 (Android 13–16): androidx.window.extensions.core.util.function.Consumer.
         try {
             val extConsumer = Class.forName(
                 "androidx.window.extensions.core.util.function.Consumer",
@@ -217,10 +215,8 @@ internal class RuneDisplayFeatures(
                 return Triple(extConsumer, add, remove)
             }
         } catch (_: Throwable) {
-            // Fall back to Vendor API 1 below.
         }
 
-        // Vendor API 1 (Android 11 / 12 / 12L): java.util.function.Consumer + Activity.
         return try {
             val javaConsumer = Consumer::class.java
             val add = componentClass.getMethod(

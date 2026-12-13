@@ -1,13 +1,3 @@
-//! Byte scanners shared by the LaTeX and Typst rewriters.
-//!
-//! Each scanner takes a byte cursor into the input and returns a byte index
-//! into the same input. Callers keep their own adapters where the shape they
-//! need differs, such as a slice instead of an end index.
-
-/// The control word at `at`, without its backslash, and what follows it.
-///
-/// `at` is the backslash. A lone symbol is one character, so `\ ` and `\,`
-/// both name that symbol.
 pub fn control_word(text: &str, at: usize) -> (&str, usize) {
     let start = at.saturating_add(1);
     let after = text.get(start..).unwrap_or_default();
@@ -21,11 +11,6 @@ pub fn control_word(text: &str, at: usize) -> (&str, usize) {
     (text.get(start..end).unwrap_or_default(), end)
 }
 
-/// Index just past the brace that closes the group whose content starts at
-/// `content`, or `None` when the group never closes.
-///
-/// With `escape_aware`, a backslash skips the character after it, so `\{`
-/// and `\}` do not change the depth.
 pub fn balanced_group_end(
     text: &str,
     content: usize,

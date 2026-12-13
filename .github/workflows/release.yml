@@ -1,9 +1,5 @@
 name: Release
 
-# Manual release pipeline. Picking patch, minor or major bumps the workspace
-# version on main, builds the desktop binaries for Linux, macOS and Windows plus
-# the Android APK for both packaged ABIs, and publishes one GitHub release with
-# the tag, generated notes, every artifact and a SHA256SUMS file.
 on:
   workflow_dispatch:
     inputs:
@@ -42,9 +38,6 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      # main only takes pushes that bypass its ruleset, and the bypass it allows
-      # is a deploy key. Without one the bump cannot land, so say so up front
-      # instead of failing inside a push.
       - name: Check the deploy key
         env:
           DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
@@ -76,9 +69,6 @@ jobs:
               exit 1
             fi
           done
-          # The APK versionCode carries minor and patch in three digits each, so a
-          # larger part breaks the ordering a release relies on. Every version
-          # this step reads or computes has to fit, including the newest tag.
           orderable() {
             local value=$1 minor patch
             IFS=. read -r _ minor patch <<< "$value"
@@ -89,8 +79,6 @@ jobs:
           }
           orderable "$manifest_version"
           [[ -z "$tag_version" ]] || orderable "$tag_version"
-          # The workspace version wins when it is ahead, so a release that
-          # failed after its bump can be retried without lowering or skipping.
           current="$manifest_version"
           if [[ -n "$tag_version" ]]; then
             current="$(printf '%s\n%s\n' "$tag_version" "$manifest_version" | sort -V | tail -n1)"
@@ -117,9 +105,6 @@ jobs:
         run: |
           set -euo pipefail
           sed -i -E "0,/^version[[:space:]]*=[[:space:]]*\"[^\"]*\"/s//version    = \"$VERSION\"/" Cargo.toml
-          # The interactive shell installs the git hooks, and gitlint rejects the
-          # generated release commit because it carries no body. The CI shell
-          # has cargo and no hooks.
           nix develop .#ci --command cargo update --workspace
           python3 -c 'import sys; v = sys.argv[1]; manifest = open("Cargo.toml").read(); lock = open("Cargo.lock").read(); assert "version    = \"%s\"" % v in manifest, "Cargo.toml did not take the bump"; assert "name = \"ranki\"\nversion = \"%s\"" % v in lock, "Cargo.lock did not follow the bump"' "$VERSION"
 
@@ -134,8 +119,6 @@ jobs:
           key="$RUNNER_TEMP/deploy_key"
           (umask 077; printf '%s\n' "$DEPLOY_KEY" > "$key")
           export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
-          # A noreply address needs the account id in front, or it resolves to
-          # the user who holds that name.
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Cargo.toml Cargo.lock
@@ -256,9 +239,6 @@ jobs:
           unsigned="android/app/build/outputs/apk/release/app-release-unsigned.apk"
           apk="ranki-${VERSION}-android.apk"
           work="$(mktemp -d)"
-          # Android only installs an update whose signing certificate matches the
-          # installed app's, so every release signs with the same key. A key
-          # generated here would make each release a fresh install instead.
           : "${KEYSTORE_BASE64:?ANDROID_KEYSTORE_BASE64 is empty. Store the release keystore as this secret.}"
           : "${KEYSTORE_PASSWORD:?ANDROID_KEYSTORE_PASSWORD is empty. Store the keystore password as this secret.}"
           : "${KEY_ALIAS:?ANDROID_KEY_ALIAS is empty. Store the key alias as this secret.}"
@@ -275,10 +255,6 @@ jobs:
           "$build_tools/zipalign" -c 4 "$apk"
           certs="$("$build_tools/apksigner" verify --print-certs "$apk")"
           printf '%s\n' "$certs"
-          # A keytool digest is "SHA256: AB:CD:...", apksigner's is either
-          # "Signer #1 certificate SHA-256 digest: ..." or the v3 line
-          # "V3.0 Signer: certificate SHA-256 digest: ...", so compare the 64
-          # hex digits both spellings share.
           hex() { tr -d ':' | tr 'A-F' 'a-f' | tr -cd '0-9a-f'; }
           want="$(tr 'A-F' 'a-f' <<<"${CERT_SHA256##*[Ss][Hh][Aa]256}" | hex)"
           if [[ ${#want} -ne 64 ]] || ! grep -q "certificate SHA-256 digest: $want$" <<<"$certs"; then
@@ -293,11 +269,6 @@ jobs:
           path: ranki-*-android.apk
           if-no-files-found: error
 
-  # Build the flake package at the release commit and push it to Cachix.
-  # Publish needs this job, so the latest tag only moves after the exact
-  # commit it points to is in the cache. The push to main in prepare does
-  # trigger ci.yml, but nothing orders that build before publish, and the
-  # tag moves publish makes carry GITHUB_TOKEN, so they trigger no run.
   nix:
     name: Flake package cache
     needs: prepare
@@ -327,9 +298,6 @@ jobs:
             exit 1
           fi
 
-      # Explicit push of the built package only, as in ci.yml. The daemon
-      # mode this replaces also pushed the build intermediates (the cargo
-      # vendor tree and the deps-only build) as they were built.
       - run: nix build .#packages.x86_64-linux.default --print-build-logs -o result
 
       - name: Push the package to the cache and pin it
@@ -376,9 +344,6 @@ jobs:
         run: |
           set -euo pipefail
           tag="v$VERSION"
-          # The builds take a while, so make sure nobody else claimed the tag in
-          # the meantime: a release would otherwise point at another commit than
-          # the artifacts in dist.
           if ! lookup="$(gh api "repos/$REPO/git/ref/tags/$tag" 2>&1)"; then
             if ! grep -q 'HTTP 404' <<<"$lookup"; then
               echo "cannot check tag $tag: $lookup" >&2
@@ -409,9 +374,6 @@ jobs:
             --generate-notes \
             dist/*
 
-          # A `latest` tag that only ever moves to a released commit, so a flake
-          # input can follow releases without following main. It stays out of
-          # the releases list and of the `v*` version lookup above.
           if gh api "repos/$REPO/git/ref/tags/latest" > /dev/null 2>&1; then
             gh api --method PATCH "repos/$REPO/git/refs/tags/latest" \
               -f sha="$SHA" -F force=true > /dev/null
@@ -428,9 +390,6 @@ jobs:
             extra-substituters = https://ranki.cachix.org
             extra-trusted-public-keys = ranki.cachix.org-1:HdY7BA6Tc2OMjMlsT/G37gVMOcPPCdRNs5FDX+SRP5k=
 
-      # Pin latest only now that the release and its tag exist. The nix job
-      # pins the version as soon as it pushes, but `latest` must never
-      # point at a build whose release failed to publish.
       - name: Pin the released package as latest
         env:
           CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}

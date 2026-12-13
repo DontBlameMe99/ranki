@@ -1,5 +1,3 @@
-//! Session clock, progress fraction, elapsed time, and summary copy.
-
 use std::collections::VecDeque;
 
 use ranki_model::{Card, CardType, DeckStats, DeckSteps, Rating};
@@ -66,8 +64,6 @@ fn session_progress(done: usize, total: usize) -> f32 {
     ratio.clamp(0.0, 1.0)
 }
 
-/// The grades a card needs before it leaves today: one per learning step, so
-/// a new card moves the bar further than a review card that takes one grade.
 pub(super) fn card_weight(card: &Card, steps: &DeckSteps) -> usize {
     match card.card_type {
         CardType::New => steps.learning.len().max(1),
@@ -81,7 +77,6 @@ pub(super) fn card_weight(card: &Card, steps: &DeckSteps) -> usize {
     }
 }
 
-/// Anki packs the steps still to go into the low digits of `left`.
 fn stored_steps(card: &Card) -> usize {
     usize::try_from(card.left % 1_000).unwrap_or(0)
 }
@@ -159,11 +154,4 @@ pub(super) fn skipped_copy(load_errors: usize) -> String {
     } else {
         format!("{load_errors} cards were skipped.")
     }
-}
-
-#[cfg(test)]
-mod tests {
-
-    // 7468f5ce: progress weighs the grades a card still needs, so a new
-    // card moves the bar further than a review card that takes one grade.
 }

@@ -1,5 +1,3 @@
-//! Media attachments: staging, publication, rollback, and filenames.
-
 use std::fmt;
 use std::fs;
 use std::path::Path;
@@ -123,8 +121,6 @@ fn create_stage_dir(media_dir: &Path) -> Result<PathBuf, RpcError> {
     tempfile::Builder::new()
         .prefix(".ranki-stage-")
         .tempdir_in(media_dir)
-        // Publication and rollback remove the stage directory by path, so the
-        // caller owns the cleanup.
         .map(tempfile::TempDir::keep)
         .map_err(|error| {
             format!("cannot create media staging directory: {error}").into()
@@ -295,9 +291,6 @@ fn escape_html_attribute(value: &str) -> String {
     escaped
 }
 
-/// Clients send canonical padding, but unpadded input was always accepted,
-/// so the padding mode stays indifferent. Unlike the old loop, a final group
-/// with non-zero trailing bits is now rejected.
 const BASE64: GeneralPurpose = GeneralPurpose::new(
     &alphabet::STANDARD,
     GeneralPurposeConfig::new()

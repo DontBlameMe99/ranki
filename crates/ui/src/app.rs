@@ -1,5 +1,3 @@
-//! Root state, screen routing, keyboard handling, and the app shell.
-
 mod action;
 mod collection;
 mod dispatch;
@@ -33,7 +31,6 @@ pub use startup::{
 pub use state::{Launch, SchedulerUpdate, State, View};
 pub use toast::{MAX_TOASTS, TOAST_LIFETIME, Toast, ToastHold, ToastKind};
 
-/// Seconds since the Unix epoch. A clock before the epoch reads 0.
 #[must_use]
 pub fn now_secs() -> i64 {
     match ranki_model::now_secs() {

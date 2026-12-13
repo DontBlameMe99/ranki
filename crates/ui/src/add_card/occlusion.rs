@@ -1,5 +1,3 @@
-//! Image occlusion: mask geometry, the drawing state, and image upload.
-
 use ranki_model::{
     image_occlusion::{ShapeKind, ShapeMask},
     occlusion::{
@@ -16,10 +14,6 @@ use crate::card_view::{MediaKind, media_refs};
 
 const MIN_MASK_SIZE: f32 = 0.01;
 
-/// How the masks that are not being guessed look on the question side.
-///
-/// Anki's `oi=1` marker is its "hide all, guess one" mode: every other mask is
-/// covered too, so the picture shows no answer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum OcclusionMode {
     #[default]
@@ -33,7 +27,6 @@ impl OcclusionMode {
     }
 }
 
-/// The selected mask when a gesture starts, so a drag works from one snapshot.
 #[derive(Clone, Debug)]
 pub(super) struct Snapshot {
     rect: NormalizedRect,
@@ -51,7 +44,6 @@ impl Snapshot {
     }
 }
 
-/// One held pointer gesture in the occlusion canvas.
 #[derive(Clone, Debug)]
 pub(super) enum DragState {
     Draw {
@@ -74,7 +66,6 @@ pub(super) enum DragState {
     },
 }
 
-/// Image occlusion authoring state, all geometry relative to the image.
 #[derive(Default)]
 pub(super) struct Occlusion {
     pub(super) image: Option<String>,
@@ -83,7 +74,6 @@ pub(super) struct Occlusion {
     pub(super) mode: OcclusionMode,
     pub(super) drag: Option<DragState>,
     pub(super) canvas: (f32, f32),
-    /// Text of the selected label, typed in the side panel.
     pub(super) label: TextEdit,
 }
 
@@ -94,7 +84,6 @@ pub(super) struct Occlusion {
     reason = "pointer geometry uses the old occlusion algorithm"
 )]
 impl Occlusion {
-    /// Where the picture sits inside the canvas, from its pixel size.
     pub(super) fn image_rect(
         &self,
         size: Option<(f32, f32)>,
@@ -141,9 +130,6 @@ impl Occlusion {
             .map(|(index, _)| index)
     }
 
-    /// The `Resize` drag the secondary press starts, reused by a primary
-    /// press that lands on a selected mask corner. Touch has no secondary
-    /// press, so without the corner grab a mask cannot be resized by finger.
     fn resize_drag(
         &self,
         index: usize,
@@ -177,9 +163,6 @@ impl Occlusion {
         })
     }
 
-    /// Whether `local` sits within a finger's reach of one of the mask's
-    /// corners, in canvas points. The zone is capped at a quarter of the
-    /// mask size per axis so a small mask keeps a moveable middle.
     fn near_corner(
         &self,
         index: usize,
@@ -329,8 +312,6 @@ impl Occlusion {
                 moved,
                 from_corner,
             } => {
-                // A stored mask can extend past the image edge, which
-                // would push the size past 1.0 and invert the clamp.
                 let width = (if moves_right {
                     point.0 - anchor.0
                 } else {
@@ -420,7 +401,6 @@ impl Occlusion {
         }
     }
 
-    /// Ordinal a new mask takes: the smallest one no other mask hides.
     fn next_ordinal(&self, skip: Option<usize>) -> u32 {
         let mut ordinal = 1;
         loop {
@@ -459,7 +439,6 @@ impl Occlusion {
         self.sync_label();
     }
 
-    /// Turns the selected mask into `shape`, keeping the room it covers.
     pub(super) fn set_shape(&mut self, shape: ShapeKind) {
         let Some(index) = self.selected else {
             return;
@@ -467,8 +446,6 @@ impl Occlusion {
         if self.masks.get(index).is_none_or(|mask| mask.shape == shape) {
             return;
         }
-        // An A to B shape change keeps the card the mask already hides. Only a
-        // label, which hides nothing, needs a fresh ordinal.
         let current = self.masks.get(index).map_or(0, |mask| mask.ordinal);
         let ordinal = if shape.is_label() {
             0
@@ -505,7 +482,6 @@ impl Occlusion {
         }
     }
 
-    /// Reloads the label field from the selected mask.
     pub(super) fn sync_label(&mut self) {
         let text = self
             .selected
@@ -517,7 +493,6 @@ impl Occlusion {
         self.label.set_caret(self.label.text.len());
     }
 
-    /// Writes the typed label back into the selected mask.
     pub(super) fn label_changed(&mut self) {
         let text = self.label.text.clone();
         let Some(mask) =
@@ -536,14 +511,12 @@ impl Occlusion {
         );
     }
 
-    /// Seeds the canvas from a stored note's `Occlusion` and `Image` fields.
     pub(super) fn load(&mut self, occlusion: &str, image: &str) {
         self.clear();
         self.image = media_refs(image)
             .into_iter()
             .find(|media| media.kind == MediaKind::Image)
             .map(|media| media.name);
-        // A stored note only carries the flag when it hides every mask.
         self.mode = OcclusionMode::HideOneGuessOne;
         for shape in parse_image_occlusion_field(occlusion).shapes {
             let mask = mask_from_shape(&shape);
@@ -565,7 +538,6 @@ impl Occlusion {
     }
 }
 
-/// The four corners of a box, clockwise, as a polygon outline.
 fn rect_outline(rect: NormalizedRect) -> Vec<(f32, f32)> {
     vec![
         (rect.left, rect.top),
@@ -575,7 +547,6 @@ fn rect_outline(rect: NormalizedRect) -> Vec<(f32, f32)> {
     ]
 }
 
-/// Moves an outline from one box into another, point by point.
 fn remap_points(
     points: &[(f32, f32)],
     from: NormalizedRect,
@@ -592,7 +563,6 @@ fn remap_points(
         .collect()
 }
 
-/// Resizes a mask from the room it covered when the gesture started.
 fn resize(mask: &mut OcclusionMask, before: &Snapshot, rect: NormalizedRect) {
     match mask.shape {
         ShapeKind::Polygon => {
@@ -616,14 +586,12 @@ fn resize(mask: &mut OcclusionMask, before: &Snapshot, rect: NormalizedRect) {
     }
 }
 
-/// Seeds the canvas from a stored note's fields.
 pub(super) fn load(state: &mut AppState, fields: &[String]) {
     let field = fields.first().map_or("", String::as_str);
     let image = fields.get(1).map_or("", String::as_str);
     state.add.occlusion.load(field, image);
 }
 
-/// Maps one parsed marker onto the mask the canvas edits.
 fn mask_from_shape(shape: &ShapeMask) -> OcclusionMask {
     let ratio = |key: &str, fallback: f32| {
         shape
@@ -702,8 +670,6 @@ fn mask_from_shape(shape: &ShapeMask) -> OcclusionMask {
     mask
 }
 
-/// Properties the editor does not read ride along untouched, so saving a
-/// mask never drops keys a newer Anki wrote. `oi` is the editor mode.
 fn extra_properties(shape: &ShapeMask) -> Vec<(String, String)> {
     const KNOWN: [&str; 12] = [
         "left", "top", "width", "height", "rx", "ry", "points", "text",
@@ -726,7 +692,6 @@ fn polygon_points(text: &str) -> Vec<(f32, f32)> {
         .collect()
 }
 
-/// Opens the image picker and sets the picture the masks sit on.
 #[expect(
     clippy::excessive_nesting,
     reason = "one file dialog, its copy, and the field it resets"
@@ -763,9 +728,6 @@ pub(super) fn upload_image(tx: &mut Tx) {
 #[cfg(test)]
 mod tests {
 
-    // fab41c51 and 7f899b97: loading a stored note must seed the mode it
-    // was saved with and map every shape back onto its mask.
-
     #[test]
     fn primary_corner_grab_resizes_selected_mask_by_finger() {
         use super::*;
@@ -789,8 +751,6 @@ mod tests {
             }
         }
 
-        // Near the top-left corner (80,80 in canvas points): resize from a
-        // finger press, anchored on the opposite corner.
         let mut state = seeded();
         assert!(state.press(
             (88.0, 88.0),
@@ -810,8 +770,6 @@ mod tests {
         assert!((rect.width - 0.5).abs() < 0.01, "width grew: {rect:?}");
         assert!((rect.height - 0.4).abs() < 0.01, "height grew: {rect:?}");
 
-        // A corner tap that never drags must not delete the mask. That
-        // click-to-delete stays secondary-only.
         let mut state = seeded();
         assert!(state.press(
             (88.0, 88.0),
@@ -821,7 +779,6 @@ mod tests {
         ));
         state.finish();
         assert_eq!(state.masks.len(), 1, "corner tap must keep the mask");
-        // Interior grab on the already-selected mask still moves it.
         let mut state = seeded();
         assert!(state.press(
             (160.0, 140.0),
@@ -835,9 +792,6 @@ mod tests {
             state.drag
         );
 
-        // A stored mask can extend past the image edge (left 0.9 plus
-        // width 0.2). Resizing it must bound the size instead of
-        // inverting the clamp range, which panics.
         let mut state = seeded();
         state.masks[0].rect = NormalizedRect {
             left: 0.9,

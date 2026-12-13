@@ -1,5 +1,3 @@
-//! Deck statistics tool.
-
 use ranki_model::Store;
 use rmcp::Json;
 

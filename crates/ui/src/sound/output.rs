@@ -1,6 +1,3 @@
-//! The platform backend: a sound file decodes on a worker thread and streams
-//! into Rune's audio output.
-
 use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::fs::File;
@@ -20,39 +17,25 @@ use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::default::{get_codecs, get_probe};
 
-/// The rate every sound mixes to, so one device serves them all.
 const SAMPLE_RATE: u32 = 44_100;
-/// The channel count every sound mixes to.
 const CHANNELS: u16 = 2;
-/// Every Opus stream decodes at this rate, whatever the file claims.
 const OPUS_RATE: u32 = 48_000;
-/// The longest Opus packet, 120 ms, which sizes its scratch buffer.
 const OPUS_FRAMES: usize = 5_760;
-/// Frames handed to the device in one push.
 const PUSH_FRAMES: usize = 1024;
-/// How long a worker waits for the ring to make room before trying again.
 const PUSH_WAIT: Duration = Duration::from_millis(5);
-/// How long a worker waits for room in the ring before giving up on a sound.
-/// Longer than Rune's default ring, so a chunk always gets room once the device plays.
 const ROOM_WAIT: Duration = Duration::from_secs(5);
-/// How long a worker waits for the device to play a sound out. Longer than the
-/// ring it may hold, so a fully buffered sound still finishes draining.
 const DRAIN_WAIT: Duration = Duration::from_secs(5);
 
-/// The system audio device, opened by the first sound that needs it.
 #[derive(Clone, Default)]
 pub struct Output {
     device: Arc<Device>,
 }
 
 impl Output {
-    /// Lines a sound up. A click replaces what waits and lets go of what
-    /// streams. Autoplay only appends, so a side's sounds play in order.
     pub(super) fn play(&self, path: PathBuf) {
         self.push(path, true);
     }
 
-    /// Lines `path` up behind what already plays, in call order.
     pub(super) fn enqueue(&self, path: PathBuf) {
         self.push(path, false);
     }
@@ -79,8 +62,6 @@ impl Output {
         let started = thread::Builder::new()
             .name(String::from("ranki-sound"))
             .spawn(move || worker.drain());
-        // A machine that cannot start a thread stays silent, and the next sound
-        // tries again instead of waiting on a worker that never ran.
         if started.is_err()
             && let Ok(mut queue) = device.queue.lock()
         {
@@ -97,8 +78,6 @@ impl Output {
         queue.current = None;
         queue.generation = queue.generation.wrapping_add(1);
         drop(queue);
-        // Drops the frames the device already holds, so the sound stops on the
-        // click instead of at the end of its buffer.
         if let Some(audio) = self.device.opened() {
             audio.flush();
         }
@@ -112,24 +91,18 @@ impl Output {
 #[derive(Default)]
 struct Device {
     audio: OnceLock<Option<AudioOutput>>,
-    /// The sound that plays, and whether a worker is streaming it.
     queue: Mutex<Queue>,
 }
 
-/// The one sound a click asked for, and the sound streaming now.
 #[derive(Default)]
 struct Queue {
-    /// The sound the worker streams, so a click on it stops instead of playing.
     current: Option<PathBuf>,
-    /// The sound the worker has yet to start.
     pending: VecDeque<PathBuf>,
     working: bool,
-    /// Counts clicks, so a worker streaming an older sound lets go of it.
     generation: u64,
 }
 
 impl Device {
-    /// Plays the sounds clicks ask for, one at a time.
     fn drain(&self) {
         while let Some((path, generation)) = self.next_sound() {
             self.stream(&path, generation);
@@ -137,8 +110,6 @@ impl Device {
         }
     }
 
-    /// Takes the sound a click asked for, marking the worker idle when nothing
-    /// waits.
     fn next_sound(&self) -> Option<(PathBuf, u64)> {
         let mut queue = self.queue.lock().ok()?;
         let Some(path) = queue.pending.pop_front() else {
@@ -150,8 +121,6 @@ impl Device {
         Some((path, queue.generation))
     }
 
-    /// Drops the sound once it played out, unless a click replaced it while the
-    /// worker was letting go.
     fn done(&self, generation: u64) {
         if let Ok(mut queue) = self.queue.lock()
             && queue.generation == generation
@@ -164,14 +133,10 @@ impl Device {
         self.audio.get_or_init(open).as_ref()
     }
 
-    /// The output a sound already opened, which never opens the device: a
-    /// machine that stayed quiet stays quiet.
     fn opened(&self) -> Option<&AudioOutput> {
         self.audio.get().and_then(Option::as_ref)
     }
 
-    /// Decodes `path` and plays it on the device, letting go when a click asks
-    /// for another sound.
     fn stream(&self, path: &Path, generation: u64) {
         let Some(audio) = self.audio() else {
             return;
@@ -187,15 +152,12 @@ impl Device {
     }
 }
 
-/// One click's claim on the device: a worker streaming it lets go once a later
-/// click takes it.
 struct Claim<'a> {
     queue: &'a Mutex<Queue>,
     generation: u64,
 }
 
 impl Claim<'_> {
-    /// Whether a later click asked for another sound.
     fn lost(&self) -> bool {
         self.queue
             .lock()
@@ -203,10 +165,6 @@ impl Claim<'_> {
     }
 }
 
-/// Plays interleaved samples on `audio` and waits until they have been heard.
-///
-/// Waiting matters: the next sound flushes the device first, so returning early
-/// would cut this one short.
 fn play_on(audio: &AudioOutput, samples: &[f32], claim: &Claim) {
     audio.flush();
     audio.play();
@@ -223,8 +181,6 @@ fn play_on(audio: &AudioOutput, samples: &[f32], claim: &Claim) {
         }
     }
     if claim.lost() {
-        // A click landed while the last chunk went out, and the frames it
-        // already handed over would still be heard.
         audio.flush();
         return;
     }
@@ -232,11 +188,6 @@ fn play_on(audio: &AudioOutput, samples: &[f32], claim: &Claim) {
     wait_for_drain(audio, claim);
 }
 
-/// Waits until the ring can take `bytes` of interleaved samples.
-///
-/// False when a click asked for another sound, the device went away, or it
-/// stopped making room: a stuck device must not park the worker for the rest of
-/// the session.
 fn wait_for_room(audio: &AudioOutput, bytes: usize, claim: &Claim) -> bool {
     let deadline = Instant::now().checked_add(ROOM_WAIT);
     loop {
@@ -254,8 +205,6 @@ fn wait_for_room(audio: &AudioOutput, bytes: usize, claim: &Claim) -> bool {
     }
 }
 
-/// Waits until the device has played what it holds, so the next sound starts
-/// from silence instead of cutting this one off.
 fn wait_for_drain(audio: &AudioOutput, claim: &Claim) {
     let deadline = Instant::now().checked_add(DRAIN_WAIT);
     while audio.is_playing() {
@@ -279,10 +228,6 @@ fn open() -> Option<AudioOutput> {
     )
 }
 
-/// Decodes a sound file to the device's rate and channel count.
-///
-/// Returns nothing for a missing file, a file still being copied, or a codec
-/// this build cannot read, so a broken sound leaves its caption alone.
 fn decode(path: &Path) -> Option<Vec<f32>> {
     let file = File::open(path).ok()?;
     let source = MediaSourceStream::new(
@@ -338,10 +283,6 @@ fn decode(path: &Path) -> Option<Vec<f32>> {
     Some(mix(&interleaved, channels, rate))
 }
 
-/// Decodes an Ogg Opus stream: symphonia demuxes it, opuscule reads each packet.
-///
-/// Symphonia maps Opus in Ogg but ships no decoder for it, so a sound Anki plays
-/// was otherwise silent here.
 fn opus_stream(
     format: &mut dyn FormatReader,
     track_id: u32,
@@ -360,14 +301,10 @@ fn opus_stream(
     Some(mix(&interleaved, opus.channels, OPUS_RATE))
 }
 
-/// One Opus stream's decoder, read from its `OpusHead` header (RFC 7845 §5.1).
 struct Opus {
     decoder: OpusDecoder,
     channels: usize,
-    /// Frames at the start of the stream to drop, so it starts where the
-    /// encoder trimmed it.
     skip: usize,
-    /// The header's output gain, linear.
     gain: f32,
     buffer: Vec<f32>,
     samples: Vec<f32>,
@@ -404,9 +341,6 @@ impl Opus {
         })
     }
 
-    /// Decodes one packet to interleaved samples at [`OPUS_RATE`].
-    ///
-    /// A damaged packet plays nothing, the way a player skips it.
     fn decode(&mut self, packet: &[u8]) -> &[f32] {
         self.samples.clear();
         let Ok(frames) =
@@ -429,10 +363,6 @@ impl Opus {
     }
 }
 
-/// Mixes decoded samples to the device's rate and channel count.
-///
-/// Sounds are short, so a straight line between neighboring samples is
-/// enough, and it keeps every format on one device stream.
 #[expect(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,

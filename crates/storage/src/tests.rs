@@ -1,5 +1,3 @@
-//! Unit tests for the collection store operations.
-
 use ranki_model::NewNote;
 use ranki_model::Store;
 

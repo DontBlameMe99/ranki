@@ -1,5 +1,3 @@
-//! End-to-end coverage through the built binary.
-
 #![expect(clippy::unwrap_used, clippy::panic, reason = "test assertions")]
 
 use std::fs;
@@ -195,7 +193,6 @@ fn full_cli_workflow_exports_and_reimports_a_collection() {
     assert_eq!(source.run(&["check"]).trim(), "ok");
     assert_eq!(destination.run(&["check"]).trim(), "ok");
     {
-        // Explicit data and config dirs work without HOME.
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().join("app-data");
         let config = dir.path().join("app-config");
@@ -387,7 +384,6 @@ fn json_flag_positions_cover_read_commands_and_escape_user_text() {
     assert_eq!(answer["card_id"].as_i64(), Some(card_id));
     assert!(answer["due"].is_i64(), "{answer:?}");
     {
-        // One apkg import emits one JSON status object.
         let dir = tempfile::tempdir().unwrap();
         let source = Isolated::new(&dir, "json-source");
         add_basic_note(&source, "json front", "back", &[]);
@@ -405,7 +401,6 @@ fn json_flag_positions_cover_read_commands_and_escape_user_text() {
         assert_eq!(import_report["media"], 0);
     }
     {
-        // --long adds the fields object and a non-empty question.
         let dir = tempfile::tempdir().unwrap();
         let app = Isolated::new(&dir, "app");
         let card_id = add_basic_note(&app, "json front", "json back", &[]);

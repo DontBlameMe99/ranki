@@ -1,5 +1,3 @@
-//! Tags screen: the entry points, the list, the search, and the dialogs.
-
 use ranki_model::{Id, Note, TagUsage};
 use rune::ElementInfo;
 
@@ -7,14 +5,12 @@ use super::{Fixture, Rt, STEP, click_key, no_save, seed};
 
 use crate::app::{Confirmation, UiAction, dispatch};
 
-/// Opens the screen the way the rail does, and lets the frame settle.
 fn open_screen(rt: &mut Rt) {
     rt.update(|state, tx| dispatch(state, UiAction::OpenTags, tx));
     rt.frame(STEP);
     rt.frame(STEP);
 }
 
-/// One seeded card's deck and note, so a test can read or write its tags.
 fn seeded_note(f: &Fixture, index: usize) -> Result<(Id, Note), String> {
     let card_id = *f.cards.get(index).ok_or("the seeded card")?;
     let card =
@@ -32,7 +28,6 @@ fn seeded_note(f: &Fixture, index: usize) -> Result<(Id, Note), String> {
     Ok((card.deck_id, note))
 }
 
-/// Writes `tags` over the seeded card's note, so the rows have counts.
 fn tag_card(
     f: &mut Fixture,
     index: usize,
@@ -46,12 +41,10 @@ fn tag_card(
         .map_err(|error| error.to_string())
 }
 
-/// The tags the store holds, with their note counts.
 fn stored_tags(f: &Fixture) -> Vec<TagUsage> {
     f.rt.state.store.tag_counts().expect("tag counts")
 }
 
-/// The tags one seeded card's note carries.
 fn note_tags(f: &Fixture, index: usize) -> Result<Vec<String>, String> {
     Ok(seeded_note(f, index)?.1.tags)
 }

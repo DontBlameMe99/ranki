@@ -547,8 +547,6 @@ fn original_id_maps_note_type_and_remaps_fields() {
         0
     );
     {
-        // Merging note types keeps a cloze type and a normal type separate
-        // even when they share a name and id.
         let fixture = Fixture::new();
         let mut target = model(50, "Basic", &["Front"]);
         let mut source = model(50, "Basic", &["Front"]);

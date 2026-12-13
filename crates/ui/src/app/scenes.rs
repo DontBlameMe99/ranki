@@ -1,5 +1,3 @@
-//! Scenes the headless tooling renders, and the fixtures they seed.
-
 use ranki_core::CardMemory;
 use ranki_model::{
     Card, CardQueue, CardTemplate, CardType, Deck, DeckStats, Note, NoteKind,
@@ -19,7 +17,6 @@ use crate::{
 
 type Scene = (&'static str, fn(&mut State));
 
-/// Scenes the headless tooling renders: `--scene decks`, `--scene answer`, ... .
 pub const SCENES: &[Scene] = &[
     ("decks", scene_decks),
     ("browse", scene_browse),
@@ -103,7 +100,6 @@ fn scene_decks(state: &mut State) {
     state.decks_ui.totals = stat([0, 0, 15, 372]);
     state.decks_ui.forecast = vec![15, 12, 9, 9, 6, 7, 7];
     state.decks_ui.forecast_done_today = 6;
-    // Sunday 29 Dec 2024, so the forecast week starts on Sunday.
     state.decks_ui.collection_start = 20_086 * 86_400;
     state.decks_ui.today = 0;
     state.decks_ui.stale = false;
@@ -128,18 +124,14 @@ const fn scene_answer(state: &mut State) {
     state.pending_scene = Some(true);
 }
 
-/// A type-in-the-answer card on the stage, half answered.
 fn scene_typing(state: &mut State) {
     scene_typing_card(state, false);
 }
 
-/// The same card revealed, with the typed answer compared to the expected one.
 fn scene_typing_answer(state: &mut State) {
     scene_typing_card(state, true);
 }
 
-/// Seeds a typing card on the stage without leaning on the collection, so the
-/// headless render shows the answer box whatever the fixture holds.
 fn scene_typing_card(state: &mut State, reveal: bool) {
     let model = StockModelKind::BasicTyping.definition();
     let note = Note {
@@ -204,8 +196,6 @@ fn scene_answer_rich(state: &mut State) {
     scene_rich_card(state, true);
 }
 
-/// A fabricated cloze card with note type CSS, inline formatting, a hidden
-/// helper block, and media tags, for the headless rich rendering checks.
 fn scene_rich_card(state: &mut State, reveal: bool) {
     let model = NoteModel {
         id: 1,
@@ -323,7 +313,6 @@ fn scene_add_occlusion(state: &mut State) {
     add_card::refresh(state);
     add_card::seed_occlusion_scene(state);
 }
-/// Opens a stored image-occlusion note in the form, masks and all.
 fn scene_edit_occlusion(state: &mut State) {
     let Some((card_id, note_id)) = state
         .store
@@ -369,8 +358,6 @@ fn scene_settings(state: &mut State) {
 
 fn scene_settings_amoled(state: &mut State) {
     scene_settings(state);
-    // The scene promises a black page whatever the harness reports as the
-    // desktop's appearance.
     state.options.theme = ThemeChoice::Dark;
     state.options.amoled = true;
 }
@@ -417,7 +404,6 @@ fn scene_deck_options(state: &mut State) {
     state.deck_options.memory = estimate_fixture();
 }
 
-/// A deck of 240 studied cards, so the estimate chart has a real spread.
 fn estimate_fixture() -> Vec<CardMemory> {
     (0..240_usize)
         .map(|index| {
@@ -436,7 +422,6 @@ fn estimate_fixture() -> Vec<CardMemory> {
         .collect()
 }
 
-/// A filtered deck form in preview mode, so the delay fields show too.
 fn scene_filtered_deck(state: &mut State) {
     state.view = View::Decks;
     select_first_deck(state);
@@ -447,8 +432,6 @@ fn scene_filtered_deck(state: &mut State) {
     state.filtered_deck.second_search = rune::TextEdit::new("is:new");
 }
 
-/// A finished session whose deck still has cards coming, so the caught-up
-/// panel draws its study ahead offer.
 fn scene_caught_up(state: &mut State) {
     state.view = View::Review;
     let deck = state.decks.first().map(|deck| deck.id);
@@ -499,7 +482,6 @@ fn scene_export(state: &mut State) {
     decks::seed_export(state);
 }
 
-/// The deck the exam scenes plan for: the seeded parent when it exists.
 fn exam_deck(state: &State) -> Option<ranki_model::Id> {
     state
         .decks
@@ -585,9 +567,6 @@ fn scene_note_types(state: &mut State) {
     note_types::refresh(state);
 }
 
-/// The type list with three types picked and their menu open. The range grows
-/// from the type the editor already shows, as a Shift-click would, and the
-/// press that opens the menu lands on the last row of it.
 fn scene_note_types_selected(state: &mut State) {
     scene_note_types(state);
     let order = state
@@ -609,8 +588,6 @@ fn scene_note_types_selected(state: &mut State) {
     }
 }
 
-/// The tag list with real counts, including one name long enough to truncate
-/// inside its row on a phone.
 fn scene_tags(state: &mut State) {
     state.view = View::Tags;
     state.tags.tags = [
@@ -629,9 +606,6 @@ fn scene_tags(state: &mut State) {
     state.tags.changed();
 }
 
-/// The tag list with two tags picked and their menu open: a Ctrl-click starts
-/// the pick, a Shift-click takes the row beside it, and the press that opens
-/// the menu lands on the row the range ended on.
 fn scene_tags_selected(state: &mut State) {
     scene_tags(state);
     let order = state.tags.visible_names();
@@ -652,8 +626,6 @@ fn scene_tags_selected(state: &mut State) {
     }
 }
 
-/// The tag list a collection of thousands fills: the screen draws the rows in
-/// its window and no more, so this renders and scrolls like the five-tag one.
 fn scene_tags_many(state: &mut State) {
     state.view = View::Tags;
     state.tags.tags = (0..5_000)
@@ -665,7 +637,6 @@ fn scene_tags_many(state: &mut State) {
     state.tags.changed();
 }
 
-/// The tag list behind the removal confirmation of a name with no spaces in it.
 fn scene_tags_confirm(state: &mut State) {
     scene_tags(state);
     state.confirmation = Some(Confirmation::RemoveTag {
@@ -690,8 +661,6 @@ fn scene_confirm(state: &mut State) {
     state.confirmation = Some(Confirmation::RemoveUnusedTags { tags: 2 });
 }
 
-/// A signed-in window waiting on a sync conflict, with runners that answer
-/// the choice without reaching the network.
 fn seed_sync_conflict(state: &mut State) {
     sync::seed_signed_in_for_scene(state);
     state.sync.conflict = Some(String::from(

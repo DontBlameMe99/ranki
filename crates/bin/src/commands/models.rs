@@ -1,5 +1,3 @@
-//! Note model listing and resolution.
-
 use ranki_model::StockModelKind;
 use ranki_model::Store;
 use ranki_storage::Collection;

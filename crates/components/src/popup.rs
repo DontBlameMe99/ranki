@@ -1,11 +1,3 @@
-//! Popups: the anchored surface, the backdrop that closes it, and the modal
-//! dialog every screen opens.
-//!
-//! A modal is one shape: a sheet on the mantle, a title row with its close
-//! button, one scrolling body, and an optional footer. No screen builds its own
-//! layer or scrim, so dismissal, keys, padding, and the phone inset are the same
-//! everywhere.
-
 use std::sync::Arc;
 
 use rune::{
@@ -24,8 +16,6 @@ use crate::theme::{
 use super::badge::icon_button;
 use super::tone::Tone;
 
-/// An anchored popup shell at `x, y`. Callers keep their own padding, radius,
-/// shadow, gap, children, and handlers.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,
@@ -46,12 +36,6 @@ pub fn popup(
         .fill(colors.mantle)
 }
 
-/// A transparent, window-sized press target that closes an anchored popup
-/// when the press lands beside it. Mount it under the popup.
-///
-/// It swallows the press, so the popup's own trigger cannot reopen what the
-/// press just closed. A popup that wants the press to reach what it hit, as a
-/// text field's suggestions do, uses [`close_on_outside_press`].
 #[must_use]
 pub fn popup_backdrop<S: 'static>(
     key: impl Into<String>,
@@ -61,14 +45,10 @@ pub fn popup_backdrop<S: 'static>(
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
-        // It takes the press but is no control, so it keeps the arrow.
         .cursor(Cursor::Default)
         .on_background_press(close)
 }
 
-/// Closes an anchored popup when a press lands beside it and its anchor
-/// `anchor` (window points), and lets that press reach what it hit, as a text
-/// field's suggestions do. Pressing the field itself leaves the popup up.
 #[must_use]
 pub fn close_on_outside_press<S: 'static>(
     popup: El,
@@ -95,8 +75,6 @@ pub fn close_on_outside_press<S: 'static>(
     )
 }
 
-/// The dim scrim behind a modal. Dismissal is the panel's: `El::modal` closes
-/// it on Escape and on a press outside, so the scrim carries no handler.
 #[must_use]
 pub fn modal_scrim(key: impl Into<String>, colors: Palette) -> El {
     el().key(key)
@@ -106,8 +84,6 @@ pub fn modal_scrim(key: impl Into<String>, colors: Palette) -> El {
         .fill(alpha(colors.crust, 0.7))
 }
 
-/// A modal's title row: the title, and the X that closes it. Every popup is
-/// dismissed from this button, from Escape, and from a press on the background.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,
@@ -145,7 +121,6 @@ pub(crate) fn modal_header<S: 'static>(
     header
 }
 
-/// A centered modal layer with the scrim behind its panel.
 #[must_use]
 pub(crate) fn modal_layer(key: impl Into<String>, scrim: El, panel: El) -> El {
     col()
@@ -158,25 +133,15 @@ pub(crate) fn modal_layer(key: impl Into<String>, scrim: El, panel: El) -> El {
         .child(panel)
 }
 
-/// The keys a modal answers before the screen sees them.
 type KeyPreview<S> = Box<dyn Fn(&mut S, &KeyEvent, &mut Tx) -> bool>;
-/// What closes a modal, and how it was built.
 type Close<S> = Box<dyn Fn(&mut S)>;
 
-/// The panel shape a modal opens in: a card dialog, or a phone width sheet
-/// that spans the window edge to edge.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PanelForm {
     Card,
     Sheet,
 }
 
-/// A modal dialog: one sheet, one title row, one scrolling body, and an
-/// optional footer.
-///
-/// The panel takes the sheet rounding, the section padding, and the phone's
-/// bottom inset from the kit, so every dialog opens the same shape. The caller
-/// supplies the body, the actions, and what closes it.
 #[expect(
     clippy::struct_excessive_bools,
     reason = "fit sizing and the close button are independent modal choices"
@@ -198,8 +163,6 @@ pub struct Modal<S: 'static> {
 }
 
 impl<S: 'static> Modal<S> {
-    /// The dialog keyed `key`, titled `title`, sized `width` by `height`, and
-    /// closed by `close`.
     #[must_use]
     #[expect(
         clippy::too_many_arguments,
@@ -230,21 +193,18 @@ impl<S: 'static> Modal<S> {
         }
     }
 
-    /// The actions along the bottom, right aligned by the caller.
     #[must_use]
     pub fn footer(mut self, footer: El) -> Self {
         self.footer = Some(footer);
         self
     }
 
-    /// A message shown under the body, in the danger ink.
     #[must_use]
     pub fn error(mut self, error: Option<String>) -> Self {
         self.error = error;
         self
     }
 
-    /// Keys the dialog answers before the screen does.
     #[must_use]
     pub fn keys(
         mut self,
@@ -254,13 +214,11 @@ impl<S: 'static> Modal<S> {
         self
     }
 
-    /// Space kept clear of the phone's bottom bar.
     #[must_use]
     pub const fn inset(mut self, inset: Space) -> Self {
         self.inset = inset;
         self
     }
-    /// [`Self::inset`] with the phone's bottom bar, when the window is a phone's.
     #[must_use]
     pub fn inset_if_mobile(mut self, mobile: bool) -> Self {
         if mobile {
@@ -269,27 +227,18 @@ impl<S: 'static> Modal<S> {
         self
     }
 
-    /// Size the panel to its body, under the height it was given as a cap.
-    /// A dialog whose content fits opens short instead of leaving dead space
-    /// above its footer.
     #[must_use]
     pub const fn fit(mut self) -> Self {
         self.fit = true;
         self
     }
 
-    /// Whether the title row shows its close button. A dialog the user must
-    /// answer before anything else hides it and ignores its close handler.
     #[must_use]
     pub const fn close_button(mut self, shown: bool) -> Self {
         self.show_close = shown;
         self
     }
 
-    /// Edge to edge form for a phone width sheet: the caller gives the
-    /// panel the window width, and the panel drops its sheet rounding and
-    /// narrows its side padding so the body can use the freed width. A
-    /// desktop width keeps the card dialog shape.
     #[must_use]
     pub const fn sheet(mut self, sheet: bool) -> Self {
         self.form = if sheet {
@@ -300,14 +249,11 @@ impl<S: 'static> Modal<S> {
         self
     }
 
-    /// The layer, its scrim, and the panel.
     #[must_use]
     pub fn build(self, style: Style, kit_theme: &kit::Kit) -> El {
         let colors = style.colors;
         let close = Arc::new(self.close);
         let panel_key = format!("{}-modal", self.key);
-        // A dialog sized to its body lets the body set the height. One with a
-        // fixed height gives the body the room that is left.
         let mut scroll = col()
             .key(format!("{}-scroll", self.key))
             .w_full()
@@ -377,7 +323,6 @@ impl<S: 'static> Modal<S> {
     }
 }
 
-/// The actions along a dialog's bottom edge.
 #[must_use]
 pub fn modal_actions(actions: Vec<El>) -> El {
     row()
@@ -387,8 +332,6 @@ pub fn modal_actions(actions: Vec<El>) -> El {
         .children(actions)
 }
 
-/// The keys a dialog answers itself: Escape runs `escape`, Enter runs `enter`,
-/// and every other key continues to the screen.
 #[must_use]
 #[expect(
     clippy::wildcard_enum_match_arm,

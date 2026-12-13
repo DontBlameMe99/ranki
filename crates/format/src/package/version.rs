@@ -1,5 +1,3 @@
-//! The package version an export writes and the schema version it accepts.
-
 use crate::FormatError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

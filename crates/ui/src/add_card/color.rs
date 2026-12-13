@@ -1,5 +1,3 @@
-//! Markup colors: the swatch picker and the span it wraps a selection in.
-
 use crate::components::Tip;
 use rune::{Cursor, El, Key, KeyEvent, TextStyle, Tx, col, row, text};
 use rune_kit as kit;
@@ -15,7 +13,6 @@ use super::overlay;
 use crate::theme::Pad;
 use crate::theme::Space;
 
-/// Which markup property a color choice edits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColorTarget {
     Text,
@@ -37,7 +34,6 @@ impl ColorTarget {
         }
     }
 
-    /// Where this target's button sits in one field's pair of anchors.
     const fn slot(self) -> usize {
         match self {
             Self::Text => 0,
@@ -45,7 +41,6 @@ impl ColorTarget {
         }
     }
 
-    /// The anchor for this target's button in `field`.
     const fn anchor(self, field: usize) -> usize {
         field.saturating_mul(2).saturating_add(self.slot())
     }
@@ -97,7 +92,6 @@ fn set_color_anchor(state: &mut AppState, key: usize, rect: [f32; 4]) {
     }
 }
 
-/// What one swatch paints the selection with.
 fn swatch_help(name: &str, hex: &str, target: ColorTarget) -> String {
     let what = match target {
         ColorTarget::Text => "the text color",
@@ -132,7 +126,6 @@ pub(super) fn apply_color(
     state.add.color_picker = None;
 }
 
-/// Swatch grid and hex entry for card markup colors.
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,

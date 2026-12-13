@@ -1,10 +1,7 @@
-//! Syntax highlighting for the languages Anki code blocks carry.
-
 use rune_kit::syntax::{self, Paint, Syntax};
 
 use crate::card_view::content::{CodeSpan, TokenKind};
 
-/// Highlights `code` as `language`, one span list per line.
 #[must_use]
 pub(super) fn highlight_code(
     code: &str,
@@ -25,7 +22,6 @@ pub(super) fn highlight_code(
     lines
 }
 
-/// Pushes `text` onto the last of `lines`, starting one at each line end.
 fn append(lines: &mut Vec<Vec<CodeSpan>>, text: &str, kind: TokenKind) {
     for (offset, piece) in text.split('\n').enumerate() {
         if offset > 0 {
@@ -37,7 +33,6 @@ fn append(lines: &mut Vec<Vec<CodeSpan>>, text: &str, kind: TokenKind) {
     }
 }
 
-/// rune's kinds that a card has no separate color for draw in the text color.
 const fn token_kind(paint: Paint) -> TokenKind {
     match paint {
         Paint::Kind(Syntax::Keyword) => TokenKind::Keyword,

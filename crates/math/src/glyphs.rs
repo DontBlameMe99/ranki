@@ -1,22 +1,8 @@
-//! The character `MathJax` draws for a command.
-//!
-//! A card shows math as a picture, so this is only what a field reads as when
-//! it is plain text: a browse row, a typed answer, or math the renderer cannot
-//! lay out. The table is generated from `MathJax` 3.2 with the packages Anki
-//! enables, so the plain text matches what Anki draws.
-//!
-//! `scripts/mathjax-oracle.mjs` writes `glyphs.tsv`, and
-//! `tests/parity.rs` fails when the two disagree.
-
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
 const TABLE: &str = include_str!("glyphs.tsv");
 
-/// Commands `MathJax` writes as another command, so no symbol map holds them.
-///
-/// `a_macro_draws_the_character_mathjax_draws` pins each one against the
-/// character `MathJax` draws for it.
 const MACROS: &[(&str, char)] = &[
     ("dots", '…'),
     ("dotsb", '⋯'),
@@ -29,8 +15,7 @@ const MACROS: &[(&str, char)] = &[
     ("impliedby", '⟸'),
 ];
 
-/// The character `MathJax` 3.2 draws for `command`, which is written without its
-/// leading backslash.
+/// The character `MathJax` 3.2 draws for command, written without its leading backslash.
 ///
 /// ```
 /// assert_eq!(ranki_math::mathjax_glyph("subseteq"), Some('⊆'));
@@ -47,7 +32,6 @@ pub fn mathjax_glyph(command: &str) -> Option<char> {
         .map(|(_, glyph)| *glyph)
 }
 
-/// Every command in the table, in file order.
 #[cfg(test)]
 pub fn commands() -> impl Iterator<Item = &'static str> {
     TABLE

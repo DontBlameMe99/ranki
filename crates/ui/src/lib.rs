@@ -1,9 +1,3 @@
-//! Ranki's window, view state, and card renderer, built with Rune.
-//!
-//! The binary supplies the shared settings and a store. This crate owns the
-//! window, every screen, and the card renderer. The same view renders on
-//! desktop and phone widths.
-
 mod add_card;
 mod app;
 mod bench;
@@ -45,19 +39,13 @@ pub use bench::{BenchApp, BenchKey};
 pub use ranki_model::ThemeChoice;
 pub use sync::foreground;
 
-/// The window size the desktop opens at, and the size the first commit assumes
-/// before the root's layout callback reports the window's own.
 pub(crate) const WINDOW_SIZE: (f32, f32) = (1280.0, 800.0);
 
-/// Writes settings changed in the window back to the shared config file.
 pub type SettingsSaver =
     Arc<dyn Fn(&Settings) -> Result<(), String> + Send + Sync>;
 
-/// Settings for the window, shared with the command line.
 pub type Options = Settings;
 
-/// The window, Dock and taskbar icon: the wordmark the Android launcher and
-/// the Windows executable use, rendered by `scripts/make-icons.sh`.
 static ICON: &[u8] = include_bytes!("../../../assets/icons/ranki.png");
 
 static FONTS: &[&[u8]] = &[
@@ -68,7 +56,6 @@ static FONTS: &[&[u8]] = &[
     include_bytes!("../assets/JetBrainsMono-Regular.ttf"),
     include_bytes!("../assets/JetBrainsMono-Medium.ttf"),
 ];
-/// Opens the native window and runs the Rune event loop.
 #[expect(
     clippy::too_many_arguments,
     reason = "the public entry point receives the binary's full window configuration"
@@ -99,14 +86,9 @@ pub fn run(
         poll: Some(app::poll),
         on_key: Some(app::on_key),
     };
-    // A scene seeds the state it renders after `init`, so it reads the
-    // collection up front rather than having a background read replace its
-    // fixture. Rune reads its own flags from the process argv.
     let scene_seeded = env::args().any(|argument| {
         argument == "--scene" || argument.starts_with("--scene=")
     });
-    // A development build measures the window; without the feature no hook is attached and
-    // nothing else in the app knows the readout exists.
     #[cfg(feature = "frame-hud")]
     let (app, run_hud) = app::hud::hooks(App::new(spec));
     #[cfg(not(feature = "frame-hud"))]
@@ -132,19 +114,14 @@ pub fn run(
         }
         state
     })
-        // A settled headless capture waits for the collection read, so a
-        // snapshot of the real collection shows the decks instead of the
-        // loading panel.
-        .settle_ready(Duration::from_secs(5), |state| {
-            !state.startup_load.pending()
-        })
-        .on_quit(|state, _tx| {
-            if let Err(error) = state.save_now() {
-                eprintln!("ranki: cannot save settings on quit: {error}");
-            }
-        })
-        // A window that comes back to the front syncs, which is how a phone
-        // catches up with what changed while the app was in the background.
-        .on_focus(sync::focus)
-        .run();
+    .settle_ready(Duration::from_secs(5), |state| {
+        !state.startup_load.pending()
+    })
+    .on_quit(|state, _tx| {
+        if let Err(error) = state.save_now() {
+            eprintln!("ranki: cannot save settings on quit: {error}");
+        }
+    })
+    .on_focus(sync::focus)
+    .run();
 }

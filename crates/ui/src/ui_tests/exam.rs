@@ -1,5 +1,3 @@
-//! Exam date dialog: the phone sheet, and blocking an infeasible plan.
-
 use super::{click_key, no_save, press, seed};
 use crate::app::now_secs;
 use crate::exam;
@@ -48,7 +46,6 @@ fn infeasible_plan_blocks_save_and_enter() -> Result<(), String> {
         "refusal stays silent: save is already disabled"
     );
     {
-        // A feasible plan saves and closes the dialog.
         let mut f = seed(3, no_save())?;
         open_with(&mut f, 24, 200)?;
         assert!(f.rt.find("exam-save-blocked").is_none());
@@ -56,7 +53,6 @@ fn infeasible_plan_blocks_save_and_enter() -> Result<(), String> {
         assert!(f.rt.state.exam.deck.is_none(), "Save closes the dialog");
     }
     {
-        // The phone sheet spans the window and its cells reach 44px.
         let mut f = seed(1, no_save())?;
         f.rt.set_viewport((390.0, 844.0), 1.0);
         f.rt.frame(0.2);

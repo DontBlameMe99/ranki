@@ -1,5 +1,3 @@
-//! The media mapping a package carries and the media files it lists.
-
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -102,8 +100,6 @@ pub(super) fn read_media_entries(
     let mut media = Vec::new();
     let mut seen_indices = BTreeSet::new();
     for entry in mapping {
-        // Aliases such as "01" parse to the same index. Reading the entry
-        // once per alias would multiply its bytes in memory.
         if !seen_indices.insert(entry.index) {
             return Err(FormatError::new(format!(
                 "duplicate media entry index '{}' in package",

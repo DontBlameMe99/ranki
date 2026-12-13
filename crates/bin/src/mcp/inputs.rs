@@ -1,5 +1,3 @@
-//! Tool input schemas, their defaults, and validation of the values they carry.
-
 use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;

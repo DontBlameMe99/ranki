@@ -1,5 +1,3 @@
-//! Collection-wide tools: the hour a new Anki day starts.
-
 use ranki_model::Store;
 use rmcp::Json;
 

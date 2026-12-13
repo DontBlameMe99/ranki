@@ -1,10 +1,3 @@
-//! Anki's day boundary and the day arithmetic built on it.
-
-/// Anki's day boundary for one moment in time.
-///
-/// `creation_offset` and `current_offset` are minutes west of UTC, including
-/// daylight saving time. A missing rollover selects the original scheduler's
-/// fixed 86400-second days.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Timing {
     pub now: i64,
@@ -73,7 +66,6 @@ impl Timing {
         }
     }
 
-    /// The original scheduler's fixed-length days.
     #[must_use]
     pub fn v1(now: i64, collection_created: i64) -> Self {
         let days = now
@@ -89,21 +81,18 @@ impl Timing {
         }
     }
 
-    /// Seconds left before the next day starts.
     #[must_use]
     pub fn secs_until_rollover(&self) -> u32 {
         let left = self.next_day_at.saturating_sub(self.now).max(0);
         u32::try_from(left).unwrap_or(u32::MAX)
     }
 
-    /// Whole Anki days between a timestamp and the next rollover.
     #[must_use]
     pub fn elapsed_days_since(&self, timestamp: i64) -> u32 {
         let elapsed = self.next_day_at.saturating_sub(timestamp).max(0);
         u32::try_from(elapsed.div_euclid(SECONDS_PER_DAY)).unwrap_or(u32::MAX)
     }
 
-    /// Due day for a review interval, relative to the collection's day zero.
     #[must_use]
     pub fn due_from_days(&self, interval: i32) -> i64 {
         i64::from(self.days_elapsed)
@@ -111,7 +100,6 @@ impl Timing {
             .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
     }
 
-    /// True when a queue-1 or queue-3 `due` value is a Unix timestamp.
     #[must_use]
     pub const fn is_unix_due(due: i64) -> bool {
         due > 1_000_000_000

@@ -2,7 +2,6 @@
     clippy::redundant_pub_crate,
     reason = "helpers are shared only with the crate root"
 )]
-//! Auto-optimization at session and sync boundaries.
 
 use ranki_core::AUTO_OPTIMIZE_MIN_REVIEWS;
 use ranki_core::FsrsParams;
@@ -22,16 +21,6 @@ use std::collections::HashSet;
 const SECONDS_PER_DAY: i64 = 86_400;
 const MILLIS_PER_DAY: i64 = 86_400_000;
 
-/// Runs one optimizer pass when the documented trigger policy allows it.
-///
-/// Accepted weights are written into each deck preset, which is the source
-/// of truth scheduling reads, so the fit takes effect on decks whose preset
-/// already carries weights. Config keeps a mirror of the first accepted fit
-/// for stores without presets and for the fallback scheduler model. The
-/// config-only part of the trigger policy is checked before the review log
-/// is read, so the day gate rejects most sessions without a query. Review
-/// counters refresh once that gate passes. A count query rejects sessions
-/// below the review threshold before the full history is loaded.
 pub(super) fn maybe_auto_optimize(
     store: &mut dyn Store,
     config: &mut Config,
@@ -107,11 +96,6 @@ pub(super) fn maybe_auto_optimize(
     }
 }
 
-/// Records at or after `cutoff_ms`, with each card sequence restarted there.
-///
-/// The first kept record of a card carries no elapsed days, because its
-/// predecessor fell before the cutoff and cannot start a training item.
-/// Without a cutoff the records are borrowed unchanged.
 fn records_after_cutoff(
     records: &[ReviewRecord],
     cutoff_ms: Option<i64>,
@@ -125,9 +109,7 @@ fn records_after_cutoff(
         .copied()
         .filter(|record| record.review_ms >= cutoff)
         .map(|mut record| {
-            // Only kinds the optimizer trains on can start a card sequence.
-            // A Manual or Rescheduled entry after the cutoff must not spend
-            // the restart on a record training then drops.
+            // Only kinds the optimizer trains on start a sequence; a Manual or Rescheduled row after the cutoff must not spend the restart.
             let trainable = matches!(
                 record.kind,
                 RevLogKind::Learn | RevLogKind::Review | RevLogKind::Relearn
@@ -142,9 +124,6 @@ fn records_after_cutoff(
     Cow::Owned(kept)
 }
 
-/// Fits each preset from its own weights and records after its ignore date.
-///
-/// Returns the first accepted fit, kept as the config mirror.
 #[expect(
     clippy::too_many_arguments,
     reason = "a preset weighting run needs its store, config, records and presets"
@@ -179,9 +158,7 @@ fn optimize_presets(
         if report.items < MIN_TRAINING_ITEMS || !report.accepted {
             continue;
         }
-        // Reread the preset before writing, so a fit that ran across edits
-        // in the open window grafts weights onto current values and never
-        // resurrects a preset deleted meanwhile.
+        // Reread the preset before writing, so a fit that ran across edits grafts onto current values and never resurrects a deleted preset.
         let Some(mut fresh) =
             query_or_warn(store.deck_presets()).and_then(|presets| {
                 presets.into_iter().find(|item| item.id == preset.id)
@@ -201,7 +178,6 @@ fn optimize_presets(
     mirror
 }
 
-/// Runs a store query, reporting a failure and skipping the pass.
 fn query_or_warn<T>(result: Result<T, StoreError>) -> Option<T> {
     match result {
         Ok(value) => Some(value),
@@ -212,7 +188,6 @@ fn query_or_warn<T>(result: Result<T, StoreError>) -> Option<T> {
     }
 }
 
-/// Milliseconds since the last optimization day, on the collection clock.
 fn review_cutoff_ms(timing: &ranki_model::Timing, last_optimized: u32) -> i64 {
     let days = timing.days_elapsed.saturating_sub(last_optimized);
     timing
@@ -224,9 +199,7 @@ fn review_records(history: &[RevLog]) -> Vec<ReviewRecord> {
     let mut records = Vec::with_capacity(history.len());
     let mut previous: Option<(i64, i64)> = None;
     for log in history {
-        // Manual scheduling rows (reschedule, set due date, forget) are not
-        // answers. They must not become the predecessor a later rated
-        // review measures its elapsed days from.
+        // Manual scheduling rows are not answers and must not become the predecessor a rated review is measured from.
         if !matches!(
             log.kind,
             RevLogKind::Learn | RevLogKind::Review | RevLogKind::Relearn
@@ -253,10 +226,6 @@ fn review_records(history: &[RevLog]) -> Vec<ReviewRecord> {
     records
 }
 
-/// Milliseconds at the start of an `ignoreRevlogsBeforeDate` day, UTC.
-///
-/// Anki stores the date as `YYYY-MM-DD`. An empty or invalid value returns
-/// `None`, which keeps every record.
 fn ignore_cutoff_ms(value: &str) -> Option<i64> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
@@ -292,7 +261,6 @@ fn ignore_cutoff_ms(value: &str) -> Option<i64> {
     Some(days.saturating_mul(MILLIS_PER_DAY))
 }
 
-/// Days from 1970-01-01 to a civil date (Hinnant's algorithm).
 #[expect(
     clippy::arithmetic_side_effects,
     reason = "civil conversion on a validated year, month and day"
@@ -554,9 +522,6 @@ mod tests {
     }
 
     fn timing() -> Timing {
-        // Keep the clock in the past. Scheduling stamps revlog ids from it
-        // through a process wide counter, and ids ahead of the wall clock
-        // fail identifier validation in parallel tests.
         Timing {
             now: 1_600_000_000,
             days_elapsed: 100,

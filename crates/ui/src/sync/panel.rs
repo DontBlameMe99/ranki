@@ -1,5 +1,3 @@
-//! The sync card: sign-in form, progress pill, and auto sync.
-
 use crate::components::Tip;
 use rune::{Color, Cursor, Cx, El, TextEdit, Tx, col, row, text};
 use rune_kit as kit;
@@ -66,7 +64,6 @@ pub fn view(state: &AppState, _cx: &mut Cx<AppState>) -> El {
     widgets::card(colors, "settings-sync", "AnkiWeb sync", children)
 }
 
-/// Short age of a stored sync timestamp, for the panel and status text.
 #[expect(
     clippy::integer_division,
     reason = "status labels bucket whole hours and days"
@@ -103,8 +100,6 @@ fn sync_body(
     let colors = style.colors;
     let sync = &state.sync;
 
-    // A sign-in form or a conflict choice replaces these rows, so a running
-    // one keeps its own step on screen instead.
     if let Some(activity) = sync.running
         && (!sync.signed_in || sync.conflict.is_some())
     {
@@ -115,11 +110,7 @@ fn sync_body(
     if !sync.signed_in {
         return sign_in_body(sync, style, kit);
     }
-    // A waiting conflict is answered by the modal over this card, so the
-    // rows below stay as they are behind it.
 
-    // The media refresh runs on after the collection sync lands, so the stamp
-    // takes over as soon as the collection is in step.
     let syncing = sync
         .running
         .is_some_and(|activity| activity != SyncActivity::DownloadingMedia);
@@ -166,7 +157,6 @@ fn sync_body(
         ))
 }
 
-/// The panel before an `AnkiWeb` sign-in: the two fields and the button.
 fn sign_in_body(sync: &SyncState, style: Style, kit: &kit::Kit) -> El {
     let colors = style.colors;
     col()
@@ -234,8 +224,6 @@ fn input_field(
             }
         });
     if secure {
-        // The hint is what offers a saved login to the password manager: an email-shaped field
-        // alone gives it nothing to fill.
         input = input.secure().autofill(rune::Autofill::CurrentPassword);
     } else {
         input = input

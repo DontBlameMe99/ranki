@@ -1,5 +1,3 @@
-//! Review tool: answering a card and recording the review.
-
 use ranki_model::Rating;
 use ranki_model::Store;
 use rmcp::Json;

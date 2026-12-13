@@ -1,5 +1,3 @@
-//! Collection metadata, `col` configuration, stamps and graves.
-
 use crate::anki;
 use crate::conn::backend;
 use crate::conn::column_exists;
@@ -41,10 +39,8 @@ pub fn conf_text(conn: &Connection) -> Result<String, StoreError> {
     })
 }
 
-/// True when a legacy collection still declares the original scheduler.
 pub fn legacy_scheduler_v1(conn: &Connection) -> Result<bool, StoreError> {
-    // SQLite json_extract returns the first duplicate key while serde_json
-    // keeps the last, so a duplicated schedVer must take the parse path.
+    // SQLite json_extract returns the first duplicate key, serde_json the last, so a duplicated schedVer takes the parse path.
     if conf_has_duplicate_key(conn, "schedVer") {
         return legacy_v1_from_conf_text(conn);
     }
@@ -65,8 +61,6 @@ pub fn legacy_scheduler_v1(conn: &Connection) -> Result<bool, StoreError> {
 }
 
 fn legacy_v1_from_conf_text(conn: &Connection) -> Result<bool, StoreError> {
-    // Malformed JSON or a build without JSON1: fall back to parsing
-    // `conf` the way this check always has.
     let raw = conf_text(conn)?;
     let object: Json = serde_json::from_str(&raw).unwrap_or(Json::Null);
     Ok(object.is_object()
@@ -76,10 +70,6 @@ fn legacy_v1_from_conf_text(conn: &Connection) -> Result<bool, StoreError> {
             .is_none_or(|version| version < 2))
 }
 
-/// True when `conf` repeats `key`. SQLite JSON accessors see the first
-/// member and `serde_json` the last, so callers that switch between the two
-/// must take the parse path on duplicates. Any query failure counts as a
-/// duplicate, which sends callers to the parse path that reports errors.
 pub fn conf_has_duplicate_key(conn: &Connection, key: &str) -> bool {
     conn.query_row(
         "SELECT COUNT(*) > 1 FROM json_each((SELECT conf FROM col WHERE id = 1)) \
@@ -99,13 +89,11 @@ pub fn ensure_due_indexes(conn: &Connection) -> Result<(), StoreError> {
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' \
              AND name IN ('idx_ranki_cards_queue_due', 'idx_ranki_cards_queue_ord', \
                           'idx_ranki_cards_new_gather')",
+            // The dedicated count index is gone; older collections keep their copy, harmless until the next vacuum.
             [],
             |row| row.get(0),
         )
         .map_err(backend)?;
-    // The dedicated count index is gone: counts read the card's own deck now,
-    // which the queue and gather indexes already cover. Older collections keep
-    // their copy harmless until the next vacuum.
     if existing == 3 {
         return Ok(());
     }
@@ -131,25 +119,17 @@ pub fn ensure_due_indexes(conn: &Connection) -> Result<(), StoreError> {
     .map_err(backend)
 }
 
-/// Upgrades the stored scheduler state from Anki's original scheduler.
-///
-/// Returns `true` when rows were changed. The connection must be writable;
-/// callers that import a collection can run this before creating their store.
-///
-/// # Errors
-/// Returns an error when the collection cannot be read or written.
 pub fn upgrade_scheduler_v2(conn: &mut Connection) -> Result<bool, StoreError> {
     if records::table_exists(conn, "config")?
         || !legacy_scheduler_v1(conn)?
         || !records::table_exists(conn, "cards")?
+        // Another handle may have migrated first, and the revlog update is not idempotent, so eligibility is rechecked in the transaction.
         || !records::table_exists(conn, "revlog")?
         || !column_exists(conn, "revlog", "ease")?
     {
         return Ok(false);
     }
     let transaction = conn.transaction().map_err(backend)?;
-    // Another handle may have migrated first. The revlog update is not
-    // idempotent, so eligibility is rechecked inside the transaction.
     if records::table_exists(&transaction, "config")?
         || !legacy_scheduler_v1(&transaction)?
         || !records::table_exists(&transaction, "cards")?
@@ -226,9 +206,6 @@ pub fn uses_deck_table(
     Ok(col.ver >= 18)
 }
 
-/// Keeps a stamp at least one past `previous` so writes in the same
-/// millisecond stay ordered. Saturation at [`i64::MAX`] keeps a collection
-/// writable at the end of the range instead of panicking.
 pub fn next_stamp(previous: i64, now: i64) -> i64 {
     now.max(previous.saturating_add(1))
 }
@@ -271,11 +248,7 @@ pub fn write_col_metadata(
     Ok(())
 }
 
-/// Moves the collection's modification time without its structure stamp.
-///
-/// A deletion or an undo removes and restores rows, which leaves the
-/// collection's structure as it was. Sync reads the structure stamp to decide
-/// whether two copies can be merged, so a row deletion must not move it.
+/// Moves mod without the structure stamp; deletions and undos leave structure unchanged.
 pub fn write_modification(
     conn: &Connection,
     stamp: &ColStamp,
@@ -343,14 +316,11 @@ pub fn update_col(
     Ok(stamp.usn)
 }
 
-/// Collection stamps that every write bumps.
 pub struct Stamps {
     pub(crate) modified: i64,
     pub(crate) scm: i64,
 }
 
-/// Reads the stamps without decoding the note types, decks, and configuration
-/// JSON that the same row carries.
 pub fn read_stamps(conn: &Connection) -> Result<Stamps, StoreError> {
     conn.query_row("SELECT mod, scm FROM col WHERE id = 1", [], |row| {
         Ok(Stamps {
@@ -361,7 +331,6 @@ pub fn read_stamps(conn: &Connection) -> Result<Stamps, StoreError> {
     .map_err(backend)
 }
 
-/// Parses `col.conf`, treating an empty blob as an empty object.
 pub fn parse_conf(conf: &str) -> Result<Json, StoreError> {
     if conf.trim().is_empty() {
         return Ok(Json::Object(serde_json::Map::new()));
@@ -369,9 +338,6 @@ pub fn parse_conf(conf: &str) -> Result<Json, StoreError> {
     serde_json::from_str(conf).map_err(|error| invalid(error.to_string()))
 }
 
-/// Reads one config value the lenient queue way: the `config` table's JSON
-/// first, then `col.conf` through `json_extract`. Any failure or miss is
-/// `None`, and text values are parsed as JSON.
 pub fn config_value(conn: &Connection, key: &str) -> Option<Json> {
     let stored: Option<Vec<u8>> = conn
         .query_row("SELECT val FROM config WHERE key = ?1", [key], |row| {
@@ -401,16 +367,12 @@ pub fn config_value(conn: &Connection, key: &str) -> Option<Json> {
     }
 }
 
-/// Reads one lenient config value as a number, or `default`.
 pub fn config_i64(conn: &Connection, key: &str, default: i64) -> i64 {
     config_value(conn, key)
         .and_then(|value| value.as_i64())
         .unwrap_or(default)
 }
 
-/// Reads one `config` table value for callers that already know the table
-/// exists. Query failures are errors, and a blob or text that fails to
-/// parse is `None`.
 pub fn config_table_value(
     conn: &Connection,
     key: &str,
@@ -429,9 +391,6 @@ pub fn config_table_value(
     })
 }
 
-/// Writes one config value in either layout. `update_usn` keeps `usn =
-/// excluded.usn` on conflict; `require_object` rejects a legacy `conf`
-/// that is not an object instead of leaving it unchanged.
 #[expect(
     clippy::fn_params_excessive_bools,
     clippy::too_many_arguments,

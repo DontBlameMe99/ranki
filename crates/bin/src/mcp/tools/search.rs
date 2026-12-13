@@ -1,5 +1,3 @@
-//! Card search: Anki-style queries reduced to card ids.
-
 use rmcp::Json;
 
 use crate::mcp::RankiMcp;

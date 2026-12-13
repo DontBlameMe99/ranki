@@ -1,5 +1,3 @@
-//! Intervals card: how long the reviews you were given actually last.
-
 use rune::{El, col};
 
 use crate::{app::State as AppState, theme::Palette};
@@ -55,7 +53,6 @@ impl State {
     }
 }
 
-/// The bucket names under the histogram, or its two ends when they would not fit.
 fn interval_axis(colors: Palette, gap: Space, labelled: bool) -> El {
     if !labelled {
         return axis_ends(
@@ -79,7 +76,6 @@ fn interval_axis(colors: Palette, gap: Space, labelled: bool) -> El {
     )
 }
 
-/// What one bucket of the histogram counts.
 const fn bucket_help(index: usize) -> &'static str {
     match index {
         0 => "Cards scheduled again in 1 day after this review.",
@@ -91,7 +87,6 @@ const fn bucket_help(index: usize) -> &'static str {
     }
 }
 
-/// What the card says above its empty or filled histogram.
 fn summary(slice: &Slice, total: usize) -> String {
     let counted = format!("{} reviews", grouped(total));
     match span_name(slice) {
@@ -100,7 +95,6 @@ fn summary(slice: &Slice, total: usize) -> String {
     }
 }
 
-/// The interval bucket most review cards landed in.
 fn span_name(slice: &Slice) -> Option<String> {
     let mut best = (0_usize, 0_usize);
     for (index, count) in slice.intervals.iter().copied().enumerate() {

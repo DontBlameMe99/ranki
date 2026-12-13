@@ -1,4 +1,3 @@
-//! Note types screen: the type list beside the field, card, and styling editor.
 #![expect(
     clippy::excessive_nesting,
     clippy::too_many_arguments,
@@ -34,14 +33,9 @@ use super::state::{Draft, Shape, State};
 use crate::theme::Pad;
 use crate::theme::Space;
 
-/// Width of the type list column beside the editor on a wide window.
 const LIST_WIDTH: f32 = 296.0;
-/// Height one list row takes before it is measured: its padding, its name, and
-/// its counts. Only rows in the window are built, and only those measure.
 const LIST_ROW_HEIGHT: f32 = 64.0;
-/// Height of a card template's front or back editor.
 const TEMPLATE_HEIGHT: f32 = 92.0;
-/// Height of the note type's styling editor.
 const CSS_HEIGHT: f32 = 168.0;
 
 impl State {
@@ -69,8 +63,6 @@ impl State {
             .build(&kit)
     }
 
-    /// The new-note-type dialog and the list's right-click menu, mounted above
-    /// the shell.
     pub fn overlays(
         &self,
         state: &AppState,
@@ -81,7 +73,6 @@ impl State {
         self.create_dialog(state, layer, kit);
     }
 
-    /// The menu a right click on a list row opened, anchored at the press.
     fn menu_overlay(
         &self,
         state: &AppState,
@@ -94,15 +85,12 @@ impl State {
         let id = menu.id;
         let picked = state.note_types.selection.items();
         let many = picked.len() > 1;
-        // A collection keeps one note type to add cards with.
         let removable = picked.len() < state.models.len();
         let mut builder = kit::Menu::new(format!("note-types-menu-{id}"))
             .label("Note type actions")
             .open(true)
             .at(menu.at.x, menu.at.y)
             .on_close(|state: &mut AppState| state.note_types.menu = None);
-        // One type is the one the editor shows, so its menu reaches the cards
-        // and the name field. Several only share a removal.
         if !many {
             builder = builder
                 .item(menu::item("Browse cards", &icons::GRID).on_select_tx(
@@ -145,7 +133,6 @@ impl State {
         let _ = builder.build(kit, layer);
     }
 
-    /// The new-note-type dialog, mounted above the shell.
     fn create_dialog(
         &self,
         state: &AppState,
@@ -324,8 +311,6 @@ impl State {
             .rounded(theme::Rounding::Panel)
             .fill(colors.base)
             .rim(colors.surface0);
-        // A right click opens the menu of the row under it, picked from the
-        // rows the list drew so a press past the visible ones opens nothing.
         panel = panel.on_any_press(
             move |_state: &mut AppState,
                   button: PointerButton,
@@ -334,8 +319,6 @@ impl State {
                 on_row(tx, "note-types-list", button, press, open_menu);
             },
         );
-        // A row is built again on every commit, so a list longer than the
-        // window draws only the rows in it, however many types there are.
         let eager = f32::from(u16::try_from(count).unwrap_or(u16::MAX))
             * LIST_ROW_HEIGHT
             <= state.height;
@@ -420,7 +403,6 @@ impl State {
         panel
     }
 
-    /// The panel's title row: the type, and the actions on the whole of it.
     fn head(&self, state: &AppState, draft: &Draft, style: Style) -> El {
         let colors = style.colors;
         let name = stored_name(state, draft);
@@ -466,14 +448,12 @@ impl State {
         head
     }
 
-    /// The delete control, or nothing while the collection keeps its last type.
     fn delete_action(
         &self,
         state: &AppState,
         draft: &Draft,
         style: Style,
     ) -> Option<El> {
-        // A collection keeps one note type to add cards with.
         if state.models.len() <= 1 {
             return None;
         }
@@ -668,7 +648,6 @@ impl State {
                     )),
             );
         }
-        // A cloze type generates its cards from the blanks in one template.
         if !draft.is_cloze() {
             section = section.child(
                 row().w_full().child(
@@ -715,7 +694,6 @@ impl State {
     }
 }
 
-/// One entry of the type list: its name over how many notes it has.
 fn list_row(state: &AppState, style: Style, model: &NoteModel) -> El {
     let colors = style.colors;
     let selected = state.note_types.selection.contains(&model.id);
@@ -742,8 +720,6 @@ fn list_row(state: &AppState, style: Style, model: &NoteModel) -> El {
             .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                 click(state, id, tx.mods());
             })
-            // A right click opens the menu on the press release, and the Menu
-            // key or Shift+F10 opens it from the focused row.
             .on_secondary_press(move |state: &mut AppState, press, _tx| {
                 open_menu(state, id, press);
             })
@@ -768,7 +744,6 @@ fn list_row(state: &AppState, style: Style, model: &NoteModel) -> El {
     .data(RowHit(id))
 }
 
-/// The name the collection stores for the type the draft edits.
 fn stored_name(state: &AppState, draft: &Draft) -> String {
     state
         .models
@@ -777,7 +752,6 @@ fn stored_name(state: &AppState, draft: &Draft) -> String {
         .map_or_else(|| draft.name.text.clone(), |model| model.name.clone())
 }
 
-/// Enter creates the note type the dialog describes.
 #[expect(
     clippy::wildcard_enum_match_arm,
     reason = "only the dialog's own key is consumed"
@@ -792,7 +766,6 @@ fn dialog_key(state: &mut AppState, event: &KeyEvent, _tx: &mut Tx) -> bool {
     }
 }
 
-/// One of the dialog's two starting shapes.
 fn shape_choice(
     style: Style,
     shape_now: Shape,
@@ -862,7 +835,6 @@ fn row_shades(style: Style, selected: bool) -> Shades {
     }
 }
 
-/// A section caption, over the hairline that starts it.
 fn section_title(colors: Palette, label: &'static str) -> El {
     col()
         .w_full()
@@ -881,13 +853,10 @@ fn sans_style() -> TextStyle {
     theme::text_style(13.0, 400.0)
 }
 
-/// Monospace text, for a template or a stylesheet.
 fn mono_style() -> TextStyle {
     theme::text_style(13.0, 400.0).family(Family::Named(theme::MONO_FAMILY))
 }
 
-/// A captioned multi-line editor in its box. A block whose section already
-/// names it passes no caption.
 #[expect(
     clippy::too_many_arguments,
     reason = "an editor block is its caption, label, text, key, and height"
@@ -911,7 +880,6 @@ where
         .min_w(0.0)
         .gap_by(Space::INLINE)
         .children(caption.map(|line| {
-            // The template language is taught nowhere else in the app.
             text(line)
                 .font(theme::text_style(12.0, 600.0))
                 .color(colors.subtext)

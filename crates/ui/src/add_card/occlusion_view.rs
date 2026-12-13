@@ -1,5 +1,3 @@
-//! Occlusion editor: the draw canvas, its masks, and the mode switch.
-
 use ranki_model::image_occlusion::ShapeKind;
 use ranki_model::occlusion::NormalizedRect;
 use rune::{
@@ -23,11 +21,6 @@ use crate::theme::Space;
 
 const OCCLUSION_HEIGHT: f32 = s::CANVAS_MIN_H - 2.0 * s::CANVAS_PAD.px();
 
-/// Pixel size of the picture the masks sit on.
-///
-/// Masks are fractions of the picture, so its shape has to be known before the
-/// first frame draws them. The decoder answers off-thread, and a finished
-/// decode reports no layout, so the file header answers until then.
 fn picture_size(state: &AppState, name: &str) -> Option<(f32, f32)> {
     let path = media_path(&state.options.paths.media_dir, name)?;
     let decoded = state.images.as_ref().and_then(|cache| {
@@ -40,7 +33,6 @@ fn picture_size(state: &AppState, name: &str) -> Option<(f32, f32)> {
     header_size(&path).map(|(width, height)| (side(width), side(height)))
 }
 
-/// Name the shape picker shows for a mask kind.
 const fn shape_name(shape: ShapeKind) -> &'static str {
     match shape {
         ShapeKind::Rect => "Rectangle",
@@ -77,7 +69,6 @@ fn header_button(
     )
 }
 
-/// The image, its mask layers, and the hide-one/hide-all switch.
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -375,8 +366,6 @@ pub(super) fn occlusion_editor(
             );
         }
         if selected {
-            // A label's button rides its padded corner, the way the other
-            // masks' buttons sit on their boxes.
             let (handle_x, handle_y) = if mask.shape.is_label() {
                 let pad = Space::GROUP.px();
                 (

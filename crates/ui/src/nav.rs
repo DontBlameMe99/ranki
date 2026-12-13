@@ -1,5 +1,3 @@
-//! Navigation rail, phone tab bar, toasts, and the help sheet.
-
 mod overlays;
 mod rail;
 mod tabs;

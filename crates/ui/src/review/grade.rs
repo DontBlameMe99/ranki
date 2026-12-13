@@ -1,5 +1,3 @@
-//! Revealing the answer, grading, suspending, burying, and undoing.
-
 use std::slice;
 
 use ranki_model::{Card, Id, Rating, ReviewDecision, Store, StoreError};
@@ -19,7 +17,6 @@ use super::{
     typing,
 };
 
-/// Shows the answer, or grades `Good` when the answer is already visible.
 pub fn reveal(state: &mut AppState, tx: &mut Tx) {
     if state.view != View::Review || state.review.current.is_none() {
         return;
@@ -41,7 +38,6 @@ pub fn reveal(state: &mut AppState, tx: &mut Tx) {
     }
 }
 
-/// The `r` shortcut flips the stage without grading.
 pub fn toggle_reveal(state: &mut AppState, tx: &mut Tx) {
     if state.view != View::Review || state.review.current.is_none() {
         return;
@@ -86,9 +82,6 @@ pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
     {
         return;
     }
-    // A repeat action on this card would schedule from state its own
-    // pending write is about to change, and a pending undo owns the stage
-    // until it reports. Both settle within a frame or two.
     if state.review.undo_in_flight
         || state.review.grade_in_flight == Some(current.id)
     {
@@ -126,9 +119,6 @@ pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
         return;
     };
     let before = progress_fraction(state);
-    // The grade lands on the worker: the next card stages at once, and a
-    // failed write reports when it arrives. The undo entry waits without a
-    // log until the write reports the one it made, so it goes on first.
     state.review.animation_seq = state.review.animation_seq.wrapping_add(1);
     state.review.answered = state.review.answered.saturating_add(1);
     if rating == Rating::Again {
@@ -167,7 +157,6 @@ pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
     advance_stage(state, tx);
 }
 
-/// The write one grade makes, and what its report carries.
 #[expect(
     clippy::too_many_arguments,
     reason = "the report needs the grade and what answering it counted"
@@ -202,7 +191,6 @@ fn grade_outcome(
     }
 }
 
-/// Takes the staged card out of today's queues, leaving it undoable.
 pub fn set_aside(state: &mut AppState, action: SetAside, tx: &mut Tx) {
     if state.view != View::Review {
         return;
@@ -262,7 +250,6 @@ pub fn set_aside(state: &mut AppState, action: SetAside, tx: &mut Tx) {
     advance_stage(state, tx);
 }
 
-/// Clears the stage, moves to the next card, and ends an empty session.
 fn advance_stage(state: &mut AppState, tx: &mut Tx) {
     state.review.focused_elapsed = 0.0;
     state.review.current = None;
@@ -277,13 +264,10 @@ fn advance_stage(state: &mut AppState, tx: &mut Tx) {
     }
 }
 
-/// Reverses the last grade or the last suspend or bury, then the one before.
 pub fn undo(state: &mut AppState, tx: &mut Tx) {
     if state.view != View::Review {
         return;
     }
-    // A write still owed may be the grade this undo reverses, and the log it
-    // made has not landed yet. The undo waits until it reports.
     if state.browse.queue.pending() > 0 {
         return;
     }
@@ -306,10 +290,6 @@ pub fn undo(state: &mut AppState, tx: &mut Tx) {
     }
 }
 
-/// Deletes one review log and puts its card back on the stage.
-///
-/// Returns false only when the session cannot reopen, leaving the undo in
-/// place. A failed write reports loudly and gives the undo back.
 #[expect(
     clippy::too_many_arguments,
     reason = "undo needs the graded card, its log, its rating, and its time"
@@ -367,10 +347,6 @@ fn undo_answer(
     true
 }
 
-/// Puts a suspended or buried card back in the queue it left.
-///
-/// Returns false only when the session cannot reopen, leaving the undo in
-/// place. A failed write reports loudly and gives the undo back.
 #[expect(
     clippy::too_many_arguments,
     reason = "undo needs the card as it was and the time it held on stage"
@@ -412,7 +388,6 @@ fn undo_set_aside(
     true
 }
 
-/// Puts the card back in the queue it held before the undo queueing it.
 fn put_back(store: &mut dyn Store, card: &Card) -> Result<(), StoreError> {
     let mut reloaded = store
         .card(card.id)?
@@ -421,9 +396,6 @@ fn put_back(store: &mut dyn Store, card: &Card) -> Result<(), StoreError> {
     store.update_card(&reloaded, now_secs())
 }
 
-/// Takes the failed grade back out of its session: its undo entry goes,
-/// its counted answer unwinds, and the card waits in the queues again.
-/// A report from an older session changes nothing here.
 pub fn reconcile_failed_grade(state: &mut AppState, failed: &FailedGrade) {
     if failed.generation != state.review.generation {
         return;
@@ -450,8 +422,6 @@ pub fn reconcile_failed_grade(state: &mut AppState, failed: &FailedGrade) {
     super::restore_cards(state, slice::from_ref(&failed.card));
 }
 
-/// Takes `card` off the stage and puts it back in the queues it came
-/// from, leaving every other undo entry and the weights where they are.
 pub fn unstage(state: &mut AppState, card: &Card) {
     if state
         .review
@@ -463,20 +433,15 @@ pub fn unstage(state: &mut AppState, card: &Card) {
     }
     let staged = state.review.current.take().unwrap_or_else(|| card.clone());
     clear_stage(state);
-    // The staged card carries the scheduling the failed undo did not roll
-    // back, so that is what goes back into the queues.
     if queue::waits_in_session(staged.queue) {
         insert_pending(&mut state.review.pending, staged);
     } else {
-        // A graded card leaves today's session. Marking it seen keeps the
-        // next staging pass from putting it straight back on stage.
         state.review.seen.insert(staged.id);
         state.review.queue.push_front(staged);
     }
     ensure_current(state);
 }
 
-/// Puts an undone card back on the stage and sends its replacement to the queue.
 #[expect(
     clippy::too_many_arguments,
     reason = "the restore needs the card, its time, the state, and the sender"
@@ -506,7 +471,6 @@ fn restore_stage(state: &mut AppState, card: &Card, spent: f64, tx: &mut Tx) {
     }
 }
 
-/// Returns the card an undo pushed off the stage to the queue it came from.
 fn requeue_displaced(state: &mut AppState, displaced: Card, restored: Id) {
     state.review.seen.remove(&displaced.id);
     state

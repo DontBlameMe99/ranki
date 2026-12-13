@@ -2,8 +2,6 @@
     clippy::redundant_pub_crate,
     reason = "the preset and deck caches are crate visible for the facade and store"
 )]
-//! Deck queries, hierarchy helpers, deck presets and the plans that
-//! rename or remove decks.
 
 use crate::Collection;
 use crate::anki;
@@ -46,14 +44,12 @@ pub fn deck_list_from(conn: &Connection) -> Result<Vec<Deck>, StoreError> {
     records::decks_from_json(&decks)
 }
 
-/// A deck's raw counts, with day learning kept apart for the review budget.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct RawCounts {
     pub(crate) stats: DeckStats,
     pub(crate) day_learning: usize,
 }
 
-/// Counts cards due at `now_secs` per deck id in one grouped query.
 pub fn deck_card_counts(
     conn: &Connection,
     today: i64,
@@ -96,7 +92,6 @@ pub fn deck_card_counts(
     Ok(counts)
 }
 
-/// Rolls each deck's own counts up to its ancestors, ignoring daily limits.
 fn add_deck_totals(
     totals: &mut HashMap<Id, DeckStats>,
     ids: &[Id],
@@ -107,7 +102,6 @@ fn add_deck_totals(
     }
 }
 
-/// Ids of a deck followed by each ancestor deck that is named in the map.
 fn deck_and_ancestor_ids(
     deck: &Deck,
     ids_by_name: &HashMap<&str, Id>,
@@ -155,7 +149,6 @@ pub fn stats_from_counts(counts: Counts) -> DeckStats {
     }
 }
 
-/// Ids of a deck and its subdecks, in deck-list order.
 pub fn deck_subtree_ids(decks: &[Deck], root_name: &str) -> Vec<Id> {
     let Some(root) = decks.iter().find(|deck| deck.name == root_name) else {
         return Vec::new();
@@ -168,10 +161,6 @@ pub fn deck_subtree_ids(decks: &[Deck], root_name: &str) -> Vec<Id> {
         .collect()
 }
 
-/// Names of every deck needed for `name`, with the id of existing decks.
-///
-/// Existing ancestors keep their stored spelling, so `alpha::Beta` joins an
-/// existing `Alpha` instead of creating a second parent.
 pub fn deck_creation_plan(
     decks: &[Deck],
     name: &str,
@@ -198,16 +187,9 @@ pub fn deck_creation_plan(
     plan
 }
 
-/// Validates a deck name, returning the trimmed name.
-///
-/// # Errors
-///
-/// Returns an error when the name is empty, has an empty hierarchy part, or
-/// contains the U+001F hierarchy separator.
+// U+001F is the schema 18 hierarchy separator, so a literal one in a name would come back as ::.
 pub fn validate_deck_name(name: &str) -> Result<&str, StoreError> {
     let trimmed = name.trim();
-    // U+001F is the schema 18 hierarchy separator, so a literal one in a
-    // name would come back as "::".
     if trimmed.is_empty()
         || trimmed.contains('\u{001f}')
         || trimmed.split("::").any(|part| part.trim().is_empty())
@@ -415,10 +397,6 @@ pub(crate) struct DeckFilter {
 }
 
 impl Collection {
-    /// Per-deck totals before daily limits, which the exam planner paces.
-    ///
-    /// # Errors
-    /// Returns an error when the collection cannot be read.
     pub(crate) fn uncapped_deck_stats(
         &self,
         now_secs: i64,
@@ -440,39 +418,18 @@ impl Collection {
         Ok(totals)
     }
 
-    /// Reads all deck presets from the active storage layout.
-    ///
-    /// Values come from the cache keyed by `col.mod`.
-    ///
-    /// # Errors
-    /// Returns an error when collection metadata cannot be read.
     pub fn presets(&self) -> Result<Vec<DeckPreset>, StoreError> {
         self.cached_presets(col_mod(&self.conn)?)
     }
 
-    /// Reads one deck preset by id.
-    ///
-    /// # Errors
-    /// Returns an error when collection metadata cannot be read.
     pub fn preset(&self, id: Id) -> Result<Option<DeckPreset>, StoreError> {
         Ok(self.presets()?.into_iter().find(|preset| preset.id == id))
     }
 
-    /// Reads deck identity and overrides from the active storage layout.
-    ///
-    /// Values come from the cache keyed by `col.mod`.
-    ///
-    /// # Errors
-    /// Returns an error when collection metadata cannot be read.
     pub fn effective_decks(&self) -> Result<Vec<EffectiveDeck>, StoreError> {
         Ok(self.queue_options()?.0)
     }
 
-    /// Reads the deck and preset state used by the queue builder.
-    ///
-    /// The cache follows `col.mod`, so local writes and external commits both
-    /// invalidate it. Presets use their own cache so unreadable decks do not
-    /// affect preset reads.
     pub(crate) fn queue_options(&self) -> Result<QueueOptions, StoreError> {
         let modified = col_mod(&self.conn)?;
         if self
@@ -521,23 +478,14 @@ impl Collection {
         Ok(presets)
     }
 
-    /// Writes one preset back to the active storage layout.
-    ///
-    /// # Errors
-    /// Returns an error when the preset cannot be written.
     pub fn write_preset(&self, preset: &DeckPreset) -> Result<(), StoreError> {
         options::write_preset(&self.conn, preset)
     }
 
-    /// Writes one deck back to the active storage layout.
-    ///
-    /// # Errors
-    /// Returns an error when the deck cannot be written.
     pub fn write_deck(&self, deck: &EffectiveDeck) -> Result<(), StoreError> {
         options::write_deck(&self.conn, deck)
     }
 
-    /// Points a deck at a preset used by no other deck.
     pub(crate) fn ensure_private_preset(
         &self,
         deck: &mut EffectiveDeck,
@@ -570,19 +518,10 @@ impl Collection {
         Ok(())
     }
 
-    /// Lists every deck, including an empty Default deck.
-    ///
-    /// # Errors
-    /// Returns an error when the collection cannot be read.
     pub fn deck_list(&self) -> Result<Vec<Deck>, StoreError> {
         deck_list_from(&self.conn)
     }
 
-    /// Lists the deck and every subdeck below it in the `A::B` hierarchy.
-    /// Returns an empty list when the deck is missing.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     pub fn deck_subtree(&self, deck_id: Id) -> Result<Vec<Id>, StoreError> {
         let decks = self.deck_list()?;
         let Some(deck) = decks.iter().find(|deck| deck.id == deck_id) else {

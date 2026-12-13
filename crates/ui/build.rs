@@ -1,5 +1,3 @@
-//! Records the commit the window was built from for the settings About card.
-
 use std::env;
 use std::process::Command;
 
@@ -9,10 +7,6 @@ fn main() {
     println!("cargo:rustc-env=RANKI_COMMIT={}", commit());
 }
 
-/// The short commit of this checkout, or `unknown` when there is none to read.
-///
-/// Nix builds the crate from a source copy without `.git`, so the flake can
-/// pass the revision in `RANKI_COMMIT` instead.
 fn commit() -> String {
     if let Ok(commit) = env::var("RANKI_COMMIT") {
         return commit;

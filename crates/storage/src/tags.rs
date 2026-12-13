@@ -1,5 +1,3 @@
-//! Anki-style tag canonification and registration.
-
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::collections::hash_map::Entry;
@@ -23,11 +21,6 @@ use crate::col::update_col;
 use crate::invalid;
 use crate::records;
 
-/// Canonicalizes note tags and registers any new names in the collection.
-///
-/// # Errors
-///
-/// Returns an error when the tag registry cannot be read or written.
 pub fn canonify(
     tags: &[String],
     conn: &Connection,
@@ -41,16 +34,6 @@ pub fn canonify(
     Ok(lists.pop().unwrap_or_default())
 }
 
-/// Canonifies several tag fields in one pass over the tag registry.
-///
-/// Each entry is a raw, space-separated tags field. The matching result is
-/// canonified and sorted, so callers can pair results with their inputs.
-/// Names registered earlier in the batch are visible to later case
-/// adjustments.
-///
-/// # Errors
-///
-/// Returns an error when the tag registry cannot be read or written.
 pub fn canonify_batch(
     entries: &[String],
     conn: &Connection,
@@ -70,7 +53,6 @@ pub fn canonify_batch(
         .collect())
 }
 
-/// Canonifies each tag list, returning its names sorted.
 fn canonify_lists<'a>(
     lists: impl IntoIterator<Item = &'a [String]>,
     conn: &Connection,
@@ -103,15 +85,6 @@ fn canonify_lists<'a>(
     Ok(result)
 }
 
-/// Adds and removes tags on notes, leaving their cards where they are.
-///
-/// Names are matched without case and canonified before they are stored, so a
-/// tag already in the registry keeps its stored spelling. Returns the number of
-/// notes whose tags changed. Nothing is written when no note changes.
-///
-/// # Errors
-///
-/// Returns an error when a note or the tag registry cannot be read or written.
 #[expect(
     clippy::too_many_arguments,
     reason = "a tag edit names the notes, the tags to add and the tags to drop"
@@ -188,18 +161,12 @@ pub fn edit_note_tags(
     Ok(edits.len())
 }
 
-/// Returns the registered tag names in a stable order.
-///
-/// # Errors
-///
-/// Returns an error when the tag registry cannot be read.
 pub fn registry_names(conn: &Connection) -> Result<Vec<String>, StoreError> {
     let mut names = Registry::open(conn)?.names();
     names.sort_unstable();
     Ok(names)
 }
 
-/// Calls `visit` for every tag on every note, in storage order.
 fn for_each_note_tags(
     conn: &Connection,
     mut visit: impl FnMut(&str),
@@ -216,11 +183,6 @@ fn for_each_note_tags(
     Ok(())
 }
 
-/// Returns the registered tags and tags found only on notes.
-///
-/// # Errors
-///
-/// Returns an error when the notes cannot be read.
 pub fn all_from_registry(
     conn: &Connection,
     registry: &[String],
@@ -237,10 +199,6 @@ pub fn all_from_registry(
     Ok(sorted.into_iter().map(UniCase::into_inner).collect())
 }
 
-/// Every tag with the number of notes carrying it.
-///
-/// # Errors
-/// Returns an error when the notes or the tag registry cannot be read.
 pub fn counts(conn: &Connection) -> Result<Vec<TagUsage>, StoreError> {
     let mut counts: HashMap<UniCase<String>, TagUsage> = HashMap::new();
     for name in registry_names(conn)? {
@@ -266,25 +224,12 @@ pub fn counts(conn: &Connection) -> Result<Vec<TagUsage>, StoreError> {
     Ok(list)
 }
 
-/// Every registered tag that no note carries.
-///
-/// A tag stays while a note carries it, and a parent stays while a note
-/// carries a tag under it, since dropping the parent would take the children
-/// with it.
-///
-/// # Errors
-/// Returns an error when the notes or the tag registry cannot be read.
 pub fn unused(conn: &Connection) -> Result<Vec<String>, StoreError> {
     let carried = carried_names(conn)?;
     let registry = Registry::open(conn)?;
     Ok(unused_names(&registry, &carried))
 }
 
-/// Drops every tag that no note carries, and returns how many were dropped.
-///
-/// # Errors
-/// Returns an error when the notes or the tag registry cannot be read or
-/// written.
 pub fn remove_unused(conn: &Connection) -> Result<usize, StoreError> {
     let transaction = conn.unchecked_transaction().map_err(backend)?;
     let carried = carried_names(&transaction)?;
@@ -302,7 +247,6 @@ pub fn remove_unused(conn: &Connection) -> Result<usize, StoreError> {
     Ok(unused.len())
 }
 
-/// The registry's names that `carried` holds neither directly nor above.
 fn unused_names(
     registry: &Registry<'_>,
     carried: &HashSet<UniCase<String>>,
@@ -314,7 +258,6 @@ fn unused_names(
         .collect()
 }
 
-/// Every tag a note carries and every tag above it, without case.
 fn carried_names(
     conn: &Connection,
 ) -> Result<HashSet<UniCase<String>>, StoreError> {
@@ -329,13 +272,6 @@ fn carried_names(
     Ok(carried)
 }
 
-/// Renames a tag and its children on every note and merges them into an
-/// existing tag.
-///
-/// Returns how many notes changed.
-///
-/// # Errors
-/// Returns an error when either name is empty or a write fails.
 pub fn rename(
     conn: &Connection,
     from: &str,
@@ -346,10 +282,6 @@ pub fn rename(
     }
     let transaction = conn.unchecked_transaction().map_err(backend)?;
     let usn = update_col(&transaction, false)?;
-    // Canonify registers a fresh target with collapsed 0 before the registry
-    // rows move. Remember whether the target already existed and what the
-    // source flag was, so a fresh target inherits the source flag instead
-    // of the placeholder (see below).
     let has_tags = records::table_exists(&transaction, "tags")?;
     let collapsed_of = |name: &str| -> Result<Option<i64>, StoreError> {
         if !has_tags {
@@ -396,24 +328,10 @@ pub fn rename(
     Ok(changed)
 }
 
-/// Removes a tag and its children from every note.
-///
-/// Returns how many notes changed.
-///
-/// # Errors
-/// Returns an error when the tag registry or a note cannot be written.
 pub fn remove(conn: &Connection, tag: &str) -> Result<usize, StoreError> {
     remove_many(conn, &[tag.to_owned()])
 }
 
-/// Removes several tags and their children from every note in one pass.
-///
-/// Returns how many notes changed.
-///
-/// # Errors
-///
-/// Returns an error when a name is empty or the tag registry or a note cannot
-/// be written.
 pub fn remove_many(
     conn: &Connection,
     tags: &[String],
@@ -438,11 +356,6 @@ pub fn remove_many(
     Ok(changed)
 }
 
-/// Registers a tag name and returns it as stored.
-///
-/// # Errors
-/// Returns an error when the name is empty, the collection already holds that
-/// tag without case, or the registry cannot be written.
 pub fn register(conn: &Connection, tag: &str) -> Result<String, StoreError> {
     if tag.trim().is_empty() {
         return Err(invalid("a tag needs a name"));
@@ -466,11 +379,8 @@ pub fn register(conn: &Connection, tag: &str) -> Result<String, StoreError> {
         .ok_or_else(|| invalid("a tag needs a name"))
 }
 
-/// One note's tag list, with the stamp it was read at.
 type NoteTags = (Id, i64, Vec<String>);
 
-/// Rewrites the tag list of every note through `map`, where a `Some` name
-/// replaces the tag and `None` keeps it. An empty name drops the tag.
 fn rewrite(
     conn: &Connection,
     usn: i32,
@@ -534,7 +444,6 @@ fn rewrite(
     Ok(changed)
 }
 
-/// The legacy `col.tags` object, cloned out of its JSON text.
 fn col_tag_map(conn: &Connection) -> Result<Map<String, Json>, StoreError> {
     let raw = conn
         .query_row("SELECT tags FROM col WHERE id = 1", [], |row| {
@@ -549,8 +458,6 @@ fn col_tag_map(conn: &Connection) -> Result<Map<String, Json>, StoreError> {
         .ok_or_else(|| invalid("collection tags must be an object"))
 }
 
-/// Drops or moves every registry entry under `roots`, in either collection
-/// layout. `to` names the new root, or `None` drops the entries.
 #[expect(
     clippy::too_many_arguments,
     reason = "the collection, the stamp, the roots and their new name belong together"
@@ -595,9 +502,6 @@ fn retag_registry(
             conn.execute("DELETE FROM tags WHERE tag = ?1", [&old])
                 .map_err(backend)?;
             if let Some(name) = new {
-                // A rename carries the old row's collapsed flag. Merging
-                // into an existing tag keeps that row's flag and stamps
-                // the new usn either way.
                 conn.execute(
                     "INSERT OR IGNORE INTO tags (tag, usn, collapsed) VALUES (?1, ?2, ?3)",
                     params![name, usn, collapsed],
@@ -635,10 +539,6 @@ fn retag_registry(
     Ok(())
 }
 
-/// The part of `tag` below `root`, which is the empty string for the root
-/// itself, or `None` when the tag is not the root and not under it.
-///
-/// `ab` is not under `a`, only `a` and `a::…` are.
 fn eq_tag(left: &str, right: &str) -> bool {
     UniCase::new(left) == UniCase::new(right)
 }
@@ -647,7 +547,6 @@ fn under<'a>(tag: &'a str, root: &str) -> Option<&'a str> {
     if eq_tag(tag, root) {
         return Some("");
     }
-    // Case folding can change byte length, so take the head by char count.
     let head_end = tag
         .char_indices()
         .nth(root.chars().count())
@@ -724,9 +623,7 @@ struct Registry<'a> {
 impl<'a> Registry<'a> {
     fn open(conn: &'a Connection) -> Result<Self, StoreError> {
         if records::table_exists(conn, "tags")? {
-            // Modern Anki collections declare `tags` WITHOUT ROWID, so the
-            // query cannot order by rowid. Consumers sort or hash these
-            // names, so the read needs no order of its own.
+            // Modern Anki declares tags WITHOUT ROWID, so this query cannot order by rowid.
             let mut statement =
                 conn.prepare("SELECT tag FROM tags").map_err(backend)?;
             let rows = statement

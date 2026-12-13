@@ -1,5 +1,3 @@
-//! Window state, the visible screen, and the toasts it shows.
-
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -24,7 +22,6 @@ use crate::{
     settings, sound, statistics, study_ahead, sync, tags, theme,
 };
 
-/// Which full-view screen is visible.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum View {
     #[default]
@@ -38,25 +35,18 @@ pub enum View {
     Tags,
 }
 
-/// Scheduler weights the auto-optimizer fitted while the window was open.
 pub type SchedulerUpdate = Arc<Mutex<Option<ranki_core::FsrsParams>>>;
 
-/// The last kit built, keyed by the appearance and animations switch it was
-/// built under: either one changed rebuilds it.
 type KitCache = Option<(theme::Theme, bool, kit::Kit)>;
 
-/// Values the window needs before the Rune state exists.
 pub struct Launch {
     pub store: Box<dyn Store>,
     pub options: Options,
     pub save_settings: SettingsSaver,
     pub sync_at_startup: bool,
     pub startup_sync_result: Arc<Mutex<Option<SyncOutcome>>>,
-    /// What linked packages did before the window opened, or `None`.
     pub shared_update: Option<String>,
 }
-/// Root state. One store handle, one cached collection view, and one state
-/// owner per screen.
 #[expect(
     clippy::struct_excessive_bools,
     reason = "these independent flags mirror window and screen state"
@@ -68,44 +58,24 @@ pub struct State {
     pub scheduler: FsrsScheduler,
     pub sync_at_startup: bool,
     pub startup_sync_result: Arc<Mutex<Option<SyncOutcome>>>,
-    /// What linked packages did before the window opened, held until the toast
-    /// stack exists.
     pub shared_update: Option<String>,
-    /// Set once the first frame has run, so startup work begins after it.
     pub started: bool,
-    /// Whether the desktop is in dark mode, as the window shows it.
     pub system_dark: Cell<bool>,
-    /// Whether the window last reported the desktop in dark mode, or `None`
-    /// before the first frame. [`poll`] takes a report that differs, so a
-    /// switch in the desktop's own appearance lands every colour on one frame.
     pub reported_dark: Cell<Option<bool>>,
-    /// The appearance the last commit drew, so a theme change lands its
-    /// colours on one frame instead of fading element by element.
     pub drawn_theme: theme::Theme,
-    /// Whether the desktop asks apps to reduce motion, refreshed by every
-    /// frame.
     pub system_reduced_motion: Cell<bool>,
-    /// The window's width in points, reported by the root's layout callback,
-    /// or [`FIRST_WIDTH`] on Android until the first frame runs.
     pub width: f32,
-    /// The height in points left below the system status bar, reported by the
-    /// root's layout callback, or [`FIRST_HEIGHT`] on Android until the first
-    /// frame runs.
     pub height: f32,
-    /// Seconds since the process started, advanced by [`poll`].
     pub clock: f64,
     pub view: View,
     pub previous_view: View,
     pub decks: Vec<Deck>,
     pub models: Vec<NoteModel>,
     pub collection_modified: i64,
-    /// Frame clock deadline for the next outside-change stamp check.
     pub collection_checked_at: f64,
     pub toasts: Vec<Toast>,
     pub toast_seq: u64,
-    /// Whether the bottom-right stack is expanded by a hover.
     pub toast_stack_expanded: bool,
-    /// The card a hover holds open, so it and the older cards above it stay.
     pub toast_hold: Option<ToastHold>,
     pub help_open: bool,
     pub confirmation: Option<Confirmation>,
@@ -117,8 +87,6 @@ pub struct State {
     pub decks_ui: decks::State,
     pub browse: browse::State,
     pub review: review::State,
-    /// How many review sessions have started, copied into each session so
-    /// a late write report can tell whether its session is still current.
     pub review_seq: u64,
     pub add: add_card::State,
     pub statistics: statistics::State,
@@ -127,43 +95,22 @@ pub struct State {
     pub tags: tags::State,
     pub sync: sync::State,
     pub nav: nav::State,
-    /// Decoded images for cards, previews, and media.
     pub images: Option<rune::ImageCache>,
-    /// The app's wake handle, for a change that has to wait a frame.
     pub wake: Option<rune::Waker>,
-    /// Sound playback for card media.
     pub sound: sound::Player,
-    /// Parsed and rasterized card bodies, keyed by note and side.
     pub cards: card_view::Cache,
     pub expanded: HashSet<String>,
     pub selected: Option<Id>,
-    /// Whether a headless review scene is queued for the first frame, and
-    /// whether it reveals the answer. The frame's `Tx` does the work.
     pub pending_scene: Option<bool>,
-    /// Last settings written by the saver, so automatic saves dedupe.
     pub last_saved: ranki_model::Settings,
-    /// A write of window state alone: its frame clock deadline, and the
-    /// snapshot it was armed from so a later change pushes the deadline out.
     pub pending_ui_write: Option<(f64, UiState)>,
-    /// Whether the last settings write failed, so the next attempt waits out
-    /// [`super::UI_WRITE_DELAY`] instead of running once per frame.
     pub save_failed: bool,
-    /// The last component theme built, with the appearance it belongs to.
     pub kit_cache: RefCell<KitCache>,
-    /// The deck and model read the first frame waits for.
     pub startup_load: StartupLoad,
-    /// Weights the optimizer fitted while the window was open.
     pub scheduler_update: SchedulerUpdate,
-    /// The frame-time readout, in builds that compile it in.
     #[cfg(feature = "frame-hud")]
     pub hud: Hud,
 }
-/// The size the first commit assumes while the root's layout callback has yet
-/// to report the window's own. A phone held upright opens fullscreen on a
-/// window narrower than the desktop shell's threshold, so it draws the shell it
-/// keeps in its first frame. A wide Android window (a landscape phone, a
-/// tablet) draws the bottom-bar shell first and swaps to the rail on its second
-/// frame, and the desktop keeps the size its window opens at.
 const FIRST_WIDTH: f32 = if cfg!(target_os = "android") {
     390.0
 } else {
@@ -176,27 +123,18 @@ const FIRST_HEIGHT: f32 = if cfg!(target_os = "android") {
 };
 
 impl State {
-    /// The state `AppSpec` names. [`crate::run`] replaces it with
-    /// [`State::launch`] before the window opens, so this never runs.
     pub fn init() -> Self {
         unreachable!("ranki-ui builds its state with App::init")
     }
 
-    /// Builds the window state from the binary's arguments, reading the
-    /// collection before the first frame.
     pub fn launch(launch: Launch) -> Self {
         let mut state = Self::build(launch);
         state.reload_collection();
-        // The deck screen draws its counts on the first frame, so they are
-        // filled here instead of by the scroll container's layout callback.
         decks::refresh(&mut state);
         state.greet_shared_update();
         state
     }
 
-    /// Builds the window state the same way, and leaves the deck list, the
-    /// note models, and their counts to [`super::startup`], so the first frame
-    /// draws without opening the collection.
     pub fn launch_loading(launch: Launch) -> Self {
         let mut state = Self::build(launch);
         state.startup_load = StartupLoad::deferred();
@@ -204,14 +142,12 @@ impl State {
         state
     }
 
-    /// Shows what linked packages did before the window opened.
     fn greet_shared_update(&mut self) {
         if let Some(text) = self.shared_update.take() {
             self.toast(ToastKind::Success, text);
         }
     }
 
-    /// The field values both launches share.
     fn build(launch: Launch) -> Self {
         let Launch {
             store,
@@ -223,11 +159,8 @@ impl State {
         } = launch;
         let scheduler = ranki_core::from_settings(&options);
         let last_saved = options.clone();
-        // Bulk writes run beside the window, on the collection it opens.
         let browse =
             browse::State::with_background_writes(&options.paths.collection);
-        // What the first frame draws: the default appearance until the window
-        // reports its own.
         let drawn_theme =
             theme::resolve_theme(true, options.theme, options.amoled);
         Self {
@@ -246,7 +179,6 @@ impl State {
             width: FIRST_WIDTH,
             height: FIRST_HEIGHT,
             clock: 0.0,
-            // The app always opens on Decks, whatever screen was last open.
             view: View::Decks,
             previous_view: View::Decks,
             decks: Vec::new(),
@@ -293,7 +225,6 @@ impl State {
         }
     }
 
-    /// The resolved appearance.
     #[must_use]
     pub const fn theme(&self) -> theme::Theme {
         theme::resolve_theme(
@@ -303,18 +234,12 @@ impl State {
         )
     }
 
-    /// Asks for another frame, for a change this one cannot finish: a switch in
-    /// the desktop's appearance waits for [`poll`].
     pub fn request_frame(&self) {
         if let Some(wake) = &self.wake {
             wake();
         }
     }
 
-    /// Lands every colour of a theme change in this commit. The widgets that
-    /// carry their own spring would otherwise fade their fill while the rest of
-    /// the window switches, so a theme change paints in one frame from top to
-    /// bottom.
     pub fn land_theme_change(&mut self, tx: &mut Tx) {
         let theme = self.theme();
         if theme == self.drawn_theme {
@@ -324,7 +249,6 @@ impl State {
         tx.color_motion(rune::Spring::NONE);
     }
 
-    /// Whether animations play: the window's choice, else the desktop's.
     #[must_use]
     pub fn animations(&self) -> bool {
         !self
@@ -333,17 +257,11 @@ impl State {
             .unwrap_or_else(|| self.system_reduced_motion.get())
     }
 
-    /// The Catppuccin roles for the resolved appearance.
     #[must_use]
     pub fn colors(&self) -> theme::Palette {
         theme::palette(self.theme())
     }
 
-    /// The rune-kit theme built from the Catppuccin roles.
-    ///
-    /// Building it solves contrast with an iterative bisection, and every screen
-    /// asks for it while it draws, so the result is kept until the appearance or
-    /// the animations switch changes. With animations off it carries no springs.
     #[must_use]
     pub fn kit(&self) -> kit::Kit {
         let theme = self.theme();
@@ -360,13 +278,9 @@ impl State {
         kit
     }
 
-    /// Switches screens.
     pub fn goto(&mut self, view: View, tx: &mut Tx) {
-        // A sound belongs to the screen whose row started it.
         self.sound.stop();
         if view != self.view {
-            // Transient menus and pickers belong to the screen that
-            // opened them. Left set, they draw over the next screen.
             self.browse.clear_transient();
             self.decks_ui.menu = None;
             self.add.clear_transient();
@@ -383,8 +297,6 @@ impl State {
         }
         self.previous_view = self.view;
         self.view = view;
-        // A screen opens with nothing focused: the keyboard stays where the
-        // rail or a shortcut left it, and search waits for `/` or a click.
         match view {
             View::Decks if decks::needs_refresh(self) => decks::refresh(self),
             View::Decks | View::Review => {}
@@ -397,13 +309,10 @@ impl State {
         }
     }
 
-    /// Shows a toast for a completed action.
     pub fn toast(&mut self, kind: ToastKind, text: impl Into<String>) {
         let _ = self.set_toast(kind, text);
     }
 
-    /// Shows a toast and returns its identity, so a caller can retire exactly
-    /// that message later.
     pub fn set_toast(
         &mut self,
         kind: ToastKind,
@@ -422,7 +331,6 @@ impl State {
         seq
     }
 
-    /// Removes one message by identity, or every message with `None`.
     pub fn clear_toast_if(&mut self, seq: Option<u64>) {
         match seq {
             Some(target) => self.toasts.retain(|toast| toast.seq != target),
@@ -433,15 +341,11 @@ impl State {
         }
     }
 
-    /// Holds the countdown of the card `seq` and the older cards stacked above
-    /// it while the pointer rests on it.
     pub fn hold_toast(&mut self, seq: u64, now: f64) {
         self.hold_toasts_open(now);
         self.toast_hold = Some(ToastHold { seq, since: now });
     }
 
-    /// Releases what a hover held, when the pointer leaves the card `seq`,
-    /// after crediting the time it rested since the last poll.
     pub fn release_toast(&mut self, seq: u64, now: f64) {
         if self.toast_hold.is_some_and(|hold| hold.seq == seq) {
             self.hold_toasts_open(now);
@@ -449,8 +353,6 @@ impl State {
         }
     }
 
-    /// Slides the held cards' deadline forward by the time the pointer rested
-    /// on them, so a hovered message waits instead of expiring.
     pub fn hold_toasts_open(&mut self, now: f64) {
         let Some(hold) = self.toast_hold else {
             return;
@@ -468,8 +370,6 @@ impl State {
         }
     }
 
-    /// How many of the stack's leading cards a hover holds open: the hovered
-    /// card and the older ones it sits in front of.
     pub fn held_toasts(&self) -> usize {
         let Some(hold) = self.toast_hold else {
             return 0;

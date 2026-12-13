@@ -1,24 +1,13 @@
-//! Anki `MathJax` compatibility gate for generated LaTeX.
-//!
-//! Anki ships `MathJax` 3.2 with the `mathtools` and `noerrors` packages, and
-//! removes `textmacros`. It renders `\(...\)` inline and `\[...\]` display, and
-//! does not enable `$` delimiters. Anything outside that subset is rejected
-//! before it can reach the collection.
+//! Anki ships `MathJax` 3.2 with mathtools and noerrors, without textmacros and without
+//! $ delimiters. Reject generated LaTeX outside that subset.
 
 use std::iter::repeat_n;
 
 use crate::scan::control_word;
 use crate::{ALLOWED_ENVIRONMENTS, REJECTED_COMMANDS};
 
-/// Rejects LaTeX that Anki cannot render inside a note field.
-///
-/// # Errors
-///
-/// Returns the reason one span would not draw, such as a command that needs a
-/// package Anki does not ship, a stray dollar sign, or an unclosed brace.
 pub fn check_mathjax(latex: &str) -> Result<(), String> {
-    // A dollar stays rejected even inside `\text{...}`: Anki's and Ranki's own
-    // scanners would read a `$$` there as a display delimiter.
+    // A dollar stays rejected inside \text{...}: both scanners would read $$ there as a display delimiter.
     if latex.contains('$') {
         return Err(String::from(
             "math uses dollar delimiters; Anki only renders \\(...\\) and \\[...\\]",
@@ -44,10 +33,6 @@ pub fn check_mathjax(latex: &str) -> Result<(), String> {
     check_commands(&scanned)
 }
 
-/// Rejects a span whose braces do not nest.
-///
-/// `MathJax` renders `\text{...}` literally, so a brace quoted inside it can
-/// still unbalance the span.
 fn check_braces(latex: &str) -> Result<(), String> {
     let mut depth = 0usize;
     let mut escaped = false;
@@ -83,10 +68,6 @@ fn brace_step(
     }
 }
 
-/// Blanks every `\text{...}` span.
-///
-/// `MathJax` renders `\text` as literal text, so a `#`, a backslash command, or
-/// a `\begin` inside it is content rather than math structure.
 pub fn mask_text_bodies(latex: &str) -> String {
     let chars: Vec<char> = latex.chars().collect();
     let mut masked = String::with_capacity(latex.len());
@@ -103,7 +84,6 @@ pub fn mask_text_bodies(latex: &str) -> String {
     masked
 }
 
-/// Index just past the `\text{...}` starting at `index`.
 fn text_span_end(chars: &[char], index: usize) -> Option<usize> {
     let marker = ['\\', 't', 'e', 'x', 't', '{'];
     if chars.get(index..index.saturating_add(marker.len()))? != marker {
@@ -134,7 +114,6 @@ fn check_commands(latex: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Every control word in a span, without its leading backslash.
 fn commands(latex: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut rest = latex;
@@ -191,7 +170,6 @@ fn environment_names<'a>(
 mod tests {
     use super::check_mathjax;
 
-    /// LaTeX that needs a package Anki does not ship, or leaves the math block.
     const REJECTED: &[(&str, &str)] = &[
         (r"$x$", "$"),
         (r"\require{color}", "require"),

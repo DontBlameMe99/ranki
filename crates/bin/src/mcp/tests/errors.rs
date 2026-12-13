@@ -1,5 +1,3 @@
-//! Error mapping between protocol errors and tool results.
-
 use rmcp::handler::server::tool::IntoCallToolResult;
 use rmcp::model::CallToolResponse;
 use serde_json::json;

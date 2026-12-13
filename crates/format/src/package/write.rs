@@ -1,5 +1,3 @@
-//! Writing a package archive: entries, media mapping, and the legacy filler.
-
 use std::fs;
 use std::io;
 use std::io::BufWriter;
@@ -80,8 +78,7 @@ pub fn write_apkg_with_version(
     };
     write_entry(&mut writer, kind_marker, &[], CompressionMethod::Stored)?;
     write_collection_entry(&mut writer, database_path, version)?;
-    // The dummy only fills the Legacy1 name for older readers. When both
-    // names are the same entry it would shadow the real collection.
+    // The dummy only fills the Legacy1 name for older readers; with both names equal it would shadow the real collection.
     if PackageVersion::Legacy1.collection_name() != version.collection_name() {
         write_entry(
             &mut writer,
@@ -145,8 +142,6 @@ pub fn write_apkg_with_version(
     Ok(())
 }
 
-/// Streams the collection database into its zip entry, compressed on the
-/// fly so peak memory stays at chunk size instead of the whole database.
 fn write_collection_entry<W: Write + Seek>(
     writer: &mut ZipWriter<W>,
     database_path: &Path,

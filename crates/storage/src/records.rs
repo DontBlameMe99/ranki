@@ -9,7 +9,6 @@
     clippy::wildcard_enum_match_arm,
     reason = "model conversion follows Anki JSON and protobuf layouts"
 )]
-//! Conversion between Anki rows and the shared model types.
 
 use std::collections::BTreeMap;
 
@@ -79,12 +78,9 @@ pub fn read_col_decks(conn: &Connection) -> Result<String, StoreError> {
     .map_err(crate::backend)
 }
 
-/// The card columns `card_from_row` reads, in order.
 pub(crate) const CARD_COLUMNS: &str = "id, nid, did, ord, mod, usn, type, queue, due, ivl, \
     factor, reps, lapses, left, odue, odid, flags, data";
 
-/// Reads only `ver` from `col`, for callers choosing between the decks
-/// table and the legacy decks JSON without reading either yet.
 pub fn read_col_ver(conn: &Connection) -> Result<i64, StoreError> {
     let mut statement = conn
         .prepare_cached("SELECT ver FROM col WHERE id = 1")
@@ -94,8 +90,6 @@ pub fn read_col_ver(conn: &Connection) -> Result<i64, StoreError> {
         .map_err(crate::backend)
 }
 
-/// Inserts a new card with Anki's zeroed scheduling columns and its
-/// position recorded in `data`.
 #[expect(
     clippy::too_many_arguments,
     reason = "a new card row needs its ids, stamp and position"
@@ -127,7 +121,6 @@ pub(crate) fn insert_new_card(
     .map_err(crate::backend)
 }
 
-/// Inserts one review log row.
 pub(crate) fn insert_revlog_row(
     conn: &Connection,
     log_id: Id,
@@ -261,11 +254,6 @@ fn template_ordinal(template: &Json, position: usize) -> u16 {
         .unwrap_or_else(|| u16::try_from(position).unwrap_or_default())
 }
 
-/// Reads note types from schema-11 JSON.
-///
-/// # Errors
-///
-/// Returns an error when the JSON is malformed or a note type id is invalid.
 pub fn models_from_json(json: &str) -> Result<Vec<NoteModel>, StoreError> {
     if json.trim().is_empty() {
         return Ok(Vec::new());
@@ -283,10 +271,6 @@ pub fn models_from_json(json: &str) -> Result<Vec<NoteModel>, StoreError> {
     Ok(models)
 }
 
-/// Parses an id key from a schema-11 JSON object.
-///
-/// Only the canonical decimal spelling is accepted. `"01"` parses to 1 as an
-/// integer, and accepting it would hand back two rows with id 1.
 pub(crate) fn canonical_id(key: &str, what: &str) -> Result<Id, StoreError> {
     let id = key
         .parse::<Id>()
@@ -475,14 +459,6 @@ fn reqs_json(config: &[u8]) -> Json {
         .collect::<Vec<_>>();
     Json::Array(reqs)
 }
-/// Schema 18 note type bytes Ranki has no model for (protobuf field 255
-/// and unknown fields) materialize here as `_rankiRawConfig`,
-/// `_rankiUnknown`, and `_rankiOther` keys so an export can carry them.
-/// Anki drops keys it does not know when it rewrites schema 11 JSON, so
-/// those bytes vanish on a Ranki to Anki to Ranki trip through schema 11.
-/// Nothing Ranki writes can stop that. Schema 18 keeps the bytes in the
-/// protobuf itself, and a Ranki to Ranki trip through schema 11 keeps the
-/// keys, which is what the shim tests cover.
 fn model_json(
     id: Id,
     name: &str,
@@ -512,19 +488,12 @@ fn model_json(
     })
 }
 
-/// Reads schema-18 note types from normalized tables.
 pub fn models_from_tables(
     conn: &Connection,
 ) -> Result<Vec<NoteModel>, StoreError> {
     models_from_tables_with_prefix(conn, "main")
 }
 
-/// Reads schema-18 note types from a named database prefix.
-/// Import passes `incoming` for the attached package collection.
-///
-/// # Errors
-///
-/// Returns an error when the prefix is invalid or the tables cannot be read.
 pub fn models_from_tables_with_prefix(
     conn: &Connection,
     prefix: &str,
@@ -763,6 +732,7 @@ fn put_reqs(bytes: &mut Vec<u8>, model: &NoteModel) {
     }
 }
 
+// Anki drops _ranki* keys when it rewrites schema 11 JSON, so Ranki preserves them on its side of that layout.
 pub(crate) fn notetype_config_for(model: &NoteModel) -> Vec<u8> {
     let mut bytes = Vec::new();
     anki::put_varint(
@@ -884,10 +854,6 @@ pub(crate) fn template_config_for(
     bytes
 }
 
-/// Builds schema-11 model JSON from decoded note types.
-///
-/// Unknown protobuf config bytes are kept in `_rankiRawConfig` so an export
-/// can be imported by Anki without losing settings it does not expose.
 #[must_use]
 pub fn models_to_json(models: &[NoteModel]) -> Json {
     let mut map = Map::new();
@@ -957,8 +923,6 @@ fn default_field_json(name: &str, ord: usize, tag: Option<u32>) -> Json {
     })
 }
 
-/// Updates the known keys in an existing schema-11 model entry. Every other
-/// key, including field and template settings, is left exactly as stored.
 fn overlay_model(entry: &mut Json, model: &NoteModel) {
     if let Some(object) = entry.as_object_mut() {
         let _ = object.insert("id".into(), json!(model.id));
@@ -1057,8 +1021,6 @@ fn string_array(value: Option<&Json>, key: &str) -> Vec<String> {
         .map(ToOwned::to_owned)
         .collect()
 }
-/// Reads a field tag per field, keeping a field Anki stores no tag for as a
-/// gap so later tags stay with their own field.
 fn field_tags_of(value: Option<&Json>) -> Vec<Option<u32>> {
     let Some(items) = value.and_then(Json::as_array) else {
         return Vec::new();
@@ -1073,8 +1035,6 @@ fn field_tags_of(value: Option<&Json>) -> Vec<Option<u32>> {
         .collect()
 }
 
-/// Anki stores field tags in protobuf configs. Older cloze models omit them,
-/// so recover them from the cloze filter in the question template.
 fn infer_cloze_tags(model: &mut NoteModel) {
     if !model.is_cloze()
         || model.field_tags.iter().any(Option::is_some)
@@ -1131,7 +1091,6 @@ pub fn text(raw: Value) -> String {
 #[cfg(test)]
 mod tests {
 
-    // bdf23642: a field with no stored tag keeps its slot, so later tags
     use super::*;
     use crate::anki;
 
@@ -1180,9 +1139,6 @@ mod tests {
             &template_config_for(model, 0, "q", "a"),
             b"template-other"
         ));
-        // The schema 11 shim trip the other way must keep the other bytes
-        // too. Anki drops _ranki* keys when it rewrites that layout, so the
-        // Ranki side of the trip is the only chance to keep them.
         let model = NoteModel {
             id: 77,
             name: "N".into(),
@@ -1220,5 +1176,4 @@ mod tests {
             b"template-other"
         ));
     }
-    // never shift onto the wrong field, in either reading direction.
 }

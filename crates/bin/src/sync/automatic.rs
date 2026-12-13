@@ -1,5 +1,3 @@
-//! One automatic collection sync per command, and its warnings.
-
 use std::env;
 use std::process::Command;
 use std::process::Stdio;
@@ -14,13 +12,6 @@ use super::credentials::SyncAuth;
 use super::credentials::build_client;
 use crate::config::cli_sync_overrides;
 
-/// Runs one automatic collection sync. Media is left to explicit `ranki sync`
-/// and the window's background refresh, so ordinary commands never wait on a
-/// large media library. A missing credential is a silent no-op in the sync
-/// client, which leaves any existing state-file host key usable.
-///
-/// # Errors
-/// Returns sync errors for login, transport, or local file failures.
 pub(crate) fn sync_once<T: SyncTransport>(
     transport: T,
     settings: &Settings,
@@ -30,10 +21,6 @@ pub(crate) fn sync_once<T: SyncTransport>(
     client.sync(auth.and_then(|credentials| credentials.login.clone()))
 }
 
-/// Starts the sync the window would otherwise run after it closes.
-///
-/// Quitting must not wait for the network, so the upload runs in its own
-/// process, which reads the same config and inherits the same credentials.
 pub(crate) fn after_quit(settings: &Settings) {
     let Ok(binary) = env::current_exe() else {
         eprintln!("ranki: sync: cannot find the binary to sync after quitting");
@@ -44,12 +31,7 @@ pub(crate) fn after_quit(settings: &Settings) {
     if let Some(dir) = settings.paths.collection.parent() {
         command.arg("--data-dir").arg(dir);
     }
-    // A flag that turned syncing on for the window command does not reach the
-    // config file, so the child is told the same thing.
     command.arg("--sync");
-    // The endpoint flag has the same problem: the child resolves settings
-    // again. A config endpoint needs no forwarding: the child reads the
-    // same config from the same data directory.
     if let Some(endpoint) = &cli_sync_overrides().endpoint {
         command.arg("--sync-endpoint").arg(endpoint);
     }
@@ -63,7 +45,6 @@ pub(crate) fn after_quit(settings: &Settings) {
     }
 }
 
-/// Prints a warning only for outcomes that need user attention.
 pub(crate) fn warn_outcome(outcome: &SyncOutcome) {
     if matches!(
         outcome,

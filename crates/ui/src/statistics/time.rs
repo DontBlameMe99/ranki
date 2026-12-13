@@ -1,6 +1,3 @@
-//! Time card: how long you studied, how long each card took, and when in the
-//! day the studying happened.
-
 use crate::components::Tip;
 use rune::{El, col, el, row, text};
 
@@ -15,7 +12,6 @@ use super::{State, card, duration_label, grouped, label};
 use crate::theme::Pad;
 use crate::theme::Space;
 
-/// Hour marks under the day histogram.
 const HOUR_TICKS: [&str; 5] = ["00", "06", "12", "18", "23"];
 const TILE_MIN_WIDTH: f32 = 150.0;
 
@@ -112,7 +108,6 @@ fn tiles(colors: Palette, slice: &Slice) -> El {
     grid
 }
 
-/// Hour marks spread under the histogram.
 fn hour_axis(colors: Palette) -> El {
     let mut ticks = row()
         .key("stats-hour-axis")

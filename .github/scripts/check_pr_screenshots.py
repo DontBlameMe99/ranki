@@ -15,8 +15,6 @@ CODE_SUFFIXES = {
 }
 CODE_NAMES = {"Dockerfile", "Justfile", "Makefile"}
 
-# A link to a media file counts even when the description does not embed it,
-# because GitHub renders attachment links as inline players.
 MEDIA_SUFFIXES = {
     ".avif", ".gif", ".jpeg", ".jpg", ".m4v", ".mov", ".mp4", ".ogv",
     ".png", ".svg", ".webm", ".webp",

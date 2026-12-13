@@ -1,5 +1,3 @@
-//! Anki templates: `{{Field}}`, `{{cloze:Text}}`, `{{type:Field}}`, and
-//! `{{#Field}}` sections.
 #![expect(
     clippy::excessive_nesting,
     clippy::shadow_reuse,
@@ -11,7 +9,6 @@
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-/// Parsed template node. Anki templates are a tiny language, not general HTML.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TemplateNode {
     Text(String),
@@ -19,8 +16,6 @@ pub enum TemplateNode {
         key: String,
         filters: Vec<String>,
     },
-    /// Anki's `{{type:Field}}` filter: the reviewer types this field instead of
-    /// reading it.
     Typing {
         key: String,
         combining: bool,
@@ -33,7 +28,6 @@ pub enum TemplateNode {
     },
 }
 
-/// Parses `{{Field}}`, `{{cloze:Text}}` and `{{#Field}}` sections.
 #[must_use]
 pub fn parse_template(template: &str) -> Vec<TemplateNode> {
     let mut roots = Vec::new();
@@ -52,8 +46,6 @@ pub fn parse_template(template: &str) -> Vec<TemplateNode> {
             );
         }
         let after = template.get(start.saturating_add(2)..).unwrap_or("");
-        // Triple braces name a field the same way, with the extra brace on
-        // each side consumed here rather than becoming part of the key.
         let triple = after.starts_with('{');
         let body = if triple {
             after.get(1..).unwrap_or("")
@@ -165,10 +157,6 @@ const fn conditional_node(
     }
 }
 
-/// Parses Anki's `{{type:Field}}` filter, its `nc:` form included.
-///
-/// The cloze form keeps the old fallback: the cloze field itself, drawn as
-/// cloze. Ranki does not extract a cloze answer to type.
 fn typing_prompt(raw: &str) -> Option<TemplateNode> {
     let rest = raw.strip_prefix("type:")?;
     if let Some(key) = rest.strip_prefix("cloze:") {
@@ -181,11 +169,8 @@ fn typing_prompt(raw: &str) -> Option<TemplateNode> {
             filters: vec![String::from("cloze")],
         });
     }
-    // Modifiers sit between `type:` and the field name. `nc:` drops
-    // accents, `cm:` and `ci:` ignore case, and `ec:` asks for an exact
-    // match, which is the default comparison. An unknown modifier still
-    // names a field, so the prompt falls back to that field instead of
-    // drawing an empty box.
+    // Modifiers sit between type: and the field: nc drops accents, cm and ci ignore case, ec is exact (the default).
+    // An unknown modifier still names a field, so the prompt falls back to it instead of drawing an empty box.
     let mut segments = rest.rsplit(':');
     let key = segments.next().unwrap_or("").trim();
     if key.is_empty() {
@@ -201,7 +186,6 @@ fn typing_prompt(raw: &str) -> Option<TemplateNode> {
     })
 }
 
-/// Field names and values, parallel slices straight from the note.
 #[derive(Clone, Copy, Debug)]
 pub struct FieldValues<'a> {
     pub names: &'a [String],
@@ -215,9 +199,6 @@ impl<'a> FieldValues<'a> {
     }
 }
 
-/// Renders a template with field values, conditionals, and `FrontSide`
-/// support, reporting the field a `{{type:Field}}` filter asks the reviewer to
-/// type, if the side has one.
 #[must_use]
 pub fn render_template(
     template: &str,
@@ -234,7 +215,6 @@ pub fn render_template(
     (text, prompt)
 }
 
-/// The field a `{{type:Field}}` filter asks the reviewer to type.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -242,9 +222,7 @@ pub fn render_template(
 )]
 pub struct TypePrompt {
     pub field: String,
-    /// `{{type:nc:Field}}`: compare without accents.
     pub combining: bool,
-    /// `{{type:cm:Field}}` and `{{type:ci:Field}}`: compare without case.
     pub ignore_case: bool,
 }
 
@@ -285,8 +263,7 @@ fn render_nodes(
                 combining,
                 ignore_case,
             } => {
-                // Anki draws the answer box, and the comparison, in the
-                // filter's place; the side carries the prompt instead.
+                // Anki draws the answer box and comparison in the filter's place; the side carries the prompt.
                 if prompt.is_none() {
                     *prompt = Some(TypePrompt {
                         field: key.clone(),
@@ -321,19 +298,12 @@ fn render_nodes(
     output
 }
 
-/// The value a field node draws. Filters such as `trim:`, `hint:`, and
-/// `furigana:` put the filter name first and the field last, so when the
-/// first segment names no field the last segment resolves it and the field
-/// text shows instead of nothing. A `cloze:` segment keeps its old meaning.
 fn resolve_field<'a>(
     fields: FieldValues<'a>,
     key: &str,
     filters: &[String],
 ) -> Option<&'a str> {
-    // The cloze filter is normalized to the field key at parse time, so
-    // it resolves first. Every other filter puts its name first, so the
-    // last segment wins over a field that happens to share the filter
-    // name, and the key is the fallback for field-first spellings.
+    // The cloze filter is normalized to its field key at parse time, so it resolves first; for other filters the last segment wins.
     let is_cloze = filters.len() == 1
         && filters.first().is_some_and(|filter| filter == "cloze");
     if is_cloze {
@@ -355,7 +325,6 @@ fn resolve_field<'a>(
     find_field(fields, key)
 }
 
-/// A colon separated name: the whole name first, then its last segment.
 fn resolve_named<'a>(fields: FieldValues<'a>, key: &str) -> Option<&'a str> {
     find_field(fields, key)
         .or_else(|| {
@@ -399,8 +368,6 @@ fn has_media_ref(value: &str) -> bool {
     image || sound
 }
 
-/// Drops tags and `&nbsp;` for the emptiness check. A `<br>` break leaves a
-/// space, so a field holding only breaks still reads as empty.
 fn strip_tags(input: &str) -> String {
     let mut output = String::with_capacity(input.len());
     let mut rest = input;
@@ -422,8 +389,7 @@ fn strip_tags(input: &str) -> String {
             output.push(' ');
         }
         rest = tail.get(end.saturating_add(1)..).unwrap_or_default();
-        // Script and style bodies are not field text, so a field holding
-        // only those still reads as empty.
+        // Script and style bodies are not field text, so a field holding only those still reads as empty.
         for name in ["script", "style"] {
             if tail.get(..end).is_some_and(|tag| opens_element(tag, name)) {
                 let close = format!("</{name}");

@@ -1,5 +1,3 @@
-//! Saving the draft: validation, duplicate handling, and the store write.
-
 use std::{collections::BTreeMap, slice};
 
 use ranki_model::{
@@ -18,7 +16,6 @@ use crate::{
 
 use super::occlusion::Occlusion;
 
-/// Validates and writes the draft to the store.
 #[expect(
     clippy::too_many_lines,
     clippy::excessive_nesting,
@@ -75,9 +72,6 @@ pub(super) fn save_note(state: &mut AppState, tx: &mut Tx) {
                 return;
             }
         };
-    // What the form holds now, in editor terms, so its completion clears
-    // only a form nobody touched since. Stored fields differ (math and
-    // occlusion conversion), so they cannot stand in for these.
     let snapshot = state.add.snapshot();
     let edit = state.add.edit;
     let return_to = state.add.edit_return;
@@ -164,9 +158,6 @@ pub(super) fn save_note(state: &mut AppState, tx: &mut Tx) {
     }
 }
 
-/// The occlusion editor's draft-level message. It keeps its place in the
-/// errors so the save still waits for it, but it becomes a toast instead of a
-/// line under a field.
 fn notice_from(errors: &BTreeMap<String, String>) -> Option<String> {
     errors
         .get("occlusion")

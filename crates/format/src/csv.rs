@@ -1,8 +1,3 @@
-//! Reading note files stored as comma, semicolon, or tab separated text.
-//!
-//! The first record is the header row. A file becomes notes only after its
-//! columns are mapped onto every field of a note type.
-
 use std::iter::Peekable;
 use std::mem;
 use std::str;
@@ -10,58 +5,37 @@ use std::str::Chars;
 
 use crate::FormatError;
 
-/// The separators Ranki recognizes, in the order it tries them.
 const DELIMITERS: [char; 3] = [',', ';', '\t'];
 
-/// A parsed note file: the header row and the records under it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Csv {
     pub delimiter: char,
     pub header: Vec<String>,
     pub rows: Vec<Vec<String>>,
-    /// The `#` directives the file declared above its data.
     pub directives: Directives,
-    /// False when a `#columns:` directive named the columns or the importer
-    /// found no header row, so the first record is data.
     pub has_header: bool,
 }
 
-/// Anki text file directives for one note file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "the two flags record independent directive facts"
 )]
 pub struct Directives {
-    /// `#html:` value. `Some(false)` means field text arrives as written and
-    /// is escaped on the way in. `Some(true)` means the text is HTML as
-    /// written. `None` keeps today's plain handling.
+    /// #html: Some(true) treats field text as HTML; Some(false) escapes it on the way in;
+    /// None keeps plain handling.
     pub html: Option<bool>,
-    /// `#tags:` values applied to every imported note.
     pub tags: Vec<String>,
-    /// `#deck:` name applied to every imported note.
     pub deck: Option<String>,
-    /// `#notetype:` name applied to every imported note.
     pub notetype: Option<String>,
-    /// Zero-based column index from a `#deck column:` directive.
     pub deck_column: Option<usize>,
-    /// Zero-based column index from a `#notetype column:` directive.
     pub notetype_column: Option<usize>,
-    /// Zero-based column whose whitespace separated values tag each row,
-    /// from a `#tags column:` directive or a `tags` header name.
     pub tags_column: Option<usize>,
-    /// True when `tags_column` came from a header name rather than a
-    /// `#tags column:` directive. A headerless reread drops it.
     pub header_tags_column: bool,
-    /// True when a `#columns:` directive named the columns.
     pub named_columns: bool,
 }
 
 impl Csv {
-    /// The label a mapping control shows for one column.
-    ///
-    /// `1. Front` when the header names the column, `Column 1` when it does
-    /// not.
     #[must_use]
     pub fn column_label(&self, index: usize) -> String {
         let number = index.saturating_add(1);
@@ -77,21 +51,6 @@ impl Csv {
     }
 }
 
-/// Parses a note file, reading its first record as the header row unless a
-/// `#columns:` directive names the columns.
-///
-/// Lines above the header that start with `#` are Anki's plain-text notes
-/// annotations. The ones Ranki honors are `#separator:`, `#html:`,
-/// `#tags:`, `#deck:`, `#notetype:`, `#columns:`, and the `#deck column:`,
-/// `#notetype column:`, and `#tags column:` forms with one-based numbers.
-/// With `#html:false` the field text arrives as written and is escaped, so
-/// angle brackets display literally. With `#columns:` the first record is
-/// data, not a header.
-///
-/// # Errors
-///
-/// Returns an error when the file is not UTF-8 text, is empty, or leaves a
-/// quoted field open.
 pub fn parse(bytes: &[u8]) -> Result<Csv, FormatError> {
     let decoded = str::from_utf8(bytes)
         .map_err(|_| FormatError::new("the file is not UTF-8 text"))?;
@@ -135,8 +94,6 @@ pub fn parse(bytes: &[u8]) -> Result<Csv, FormatError> {
     })
 }
 
-/// Escapes plain text the way Anki does for a `#html:false` file, so angle
-/// brackets and ampersands display as written instead of reading as markup.
 pub fn escape_plain_text(field: &mut String) {
     if field.contains(['<', '>', '&']) {
         *field = field
@@ -146,8 +103,6 @@ pub fn escape_plain_text(field: &mut String) {
     }
 }
 
-/// Drops the `#` annotation lines above the header and reports the separator
-/// a `#separator:` line names.
 #[expect(
     clippy::type_complexity,
     reason = "the annotation pass returns body, directives, and two options"
@@ -220,7 +175,6 @@ fn apply_directive(
     }
 }
 
-/// Column directives count from one, the way Anki writes them.
 fn column_directive(value: &str) -> Option<usize> {
     value
         .trim()
@@ -229,8 +183,6 @@ fn column_directive(value: &str) -> Option<usize> {
         .and_then(|one_based| one_based.checked_sub(1))
 }
 
-/// Splits a `#columns:` value on the file separator, falling back to the
-/// separators the value actually uses.
 fn split_columns(raw: &str, delimiter: char) -> Vec<String> {
     let candidates = [delimiter, ',', ';', '|', '\t'];
     let separator = candidates
@@ -261,9 +213,6 @@ fn separator_named(name: &str) -> Option<char> {
     }
 }
 
-/// The separator used by the first record, preferring the one that appears
-/// most often outside quotes. Blank records above the header are skipped, the
-/// way [`split`] skips them.
 fn detect_delimiter(text: &str) -> char {
     let first = text.trim_start_matches(['\r', '\n']);
     let mut best = (',', 0usize);
@@ -276,10 +225,6 @@ fn detect_delimiter(text: &str) -> char {
     best.0
 }
 
-/// Counts `delimiter` outside quoted fields up to the first record break.
-///
-/// A run of quotes toggles like a single one, so an escaped quote inside a
-/// quoted field leaves the count where the surrounding field put it.
 fn count_unquoted(text: &str, delimiter: char) -> usize {
     let mut count = 0usize;
     let mut quoted = false;
@@ -296,8 +241,6 @@ fn count_unquoted(text: &str, delimiter: char) -> usize {
     count
 }
 
-/// Splits the file into records. Blank records are dropped, quoted fields keep
-/// their separators and line breaks, and a doubled quote is one quote.
 fn split(text: &str, delimiter: char) -> Result<Vec<Vec<String>>, FormatError> {
     let mut records: Vec<Vec<String>> = Vec::new();
     let mut record: Vec<String> = Vec::new();
@@ -333,8 +276,6 @@ fn split(text: &str, delimiter: char) -> Result<Vec<Vec<String>>, FormatError> {
     Ok(records)
 }
 
-/// Handles one character inside a quoted field. Returns whether the field is
-/// still quoted.
 fn push_quoted(
     character: char,
     chars: &mut Peekable<Chars<'_>>,
@@ -365,7 +306,6 @@ fn skip_line_feed(chars: &mut Peekable<Chars<'_>>) {
     }
 }
 
-/// Closes the field in hand and stores the record unless it is blank.
 fn end_record(
     records: &mut Vec<Vec<String>>,
     record: &mut Vec<String>,
@@ -379,8 +319,6 @@ fn end_record(
     }
 }
 
-/// The column each note-type field starts on: the header with the same name,
-/// otherwise the field's own position.
 #[must_use]
 pub fn initial_mapping(
     header: &[String],
@@ -398,12 +336,6 @@ pub fn initial_mapping(
         .collect()
 }
 
-/// Checks that every note-type field maps to its own column of the file.
-///
-/// # Errors
-///
-/// Returns an error naming the fields that have no column or the fields that
-/// share one.
 pub fn validate_mapping(
     fields: &[String],
     mapping: &[Option<usize>],
@@ -444,8 +376,6 @@ pub fn validate_mapping(
     Ok(())
 }
 
-/// One record's values in note-type field order. A row that stops short of a
-/// mapped column leaves that field empty.
 #[must_use]
 pub fn row_fields(row: &[String], mapping: &[Option<usize>]) -> Vec<String> {
     mapping
@@ -459,9 +389,6 @@ pub fn row_fields(row: &[String], mapping: &[Option<usize>]) -> Vec<String> {
         .collect()
 }
 
-/// One field written back out: quoted when it holds the delimiter, a quote,
-/// or a line break, with inner quotes doubled. The reader in this module
-/// takes that shape back apart.
 #[must_use]
 pub(crate) fn escape_field(field: &str, delimiter: char) -> String {
     let needs_quotes = field.contains(delimiter)
@@ -482,8 +409,6 @@ pub(crate) fn escape_field(field: &str, delimiter: char) -> String {
     escaped
 }
 
-/// The tags one record lands with: the file tags plus its tags column,
-/// without repeats.
 #[must_use]
 pub fn row_tags(csv: &Csv, row: &[String]) -> Vec<String> {
     let mut tags: Vec<String> = Vec::new();
@@ -526,12 +451,10 @@ mod tests {
         assert!(csv.has_header);
         assert_eq!(csv.rows, [["uno", "one", "Spanish"]]);
         assert_eq!(row_tags(&csv, &csv.rows[0]), ["spanish", "verbs"]);
-        // With html off, field text is escaped on the way in.
         let csv =
             parse(b"#html:false\nFront,Back\n<b>x</b> & y,plain\n").unwrap();
         assert_eq!(csv.rows[0][0], "&lt;b&gt;x&lt;/b&gt; &amp; y");
         assert_eq!(csv.rows[0][1], "plain");
-        // The columns directive names the fields, so the first row is data.
         let csv = parse(
             b"#separator:tab\n#columns:Front\tBack\nuno\tone\ndos\ttwo\n",
         )
@@ -544,7 +467,6 @@ mod tests {
             parse(b"#separator:pipe\n#columns:Front|Back\nuno|one\n").unwrap();
         assert_eq!(piped.header, ["Front", "Back"]);
         assert!(piped.directives.named_columns);
-        // A Tags header names the tags column.
         let csv = parse(b"Front,Back,Tags\nuno,one,spanish verbs\n").unwrap();
         assert_eq!(csv.directives.tags_column, Some(2));
         assert_eq!(row_tags(&csv, &csv.rows[0]), ["spanish", "verbs"]);

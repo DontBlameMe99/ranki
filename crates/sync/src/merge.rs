@@ -1,14 +1,6 @@
-//! Replaying one copy's pending changes onto the other copy.
-//!
-//! A merge runs when both copies changed since the last sync. The copy whose
-//! structure moved (or the download, when neither side provably moved it) is
-//! the base, so what that side deleted stays deleted, and the rows the other
-//! side changed since the last sync are replayed onto it.
-//!
-//! A row both copies changed keeps the later modification time, and a tie
-//! keeps the replayed one. A row only the replayed side changed keeps that
-//! row whatever the clocks say, which is why the base row's sync number
-//! decides whether the two edits compete at all.
+//! The side whose structure moved is the base; the other side's rows changed since the
+//! last sync replay onto it. Both changed: later modification wins, and a tie keeps
+//! the replayed row.
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -23,43 +15,30 @@ use crate::client::register_collations;
 use crate::client::stamp_for_upload;
 use crate::error::{Result, SyncError};
 
-/// Card deletion marker in the `graves` table.
 const CARD_GRAVE: i64 = 0;
-/// Note deletion marker in the `graves` table.
 const NOTE_GRAVE: i64 = 1;
-/// Deck deletion marker in the `graves` table.
 const DECK_GRAVE: i64 = 2;
 
-/// One merge: the download to replay onto, and the rows to replay.
 pub struct Merge<'a> {
-    /// Downloaded collection that becomes the merged one.
     pub path: &'a Path,
-    /// Rows this copy changed since the last sync.
     pub pending: &'a Pending,
-    /// Server USN this copy last saw.
     pub since_usn: i32,
-    /// Stamps the merged collection carries for its upload.
     pub stamps: &'a UploadStamps,
 }
 
-/// Rows this copy changed since the last sync.
 pub struct Pending {
     notes: Table,
     cards: Table,
     revlog: Table,
     graves: Vec<(i64, i64)>,
-    /// Field names per note type in the file the rows came from, so a
-    /// replayed note's text can land in the base layout's slots by name.
     models: HashMap<i64, Vec<String>>,
 }
 
-/// Ids the other side deleted since the last sync.
 struct Deleted {
     cards: HashSet<i64>,
     notes: HashSet<i64>,
 }
 
-/// Rows of one table, with the column names that index them.
 struct Table {
     name: &'static str,
     id: usize,
@@ -69,8 +48,6 @@ struct Table {
     rows: Vec<Vec<Value>>,
 }
 
-/// What a replay writes with: the base, the deletions it honours, and the USN
-/// its rows carry for the upload.
 struct Replay<'a> {
     connection: &'a Connection,
     deleted: &'a Deleted,
@@ -80,16 +57,11 @@ struct Replay<'a> {
     usn: i32,
 }
 
-/// The row the download already has, as far as the merge compares it.
 struct BaseRow {
     modified: i64,
     usn: i32,
 }
 
-/// Reads the rows this copy changed since its last successful sync.
-///
-/// A row is pending when it carries the pending USN, or when its USN is past
-/// the server's last one, which is how an import labels the rows it wrote.
 pub fn read_pending(path: &Path, since_usn: i32) -> Result<Pending> {
     let connection = open(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let graves = read_graves(&connection, since_usn)?;
@@ -102,10 +74,6 @@ pub fn read_pending(path: &Path, since_usn: i32) -> Result<Pending> {
     })
 }
 
-/// Replays the pending rows onto the collection at `merge.path` and stamps
-/// it for upload. A replay the base cannot take (a note type it lacks, a
-/// field layout it cannot map) returns [`SyncError::Conflict`] so the caller
-/// asks instead of uploading a merged copy with dangling references.
 pub fn apply(merge: &Merge<'_>) -> Result<()> {
     let mut connection = open(merge.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     let deleted = recent_graves(&connection, merge.since_usn)?;
@@ -136,14 +104,6 @@ fn open(path: &Path, flags: OpenFlags) -> Result<Connection> {
     Ok(connection)
 }
 
-/// Applies one local deletion to the base collection and keeps its marker,
-/// so the other side learns about it from the merged collection.
-///
-/// A deck deletion removes the deck subtree and the cards in it, matching
-/// what deleting the deck does on either client. Cards the base holds only
-/// as filtered guests keep their home deck and lose the guest link. A grave
-/// kind this merge does not know is carried through unchanged, so it still
-/// reaches every other copy.
 fn drop_grave(connection: &Connection, (id, kind): (i64, i64)) -> Result<()> {
     match kind {
         NOTE_GRAVE => delete_note(connection, id)?,
@@ -254,8 +214,6 @@ fn column_index(columns: &[String], name: &str) -> Result<usize> {
         })
 }
 
-/// Replays the changed notes onto the base. A note whose text the base
-/// layout cannot hold by field name refuses the whole merge.
 fn merge_notes(
     replay: &Replay<'_>,
     table: &Table,
@@ -281,17 +239,6 @@ fn merge_notes(
     Ok(())
 }
 
-/// The row to write for one replayed note, with its field text moved onto
-/// the base note type's layout by field name.
-///
-/// Field counts alone do not prove text lands in the right slots. When the
-/// two layouts differ, each base field takes the source slot of the same
-/// name, fields the base dropped lose their text with the field, and new
-/// base fields start empty. A layout that cannot be mapped by name (the
-/// base lacks the note type, the source layout is unreadable, or a name
-/// repeats) refuses the merge. When neither side's layouts can be read,
-/// the row goes as written, matching collections whose structure predates
-/// readable layouts.
 #[expect(
     clippy::too_many_arguments,
     reason = "one note needs its row and both layouts together"
@@ -375,13 +322,6 @@ fn has_duplicates(names: &[String]) -> bool {
     names.iter().any(|name| !seen.insert(name))
 }
 
-/// The other side deleting a card, or the note it belongs to, wins over a
-/// local change, which keeps the merged collection free of orphaned cards.
-/// Note and card rows decide independently, so a review lands even when
-/// the note's text loses to a newer edit on the base side. A card whose
-/// deck the base does not have is skipped unless it is a filtered guest
-/// whose home deck survives, in which case it goes home. A guest link to
-/// a missing filtered deck is cleared.
 #[expect(clippy::excessive_nesting, reason = "the row guards read in order")]
 fn merge_cards(replay: &Replay<'_>, table: &Table) -> Result<()> {
     let note = column_index(&table.columns, "nid")?;
@@ -431,10 +371,6 @@ fn merge_cards(replay: &Replay<'_>, table: &Table) -> Result<()> {
     Ok(())
 }
 
-/// Sends a filtered guest card home, following the same field rules as
-/// emptying a filtered deck locally: the home deck becomes current, the
-/// saved due date comes back, and the queue is restored from the card
-/// type. Columns the row lacks keep their absence.
 #[expect(
     clippy::too_many_arguments,
     reason = "one guest card needs its row, its deck column, and its home deck together"
@@ -528,16 +464,6 @@ fn merge_revlog(replay: &Replay<'_>, table: &Table) -> Result<()> {
     Ok(())
 }
 
-/// Whether this row replaces the one the base already has.
-///
-/// A base row that has not moved since the last sync means only the
-/// replayed side changed it, so the replayed row wins even when its clock
-/// runs behind. A base row carrying the pending marker or a newer sync
-/// number moved too, so both edits compete and the later modification
-/// time wins, with a tie keeping the replayed row. Modification times are
-/// compared by magnitude first because writers stamp seconds in some
-/// tables and milliseconds in others, and the two scales never overlap
-/// at current epoch values.
 fn is_newer(replay: &Replay<'_>, table: &Table, row: &[Value]) -> Result<bool> {
     let Some(modified) = table.modified else {
         return Err(SyncError::Conflict(format!(
@@ -556,8 +482,6 @@ fn is_newer(replay: &Replay<'_>, table: &Table, row: &[Value]) -> Result<bool> {
         >= normalize_mod(base.modified))
 }
 
-/// One modification time on a common scale: millisecond stamps count in
-/// seconds for the comparison.
 #[expect(
     clippy::integer_division,
     reason = "the millisecond scale converts by dropping the last three digits"
@@ -603,8 +527,6 @@ fn integer_at(row: &[Value], index: usize) -> Result<i64> {
     }
 }
 
-/// A replayed row is labelled with the upload's USN, so a client that pulls only
-/// changes sees it whatever number the row carried here.
 fn with_usn(row: &[Value], at: Option<usize>, usn: i32) -> Vec<Value> {
     let mut copy = row.to_vec();
     if let Some(slot) = at.and_then(|index| copy.get_mut(index)) {
@@ -613,16 +535,8 @@ fn with_usn(row: &[Value], at: Option<usize>, usn: i32) -> Vec<Value> {
     copy
 }
 
-/// Column indexes into a pending row, and the insert over just them.
 type InsertPlan = (Vec<usize>, String);
 
-/// The column indexes of the pending table the base also has, and the
-/// insert over just those columns. The two files can come from different
-/// schema versions, so replaying a column the base lacks would fail the
-/// whole merge. An upsert updates only the intersected columns on
-/// conflict, so values in base-only columns survive a replaced row. A
-/// base table with none of the pending columns, or without the primary
-/// key, refuses the merge instead.
 fn insert_plan(
     connection: &Connection,
     table: &Table,
@@ -685,7 +599,6 @@ fn insert_plan(
     Ok(Some((indexes, sql)))
 }
 
-/// The values of one row at the planned column indexes.
 fn project(row: &[Value], indexes: &[usize]) -> Vec<Value> {
     indexes
         .iter()
@@ -693,9 +606,6 @@ fn project(row: &[Value], indexes: &[usize]) -> Vec<Value> {
         .collect()
 }
 
-/// Deck ids the base collection has, from its decks table when it keeps
-/// one and from its decks JSON otherwise. The default deck always counts
-/// as present, since an empty decks object still has it.
 fn base_deck_ids(connection: &Connection) -> Result<HashSet<i64>> {
     let mut decks = HashSet::from([1]);
     for (id, _) in base_decks(connection)? {
@@ -704,7 +614,6 @@ fn base_deck_ids(connection: &Connection) -> Result<HashSet<i64>> {
     Ok(decks)
 }
 
-/// Every deck id and name the base holds, from whichever layout it uses.
 fn base_decks(connection: &Connection) -> Result<Vec<(i64, String)>> {
     if !columns(connection, "decks")?.is_empty() {
         let mut statement = connection.prepare("SELECT id, name FROM decks")?;
@@ -753,10 +662,6 @@ fn value_text(value: Value) -> String {
     }
 }
 
-/// Note type ids with their field names in order, from the fields table
-/// when the collection keeps one and from its models JSON otherwise. A
-/// note type whose layout cannot be read is absent from the map, and a
-/// collection with no readable layouts stands the mapping check down.
 fn model_layouts(connection: &Connection) -> Result<HashMap<i64, Vec<String>>> {
     if !columns(connection, "fields")?.is_empty() {
         let mut statement = connection
@@ -809,9 +714,6 @@ fn model_layouts(connection: &Connection) -> Result<HashMap<i64, Vec<String>>> {
     Ok(models)
 }
 
-/// Removes one deck subtree from the base, with the cards in it and the
-/// notes left cardless, and graves for the copies other clients still
-/// hold. Filtered guests of the removed decks keep their home deck.
 fn delete_deck(connection: &Connection, id: i64) -> Result<()> {
     let decks = base_decks(connection)?;
     let Some((_, root_name)) = decks.iter().find(|(deck, _)| *deck == id)
@@ -877,10 +779,6 @@ fn delete_deck(connection: &Connection, id: i64) -> Result<()> {
     remove_decks(connection, &subtree)
 }
 
-/// Guests of a filtered deck in the subtree go home first, like a local
-/// filtered deck deletion. Guests whose home is also in the subtree land
-/// back in it, and the caller's selection still takes them with their
-/// deck.
 fn return_guests(connection: &Connection, subtree: &[i64]) -> Result<()> {
     let guest_columns = columns(connection, "cards")?;
     if !["odid", "odue", "type", "queue", "due", "usn"]
@@ -906,7 +804,6 @@ fn return_guests(connection: &Connection, subtree: &[i64]) -> Result<()> {
     }
     Ok(())
 }
-/// Notes that lost their last card when `note_ids` cards were deleted.
 fn orphan_notes(connection: &Connection, note_ids: &[i64]) -> Result<Vec<i64>> {
     let mut distinct = note_ids.to_vec();
     distinct.sort_unstable();
@@ -929,8 +826,6 @@ fn orphan_notes(connection: &Connection, note_ids: &[i64]) -> Result<Vec<i64>> {
     Ok(orphans)
 }
 
-/// Pending markers for cards and notes a deck deletion took out of the
-/// base, so clients that pull only changes learn about them too.
 fn record_graves(
     connection: &Connection,
     card_ids: &[i64],
@@ -950,7 +845,6 @@ fn record_graves(
     Ok(())
 }
 
-/// Takes deck entries out of whichever layout the base keeps.
 fn remove_decks(connection: &Connection, subtree: &[i64]) -> Result<()> {
     let in_table = !columns(connection, "decks")?.is_empty()
         && connection

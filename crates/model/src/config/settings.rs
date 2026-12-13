@@ -1,5 +1,3 @@
-//! Resolved settings: `config.toml` merged with CLI flags and defaults.
-
 use std::path::PathBuf;
 
 use serde::Deserialize;
@@ -15,7 +13,6 @@ use super::shortcuts::Shortcuts;
 use super::study::StudyConfig;
 use super::sync::SyncSettings;
 
-/// Files owned by Ranki inside one application data directory.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DataPaths {
     pub collection: PathBuf,
@@ -24,7 +21,6 @@ pub struct DataPaths {
 }
 
 impl DataPaths {
-    /// Builds Ranki's storage layout under an app-supplied data directory.
     #[must_use]
     pub fn new(data_dir: impl Into<PathBuf>) -> Self {
         let root = data_dir.into();
@@ -41,7 +37,6 @@ impl Default for DataPaths {
         Self::new(PathBuf::new())
     }
 }
-/// Settings after CLI flags, config, and defaults are merged.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -50,19 +45,12 @@ impl Default for DataPaths {
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub paths: DataPaths,
-    /// Legacy benchmark fields. The benchmark harness is shared with older
-    /// commits, so these stay for the performance workflow. Production code
-    /// uses `paths`.
     pub collection: PathBuf,
     pub media_dir: PathBuf,
     pub theme: ThemeChoice,
     pub review_batch_size: usize,
-    /// `Some(true)` turns the app's animations off, `Some(false)` plays them,
-    /// and `None` follows the desktop's reduce motion preference.
     pub reduce_motion: Option<bool>,
-    /// Math markup accepted from the editor and command line.
     pub math_syntax: MathSyntax,
-    /// Whether the dark appearance paints a true black page, for OLED screens.
     pub amoled: bool,
     pub desired_retention: f32,
     pub auto_optimize: bool,
@@ -103,7 +91,6 @@ impl Default for Settings {
     }
 }
 impl Settings {
-    /// Resolves preferences while keeping storage paths app-owned.
     #[must_use]
     pub fn resolve(config: &Config, paths: DataPaths) -> Self {
         Self {
@@ -137,11 +124,6 @@ impl Settings {
         }
     }
 }
-/// Copies the window's `[ui]` values into the config saved to `config.toml`.
-///
-/// Every `[ui]` value the window can change must be listed here. A value that
-/// reaches [`Settings`] but not [`Config`] is dropped on the next launch,
-/// because `config.toml` is the only place a window choice survives.
 #[must_use]
 pub fn apply_ui_settings(config: &mut Config, settings: &Settings) -> bool {
     let ui = UiConfig {
@@ -156,8 +138,6 @@ pub fn apply_ui_settings(config: &mut Config, settings: &Settings) -> bool {
     changed
 }
 
-/// Copies the window's shortcut overrides into the config saved to
-/// `config.toml`.
 #[must_use]
 pub fn apply_shortcuts_settings(
     config: &mut Config,

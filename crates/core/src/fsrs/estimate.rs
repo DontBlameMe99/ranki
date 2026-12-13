@@ -1,5 +1,3 @@
-//! The estimated review load of a set of cards at a desired retention.
-
 use fsrs::MemoryState;
 use ranki_model::Card;
 use ranki_model::Timing;
@@ -9,16 +7,13 @@ use super::memory::CardData;
 use super::memory::next_state_one;
 use super::params::FsrsParams;
 
-/// The FSRS state the estimate needs from one card.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CardMemory {
     pub stability: f32,
     pub difficulty: f32,
-    /// Whole days since the card's last review.
     pub elapsed_days: u32,
 }
 
-/// Reads the FSRS state of every schedulable card that has one.
 #[must_use]
 pub fn card_memories(cards: &[Card], timing: &Timing) -> Vec<CardMemory> {
     cards
@@ -36,10 +31,6 @@ pub fn card_memories(cards: &[Card], timing: &Timing) -> Vec<CardMemory> {
         .collect()
 }
 
-/// Reviews expected on each of the next `horizon` days.
-///
-/// Every due review is answered Good, so a card's later reviews follow from
-/// its updated memory. Day 0 holds the cards whose interval already elapsed.
 #[expect(
     clippy::excessive_nesting,
     clippy::too_many_arguments,

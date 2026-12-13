@@ -1,5 +1,3 @@
-//! Actions that rewrite the queue or deck of a batch of cards.
-
 use std::collections::HashSet;
 
 use ranki_model::CardQueue;
@@ -46,8 +44,6 @@ pub fn change_deck(
     Ok(Value::Null)
 }
 
-/// Applies `mutate` to each distinct existing card in `params`, skipping
-/// ids with no card, then writes the batch back once.
 #[expect(
     clippy::too_many_arguments,
     reason = "the batch takes its store, params, stamp, and mutation"

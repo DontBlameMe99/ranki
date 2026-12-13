@@ -1,5 +1,3 @@
-//! Note type tool: installed models and available stock models.
-
 use ranki_model::Store;
 use rmcp::Json;
 

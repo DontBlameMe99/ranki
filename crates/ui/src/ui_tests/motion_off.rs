@@ -1,14 +1,9 @@
-//! With animations off, changes land whole in the frame that asks for them:
-//! press and hover tracks snap, a picked segment's pill is already home, and
-//! a frame after any of it reports nothing still moving.
-
 use super::{by_key, seed, start_review};
 use crate::app::View;
 use rune::{ElementInfo, Key, KeyEvent, Mods};
 
 const STEP: f64 = 1.0 / 60.0;
 
-/// Animations off from the first frame that draws them.
 fn motion_off(rt: &mut super::Rt) {
     rt.update(|state, _| state.options.reduce_motion = Some(true));
     rt.frame(0.0);
@@ -59,8 +54,6 @@ fn press_and_hover_land_at_once_with_animations_off() -> Result<(), String> {
     );
     f.rt.pointer_up(x, y);
     f.rt.frame(STEP);
-    // The press also switches the view, whose instant commit settles the flip on
-    // the next frame. A fade would still be running here.
     assert!(
         !f.rt.frame(STEP),
         "nothing still moves once the press lands"
@@ -70,7 +63,6 @@ fn press_and_hover_land_at_once_with_animations_off() -> Result<(), String> {
         0.0,
         "press is off at once"
     );
-    // A picked segment's pill is already home.
     let mut f = seed(1, super::no_save())?;
     motion_off(&mut f.rt);
     goto_settings(&mut f.rt);
@@ -117,7 +109,6 @@ fn press_and_hover_land_at_once_with_animations_off() -> Result<(), String> {
     assert!(!f.rt.frame(STEP), "nothing still moves after the pick");
     let pill = indicator(&f.rt);
     assert_eq!(pill.rect, pill.target, "the pill is already on its segment");
-    // A revealed answer is whole at once.
     let mut f = seed(2, super::no_save())?;
     motion_off(&mut f.rt);
     start_review(&mut f);

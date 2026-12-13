@@ -1,5 +1,3 @@
-//! Deck presets: the stored JSON object and the schema-18 protobuf.
-
 use super::codec::flag;
 use super::codec::floats;
 use super::codec::number;
@@ -18,7 +16,6 @@ use ranki_model::LeechAction;
 use serde_json::Value as Json;
 use serde_json::json;
 
-/// Reads one preset from schema-11 JSON.
 #[must_use]
 pub fn preset_from_json(id: Id, value: &Json) -> DeckPreset {
     let mut preset = DeckPreset {
@@ -133,7 +130,6 @@ pub fn preset_from_json(id: Id, value: &Json) -> DeckPreset {
     preset
 }
 
-/// Reads one preset from a schema-18 `deck_config.config` protobuf.
 #[must_use]
 pub fn preset_from_proto(
     id: Id,
@@ -143,11 +139,8 @@ pub fn preset_from_proto(
     bytes: &[u8],
 ) -> DeckPreset {
     let defaults = DeckPreset::default();
-    // Values are stored as Anki wrote them. A newer Anki may set a retention
-    // or an interval this build would not pick, and clamping here would
-    // write Ranki's defaults back over them. Range checks belong to the
-    // scheduler that consumes a value, and non-finite floats fall back to
-    // the default because no scheduler can use them.
+    // Values stay as Anki wrote them: clamping here would write Ranki's defaults over values a newer Anki set.
+    // Range checks belong to the consuming scheduler; non-finite floats fall back because no scheduler can use them.
     let mut preset = DeckPreset {
         id,
         name,
@@ -254,8 +247,6 @@ pub fn preset_from_proto(
     preset
 }
 
-/// The preset config fields this build reads and writes. Everything else is
-/// kept verbatim in `DeckPreset::unknown_fields`.
 const KNOWN_PRESET_FIELDS: &[u32] = &[
     1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
     23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 40, 41, 42,
@@ -275,7 +266,6 @@ fn protobuf_steps(bytes: &[u8], field: u32, default: &[f32]) -> Vec<f32> {
     }
 }
 
-/// Encodes a preset into the schema-11 `dconf` JSON shape.
 #[must_use]
 pub fn preset_to_json(preset: &DeckPreset) -> Json {
     let mut entry = preset
@@ -394,7 +384,6 @@ pub(super) fn retention_percent(retention: f32) -> i64 {
     (f64::from(retention) * 100.0).round() as i64
 }
 
-/// Converts an Anki ease factor to the thousandths a card stores.
 pub fn f32_to_ease(ease: f32) -> u16 {
     let scaled = f64::from(ease) * 1000.0;
     #[expect(
@@ -405,7 +394,6 @@ pub fn f32_to_ease(ease: f32) -> u16 {
     u16::try_from(rounded).unwrap_or(2500)
 }
 
-/// Encodes a preset into the schema-18 `deck_config.config` protobuf.
 #[must_use]
 pub fn preset_to_proto(preset: &DeckPreset) -> Vec<u8> {
     let mut bytes = Vec::new();

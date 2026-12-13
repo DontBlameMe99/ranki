@@ -1,5 +1,3 @@
-//! Parameter access and name lookups shared by the action handlers.
-
 use ranki_model::Id;
 use serde_json::Value;
 

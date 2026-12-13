@@ -1,6 +1,3 @@
-//! Review screen: reveal and grade keys, study session lifecycle and
-//! undo.
-
 use super::{
     Fixture, Rt, STEP, by_key, no_save, press, seed, start_review, text,
     typing_seed,
@@ -93,7 +90,6 @@ fn space_and_enter_reveal_and_number_keys_grade_cards() -> Result<(), String> {
             .ok_or("no card after grading")?;
     assert_ne!(current, first, "Easy removed the first card from the stage");
     {
-        // A configured answer key grades, and the old default no longer does.
         let mut f = seed(1, no_save())?;
         start_review(&mut f);
         f.rt.update(|state, _| {
@@ -122,9 +118,6 @@ fn a_preset_write_beside_the_window_reloads_instead_of_blocking_study()
 -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     start_review(&mut f);
-    // The startup optimizer writes fitted weights into the presets on its own
-    // connection while the window is open. That write bumps the collection
-    // stamp just like an outside edit would.
     let deck = f.deck;
     f.rt.update(|state, _| {
         let mut presets = state
@@ -141,7 +134,6 @@ fn a_preset_write_beside_the_window_reloads_instead_of_blocking_study()
             .rename_deck(deck, "Renamed beside the window")
             .expect("the rename lands");
     });
-    // Stamp checks run once a second of frame clock.
     for _ in 0..10 {
         f.rt.frame(STEP);
     }
@@ -205,8 +197,6 @@ fn ctrl_z_restores_the_graded_card_and_counters() -> Result<(), String> {
             .ok_or("no graded card")?;
     assert_ne!(graded.due, before.due);
 
-    // A character key with the primary modifier pressed arrives as
-    // `Key::Command`, as the window sends it.
     press(&mut f.rt, Key::Command('z'), Mods::default());
     let restored =
         f.rt.state
@@ -230,8 +220,6 @@ fn ctrl_z_restores_the_graded_card_and_counters() -> Result<(), String> {
     Ok(())
 }
 
-/// With writes on the worker, a grade shows at once and its undo names the
-/// log the worker made once that report lands.
 #[test]
 #[expect(
     clippy::too_many_lines,
@@ -290,7 +278,6 @@ fn a_worker_grade_advances_at_once_and_undoes_after_it_lands()
         f.rt.state.review.current.as_ref().map(|card| card.id),
         Some(card_id)
     );
-    // A failed worker grade reports loudly after advancing.
     let mut f = seed(1, no_save())?;
     let blocked = f.dir.path().to_path_buf();
     f.rt.state.browse.queue = Queue::background(&blocked);
@@ -333,7 +320,6 @@ fn a_worker_grade_advances_at_once_and_undoes_after_it_lands()
         f.rt.state.review.undo.is_empty(),
         "the failed grade left no undo entry"
     );
-    // A failed undo gives the grade back.
     let mut f = seed(1, no_save())?;
     let card_id = f.cards[0];
     start_review(&mut f);
@@ -388,13 +374,11 @@ fn a_worker_grade_advances_at_once_and_undoes_after_it_lands()
     Ok(())
 }
 
-/// Turns motion off so the progress bar lands on its target width in a frame.
 fn still_motion(f: &mut Fixture) {
     f.rt.update(|state, _| state.options.reduce_motion = Some(true));
     f.rt.frame(0.0);
 }
 
-/// Asserts the share of the top bar's progress bar that is filled.
 fn assert_bar(rt: &Rt, share: f32, what: &str) {
     let track = by_key(rt, "review-progress").rect[2];
     let fill = rt
@@ -409,7 +393,6 @@ fn assert_bar(rt: &Rt, share: f32, what: &str) {
     );
 }
 
-/// Shift held: what a US keyboard sends for `@` with the 2 key.
 fn shift() -> Mods {
     Mods {
         shift: true,
@@ -417,7 +400,6 @@ fn shift() -> Mods {
     }
 }
 
-/// The queue one card is stored in.
 fn stored_queue(rt: &Rt, id: Id) -> Result<CardQueue, String> {
     rt.state
         .store

@@ -1,5 +1,3 @@
-//! Note records, note types, and the card ordinals a note type generates.
-
 use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
@@ -13,7 +11,7 @@ pub struct Note {
     pub id: Id,
     pub guid: String,
     pub model_id: Id,
-    /// Seconds since epoch.
+    /// Seconds since the epoch.
     pub modified: i64,
     pub usn: i32,
     pub tags: Vec<String>,
@@ -36,13 +34,11 @@ pub enum NoteKind {
 impl NoteKind {
     const TABLE: &[(Self, i32)] = &[(Self::Normal, 0), (Self::Cloze, 1)];
 
-    /// Anki's `type` value for the note kind.
     #[must_use]
     pub fn code(self) -> i32 {
         crate::code_of(Self::TABLE, self, 0)
     }
 
-    /// Unknown values are treated as normal, matching Anki's tolerant readers.
     #[must_use]
     pub fn from_code(code: i32) -> Self {
         crate::enum_of(Self::TABLE, code, Self::Normal)
@@ -73,28 +69,20 @@ pub struct NoteModel {
     pub original_stock_kind: Option<i32>,
     #[serde(default)]
     pub field_tags: Vec<Option<u32>>,
-    /// Ordinals parallel to `templates`; missing `ord` values use the position.
     #[serde(default)]
     pub template_ordinals: Vec<u16>,
-    /// Raw schema-18 protobuf config kept for export round trips.
     #[serde(default)]
     pub raw_config: Option<Vec<u8>>,
-    /// Full schema-11 model JSON, kept so unknown keys and field or template
-    /// settings survive a read/write round trip.
     #[serde(default)]
     pub raw_json: Option<String>,
 }
 
 impl NoteModel {
-    /// True for cloze note types, including Image Occlusion.
     #[must_use]
     pub const fn is_cloze(&self) -> bool {
         matches!(self.kind, NoteKind::Cloze)
     }
 
-    /// True when Anki's original stock kind identifies Image Occlusion.
-    /// Imports can carry that kind inconsistently, so a stock name match
-    /// counts too.
     #[must_use]
     pub fn is_image_occlusion(&self) -> bool {
         self.original_stock_kind
@@ -102,10 +90,6 @@ impl NoteModel {
             || stock::StockModelKind::of(self)
                 == Some(stock::StockModelKind::ImageOcclusion)
     }
-    /// Finds the template for a card ordinal.
-    ///
-    /// Cloze note types use their first template for every ordinal. Older
-    /// models without ordinals fall back to the template position.
     #[must_use]
     pub fn template_for(&self, ordinal: u16) -> Option<&CardTemplate> {
         if self.is_cloze() {
@@ -117,7 +101,6 @@ impl NoteModel {
             .or_else(|| self.templates.get(usize::from(ordinal)))
     }
 
-    /// Ordinals of the cards Anki generates for a note with these fields.
     #[must_use]
     pub fn card_ordinals(&self, fields: &[String]) -> Vec<u16> {
         if self.is_cloze() {
@@ -138,11 +121,7 @@ impl NoteModel {
                 (template, unique_ordinal(declared, position, &mut used))
             })
             .filter(|(template, ordinal)| {
-                // Preserved per-template requirements decide when the
-                // model carries them. Models without requirements, such
-                // as the stock definitions, keep the whole-template
-                // guard heuristic, which the optional reversed stock
-                // type relies on.
+                // Models without preserved requirements keep the whole-template guard heuristic the optional reversed stock type relies on.
                 requirements.get(ordinal).map_or_else(
                     || self.template_has_required_fields(template, fields),
                     |(kind, required)| requirement_met(kind, required, fields),
@@ -158,10 +137,6 @@ impl NoteModel {
         clippy::excessive_nesting,
         reason = "template guards are parsed in one pass"
     )]
-    /// True when every field guarded by `{{#Field}}` in a template has content.
-    ///
-    /// Anki uses these guards in the optional reversed stock type to skip the
-    /// reverse card until `Add Reverse` is filled.
     fn template_has_required_fields(
         &self,
         template: &CardTemplate,
@@ -201,9 +176,6 @@ impl NoteModel {
         })
     }
 
-    /// The preserved generation requirement for one card ordinal, from
-    /// the `req` entries storage round trips as `[ord, kind, fields]`.
-    /// A malformed or missing entry counts as no requirement.
     fn requirements(&self) -> HashMap<u16, GenerationRequirement> {
         fn parse(
             req: &serde_json::Value,
@@ -240,10 +212,7 @@ impl NoteModel {
     }
 }
 
-/// One preserved generation requirement: its kind and required fields.
 type GenerationRequirement = (String, Vec<u16>);
-/// Whether fields meet one preserved requirement. An unknown kind
-/// generates the card, as `none` does.
 fn requirement_met(kind: &str, required: &[u16], fields: &[String]) -> bool {
     let filled = |index: &u16| {
         fields
@@ -267,8 +236,7 @@ fn unique_ordinal(
     let fallback = u16::try_from(position)
         .unwrap_or(u16::MAX)
         .min(u16::MAX.saturating_sub(1));
-    // Scan forward from the fallback, then wrap to 0. A saturating increment
-    // alone spins forever once the scan reaches u16::MAX.
+    // Wrap to 0 after scanning: a saturating increment alone spins forever at u16::MAX.
     let ordinal = (fallback..=u16::MAX)
         .chain(0..fallback)
         .find(|candidate| !used.contains(candidate))

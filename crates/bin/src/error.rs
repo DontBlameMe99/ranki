@@ -1,13 +1,9 @@
-//! The command line error type and the stable error codes the MCP and
-//! `AnkiConnect` transports report to their clients.
-
 use std::fmt;
 use std::io;
 
 use ranki_model::StoreError;
 use thiserror::Error;
 
-/// Errors surfaced by the binary and its two built-in interfaces.
 #[derive(Debug, Error)]
 pub enum CliError {
     #[error("{0}")]

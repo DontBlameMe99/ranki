@@ -1,6 +1,3 @@
-//! One command line session: local state, the sync that surrounds a command,
-//! and the auto-optimize step after collection changes.
-
 use ranki_format::PackageKind;
 use ranki_format::detect_package_kind;
 use ranki_format::shared::PackageState;
@@ -54,7 +51,6 @@ pub fn run(cli: Cli) -> CliResult<()> {
     run_with_sync(cli, &mut config, &mut transport, paths)
 }
 
-/// CLI entry point with an injectable sync transport. Tests never reach HTTP.
 #[expect(
     clippy::too_many_arguments,
     reason = "CLI entry point takes injected test seams"
@@ -65,8 +61,6 @@ pub fn run_with_sync(
     transport: &mut dyn SyncTransport,
     paths: ranki_model::DataPaths,
 ) -> CliResult<()> {
-    // The window copies the collection on its own thread, so opening it never
-    // waits for the copy. Every other command had its write after this point.
     #[cfg(feature = "desktop")]
     let window =
         matches!(cli.command.as_ref(), None | Some(Command::Gui { .. }));
@@ -77,10 +71,6 @@ pub fn run_with_sync(
         Some(Command::Connect { .. } | Command::Mcp)
     );
     if !window && server {
-        // Servers bind without waiting for the backup copy. It runs on
-        // its own thread, as the window's does, and snapshots through
-        // the backup API, so writes racing it leave a consistent
-        // package and a stale stamp simply re-exports next launch.
         spawn_launch_backup(config.clone(), paths.clone());
     } else if !window
         && backup_needed(cli.command.as_ref())
@@ -93,8 +83,6 @@ pub fn run_with_sync(
     let result = dispatch_command(command, &mut run, config, transport, json);
     finish_sync_run(run, transport, result)
 }
-/// Runs the launch backup on its own thread for the servers, which
-/// bind without waiting for the copy.
 fn spawn_launch_backup(config: config::Config, paths: ranki_model::DataPaths) {
     thread::spawn(move || {
         if let Err(error) = backup::at_launch(&config, &paths) {
@@ -103,7 +91,6 @@ fn spawn_launch_backup(config: config::Config, paths: ranki_model::DataPaths) {
     });
 }
 
-/// Settings, credentials, and sync state for the command being run.
 #[expect(
     clippy::struct_excessive_bools,
     reason = "startup and shutdown flags are independent inputs"
@@ -118,30 +105,18 @@ pub struct SyncRun {
     #[cfg(feature = "desktop")]
     pub defer_startup_sync: bool,
     pub restore_command: bool,
-    /// The state of the package this command imports, before the import read
-    /// it, so the link it records describes the bytes the collection holds.
     pub import_state: Option<PackageState>,
-    /// What the linked packages did, as the window's first toast says it.
     #[cfg(feature = "desktop")]
     pub shared_update: Option<String>,
     pub import_snapshot: Option<ImportSnapshot>,
     pub json: bool,
-    /// The window uploads the session from its own process after it closes.
     after_quit: bool,
 }
 
-/// Applies newer copies of linked packages for commands that can change the
-/// collection, and returns the line the window shows when it opens.
-///
-/// `import` is left alone: it merges a package itself, and its own flags decide
-/// whether note text moves, so an automatic pass before it would overrule them.
 fn linked_update(
     command: &Command,
     settings: &config::Settings,
 ) -> Option<String> {
-    // Linked packages are local files: applying them needs no sync
-    // eligibility, so the connect server takes them even though it
-    // skips automatic sync.
     if (automatic_sync_allowed(command)
         || matches!(command, Command::Connect { .. }))
         && !matches!(command, Command::Import { .. })
@@ -220,11 +195,7 @@ fn setup_sync_run(
     let command = cli.command.unwrap_or(Command::Decks);
     let (import_snapshot, import_kind, import_state) =
         if let Command::Import { package, yes, .. } = &command {
-            // The link records the file the import read, so the state is taken
-            // before the copy rather than from whatever is there afterwards.
             let state = package_state(package);
-            // The staged copy is what dispatch reads, so classifying and
-            // extracting cannot act on two different archives.
             let snapshot = ImportSnapshot::stage(package)?;
             let detected = detect_package_kind(snapshot.path())?;
             let kind = match detected {
@@ -252,8 +223,6 @@ fn setup_sync_run(
         } else {
             (None, PackageKind::Unknown, None)
         };
-    // Newer copies of linked packages merge before the startup sync, so one
-    // sync carries them to every other machine.
     #[cfg(feature = "desktop")]
     let shared_update = linked_update(&command, &settings);
     #[cfg(not(feature = "desktop"))]
@@ -387,10 +356,6 @@ pub const fn is_read_only(command: &Command) -> bool {
     )
 }
 
-/// The launch backup copies the collection before a command can write to it.
-/// Read-only commands never write, so they skip the stamp check entirely.
-/// The servers take the same backup on a background thread instead
-/// (see `run_with_sync`), so binding never waits for the copy.
 pub const fn backup_needed(command: Option<&Command>) -> bool {
     #[cfg(feature = "desktop")]
     if matches!(command, Some(Command::Gui { .. })) {
@@ -432,7 +397,6 @@ fn sync_once_and_warn(
     }
 }
 
-/// The window runs its own background sync when its credentials are in the state file.
 #[expect(
     clippy::fn_params_excessive_bools,
     reason = "auto-sync and deferred startup are separate inputs"
@@ -441,7 +405,6 @@ pub const fn should_startup_sync(auto_sync: bool, deferred: bool) -> bool {
     auto_sync && !deferred
 }
 
-/// Runs the auto-optimize pass and writes the config when it fitted weights.
 pub fn maybe_optimize(
     config: &mut config::Config,
     settings: &config::Settings,
@@ -453,10 +416,6 @@ pub fn maybe_optimize(
     }
 }
 
-/// Prints collection scheduling warnings once per process.
-///
-/// Startup sync and the window background fit both reach the optimize pass,
-/// and neither should repeat the same lines.
 fn warn_collection_once(collection: &Collection) {
     static WARNED: Once = Once::new();
     WARNED.call_once(|| {
@@ -469,10 +428,6 @@ fn warn_collection_once(collection: &Collection) {
     });
 }
 
-/// Runs the auto-optimize pass, reporting whether it fitted new weights.
-///
-/// The caller decides when the fitted config reaches the disk, so a window can
-/// commit it under its own lock.
 pub fn optimize_pass(
     config: &mut config::Config,
     settings: &config::Settings,

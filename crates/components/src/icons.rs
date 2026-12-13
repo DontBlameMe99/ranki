@@ -1,5 +1,3 @@
-//! Lucide-style icons, drawn as stroked SVG in the element colour.
-
 use rune::Icon;
 
 pub static PLUS: Icon = Icon {

@@ -1,5 +1,3 @@
-//! Card actions: searching, describing, and answering cards.
-
 use ranki_core::FsrsScheduler;
 use ranki_model::Deck;
 use ranki_model::Id;
@@ -51,8 +49,6 @@ pub(super) fn field_values(
     fields
 }
 
-/// Renders one card side through the shared template path, with the cloze
-/// deletion for this card masked on the question and opened on the answer.
 fn rendered_sides(
     model: &NoteModel,
     note: &Note,
@@ -113,8 +109,6 @@ fn render_cloze_range(
             continue;
         }
         output.push_str(text.get(cursor..marker.start).unwrap_or_default());
-        // The body is `answer::hint`. The hint shows on the question in
-        // place of the answer it hints at, like the review UI draws it.
         let (body, hint) = split_cloze_body(marker.body);
         if !answer && marker.numbers.contains(&target) {
             if hint.is_empty() {
@@ -142,8 +136,6 @@ fn render_cloze_range(
     output
 }
 
-/// Splits a cloze body into answer and hint at the first `::` outside any
-/// nested marker, because a nested marker carries its own separator.
 fn split_cloze_body(body: &str) -> (&str, &str) {
     let bytes = body.as_bytes();
     let mut depth = 0usize;
@@ -348,7 +340,6 @@ mod tests {
             assert_eq!(store.card(second_id).unwrap().unwrap().reps, 0);
         }
         {
-            // Cloze side rendering for Connect clients.
             use super::cloze_side;
             let text = "The {{c1::capital::France}} is {{c2::big}}.";
             assert_eq!(cloze_side(text, 0, false), "The [France] is big.");

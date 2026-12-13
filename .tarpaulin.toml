@@ -1,13 +1,8 @@
 [test_config]
-# No fail-under threshold: the kept tests are integration tests, so line
-# coverage reports low no matter how well they guard behavior. A threshold
-# here only rewards tests written to raise the number.
 exclude-files = [
   "crates/bin/src/main.rs",
   "crates/bin/src/android.rs",
   "crates/bench/src/*",
-  # View modules draw element trees; their behavior is covered by headless
-  # Rune runtime tests in `ui_tests.rs` and by the snapshot scenes.
   "crates/ui/src/lib.rs",
   "crates/ui/src/app.rs",
   "crates/ui/src/bench.rs",

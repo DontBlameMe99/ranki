@@ -1,5 +1,3 @@
-//! Due-card listing, card inspection, and card state changes.
-
 use std::path::Path;
 
 use ranki_model::CardQueue;
@@ -168,7 +166,6 @@ pub fn unsuspend_card(
     emit_status(json, &status, &text)
 }
 
-/// Forgets a card, keeping its counts unless `reset_counts` clears them.
 #[expect(
     clippy::too_many_arguments,
     clippy::fn_params_excessive_bools,
@@ -189,7 +186,6 @@ pub fn forget_card(
     )
 }
 
-/// Reschedules a card to come due in `interval` days.
 #[expect(
     clippy::too_many_arguments,
     reason = "a card command takes its switches directly"
@@ -209,7 +205,6 @@ pub fn reschedule_card(
     )
 }
 
-/// Turns a card into a review card due on `date` (YYYY-MM-DD).
 #[expect(
     clippy::too_many_arguments,
     reason = "a card command takes its switches directly"
@@ -311,7 +306,6 @@ mod tests {
             .unwrap();
         let card_id = store.find_cards("").unwrap()[0];
 
-        // Give the card review progress to clear.
         let mut card = store.card(card_id).unwrap().unwrap();
         card.card_type = CardType::Review;
         card.queue = ranki_model::CardQueue::Review;
@@ -328,7 +322,6 @@ mod tests {
         assert_eq!(forgotten.queue, ranki_model::CardQueue::New);
         assert_eq!(forgotten.interval, 0);
         assert_eq!(forgotten.factor, 0);
-        // Plain forget keeps the counts. Reset progress clears them.
         assert_eq!((forgotten.reps, forgotten.lapses), (9, 3));
         forget_card(&mut store, card_id, true, true).unwrap();
         let reset = store.card(card_id).unwrap().unwrap();
@@ -340,7 +333,6 @@ mod tests {
         let rescheduled = store.card(card_id).unwrap().unwrap();
         assert_eq!(rescheduled.card_type, CardType::Review);
         assert_eq!(rescheduled.interval, 14);
-        // A day rollover between the reads moves the expected due day by one.
         let day_after =
             i64::from(store.timing(now_secs().unwrap()).unwrap().days_elapsed);
         assert!(
@@ -353,7 +345,6 @@ mod tests {
 
         set_due_date(&mut store, card_id, "2999-01-01", true).unwrap();
         let due_far = store.card(card_id).unwrap().unwrap();
-        // A review card keeps its interval when its due date moves.
         assert_eq!(due_far.interval, 14);
         assert!(due_far.due > today + 14);
 

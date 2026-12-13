@@ -1,4 +1,3 @@
-//! Tag management: usage counts, renames, removal and registration.
 #![expect(clippy::expect_used, reason = "test fixtures panic when setup fails")]
 
 use ranki_model::NewNote;
@@ -61,6 +60,3 @@ fn renaming_a_tag_moves_every_note_and_merges_into_an_existing_name() {
         "the merged tag leaves one entry on each note"
     );
 }
-
-// 0f0ddca9: a held name refuses every case-folded spelling, including a
-// non-ASCII one, and stores nothing beside it.

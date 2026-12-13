@@ -1,5 +1,3 @@
-//! The collection self-check and media purge subcommands.
-
 use ranki_format::MediaCheck;
 use ranki_model::Store;
 use ranki_storage::{CheckFix, CheckReport};
@@ -26,7 +24,6 @@ pub fn check(
 ) -> CliResult<()> {
     let mut collection = open_or_create(path)?;
     let fixed = fix.then(|| collection.fix_database()).transpose()?;
-    // Report what a repair left behind, not what it found first.
     let report = collection.check_database()?;
     collection.decks()?;
     collection.models()?;
@@ -173,8 +170,6 @@ fn named_names(label: &str, names: &[String]) -> CliResult<()> {
     ))
 }
 
-/// Reports the unreferenced media count, and trashes those files only when
-/// `yes` confirms the purge.
 #[expect(
     clippy::too_many_arguments,
     clippy::fn_params_excessive_bools,

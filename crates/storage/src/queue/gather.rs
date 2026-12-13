@@ -1,5 +1,3 @@
-//! The due queue state machine: daily limits, sibling burying and gather.
-
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -162,7 +160,6 @@ impl Limits {
         false
     }
 
-    /// True when the preset still owes new cards today for this deck.
     fn new_guaranteed(&self, deck_id: Id) -> bool {
         self.preset_of_deck
             .get(&deck_id)
@@ -170,12 +167,10 @@ impl Limits {
             .is_some_and(|remaining| *remaining > 0)
     }
 
-    /// New-card limit reached with the preset guarantee still honored.
     fn reached_new(&self, deck_id: Id) -> bool {
         self.reached(deck_id, LimitKind::New) && !self.new_guaranteed(deck_id)
     }
 
-    /// Counts one gathered new card against its preset guarantee.
     fn spend_new_guarantee(&mut self, deck_id: Id) {
         if let Some(preset_id) = self.preset_of_deck.get(&deck_id).copied()
             && let Some(remaining) = self.new_guarantees.get_mut(&preset_id)
@@ -209,12 +204,6 @@ impl Limits {
     }
 }
 
-/// Per-preset new-card guarantees left today, and each deck preset.
-///
-/// The guarantee spans every deck on the preset, including decks outside
-/// the gathered subtree. A deck count includes its descendants, because
-/// answers increment every ancestor, so each deck contributes only its own
-/// introductions: its gated count minus its immediate children counts.
 #[expect(
     clippy::type_complexity,
     reason = "the run returns the deck presets and the remaining guarantees"
@@ -373,9 +362,6 @@ pub(super) struct Gather<'a> {
 impl Gather<'_> {
     fn root_reached(&self, kind: LimitKind) -> bool {
         match kind {
-            // A spent root limit must not stop the gather here. A child on
-            // another preset can still hold a guarantee, and the pending
-            // set plus per-card checks already gate every deck.
             LimitKind::New => false,
             LimitKind::Review => {
                 self.root.is_some_and(|id| self.limits.reached(id, kind))
@@ -447,9 +433,6 @@ impl Gather<'_> {
         kind: LimitKind,
     ) {
         if kind == LimitKind::New {
-            // A preset guarantee can reopen a deck whose own or parent
-            // limit is spent, so prune by the guarantee-aware check. Skip
-            // the scan until a changed deck actually reaches its limit.
             let spent = changed
                 .iter()
                 .any(|id| self.limits.reached(*id, LimitKind::New));
@@ -830,11 +813,6 @@ pub fn gather_due_cards(
     Ok(cards)
 }
 
-/// Caps each deck's displayed counts by the daily limits it still has.
-///
-/// Children are totalled first so a subdeck keeps its own budget while the
-/// parent caps the mixed sum of its subtree, which is what Anki's deck tree
-/// shows. `applyAllParentLimits` additionally caps a deck by its ancestors.
 #[expect(
     clippy::too_many_arguments,
     reason = "counts, decks, presets and the connection are all distinct inputs"

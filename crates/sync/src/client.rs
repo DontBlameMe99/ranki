@@ -30,11 +30,9 @@ const CLOCK_SKEW_SECONDS: i64 = 300;
 const MAX_REDIRECTS: u8 = 3;
 const MEDIA_DOWNLOAD_WORKERS: usize = 8;
 
-/// Checkpoint attempts before an upload gives up on folding the log in.
 const CHECKPOINT_TRIES: u8 = 3;
 const CHECKPOINT_PAUSE: Duration = Duration::from_millis(50);
 
-/// Username and password used only for a single login call.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Credentials {
     username: String,
@@ -42,7 +40,6 @@ pub struct Credentials {
 }
 
 impl Credentials {
-    /// Build credentials from caller-provided strings.
     #[must_use]
     pub fn new(
         username: impl Into<String>,
@@ -65,56 +62,33 @@ impl fmt::Debug for Credentials {
     }
 }
 
-/// Collection metadata returned by `sync/meta`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteStatus {
-    /// Server collection modification time in milliseconds.
+    /// In milliseconds.
     pub mod_time: i64,
-    /// Server schema modification time in milliseconds.
+    /// In milliseconds.
     pub schema_mod_time: i64,
-    /// Server USN.
     pub usn: i32,
-    /// Server Unix time in seconds.
+    /// Unix seconds.
     pub server_time: i64,
-    /// Whether the remote collection has no cards.
     pub empty: bool,
-    /// Server media USN.
     pub media_usn: i32,
-    /// Optional server message.
     pub message: Option<String>,
 }
 
-/// What [`SyncClient::sync`] did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SyncOutcome {
-    /// No host key and no credentials were supplied.
     Disabled,
-    /// Both sides already match the last successful sync.
     NoChanges,
-    /// The local collection was uploaded.
     Uploaded,
-    /// The remote collection replaced the local one.
     Downloaded,
-    /// Both copies changed, so the changes here were replayed onto the
-    /// downloaded collection.
     Merged,
-    /// A one-way sync would risk data loss.
-    Conflict {
-        /// Reason the automatic sync stopped.
-        reason: String,
-    },
-    /// The device had no network connection, so nothing was attempted.
+    Conflict { reason: String },
     Offline,
-    /// Transient failures remain after bounded retries.
-    RetryLater {
-        /// Reason the sync should be retried later.
-        reason: String,
-    },
+    RetryLater { reason: String },
 }
 
 impl SyncOutcome {
-    /// Whether the collection sync left both copies in step, so media can
-    /// follow.
     #[must_use]
     pub const fn is_settled(&self) -> bool {
         matches!(
@@ -124,29 +98,16 @@ impl SyncOutcome {
     }
 }
 
-/// Collection sync result with the media USN seen by that sync.
 #[derive(Debug)]
 pub struct SyncedCollection {
-    /// What the collection sync did.
     pub outcome: SyncOutcome,
-    /// Media USN from the metadata read that chose the sync.
-    ///
-    /// This is zero when no metadata was read, such as a disabled sync.
+    /// Zero when no metadata read chose this sync.
     pub media_usn: i32,
-    /// The replacement this sync staged for the caller to install.
-    ///
-    /// Only a client built with [`SyncClient::stage_install`] leaves one.
     pub staged: Option<StagedCollection>,
 }
 
-/// A replacement of the live collection that the caller installs.
-///
-/// A download or merge writes the collection it received next to the live one
-/// and then renames it into place. A write that lands between the modification
-/// check and that rename goes to the file the rename takes away, which loses
-/// it. A client built with [`SyncClient::stage_install`] leaves the replacement
-/// here instead, so the thread that writes the collection can install it and
-/// the check and the rename run together.
+/// A write between the modification check and the rename goes to the replaced file and is lost.
+/// `stage_install` leaves it for the writer thread, so check and rename run together.
 #[derive(Debug)]
 pub struct StagedCollection {
     file: NamedTempFile,
@@ -157,23 +118,15 @@ pub struct StagedCollection {
 }
 
 impl StagedCollection {
-    /// Replaces the live collection with this one.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SyncError::Conflict`] when the live collection changed since
-    /// the sync read it, or [`SyncError::Io`] when the backup or the rename
-    /// fails. Both copies are then left as they were and the sync's stamps are
-    /// not recorded, so the next sync starts from the same base.
+    /// Conflict if the live collection changed since the sync read it;
+    /// both copies are then left as they were.
     pub fn install(self) -> Result<()> {
         install_collection(
             &self.collection,
             self.file,
             self.expected_local_mod,
         )?;
-        // The stamps describe the collection that just landed. A state file
-        // that cannot be written costs the next sync an extra transfer, while
-        // failing here would report a collection that was already replaced.
+        // A state file that cannot be written costs the next sync an extra transfer; failing here would hide a collection already replaced.
         if let Some(stamps) = self.stamps {
             let _ = stamps.save(&self.state_path);
         }
@@ -181,24 +134,14 @@ impl StagedCollection {
     }
 }
 
-/// How far a media refresh has got.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MediaProgress {
-    /// Media files downloaded so far.
     pub done: usize,
-    /// Media files this refresh found missing locally.
     pub total: usize,
 }
 
-/// Receives media progress from a background thread.
 pub type MediaProgressFn = Arc<dyn Fn(MediaProgress) + Send + Sync>;
 
-/// Minimal `AnkiWeb` v11 collection sync client.
-///
-/// The client stores only the host key and sync metadata in its state file.
-/// [`SyncClient::sync_media`] keeps the media folder in step with `AnkiWeb`:
-/// it downloads files this copy lacks, deletes the ones the server removed,
-/// and uploads the ones it added or deleted.
 pub struct SyncClient<T: SyncTransport> {
     transport: T,
     state: SyncState,
@@ -213,12 +156,6 @@ pub struct SyncClient<T: SyncTransport> {
 }
 
 impl<T: SyncTransport> SyncClient<T> {
-    /// Load local state and bind the client to a collection and media directory.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the state file is unreadable or the stored
-    /// endpoint is not a usable HTTPS URL.
     #[expect(
         clippy::too_many_arguments,
         reason = "paths and transport are supplied together"
@@ -247,62 +184,41 @@ impl<T: SyncTransport> SyncClient<T> {
         })
     }
 
-    /// Transport used by this client.
     #[must_use]
     pub const fn transport(&self) -> &T {
         &self.transport
     }
 
-    /// Reports media refresh progress to a background caller.
     pub fn set_media_progress(&mut self, report: MediaProgressFn) {
         self.media_progress = Some(report);
     }
 
-    /// Leaves a download or merge for the caller to install.
-    ///
-    /// Use this when one thread writes the collection: take the staged
-    /// [`StagedCollection`] back to that thread and call
-    /// [`StagedCollection::install`] there. Such a caller reads the
-    /// replacement from [`Self::sync_with_media_usn`], or from
-    /// [`Self::take_staged`] after a one-way transfer; [`Self::sync`] reports
-    /// only the outcome and drops it.
+    /// Take the staged replacement back to the thread that writes the collection and install it there.
     pub const fn stage_install(&mut self) {
         self.stage_install = true;
     }
 
-    /// Takes the replacement the last download or merge staged.
     #[must_use]
     pub const fn take_staged(&mut self) -> Option<StagedCollection> {
         self.staged.take()
     }
 
-    /// Current persisted state.
     #[must_use]
     pub const fn state(&self) -> &SyncState {
         &self.state
     }
 
-    /// Collection path supplied by the caller.
     #[must_use]
     pub fn collection(&self) -> &Path {
         &self.collection
     }
 
-    /// Media directory supplied by the caller.
-    ///
-    /// A media sync adds, replaces, and deletes files here, following
-    /// `AnkiWeb` in both directions.
     #[must_use]
     pub fn media_dir(&self) -> &Path {
         &self.media_dir
     }
 
-    /// Exchange credentials for a host key and persist only that key.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the login request fails or the state file cannot
-    /// be written.
+    /// Only the host key is persisted; credentials never reach disk.
     pub fn login(&mut self, credentials: &Credentials) -> Result<()> {
         self.transport.set_host_key("");
         let request = HostKeyRequest {
@@ -324,21 +240,10 @@ impl<T: SyncTransport> SyncClient<T> {
         Ok(())
     }
 
-    /// Read and check remote collection metadata.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when credentials are missing, the request fails, the
-    /// response is invalid, or the clocks differ by more than five minutes.
     pub fn status(&mut self) -> Result<RemoteStatus> {
         self.read_status(true)
     }
 
-    /// Reads metadata, optionally without the clock check.
-    ///
-    /// An upload only needs the server's USN, and a device whose clock is off
-    /// still has to be able to replace its collection when the user asks for
-    /// it.
     fn read_status(&mut self, check_clock: bool) -> Result<RemoteStatus> {
         self.require_host_key()?;
         let client_version = meta_client_version();
@@ -374,17 +279,7 @@ impl<T: SyncTransport> SyncClient<T> {
         })
     }
 
-    /// Upload the whole local collection. This is an explicit one-way choice.
-    ///
-    /// The server copy is replaced, so the other side of the account takes the
-    /// upload as a whole, including deletions and rows it would only pull by
-    /// change number. The upload is stamped with the current time, which makes
-    /// the other side replace its collection rather than pull changes from it.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the collection cannot be prepared, the upload
-    /// fails, or the state file cannot be written.
+    /// Replaces the server copy whole, including deletions.
     pub fn full_upload(&mut self) -> Result<()> {
         let status = self.read_status(false)?;
         self.upload_with_status(&status, Stamp::Renewed)
@@ -415,13 +310,6 @@ impl<T: SyncTransport> SyncClient<T> {
         Ok(())
     }
 
-    /// The USN, structure stamp and modification time an upload writes.
-    ///
-    /// Pending rows are relabelled to one USN past the server's, so a client
-    /// that only pulls changes sees them. A [`Stamp::Shared`] upload keeps the
-    /// structure stamp both copies share when they still agree on it, and
-    /// renews it when the local structure moved, which is what makes the other
-    /// side replace its collection.
     fn upload_stamps(
         &self,
         status: &RemoteStatus,
@@ -432,8 +320,7 @@ impl<T: SyncTransport> SyncClient<T> {
         let scm = if stamp == Stamp::Shared && shared {
             local.schema_mod_time
         } else {
-            // A collection can hold a stamp ahead of the clock, so the renewed
-            // value counts from the one it replaces.
+            // A collection can hold a stamp ahead of the clock, so the renewed value counts from the one it replaces.
             now_ms()?.max(local.schema_mod_time.saturating_add(1))
         };
         Ok(UploadStamps {
@@ -443,20 +330,9 @@ impl<T: SyncTransport> SyncClient<T> {
         })
     }
 
-    /// Download the whole remote collection. This is an explicit one-way choice.
-    ///
-    /// Media is not part of this call. Run [`Self::sync_media`] afterwards, so
-    /// the collection lands without waiting for a large media library.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the download fails, the temporary collection is
-    /// invalid, or the atomic replacement fails.
+    /// Media is not part of this call; run `sync_media` afterwards.
     pub fn full_download(&mut self) -> Result<()> {
         self.require_host_key()?;
-        // A one-way download has no earlier decision to carry the stamp, so it
-        // takes the live one now: a write that lands while the download runs
-        // then keeps the collection instead of going to the replaced file.
         let expected_local_mod = match self.expected_local_mod.take() {
             Some(expected) => Some(expected),
             None => Some(read_local_info(&self.collection, false)?.mod_time),
@@ -468,7 +344,6 @@ impl<T: SyncTransport> SyncClient<T> {
         Ok(())
     }
 
-    /// Downloads the remote collection into a temporary file and checks it.
     fn fetch_remote_collection(
         &mut self,
     ) -> Result<(NamedTempFile, LocalInfo)> {
@@ -499,15 +374,8 @@ impl<T: SyncTransport> SyncClient<T> {
         Ok((file, info))
     }
 
-    /// Replaces the collection with one that carries both sides' changes.
-    ///
-    /// This is the way past a sync where both copies changed. One copy is
-    /// the base, so its deletions stay deleted, and only the rows the
-    /// other copy changed since `since_usn` are replayed onto it. The
-    /// result is uploaded, so both sides end up with the same collection.
-    /// A row both copies changed keeps the later modification time, and a
-    /// tie keeps the replayed copy's row. A replay the base cannot take
-    /// comes back as a conflict for the user to decide.
+    /// The base side keeps its structure and deletions; only rows the other side changed
+    /// since the last sync replay onto it.
     #[expect(
         clippy::too_many_arguments,
         reason = "the merge reads the server status, its base USN, and the direction"
@@ -522,13 +390,7 @@ impl<T: SyncTransport> SyncClient<T> {
         let expected_local_mod = self.expected_local_mod.take();
         let (file, downloaded) = self.fetch_remote_collection()?;
         if downloaded.schema_mod_time != status.schema_mod_time {
-            // Another upload landed between the meta read and the
-            // download. The next sync re-reads the stamps and decides
-            // again, which is all a forced choice would add here. A
-            // competing upload at the same USN with the same structure
-            // stamp is not rejected here: the merged upload takes the
-            // next number after the meta read, and the same-USN echo
-            // guard reconciles the collision on the next sync.
+            // A same-USN competing upload is reconciled by the echo guard on the next sync, not rejected here.
             return Ok(SyncOutcome::RetryLater {
                 reason: "the other collection changed while this sync read it"
                     .to_owned(),
@@ -543,11 +405,6 @@ impl<T: SyncTransport> SyncClient<T> {
             MergeBase::Local => {
                 let pending = merge::read_pending(file.path(), since_usn)?;
                 let target = self.copy_local_collection()?;
-                // The stamp comes from the copy itself, so the upload
-                // describes the file it carries even if a structure edit
-                // landed after the decision read the live collection. The
-                // install guard still refuses the replacement then, and
-                // the next sync merges again from there.
                 let scm =
                     read_local_info(target.path(), false)?.schema_mod_time;
                 (pending, target, scm)
@@ -569,9 +426,7 @@ impl<T: SyncTransport> SyncClient<T> {
             Err(error) => return Err(error),
         }
         let info = read_local_info(target.path(), false)?;
-        // The upload comes first: if it fails, the local collection keeps its
-        // pending rows and the next sync merges them again instead of reading
-        // them as already published.
+        // Upload first: if it fails, local pending rows stay pending instead of reading as already published.
         let bytes = fs::read(target.path())?;
         self.send_collection(&bytes)?;
         self.adopt_server_stamps(info.mod_time, stamps.usn, stamps.scm)?;
@@ -580,8 +435,6 @@ impl<T: SyncTransport> SyncClient<T> {
         Ok(SyncOutcome::Merged)
     }
 
-    /// A checkpointed copy of the live collection, as the file a merge
-    /// replays the download's rows onto when the local structure moved.
     fn copy_local_collection(&self) -> Result<NamedTempFile> {
         {
             let connection = Connection::open(&self.collection)?;
@@ -600,42 +453,14 @@ impl<T: SyncTransport> SyncClient<T> {
         Ok(file)
     }
 
-    /// Keeps local media in step with `AnkiWeb`.
-    ///
-    /// Callers run this after the collection sync, so a large media library
-    /// never holds up the collection itself. The folder is compared with its
-    /// media database first, then files the server added or replaced are
-    /// downloaded and files it deleted are removed here, and files this copy
-    /// added, changed, or deleted are uploaded.
-    ///
-    /// Only manifest changes newer than the last checkpoint are fetched, unless
-    /// the media folder is empty and needs a refill, or the folder has never
-    /// been compared with `AnkiWeb` and needs one walk of the whole manifest.
-    /// Each completed group of changes advances the checkpoint, so a refresh
-    /// that is closed part way through resumes from there. Batches, which
-    /// `AnkiWeb` caps at 25 files, download in parallel when the transport can
-    /// clone itself.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when a media request fails, a ZIP cannot be read, or
-    /// the state file cannot be written.
+    /// Run after the collection sync, so a large media library never holds up the collection.
     pub fn sync_media(&mut self) -> Result<()> {
         self.require_host_key()?;
         let server_usn = self.media_server_usn()?;
         self.sync_media_with_usn(server_usn)
     }
 
-    /// Keeps local media in step with a server USN the caller already fetched.
-    ///
-    /// Pass [`RemoteStatus::media_usn`] from [`Self::status`] to avoid another
-    /// media begin request. Checkpoints and refills follow the same rules as
-    /// [`Self::sync_media`].
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when a media request fails, a ZIP cannot be read, or
-    /// the state file cannot be written.
+    /// Pass the media USN already observed to avoid a second media begin request.
     pub fn sync_media_with_usn(&mut self, server_usn: i32) -> Result<()> {
         self.require_host_key()?;
         let empty = self.media_dir_is_empty();
@@ -646,9 +471,7 @@ impl<T: SyncTransport> SyncClient<T> {
             return Ok(());
         }
         if untracked && !empty && self.state.media_scan_usn != 0 {
-            // Files that predate the change log were never compared with
-            // AnkiWeb. Walk the whole manifest once, so the library the server
-            // already has is matched instead of uploaded again.
+            // Files predating the change log were never compared with AnkiWeb: walk the whole manifest once instead of re-uploading the library.
             self.restart_media_walk()?;
         }
         fs::create_dir_all(&self.media_dir)?;
@@ -667,12 +490,6 @@ impl<T: SyncTransport> SyncClient<T> {
         self.state.save(&self.state_path)
     }
 
-    /// Manifest cursor the refresh starts from.
-    ///
-    /// A refill that already reached a checkpoint resumes there, so a download
-    /// that lost the network does not walk the whole manifest again. Only an
-    /// empty media folder, or a server that moved behind the checkpoint,
-    /// restarts the walk.
     const fn media_start_usn(&self, server_usn: i32, empty: bool) -> i32 {
         if empty || self.state.media_scan_usn > server_usn {
             0
@@ -715,8 +532,6 @@ impl<T: SyncTransport> SyncClient<T> {
         empty: bool,
     ) -> Result<()> {
         if empty {
-            // Nothing is left on disk, so every server file has to come back
-            // even though the rows say this copy already had them.
             self.media_db()?.clear()?;
         }
         if start_usn == 0 {
@@ -738,9 +553,6 @@ impl<T: SyncTransport> SyncClient<T> {
         } else {
             self.download_media_sequential(&mut plan, &mut next_group)?;
         }
-        // The refill wrote files and dropped the folder's stamp, so record
-        // where the folder stands now. Without it the next sync reads the
-        // folder as never compared and walks the manifest it just walked.
         self.scan_media()?;
         Ok(())
     }
@@ -891,8 +703,6 @@ impl<T: SyncTransport> SyncClient<T> {
         self.state.save(&self.state_path)
     }
 
-    /// Writes one download ZIP and returns the count written plus the
-    /// requested files the server did not include.
     fn extract(
         &mut self,
         response: &SyncResponse,
@@ -906,12 +716,7 @@ impl<T: SyncTransport> SyncClient<T> {
         Ok((files.len(), remaining))
     }
 
-    /// Asks again for the files a short download ZIP left out.
-    ///
-    /// The server stops at about 2.5 MiB per ZIP, so a batch of 25 files
-    /// often comes back with only the first part. Each round writes at
-    /// least one file, because a ZIP with none of the requested files is
-    /// rejected in [`Self::extract`].
+    /// `AnkiWeb` stops a download ZIP at about 2.5 MiB, so batches usually come back short.
     fn download_missing(
         &mut self,
         mut remaining: media::ExpectedFiles,
@@ -938,8 +743,6 @@ impl<T: SyncTransport> SyncClient<T> {
         media::parse_begin(&wire::decode(&response)?)
     }
 
-    /// Collects the files each manifest batch tells this copy to download,
-    /// applying the deletions and the rows the server already matches.
     #[expect(
         clippy::excessive_nesting,
         reason = "the manifest walk keeps its cursor and errors local"
@@ -951,9 +754,7 @@ impl<T: SyncTransport> SyncClient<T> {
     ) -> Result<Vec<MediaChangesGroup>> {
         let mut groups = Vec::new();
         let mut last_usn = start_usn;
-        // The newest record per name across the whole walk. A download a
-        // later record supersedes (above all a deletion) must not run, or
-        // the file comes back after the server deleted it.
+        // Only the newest record per name may run: a download a later record supersedes (above all a deletion) would resurrect the file.
         let mut final_sha1: BTreeMap<String, (i32, String)> = BTreeMap::new();
         while last_usn < server_usn {
             let batch = self.media_changes(last_usn)?;
@@ -1002,9 +803,6 @@ impl<T: SyncTransport> SyncClient<T> {
                 })
             });
         }
-        // A name added, deleted, and added again with the same bytes while
-        // this copy was away lands here twice. Download it once, from the
-        // last group that asked for it.
         let mut seen: HashSet<String> = HashSet::new();
         for group in groups.iter_mut().rev() {
             group
@@ -1023,8 +821,6 @@ impl<T: SyncTransport> SyncClient<T> {
         media::parse_changes(&wire::decode(&response)?)
     }
 
-    /// Moves the files the server removed to the trash, records the rows it
-    /// already matches, and returns the names to download.
     fn apply_media_changes(
         &mut self,
         batch: &[media::MediaChange],
@@ -1063,7 +859,6 @@ impl<T: SyncTransport> SyncClient<T> {
         Ok(())
     }
 
-    /// Uploads pending media in batches and returns the server USN it reached.
     #[expect(
         clippy::excessive_nesting,
         reason = "the batch loop exits on three different results"
@@ -1081,8 +876,6 @@ impl<T: SyncTransport> SyncClient<T> {
         }
     }
 
-    /// Sends one batch, returning the server USN, or `None` when the server
-    /// stopped before it took anything and another batch would not help.
     fn send_media_batch(
         &mut self,
         pending: &[MediaFile],
@@ -1109,7 +902,6 @@ impl<T: SyncTransport> SyncClient<T> {
         let gone = names(false);
         let database = self.media_db()?;
         database.mark_clean(&clean)?;
-        // AnkiWeb has no use for a row whose file is gone on both sides.
         database.forget(&gone)?;
         if processed == 0 {
             return Ok(None);
@@ -1121,11 +913,6 @@ impl<T: SyncTransport> SyncClient<T> {
         Ok(Some(usn))
     }
 
-    /// Reads one batch for upload, dropping entries the server would refuse.
-    ///
-    /// The batch stops at `AnkiWeb`'s file count or once it holds more bytes
-    /// than one upload should, so a folder of large images never sits in
-    /// memory at once.
     #[expect(
         clippy::excessive_nesting,
         reason = "the batch stops on a file count, a byte budget, or a refusal"
@@ -1183,12 +970,7 @@ impl<T: SyncTransport> SyncClient<T> {
         }
     }
 
-    /// Whether the folder holds no file `AnkiWeb` carries.
-    ///
-    /// A stray `.DS_Store` or a leftover staging file must not make a wiped
-    /// folder look full, because a folder with known rows and no files is read
-    /// as a refill, while a full folder would turn every row into a deletion
-    /// and upload that to `AnkiWeb`.
+    /// A stray `.DS_Store` or staging file must not make a wiped folder look full.
     fn media_dir_is_empty(&self) -> bool {
         let entries = match fs::read_dir(&self.media_dir) {
             Ok(entries) => entries,
@@ -1202,17 +984,7 @@ impl<T: SyncTransport> SyncClient<T> {
         })
     }
 
-    /// Run one safe automatic sync.
-    ///
-    /// Credentials are used for login only when no host key is stored. Both
-    /// sides changing merges automatically when one side kept the shared
-    /// structure. The method asks only when the merged result would need a
-    /// choice no stamp can make.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when login or metadata retrieval fails for a
-    /// non-retryable reason.
+    /// Credentials log in only when no host key is stored.
     pub fn sync(
         &mut self,
         credentials: Option<Credentials>,
@@ -1221,16 +993,6 @@ impl<T: SyncTransport> SyncClient<T> {
             .map(|synced| synced.outcome)
     }
 
-    /// Run one safe automatic sync and keep the media USN it observed.
-    ///
-    /// The USN comes from the metadata read that drove this sync, so callers
-    /// can pass it to [`Self::sync_media_with_usn`] without another media begin
-    /// request. Callers that only need the outcome use [`Self::sync`].
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when login or metadata retrieval fails for a
-    /// non-retryable reason.
     pub fn sync_with_media_usn(
         &mut self,
         credentials: Option<Credentials>,
@@ -1278,11 +1040,7 @@ impl<T: SyncTransport> SyncClient<T> {
         reason = "the decision order reads top to bottom"
     )]
     fn decide_and_sync(&mut self) -> Result<(SyncOutcome, i32)> {
-        // The automatic sync reads without the clock check. Every decision
-        // below compares stamps the two copies reported, so a device clock
-        // that disagrees with the server cannot steer a choice, and
-        // refusing to sync would only wait for the user to fix a clock.
-        // `status()` keeps the check for callers that ask directly.
+        // The automatic sync compares only stamps both copies reported, so a device clock off from the server cannot steer it.
         let status = self.read_status(false)?;
         let media_usn = status.media_usn;
         let last_mod = self.state.last_mod;
@@ -1292,23 +1050,14 @@ impl<T: SyncTransport> SyncClient<T> {
             last_mod.is_none() || awaiting_restore,
         )?;
         self.expected_local_mod = Some(local.mod_time);
-        // A restore writes a zero local stamp and clears the remote one,
-        // which no recorded stamp matches. The restored copy is not what
-        // the server holds, so it takes the no-stamp decision below: an
-        // empty or identical side still resolves on its own, and two
-        // populated copies ask.
+        // A restore writes a zero local stamp that no recorded stamp matches, so it takes the no-stamp decision below.
         let Some(last) = last_mod.filter(|_| !awaiting_restore) else {
             return self
                 .sync_without_stamp(&status, local)
                 .map(|outcome| (outcome, media_usn));
         };
-        // Two copies that read the same server USN both upload as the next one,
-        // and the later upload replaces the earlier. The number cannot show
-        // that, because both writes used it, but the stamp for that number can:
-        // the server reports this copy's own stamp until another upload
-        // replaces the collection. The local copy is then read as changed from
-        // one number below the upload's own, so the rows and the deletions the
-        // other copy wrote at that number count as new instead of as history.
+        // Two copies that read the same USN both upload as the next number, and the later replaces the earlier.
+        // The stamp for that number, reported as this copy's own until replaced, is what tells them apart.
         if status.usn == self.state.last_usn && status.mod_time != last {
             let since_usn = self.state.last_usn.saturating_sub(1);
             return self
@@ -1336,24 +1085,10 @@ impl<T: SyncTransport> SyncClient<T> {
             self.upload_with_status(&status, Stamp::Shared)?;
             return Ok((SyncOutcome::Uploaded, media_usn));
         }
-        // Only the remote side moved, and the local stamp still equals
-        // the one the last sync covered, so nothing here can be lost by
-        // taking the server copy. An older server stamp is a clock
-        // artifact on the other device, not a reason to ask.
         self.full_download()?;
         Ok((SyncOutcome::Downloaded, media_usn))
     }
 
-    /// Reconciles the two copies after they both changed.
-    ///
-    /// A merge replays one side's changed rows onto the other side's copy,
-    /// so the side whose structure moved is the base and keeps its
-    /// structure. The recorded shared stamp says which side moved. When
-    /// neither stamp matches it, both sides changed structure, or none was
-    /// recorded, and no replay direction is provably safe.
-    ///
-    /// The rows are read from `since_usn`, which is the last sync's USN
-    /// unless another copy replaced this one's upload.
     #[expect(
         clippy::too_many_arguments,
         reason = "the merge reads the server status, the local stamp, and its base USN"
@@ -1408,7 +1143,6 @@ impl<T: SyncTransport> SyncClient<T> {
             return Ok(SyncOutcome::Downloaded);
         }
         if status.empty {
-            // The server holds no cards, so uploading loses nothing there.
             self.upload_with_status(status, Stamp::Shared)?;
             return Ok(SyncOutcome::Uploaded);
         }
@@ -1416,8 +1150,6 @@ impl<T: SyncTransport> SyncClient<T> {
             && local.schema_mod_time == status.schema_mod_time
             && local.usn == status.usn
         {
-            // Both stamps describe the same collection, so neither side
-            // holds a change the other lacks. Record the stamps and stop.
             self.state.last_mod = Some(status.mod_time);
             self.state.last_usn = status.usn;
             self.state.last_local_mod = Some(local.mod_time);
@@ -1437,26 +1169,7 @@ impl<T: SyncTransport> SyncClient<T> {
         }
     }
 
-    /// Adopts the server's own stamps after a full upload.
-    ///
-    /// `AnkiWeb` re-stamps `col.mod` when it stores a collection, so the value
-    /// the client sent is not the value the next `sync/meta` reports. Recording
-    /// the server's stamp, next to the local one it covers, keeps the next
-    /// decision from reading that re-stamp as a second, remote change.
-    ///
-    /// The USN is the value this upload wrote, so a different one means another
-    /// device stored a collection in between. That write is not covered by this
-    /// sync, and the next one has to fetch it, so the remote stamp is left
-    /// where it was.
-    ///
-    /// Two devices can write the same number. When the replacing upload lands
-    /// between this one and the read below, the stamp recorded here belongs to
-    /// that upload, and the next sync reads neither a local nor a remote change
-    /// from it. Nothing in the protocol tells the two writes apart, so that one
-    /// request wide window stays for the modification stamp. The structure
-    /// stamp closes its share of the window: it is adopted only when it
-    /// matches the stamp this upload wrote, so a competing upload recorded at
-    /// the same number never becomes the shared baseline.
+    /// `AnkiWeb` re-stamps col.mod when it stores a collection, so adopt the server's stamp.
     #[expect(
         clippy::too_many_arguments,
         reason = "adoption reads the local stamp, the upload USN, and its structure stamp together"
@@ -1468,11 +1181,7 @@ impl<T: SyncTransport> SyncClient<T> {
         uploaded_scm: i64,
     ) -> Result<()> {
         let status = self.read_status(false)?;
-        // Re-read once when the USN matches. A stamp that moves between
-        // the two reads belongs to another device's upload, so leave
-        // `last_mod` stale: the same-USN echo guard then routes the next
-        // sync into a merge instead of reading no change at all.
-        // A confirm read that fails keeps the first read's stamps.
+        // Re-read once when the USN matches; a stamp that moves between reads belongs to another upload, so leave last_mod stale for the echo guard.
         let adopt =
             status.usn == usn && self.stamp_stable(usn, status.mod_time);
         if adopt {
@@ -1488,8 +1197,6 @@ impl<T: SyncTransport> SyncClient<T> {
         Ok(())
     }
 
-    /// Whether a second read still reports the upload's stamp. A failed
-    /// confirm read keeps the first read's stamps.
     fn stamp_stable(&mut self, usn: i32, mod_time: i64) -> bool {
         match self.read_status(false) {
             Ok(confirm) => confirm.usn == usn && confirm.mod_time == mod_time,
@@ -1503,17 +1210,6 @@ impl<T: SyncTransport> SyncClient<T> {
         self.state.last_scm = Some(info.schema_mod_time);
     }
 
-    /// Records a sync whose collection is installed, or hands the stamps to
-    /// the replacement the caller installs.
-    ///
-    /// A checkpoint that cannot be written leaves the next sync with older
-    /// stamps, which costs an extra transfer, while failing here would hide a
-    /// collection that was already replaced.
-    ///
-    /// A staged replacement takes the stamps instead, because they describe a
-    /// collection the caller has not installed yet. Writing them here would
-    /// leave the next sync reading a collection this copy never had, which
-    /// turns a refused install into an upload over the server's copy.
     fn record_installed(&mut self) {
         let Some(staged) = &mut self.staged else {
             let _ = self.record_success();
@@ -1574,10 +1270,6 @@ impl<T: SyncTransport> SyncClient<T> {
         Ok((info, bytes))
     }
 
-    /// Puts a replacement in place here, or keeps it for the caller.
-    ///
-    /// A staged replacement also takes the stamps this sync produced, which
-    /// [`StagedCollection::install`] writes after the rename.
     fn install(
         &mut self,
         file: NamedTempFile,
@@ -1597,12 +1289,6 @@ impl<T: SyncTransport> SyncClient<T> {
     }
 }
 
-/// Replaces the live collection with a staged one.
-///
-/// The backup is a link to the live file, so anything written before the
-/// replacement is in it. The modification check sits next to the rename, which
-/// leaves no room for a write to land between them when the caller installs
-/// from the thread that writes the collection.
 fn install_collection(
     collection: &Path,
     file: NamedTempFile,
@@ -1621,7 +1307,6 @@ fn install_collection(
     Ok(())
 }
 
-/// Keeps the collection a replacement is about to take away.
 fn backup_collection(collection: &Path) -> Result<()> {
     if !collection.exists() {
         return Ok(());
@@ -1695,36 +1380,25 @@ struct LocalInfo {
     cards: u64,
 }
 
-/// Which copy a merge keeps as its base. The base supplies the structure
-/// and the deletions, and the other side's changed rows replay onto it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MergeBase {
-    /// The download is the base and the local rows replay onto it.
     Remote,
-    /// A copy of the local collection is the base and the downloaded
-    /// rows replay onto it.
     Local,
 }
 
-/// Whether an upload may keep the structure stamp both copies share.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stamp {
-    /// Keep the shared stamp unless the local structure moved.
     Shared,
-    /// Always stamp the current time, for an explicit replacement.
     Renewed,
 }
 
-/// What an upload writes into the collection's stamps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UploadStamps {
-    /// The server USN this upload labels its rows with.
     pub usn: i32,
     scm: i64,
     modified: Option<i64>,
 }
 
-/// One framed request, ready to send.
 #[derive(Clone, Copy)]
 struct Request<'a> {
     method: SyncMethod,
@@ -1788,24 +1462,15 @@ fn attempt_transport<T: SyncTransport + ?Sized>(
     }
 }
 
-/// What one server manifest change asks of this copy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RequiredChange {
-    /// The two copies already agree.
     Nothing,
-    /// This copy lacks the server's file, or has an older version of it.
     Download,
-    /// The server deleted a file this copy still had.
     Delete,
-    /// This copy's pending upload is already the server's copy.
     Clean,
 }
 
-/// Picks what a manifest change needs, matching Anki's rules.
-///
-/// A file both copies changed keeps the server's version, unless this copy has
-/// a deletion pending: then the deletion is uploaded and the server's copy is
-/// taken, depending on which side still has a file.
+/// A file both copies changed keeps the server version, unless this copy has a deletion pending.
 fn required_change(
     known: Option<&MediaFile>,
     remote_sha1: &str,
@@ -1843,13 +1508,11 @@ fn required_change(
     }
 }
 
-/// One batch of media files and deletions ready for upload.
 #[derive(Default)]
 struct UploadBatch {
     entries: Vec<media::UploadEntry>,
 }
 
-/// What one manifest batch asks this copy to do.
 #[derive(Default)]
 struct ChangesToApply {
     downloads: Vec<MediaDownload>,
@@ -1857,20 +1520,14 @@ struct ChangesToApply {
     clean: Vec<String>,
 }
 
-/// What an upload batch carries for one file.
 enum UploadContents {
     Data(Vec<u8>),
     Delete,
     Refused,
 }
 
-/// Reads a pending file's bytes for upload.
-///
-/// A file that is gone counts as a deletion, because the server may still have
-/// it. An empty or oversized file is refused, since `AnkiWeb` would reject the
-/// whole batch. A file this process cannot read, or one whose name the server
-/// cannot carry, is refused too: Anki drops the same entries rather than
-/// stopping every later sync on them.
+/// A file gone from disk counts as a deletion; empty or oversized refuses,
+/// since `AnkiWeb` would reject the whole batch.
 fn upload_contents(path: PathBuf, file: &MediaFile) -> UploadContents {
     if file.sha1.is_none() {
         return UploadContents::Delete;
@@ -1895,11 +1552,6 @@ fn upload_contents(path: PathBuf, file: &MediaFile) -> UploadContents {
     }
 }
 
-/// Moves a file the server dropped into the trash folder beside the media
-/// folder, as Anki does.
-///
-/// The file stays recoverable there, so a deletion another device made is not
-/// the one place this change destroys something without an undo.
 fn trash_media(media_dir: &Path, name: &str) -> Result<()> {
     let trash = media_dir.with_file_name("media.trash");
     fs::create_dir_all(&trash)?;
@@ -1910,27 +1562,23 @@ fn trash_media(media_dir: &Path, name: &str) -> Result<()> {
     }
 }
 
-/// One file to download, with the hash the manifest says it must have.
 #[derive(Clone)]
 struct MediaDownload {
     name: String,
     sha1: String,
 }
 
-/// One manifest batch of files to download, tagged with its last USN.
 struct MediaChangesGroup {
     end_usn: i32,
     downloads: Vec<MediaDownload>,
 }
 
-/// Download state for one manifest batch.
 struct MediaGroup {
     end_usn: i32,
     remaining: usize,
     done: bool,
 }
 
-/// Media batches and their framed requests for one refresh.
 struct DownloadPlan {
     bodies: Vec<Vec<u8>>,
     expected: Vec<Vec<(String, String)>>,
@@ -1996,7 +1644,6 @@ fn batch_expected(
     })
 }
 
-/// One parallel media download worker: a transport and the endpoint it saw.
 struct MediaWorker {
     transport: Box<dyn SyncTransport>,
     endpoint: String,
@@ -2077,12 +1724,7 @@ fn ensure_success(response: &SyncResponse, method: SyncMethod) -> Result<()> {
     }
 }
 
-/// Stamps a collection for upload.
-///
-/// Pending rows are relabelled to the upload's USN so a client that only pulls
-/// changes sees them. Graves are kept, for the same reason. The structure stamp
-/// is written as given, and only `modified` rewrites the collection's own
-/// modification time.
+/// Pending rows are relabelled to the upload USN, and graves are kept, so change-pullers see them.
 pub fn stamp_for_upload(
     connection: &Connection,
     stamps: &UploadStamps,
@@ -2114,12 +1756,8 @@ pub fn stamp_for_upload(
     Ok(())
 }
 
-/// Folds the write-ahead log into the collection file before it is read.
-///
-/// A blocked checkpoint leaves committed rows in the log only, and the file
-/// read that follows would then carry an older collection. The window keeps
-/// its own connection open, so a checkpoint can be briefly blocked by a
-/// reader; retry a few times before calling the upload unsafe.
+/// A blocked checkpoint leaves committed rows in the WAL only,
+/// and a file read after it would carry an older collection.
 pub fn checkpoint(connection: &Connection) -> Result<()> {
     for attempt in 0..CHECKPOINT_TRIES {
         let busy: i64 = connection.query_row(

@@ -1,7 +1,5 @@
-//! Ranki's motion vocabulary: every animation ranki-ui draws, in one list.
-//!
-//! Screen and component code never picks a spring. It asks [`animations`] for
-//! the named behavior and hands the element to that behavior:
+//! Ranki's motion vocabulary: the named animations ranki-ui draws, in one list.
+//! Screen code asks [`animations`] for a behavior instead of picking a spring:
 //!
 //! ```
 //! use ranki_motion::animations;
@@ -13,39 +11,15 @@
 //! # let _ = (row, dialog, button);
 //! ```
 //!
-//! The list below is the whole tuning surface for ranki-ui's own animations:
-//! kit widgets keep the motion their `Kit` theme gives them. Change a value
-//! here and every ranki-ui component that uses that behavior changes with it.
-//!
-//! | Behavior | What it is for |
-//! |---|---|
-//! | `hover` | A pointer arriving on or leaving any interactive control |
-//! | `press` | A press going down and coming back up |
-//! | `settle` | A small state change: a selected pill, a fill, a progress bar |
-//! | `rail` | The navigation rail collapsing or expanding |
-//! | `rail_text` | The words arriving at or leaving the full-width rail |
-//! | `fold` | Rows folding open or shut with their deck |
-//! | `overlay` | A dialog, menu, sheet, or popup, which closes on the frame it is dismissed |
-//! | `toast` | A notification arriving, and a card leaving a stack of them |
-//! | `stage` | The study card and its answer swapping |
-//!
-//! The app's animations switch (`Animations: Off` in Settings) lands every one
-//! of these at once: the shell's `instant_changes` and instant hover curves, each
-//! control's own instant press curves, and a kit theme with no springs left. The
-//! list still describes the state an element settles into.
-
+//! This list is the whole tuning surface for ranki-ui's own animations.
 use rune::tok::motion;
 use rune::{Anim, Curve, Easing, El, Spring, Transition};
 use std::sync::OnceLock;
 
-/// How far a toast rises into place, in points.
 const TOAST_RISE: f32 = 12.0;
-/// How long the rail takes to collapse or expand, in seconds.
 const RAIL_TOGGLE: f32 = 0.28;
-/// How long the rail's words take to arrive or leave, in seconds.
 const RAIL_TEXT: f32 = 0.2;
 
-/// An enter and exit curve, both ways.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pair {
     pub enter: Anim,
@@ -53,14 +27,12 @@ pub struct Pair {
 }
 
 impl Pair {
-    /// Curves a pointer arrival follows on any control in this subtree.
     #[must_use]
     pub fn hover(self, element: El) -> El {
         element.token_hover_motion(self.enter, self.exit)
     }
 
-    /// Curves a press and its release follow on this control, instant when animations are
-    /// off. No ancestor can land a press track at once, so every control lands its own.
+    /// Animations off lands the press track instant on this control: no ancestor can land it at once.
     #[must_use]
     pub fn press_at(self, element: El, animations: bool) -> El {
         if animations {
@@ -70,24 +42,20 @@ impl Pair {
         }
     }
 
-    /// Curves a press and its release follow on this control.
     #[must_use]
     pub fn press(self, element: El) -> El {
         element.token_press_motion(self.enter, self.exit)
     }
 }
 
-/// How an element appears and leaves.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Presence {
-    /// What the element looks like when it is gone.
     pub effect: Transition,
     pub enter: Anim,
     pub exit: Anim,
 }
 
 impl Presence {
-    /// The effect, or none when animations are off.
     #[must_use]
     pub fn effect_at(self, animations: bool) -> Transition {
         if animations {
@@ -97,7 +65,6 @@ impl Presence {
         }
     }
 
-    /// The enter curve, or an instant landing when animations are off.
     #[must_use]
     pub const fn enter_at(self, animations: bool) -> Anim {
         if animations {
@@ -107,14 +74,11 @@ impl Presence {
         }
     }
 
-    /// The exit curve, or an instant landing when animations are off.
     #[must_use]
     pub const fn exit_at(self, animations: bool) -> Anim {
         if animations { self.exit } else { Anim::INSTANT }
     }
 
-    /// Applies the effect and its curves. An element that is already present
-    /// only uses the exit on removal.
     #[must_use]
     pub fn apply(self, element: El, animations: bool) -> El {
         element
@@ -125,8 +89,6 @@ impl Presence {
             )
     }
 
-    /// The same curves, fading only: for a wrapper whose child already carries
-    /// the travel of [`Self::effect`].
     #[must_use]
     pub fn fade(self, element: El, animations: bool) -> El {
         if animations {
@@ -139,20 +101,14 @@ impl Presence {
     }
 }
 
-/// Rows folding open or shut with their deck.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fold {
-    /// The spring rows and their height changes move on.
     pub layout: Spring,
-    /// How a row appears when its deck opens.
     pub enter: Spring,
-    /// How a row leaves when its deck closes.
     pub exit: Spring,
 }
 
 impl Fold {
-    /// Applies the fold's layout spring and its row curves. The caller keeps
-    /// the travel effect, which depends on which row is folding.
     #[must_use]
     pub fn apply(self, element: El, animations: bool) -> El {
         if animations {
@@ -168,30 +124,19 @@ impl Fold {
     }
 }
 
-/// Every animation ranki-ui draws, named by what it is for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Animations {
-    /// Pointer arrivals and leaves on interactive controls.
     pub hover: Pair,
-    /// Presses on interactive controls.
     pub press: Pair,
-    /// Small state changes inside a control.
     pub settle: Spring,
-    /// The navigation rail collapsing or expanding.
     pub rail: Anim,
-    /// The rail's words arriving at or leaving the full-width rail.
     pub rail_text: Anim,
-    /// Rows folding open or shut with their deck.
     pub fold: Fold,
-    /// Dialogs, menus, sheets, and popups.
     pub overlay: Presence,
-    /// Notifications.
     pub toast: Presence,
-    /// The study card and its answer.
     pub stage: Presence,
 }
 
-/// The app's animation list. Edit here; every screen follows.
 fn build_animations() -> Animations {
     Animations {
         hover: Pair {
@@ -229,29 +174,17 @@ fn build_animations() -> Animations {
     }
 }
 
-/// The app's animation list. Edit here; every screen follows.
 #[must_use]
 pub fn animations() -> Animations {
     static CACHE: OnceLock<Animations> = OnceLock::new();
     *CACHE.get_or_init(build_animations)
 }
 
-/// `spring` when animations play, [`Spring::NONE`] when they are off. For the
-/// render-thread tracks that the shell cannot land for the app: a sidebar
-/// following a drag, a toast countdown.
 #[must_use]
 pub const fn land(spring: Spring, animations: bool) -> Spring {
     if animations { spring } else { Spring::NONE }
 }
 
-/// Content that gives way to other content in the same place: the next card on
-/// the study stage, the summary after the last one, the controls that swap
-/// when the answer shows.
-///
-/// Rune fades every element that mounts, and a replacement fading in over what
-/// it replaces draws both at once: two cards' text on one another. Landing it
-/// draws what arrives whole on its frame and drops what it leaves on that same
-/// frame, as the shell does for the dialog a menu opens.
 #[must_use]
 pub fn land_whole(element: El) -> El {
     element.transition(Transition::none()).instant_changes()

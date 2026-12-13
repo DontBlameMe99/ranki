@@ -1,18 +1,13 @@
-//! Routes one user action to the screen that owns it.
-
 use rune::Tx;
 
 use super::{State, ToastKind, UiAction, View};
 use crate::{add_card, browse, decks, nav, review, statistics, sync};
 
-/// Routes one action to the screen that owns it.
 #[expect(
     clippy::too_many_lines,
     reason = "one table lists every action the shell routes"
 )]
 pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
-    // A sync conflict blocks the app until the user picks a copy. The modal's
-    // own buttons call the sync commands directly, so nothing needs this path.
     if state.sync.conflict.is_some() {
         return;
     }
@@ -102,7 +97,6 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
     }
 }
 
-/// Moves the keyboard to the search field of the screen on top.
 fn focus_search(state: &State, tx: &mut Tx) {
     let key = match state.view {
         View::Decks => "decks-search-input",

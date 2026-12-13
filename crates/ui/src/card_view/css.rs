@@ -1,13 +1,7 @@
-//! The note type CSS subset card rendering honors: `.card` font size,
-//! alignment, and color, plus `.cloze` colors with night variants. The
-//! rest of the cascade stays ignored, so fonts, margins, and every other
-//! selector have no effect here.
-
 use rune::{Align, Color};
 
 use crate::theme::parse_hex_color;
 
-/// The card rules parsed from a note type CSS string.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CardCss {
     pub font_size: Option<f32>,
@@ -32,7 +26,6 @@ impl Default for CardCss {
 }
 
 impl CardCss {
-    /// Parses the supported rules out of a note type CSS string.
     #[must_use]
     pub fn parse(css: &str) -> Self {
         let mut parsed = Self {
@@ -100,16 +93,12 @@ impl CardCss {
             }
         }
     }
-    /// A stage size scaled by the `.card` font size. Stock CSS sizes
-    /// cards at 20, so other sizes scale against the stage sizes the
-    /// reviewer would otherwise choose.
     #[must_use]
     pub fn scaled_size(&self, stage: f32) -> f32 {
         self.font_size
             .map_or(stage, |size| (stage * size / 20.0).clamp(10.0, 120.0))
     }
 
-    /// The cloze color for the current mode, night first at night.
     #[must_use]
     pub fn cloze_color(&self, night: bool) -> Option<Color> {
         if night {
@@ -119,9 +108,6 @@ impl CardCss {
         }
     }
 
-    /// The card color for the current mode. At night only an explicit
-    /// night rule counts, so a day rule such as black never lands on a
-    /// dark stage.
     #[must_use]
     pub fn card_color(&self, night: bool) -> Option<Color> {
         if night {
@@ -132,7 +118,6 @@ impl CardCss {
     }
 }
 
-/// Selector and declaration pairs with comments removed.
 fn rules(css: &str) -> Vec<(String, String)> {
     let cleaned = strip_comments(css);
     let mut output = Vec::new();
@@ -170,7 +155,6 @@ fn normalize_selector(selector: &str) -> String {
 }
 
 fn declaration(declarations: &str, name: &str) -> Option<Color> {
-    // The last valid declaration wins, like the cascade inside one rule.
     declarations
         .split(';')
         .filter_map(|part| {

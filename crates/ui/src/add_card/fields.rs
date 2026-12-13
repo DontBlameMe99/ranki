@@ -1,5 +1,3 @@
-//! Note fields: one labelled editor per field, its markup hints, and resets.
-
 use std::mem::take;
 
 use ranki_model::NoteModel;
@@ -20,7 +18,6 @@ use super::style as s;
 use crate::theme::Pad;
 use crate::theme::Space;
 
-/// One labelled note field with its formatting bar.
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -118,9 +115,6 @@ pub(super) fn field_box(
                 .pad_b(Space::GROUP),
         );
     }
-    // The body paints over the frame's edge, so the border is drawn again
-    // above it: a filled child such as the toolbar would otherwise wash out
-    // the corner arcs.
     let box_el = col()
         .key(format!("add-field-{index}"))
         .rounded(Rounding::Panel)
@@ -162,7 +156,6 @@ pub(super) fn field_at(add: &mut State, index: usize) -> &mut TextEdit {
     add.fields.get_mut(index).unwrap_or(&mut add.fallback_field)
 }
 
-/// Rebuilds the field editors when the note type changes.
 pub(super) fn reset_fields(state: &mut AppState) {
     let names = state
         .models

@@ -11,8 +11,6 @@ use ranki_model::cloze::cloze_ordinals;
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
 
-    /// Cloze numbers map to card ordinals with `c0` ignored and the rest
-    /// capped, whatever markers a field carries (5482c826 template alignment).
     #[test]
     fn cloze_ordinals_match_the_generated_numbers(
         fields in vec(

@@ -1,5 +1,3 @@
-//! AnkiConnect-compatible JSON-RPC server.
-
 mod actions;
 mod dispatch;
 mod params;
@@ -165,8 +163,6 @@ fn read_and_dispatch(
     if let Some(result) = dispatch_without_store(&request.action) {
         return result.map_or_else(RpcResponse::error, RpcResponse::ok);
     }
-    // Recover a poisoned lock instead of failing every later request, and
-    // turn a dispatch panic into an error response so the worker lives on.
     let mut guard = store.lock().unwrap_or_else(PoisonError::into_inner);
     catch_unwind(AssertUnwindSafe(|| {
         dispatch_request(

@@ -1,8 +1,3 @@
-//! Shared configuration schema, validation, and resolved settings.
-//!
-//! One module per `config.toml` section. [`Config`] is the root table, and
-//! [`parse`] reads it while falling back field by field.
-
 mod backup;
 mod defaults;
 mod scheduler;
@@ -38,8 +33,6 @@ pub use ui::ThemeChoice;
 pub use ui::UiConfig;
 pub use ui::UiState;
 
-/// Raw TOML configuration. Unknown keys and out-of-range values fall back to
-/// defaults with a warning naming the full key.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -70,8 +63,6 @@ const SCHEDULER_KEYS: &[&str] = &[
 
 const STUDY_KEYS: &[&str] = &["leech_enabled"];
 
-/// Answer keys lived in `[study]` before `[shortcuts]`. They move once, and a
-/// config that still carries them is not warned about.
 const MOVED_STUDY_KEYS: &[&str] =
     &["again", "hard", "good", "easy", "suspend", "bury"];
 
@@ -79,7 +70,6 @@ const BACKUP_KEYS: &[&str] = &["enabled", "keep"];
 
 const DEFAULTS_KEYS: &[&str] = &["rollover", "new_per_day", "reviews_per_day"];
 
-/// Parses a config file, warning and falling back field by field.
 #[must_use]
 pub fn parse(input: &str) -> Config {
     let Ok(value) = toml::from_str::<toml::Value>(input) else {
@@ -106,7 +96,6 @@ pub fn parse(input: &str) -> Config {
     }
 }
 
-/// Reads `[shortcuts]`, warning about an entry it cannot use.
 fn saved_shortcuts(root: &toml::Table) -> Shortcuts {
     let Some(value) = root.get("shortcuts") else {
         return Shortcuts::default();
@@ -130,7 +119,6 @@ fn saved_shortcuts(root: &toml::Table) -> Shortcuts {
     shortcuts
 }
 
-/// Moves the answer keys an older config kept in `[study]` into `[shortcuts]`.
 fn migrate_moved_answer_keys(root: &toml::Table, shortcuts: &mut Shortcuts) {
     let Some(study) = root.get("study").and_then(toml::Value::as_table) else {
         return;
@@ -142,8 +130,6 @@ fn migrate_moved_answer_keys(root: &toml::Table, shortcuts: &mut Shortcuts) {
         let Some(key) = study.get(*id).and_then(toml::Value::as_str) else {
             continue;
         };
-        // A default never moved in practice, so storing it would mark the row
-        // as changed and offer a reset for nothing.
         if key.trim() == moved_answer_default(id) {
             continue;
         }
@@ -153,8 +139,6 @@ fn migrate_moved_answer_keys(root: &toml::Table, shortcuts: &mut Shortcuts) {
     }
 }
 
-/// The default an answer key had while it lived in `[study]`. The window owns
-/// the action table, so the six that moved keep their defaults here.
 fn moved_answer_default(id: &str) -> &'static str {
     match id {
         "again" => "1",
@@ -234,8 +218,6 @@ fn invalid(key: &str) {
     warn(&format!("{key} has an invalid value; using its default"));
 }
 
-/// Deserializes one field, warning and falling back when the value cannot be
-/// read or `accepts` rejects it.
 #[expect(
     clippy::too_many_arguments,
     clippy::unnecessary_wraps,
@@ -260,8 +242,6 @@ where
     }
 }
 
-/// Generates one `deserialize_with` field validator with the same name and
-/// path the hand-written wrapper had.
 macro_rules! checked_field {
     ($name:ident, $ty:ty, $key:literal, optional) => {
         fn $name<'de, D>(deserializer: D) -> Result<$ty, D::Error>

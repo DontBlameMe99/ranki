@@ -1,5 +1,3 @@
-//! Small SQLite helpers shared by the package writers and normalization.
-
 use std::collections::BTreeSet;
 
 use rusqlite::Connection;

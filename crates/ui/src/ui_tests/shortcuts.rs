@@ -1,5 +1,3 @@
-//! The shortcuts sheet: rebinding, refusing, clearing, and resetting.
-
 use super::{Fixture, Rt, STEP, by_key, no_save, press, seed};
 use crate::app::View;
 use rune::{ElementInfo, Key, Mods};
@@ -9,7 +7,6 @@ fn open_help(f: &mut Fixture) {
     f.rt.frame(STEP);
 }
 
-/// A row's key element, scrolled into the sheet when it starts below the fold.
 fn row_in_view(rt: &mut Rt, key: &str) -> Result<ElementInfo, String> {
     let sheet = by_key(rt, "help-modal");
     let top = sheet.rect[1] + 96.0;
@@ -79,7 +76,6 @@ fn pressing_a_key_binds_it_to_the_listening_row() -> Result<(), String> {
         "a changed row offers a reset"
     );
     {
-        // A saved binding wins over the study default.
         let mut f = seed(1, no_save())?;
         f.rt.state.options.shortcuts.insert("tags", "shift+s");
         press(

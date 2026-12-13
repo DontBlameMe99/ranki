@@ -1,5 +1,3 @@
-//! Decks screen state: counts, search, menus, and the package job slot.
-
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -19,26 +17,19 @@ use super::{
 
 const FORECAST_DAYS: usize = 7;
 
-/// Where a deck menu was opened. A pointer press anchors it at that point,
-/// keyboard activation anchors it to the three-dot button.
 #[derive(Clone, Copy)]
 pub struct MenuState {
     pub(super) id: Id,
     pub(super) at: Option<PointerPress>,
-    /// The three-dot button opened the menu, so the button holds its open
-    /// shade. A right click on the row leaves the button alone.
     pub(super) lit: bool,
 }
 
 impl MenuState {
-    /// Whether this menu was opened from `id`'s three-dot button, so the
-    /// button holds its open shade.
     pub const fn lit_for(&self, id: Id) -> bool {
         self.lit && self.id == id
     }
 }
 
-/// The deck export dialog: the deck it writes and Anki's two package choices.
 #[derive(Clone, Copy)]
 pub struct Export {
     pub deck: Id,
@@ -47,7 +38,6 @@ pub struct Export {
 }
 
 impl Export {
-    /// A new dialog, off on scheduling and on media, as Anki opens it.
     pub const fn new(deck: Id) -> Self {
         Self {
             deck,
@@ -57,7 +47,6 @@ impl Export {
     }
 }
 
-/// The package import dialog: the file waiting and Anki's two choices.
 pub struct Import {
     pub path: PathBuf,
     pub with_scheduling: bool,
@@ -65,7 +54,6 @@ pub struct Import {
 }
 
 impl Import {
-    /// A new dialog, off on scheduling and on media, as Anki opens it.
     pub const fn new(path: PathBuf) -> Self {
         Self {
             path,
@@ -75,18 +63,15 @@ impl Import {
     }
 }
 
-/// A package job running off the UI thread.
 pub(super) enum ArchiveJob {
     Import {
         path: PathBuf,
         collection: PathBuf,
         media_dir: PathBuf,
         name: String,
-        /// The package's state before the import reads it.
         state: Option<ranki_format::shared::PackageState>,
         options: ranki_format::ImportOptions,
     },
-    /// Notes already mapped from a CSV file, written through the store.
     ImportCsv {
         collection: PathBuf,
         notes: Vec<ranki_model::NewNote>,
@@ -102,7 +87,6 @@ pub(super) enum ArchiveJob {
     },
 }
 
-/// The message a finished package job leaves for the UI thread to adopt.
 pub(super) enum ArchiveResult {
     Import {
         name: String,
@@ -119,8 +103,6 @@ pub(super) enum ArchiveResult {
 
 pub struct State {
     pub search: TextEdit,
-    /// The deck row the arrow keys selected, by path. `None` until an arrow
-    /// key moves it. Cleared when the row leaves the visible rows.
     pub cursor: Option<String>,
     pub menu: Option<MenuState>,
     pub stats: Vec<DeckStats>,
@@ -137,19 +119,13 @@ pub struct State {
     pub(super) job_result: Arc<Mutex<Option<ArchiveResult>>>,
     pub rename_edit: TextEdit,
     pub create_error: Option<String>,
-    /// The CSV file waiting for a deck, a note type, and a column mapping.
     pub csv: Option<csv_import::Import>,
-    /// The deck waiting for the export dialog's choices.
     pub export: Option<Export>,
-    /// The package waiting for the import dialog's choices.
     pub import: Option<Import>,
-    // `view` rebuilds this cache with only `&self`.
     pub(super) rows: RefCell<Vec<DeckRow>>,
     pub(super) offsets: RefCell<Arc<[f32]>>,
     pub(super) revision: Cell<u64>,
     pub(super) dirty: Cell<bool>,
-    /// The rows on screen were replaced rather than folded, so the table keeps
-    /// the page where it is instead of anchoring to a row that left.
     pub(super) replaced: Cell<bool>,
 }
 
@@ -187,21 +163,18 @@ impl Default for State {
     }
 }
 
-/// The counts that drive the summary, forecast, and table.
 #[derive(Default)]
 pub struct Counts {
     pub stats: Vec<DeckStats>,
     pub forecast: Vec<usize>,
     pub forecast_done_today: usize,
     pub totals: DeckStats,
-    /// Replaced only when `exam_status` read, so a failure keeps what is shown.
     pub exam: Option<Vec<ExamStatus>>,
     pub today: i64,
     pub collection_start: i64,
 }
 
 impl Counts {
-    /// Reads every count the screen shows, on the caller's connection.
     #[must_use]
     pub fn read(store: &dyn Store, decks: &[Deck], now: i64) -> Self {
         let stats: Vec<DeckStats> = match store.deck_stats(now) {
@@ -250,7 +223,6 @@ impl Counts {
     }
 }
 
-/// Recomputes the counts that drive the summary, forecast, and table.
 pub fn refresh(state: &mut AppState) {
     if state.startup_load.pending() {
         return;
@@ -259,7 +231,6 @@ pub fn refresh(state: &mut AppState) {
     apply(state, counts);
 }
 
-/// Draws counts read here or by the background startup read.
 pub fn apply(state: &mut AppState, counts: Counts) {
     let ui = &mut state.decks_ui;
     ui.stats = counts.stats;
@@ -289,7 +260,6 @@ pub fn needs_refresh(state: &AppState) -> bool {
     today != state.decks_ui.today
 }
 
-/// Adopts a finished `.apkg` job. Returns whether the screen changed.
 pub fn poll(state: &mut AppState) -> bool {
     let result = state
         .decks_ui
@@ -319,8 +289,6 @@ pub fn poll(state: &mut AppState) -> bool {
         }
         ArchiveResult::ImportCsv { name, result } => {
             state.import_running = false;
-            // A file that fails partway still leaves the rows it stored, so
-            // the screen catches up on the error as well.
             state.reload_collection();
             state.statistics.mark_stale();
             state.browse.mark_stale();
@@ -350,14 +318,10 @@ impl State {
         self.dirty.set(true);
     }
 
-    /// A deck opened or closed. The rows keep their keys, so the list needs no
-    /// rekey and the rows below ride the fold instead of landing.
     pub(crate) fn reflow(&self) {
         self.dirty.set(true);
     }
 
-    /// Replaces the rows on screen. Only a deck opening or closing folds its
-    /// rows into or out of the table.
     pub(crate) fn replace(&self) {
         self.invalidate();
         self.replaced.set(true);

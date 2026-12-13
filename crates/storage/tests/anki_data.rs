@@ -1,10 +1,5 @@
-//! Note type edits on a collection real Anki wrote.
-//!
-//! `fixtures/anki-26.09-custom.anki2` comes from Anki 26.09.5: a stock Basic
-//! note type, a custom "Vocab" type cloned from Basic with an added `Extra`
-//! field, one Vocab note tagged `spanish` and `verbs`, and one Basic note. It
-//! keeps note types in the schema-18 tables, the layout writing Anki itself
-//! uses.
+//! Fixture from Anki 26.09.5 (schema-18 layout): stock Basic, a custom Vocab type with
+//! an Extra field, and one note of each.
 #![expect(clippy::expect_used, reason = "test fixtures panic when setup fails")]
 
 use std::fs;
@@ -66,7 +61,6 @@ fn an_anki_written_custom_note_type_reads_with_its_fields_and_template() {
     assert_eq!(note.tags, ["spanish", "verbs"]);
     assert_eq!(store.browse_cards("hola").expect("search").len(), 1);
     {
-        // Editing the Anki-written type keeps its notes whole.
         let (_dir, path) = copy();
         let mut store = Collection::open(&path).expect("open");
         let note_id = vocab_note(&store);

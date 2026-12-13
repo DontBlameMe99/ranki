@@ -1,6 +1,3 @@
-//! Statistics screen: activity, trends, retention, answers, intervals, time,
-//! forecast, and card counts.
-
 mod aggregate;
 mod answers;
 mod chart;
@@ -33,19 +30,13 @@ pub use self::aggregate::{Range, Statistics, trend};
 pub use self::refresh::{handle, poll_with_tx, refresh};
 pub use self::scene::seed_scene;
 
-/// Side padding inside a statistics card.
 const CARD_PADDING_X: Space = Space::units(7);
-/// Top and bottom padding inside a statistics card.
 const CARD_PADDING_Y: Space = Space::SECTION;
 
-/// Cached statistics for the screen.
 #[derive(Default)]
 pub struct State {
-    /// Collection stamp the cached statistics were built from.
     pub built_at: i64,
-    /// Anki day boundary the cache was built for.
     pub next_day_at: i64,
-    /// Collection creation time, used to date heatmap days.
     pub collection_start: i64,
     pub stats: Statistics,
     pub forecast: Vec<usize>,
@@ -53,19 +44,11 @@ pub struct State {
     pub totals: DeckStats,
     pub error: Option<String>,
     pub hover: Option<i64>,
-    /// Day tapped on the heatmap, shown until it is tapped again. A finger
-    /// cannot hover, so the tap is what picks the day on touch.
     pub selected_day: Option<i64>,
-    /// Bar tapped in a chart, by key, shown until it is tapped again.
     pub selected_bar: Option<String>,
-    /// Window the trend charts cover.
     pub range: Range,
-    /// Generation of the newest refresh, used to drop late background reads.
     pub generation: u64,
-    /// Whether a background snapshot is still in flight.
     pub pending: bool,
-    /// Scroller width the heatmap was last aligned to the current week at.
-    /// 0 means it still owes an alignment for the next measured width.
     pub heatmap_aligned_width: f32,
     result: PendingResult,
 }
@@ -163,7 +146,6 @@ fn header(state: &AppState, range: Range) -> El {
         .child(range_picker(colors, range))
 }
 
-/// The window every time-scoped card reads.
 fn range_picker(colors: Palette, selected: Range) -> El {
     let mut pills = row()
         .gap_by(Space::INLINE)

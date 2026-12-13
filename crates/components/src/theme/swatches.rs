@@ -1,21 +1,17 @@
-//! The presets the card color picker offers in each appearance.
-
 use std::sync::LazyLock;
 
 use rune::Color;
 
 use super::{Theme, parse_hex_color};
 
-/// A preset offered by the card color picker.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ColorSwatch {
     pub name: &'static str,
-    /// CSS value written into the card markup. `inherit` clears an override.
+    /// CSS value written into card markup; inherit clears an override.
     pub hex: &'static str,
     pub color: Option<Color>,
 }
 
-/// Picker order and CSS value of each preset, per appearance.
 const MOCHA_HEXES: [(&str, &str); 9] = [
     ("Default", "inherit"),
     ("Text", "#cdd6f4"),
@@ -40,12 +36,10 @@ const LATTE_HEXES: [(&str, &str); 9] = [
     ("Blue", "#1e66f5"),
 ];
 
-/// Builds one appearance's swatches from its hex table.
 fn swatches(hexes: &[(&'static str, &'static str); 9]) -> [ColorSwatch; 9] {
     hexes.map(|(name, hex)| ColorSwatch {
         name,
         hex,
-        // `inherit` clears an override, so it carries no color of its own.
         color: if hex == "inherit" {
             None
         } else {

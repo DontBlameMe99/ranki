@@ -1,8 +1,3 @@
-//! Anki package import, export, and colpkg restore.
-//!
-//! Imports read a staged private copy of the package, and a colpkg restore
-//! publishes its sync state invalidation before the collection changes.
-
 use ranki_format::ExportOptions;
 use ranki_format::restore_colpkg;
 use serde_json::Value;
@@ -25,12 +20,6 @@ use crate::output::emit_status;
 use crate::output::write_line;
 use crate::store::open_or_create;
 
-/// A private copy of the package an `import` command reads.
-///
-/// Classification and extraction both use the copy, so neither replacing the
-/// package path nor rewriting it in place can change which archive is merged
-/// or restored. The copy is independent bytes, not a link, because a link
-/// shares the original contents.
 pub struct ImportSnapshot {
     _directory: tempfile::TempDir,
     path: PathBuf,
@@ -38,9 +27,6 @@ pub struct ImportSnapshot {
 
 impl ImportSnapshot {
     pub fn stage(package: &Path) -> CliResult<Self> {
-        // Staging beside the package keeps the copy on the package's
-        // filesystem. A read-only package directory falls back to the system
-        // temporary directory.
         let beside = package
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -162,9 +148,7 @@ fn restore_package_to(
     json: bool,
 ) -> CliResult<()> {
     let mut staged_sync = stage_sync_state_invalidation(sync_state)?;
-    // The invalidation is durable before the collection is replaced. An
-    // interruption therefore leaves a state that blocks a sync of the
-    // restored collection instead of uploading it over the server copy.
+    // Durable before the collection is replaced: an interruption then blocks sync of the restored copy instead of uploading it over the server copy.
     if let Some(sync_state_file) = &mut staged_sync
         && let Err(error) = commit_sync_state_invalidation(sync_state_file)
     {
@@ -211,8 +195,6 @@ fn restore_json_status(media: usize, backup: Option<&Path>) -> Value {
     if let Some(path) = backup {
         let _ = status
             .insert(String::from("backup"), json!(path.display().to_string()));
-        // A non-UTF-8 name has no faithful string form, so scripts also get
-        // the exact bytes that locate the file on disk.
         #[cfg(unix)]
         if path.to_str().is_none() {
             use std::os::unix::ffi::OsStrExt;
@@ -227,19 +209,12 @@ fn restore_json_status(media: usize, backup: Option<&Path>) -> Value {
 }
 
 struct StagedSyncState {
-    /// Held until the commit renames it into place. Dropping it deletes the
-    /// staged file, which is what a failed stage or commit leaves behind.
     file: Option<tempfile::NamedTempFile>,
     path: PathBuf,
     original: Vec<u8>,
     permissions: Option<fs::Permissions>,
 }
 
-/// Creates the staging file beside the sync state.
-///
-/// The prefix is the one the leftover checks look for. The file is opened with
-/// the source permissions, so the invalidation stamps are never readable by
-/// anyone who could not read the original state.
 #[cfg(unix)]
 fn sync_state_temp(
     parent: &Path,
@@ -287,12 +262,8 @@ fn stage_sync_state_invalidation(
         return Ok(None);
     };
     if let Some(object) = state.as_object_mut() {
-        // A zero local stamp tells the next sync that a restore is waiting
-        // for a choice, so it asks instead of replacing either side.
         let _ =
             object.insert("last_local_mod".to_owned(), serde_json::json!(0));
-        // An older state still carries the schema stamp the sync no longer
-        // records, so the rewrite drops it.
         let _ = object.remove("last_scm");
     }
     let permissions = fs::metadata(path)
@@ -333,17 +304,13 @@ fn stage_sync_state_invalidation(
 fn commit_sync_state_invalidation(
     staged: &mut StagedSyncState,
 ) -> CliResult<()> {
-    // The staged file is already flushed and synced, so the rename is what
-    // publishes the invalidation. A failed rename drops the staged file.
     if let Some(file) = staged.file.take()
         && let Err(error) = file.persist(&staged.path)
     {
         return Err(error.error.into());
     }
-    // The rename must survive a crash, otherwise the collection can be
-    // replaced while the pre-restore stamps are still what a sync reads.
-    // The staged file is already flushed, so a directory that cannot be
-    // synced is reported instead of blocking the restore.
+    // The rename must survive a crash, or the collection is replaced while sync still reads the pre-restore stamps.
+    // A directory that cannot be synced is reported, not fatal to the restore.
     let parent = staged
         .path
         .parent()
@@ -367,8 +334,7 @@ fn sync_directory(path: &Path) -> io::Result<()> {
 fn sync_directory(path: &Path) -> io::Result<()> {
     use std::os::windows::fs::OpenOptionsExt;
 
-    // A directory needs FILE_FLAG_BACKUP_SEMANTICS to be opened as a handle;
-    // its flush is what makes the rename durable.
+    // Windows needs FILE_FLAG_BACKUP_SEMANTICS to open a directory as a handle.
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
     let directory = fs::OpenOptions::new()
         .read(true)
@@ -383,11 +349,6 @@ fn sync_directory(_path: &Path) -> io::Result<()> {
     Err(io::Error::from(io::ErrorKind::Unsupported))
 }
 
-/// Puts the sync state back when a restore failed before replacing anything.
-///
-/// The invalidation is published before the collection changes, so a restore
-/// that fails cleanly would otherwise leave the collection with sync stamps
-/// that no longer describe it.
 fn rollback_sync_state_invalidation(staged: &StagedSyncState) {
     let parent = staged
         .path
@@ -594,8 +555,6 @@ mod tests {
         )
         .unwrap();
         let package = directory.path().join("broken.colpkg");
-        // Not a ZIP, so the restore fails after the invalidation is staged
-        // and committed.
         fs::write(&package, b"not a package").unwrap();
         let mut output = Vec::new();
 
@@ -627,8 +586,6 @@ mod tests {
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
         {
-            // A restore that commits and then fails to write its report says so,
-            // and the sync state stays invalidated.
             use crate::test_cli::seeded_package_source;
             use ranki_format::export_colpkg;
 

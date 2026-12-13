@@ -1,6 +1,3 @@
-//! What a finished sync means: the toast, the conflict state, and the store
-//! rebind a download needs.
-
 use ranki_sync::{SyncError, SyncOutcome};
 use rune::Tx;
 
@@ -83,7 +80,6 @@ pub(super) fn apply_outcome(
         }
         Ok(_) => false,
     };
-    // A conflict opens its own modal, so it needs no toast under it.
     let conflict_modal = matches!(result, Ok(SyncOutcome::Conflict { .. }));
     if (!quiet || needs_attention) && !conflict_modal {
         state.toast(kind, message);
@@ -193,15 +189,12 @@ fn retained_conflict(
     }
 }
 
-/// Rebinds the store so the downloaded collection is what later writes touch.
 fn reopen_store(state: &mut AppState, tx: &mut Tx, outcome: &SyncOutcome) {
     let review_active = state.view == View::Review;
     state.store = Box::new(ranki_storage::ReopeningCollection::new(
         &state.options.paths.collection,
     ));
     state.reload_collection();
-    // Dialogs holding collection values would save the old copy back into
-    // the downloaded one, so they close with the replaced collection.
     deck_options::close(state);
     filtered_deck::close(state);
     exam::close(state);
@@ -221,9 +214,6 @@ fn reopen_store(state: &mut AppState, tx: &mut Tx, outcome: &SyncOutcome) {
         return;
     }
     if state.view == View::AddCard && state.add.editing_note().is_some() {
-        // The form shows a note from the collection that was just replaced,
-        // so it clears instead of saving the old copy back over the new one.
-        // A new card keeps its unsaved text: it names nothing in either copy.
         add_card::reset_draft(state);
         state.toast(
             ToastKind::Success,

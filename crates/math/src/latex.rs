@@ -1,5 +1,3 @@
-//! Stored LaTeX spans read back into Typst so a field can be edited.
-
 use std::ops::Range;
 
 use crate::glyphs::mathjax_glyph;
@@ -7,14 +5,9 @@ use crate::is_name_char;
 use crate::scan::balanced_group_end;
 use crate::typst::to_storage as typst_to_storage;
 
-/// Anki's math delimiters, matching the card view's scanner.
-///
-/// Anki enables only these two, so a dollar sign is prose and must not be
-/// rewritten: a `$$` span is shown literally by Anki.
 const DELIMITERS: [(&str, &str, bool); 2] =
     [("\\(", "\\)", false), ("\\[", "\\]", true)];
 
-/// The first delimiter starting at or after a cursor.
 struct Opening {
     at: usize,
     open: &'static str,
@@ -28,11 +21,6 @@ struct Span {
     display: bool,
 }
 
-/// Rewrites stored LaTeX math as Typst math for editing.
-///
-/// Returns `None` when the field needs a fallback: the LaTeX does not map to
-/// Typst math without loss, or a bare `$` in the field would be re-read as
-/// Typst math and change the field.
 pub fn to_typst(field: &str) -> Option<String> {
     let spans = spans(field);
     if spans.is_empty() {
@@ -57,31 +45,22 @@ pub fn to_typst(field: &str) -> Option<String> {
     Some(output)
 }
 
-/// One stored span as a Typst equation, or `None` when it does not round trip.
-///
-/// The editor text must convert back to the same math. `Tylax` maps some
-/// commands to a Typst name it cannot read back (`\subsetneq` becomes
-/// `subsetneq`, which is literal letters, not the relation), and a note would
-/// silently change the next time it is saved.
 fn typst_span(span: &Span) -> Option<String> {
     let equation = converted(&span.body, span.display)?;
     round_trips(&span.body, &equation).then_some(equation)
 }
 
-/// One math body as the Typst text an editor shows.
 fn converted(body: &str, display: bool) -> Option<String> {
     let result = tylax::latex_math_to_typst_with_diagnostics(body);
     if !result.warnings.is_empty() {
         return None;
     }
-    // Tylax wraps some environments in delimiters, which this adds instead.
     let named = text_elements(&delimiter_written(wrapper_stripped(
         &environment_markers(result.output.trim()),
     )));
     let raw = math_elements(&named);
     if raw.is_empty()
         || has_unsafe(&raw)
-        // A comment in the Typst output drops whatever it replaced.
         || raw.contains("/*")
         || raw.contains("//")
     {
@@ -95,7 +74,6 @@ fn converted(body: &str, display: bool) -> Option<String> {
     })
 }
 
-/// True when the Typst equation converts back into the same math.
 fn round_trips(body: &str, equation: &str) -> bool {
     let Ok(field) = typst_to_storage(equation) else {
         return false;
@@ -104,7 +82,6 @@ fn round_trips(body: &str, equation: &str) -> bool {
     same_math(body, converted)
 }
 
-/// The body of one stored math span.
 fn stored_body(field: &str) -> Option<&str> {
     let trimmed = field.trim();
     for (open, close) in [("\\(", "\\)"), ("\\[", "\\]")] {
@@ -115,7 +92,6 @@ fn stored_body(field: &str) -> Option<&str> {
     None
 }
 
-/// A command whose argument is text, a name, or a font, never math.
 pub const NAMED_COMMANDS: &[&str] = &[
     "operatorname",
     "mathrm",
@@ -143,7 +119,6 @@ pub const NAMED_COMMANDS: &[&str] = &[
     "hbox",
 ];
 
-/// A command that draws its own name, such as `\Pr`.
 const FUNCTION_COMMANDS: &[&str] = &[
     "Pr", "hom", "arg", "det", "gcd", "deg", "dim", "ker", "exp", "log", "ln",
     "lg", "sin", "cos", "tan", "cot", "sec", "csc", "arcsin", "arccos",
@@ -151,11 +126,6 @@ const FUNCTION_COMMANDS: &[&str] = &[
     "lim", "limsup", "liminf", "mod", "bmod",
 ];
 
-/// Commands spelled differently but drawn alike. `Tylax` writes the right hand
-/// side back, so a span must match through them.
-///
-/// A bare matrix draws the parentheses a `pmatrix` draws, so saving one
-/// stores the matrix the editor writes.
 const ALIASES: &[(&str, &str)] = &[
     ("dfrac", "frac"),
     ("tfrac", "frac"),
@@ -187,7 +157,6 @@ const ALIASES: &[(&str, &str)] = &[
     ("textsc", "text"),
 ];
 
-/// Everything that draws nothing of its own.
 const LAYOUT_COMMANDS: &[&str] = &[
     "left",
     "right",
@@ -231,20 +200,11 @@ const LAYOUT_COMMANDS: &[&str] = &[
     "smash",
 ];
 
-/// True when two stored spans draw the same math.
-///
-/// The comparison reads both as the character sequence a reader sees, so
-/// braces, spacing, and `\left`-style sizing do not matter, while a changed
-/// glyph, a dropped operator, or a command turned into literal letters does.
 fn same_math(left: &str, right: &str) -> bool {
     drawn(&without_script_markers(left))
         == drawn(&without_script_markers(right))
 }
 
-/// Drops the script marker `Tylax` leaves out of `\overbrace{x}^{n}`.
-///
-/// The label of a brace sits above it either way, so `^{n}` and `{n}` draw the
-/// same.
 fn without_script_markers(latex: &str) -> String {
     let mut output = String::with_capacity(latex.len());
     let mut rest = latex;
@@ -290,7 +250,6 @@ fn drawn(latex: &str) -> String {
     output
 }
 
-/// Reads one control sequence, appending what it draws, and returns the rest.
 fn command<'a>(latex: &'a str, output: &mut String) -> &'a str {
     let Some(after) = latex.get(1..) else {
         return "";
@@ -344,8 +303,6 @@ fn command<'a>(latex: &'a str, output: &mut String) -> &'a str {
             .map_or(after, |_| group(after.trim_start()).1);
     }
     let unstarred = rest.strip_prefix('*').unwrap_or(rest);
-    // A text command draws its argument, spaces included, so the comparison
-    // reads the argument itself and not the command around it.
     if matches!(name, "text" | "mbox" | "hbox") {
         let (argument, after) = group(rest);
         output.push_str("fn:");
@@ -376,8 +333,6 @@ fn command<'a>(latex: &'a str, output: &mut String) -> &'a str {
     rest
 }
 
-/// `\set{...}`, a set written as a macro over a braced argument, which draws
-/// as the braces the Typst set notation writes.
 fn braced<'a>(rest: &'a str, output: &mut String) -> &'a str {
     let (argument, after) = group(rest);
     output.push('{');
@@ -386,7 +341,6 @@ fn braced<'a>(rest: &'a str, output: &mut String) -> &'a str {
     after
 }
 
-/// The name the reverse conversion writes for a command or environment.
 fn alias(name: &str) -> &str {
     ALIASES
         .iter()
@@ -394,7 +348,6 @@ fn alias(name: &str) -> &str {
         .map_or(name, |(_, to)| *to)
 }
 
-/// The next brace group and what follows it.
 fn group(latex: &str) -> (&str, &str) {
     let trimmed = latex.trim_start();
     let Some(inner) = trimmed.strip_prefix('{') else {
@@ -409,10 +362,6 @@ fn group(latex: &str) -> (&str, &str) {
     )
 }
 
-/// Rewrites `#text[word]` as the Typst string `"word"`.
-///
-/// `\text{...}` becomes a Typst code call, which math may not hold, and the
-/// quoted form draws the same characters.
 fn text_elements(latex: &str) -> String {
     const MARKER: &str = "#text[";
     let mut output = String::with_capacity(latex.len());
@@ -452,9 +401,6 @@ fn text_elements(latex: &str) -> String {
     output
 }
 
-/// Whether the Typst text holds code or a dollar outside a quoted string.
-///
-/// A quoted string is text the editor shows, so `"C#"` is not code.
 fn has_unsafe(latex: &str) -> bool {
     let mut quoted = false;
     let mut escaped = false;
@@ -473,7 +419,6 @@ fn has_unsafe(latex: &str) -> bool {
     false
 }
 
-/// Removes the backslash in front of a character the editor had to escape.
 fn unescaped(content: &str) -> String {
     let mut output = String::with_capacity(content.len());
     let mut rest = content;
@@ -492,10 +437,6 @@ fn unescaped(content: &str) -> String {
     output
 }
 
-/// Drops the comments `Tylax` writes around a gathered environment.
-///
-/// The markers carry nothing the math does not: the rows are still rows. A
-/// comment that says anything else stays, because it means content was lost.
 fn environment_markers(latex: &str) -> String {
     let mut output = String::with_capacity(latex.len());
     let mut rest = latex;
@@ -522,10 +463,6 @@ fn environment_markers(latex: &str) -> String {
     output
 }
 
-/// Rewrites the math `Tylax` writes as code into the Typst it reads back.
-///
-/// `#underline[x]` is the Typst call `underline(x)`. Anything else stays,
-/// because the span would lose it.
 fn math_elements(latex: &str) -> String {
     const ELEMENTS: &[(&str, &str)] =
         &[("#underline[", "underline("), ("#overline[", "overline(")];
@@ -580,12 +517,6 @@ fn math_elements(latex: &str) -> String {
     output
 }
 
-/// Writes `mat`'s delimiter argument as the editor should show it.
-///
-/// A bare matrix drops `delim: #none`, so the editor writes `mat(...)`: the
-/// parentheses Typst draws, which are stored when the note is saved. A matrix
-/// the author already put in brackets keeps `delim: none`, because `#` is code
-/// math may not hold, and so those brackets stay the only pair.
 fn delimiter_written(latex: &str) -> String {
     const CALL: &str = "mat(";
     const NONE: &str = "delim: #none";
@@ -613,10 +544,8 @@ fn delimiter_written(latex: &str) -> String {
     output
 }
 
-/// Delimiter characters `Tylax` writes as the character Typst draws.
 const DELIMITER_CHARS: [&str; 4] = ["(", "[", "{", "|"];
 
-/// Delimiters `Tylax` writes as the name of the character it draws.
 const DELIMITER_NAMES: &[&str] = &[
     "paren.l",
     "bracket.l",
@@ -629,7 +558,6 @@ const DELIMITER_NAMES: &[&str] = &[
     "ceil.l",
 ];
 
-/// Whether the editor text already puts a delimiter before the matrix at `at`.
 fn delimited(latex: &str, at: usize) -> bool {
     let before = latex.get(..at).unwrap_or_default().trim_end();
     if DELIMITER_NAMES.iter().any(|name| before.ends_with(name)) {
@@ -644,7 +572,6 @@ fn delimited(latex: &str, at: usize) -> bool {
     !head.chars().next_back().is_some_and(is_name_char)
 }
 
-/// The text after the `,` at `cursor`, or `cursor` when no comma starts there.
 fn after_comma(latex: &str, cursor: usize) -> usize {
     let rest = latex.get(cursor..).unwrap_or_default();
     let Some(tail) = rest.strip_prefix(',') else {
@@ -655,7 +582,6 @@ fn after_comma(latex: &str, cursor: usize) -> usize {
         .saturating_add(tail.len().saturating_sub(tail.trim_start().len()))
 }
 
-/// Removes a math wrapper Tylax puts around a whole converted environment.
 fn wrapper_stripped(latex: &str) -> &str {
     let trimmed = latex.trim();
     for (open, close) in [("\\[", "\\]"), ("$", "$")] {
@@ -668,11 +594,6 @@ fn wrapper_stripped(latex: &str) -> &str {
     trimmed
 }
 
-/// Drops the spaces Tylax leaves inside a group.
-///
-/// `{x }` and `{ x }` are the same group, and the writer reads one of them as
-/// `\{x\}` and the other as `\left\{x\right\}`, so the editor text would move
-/// once more on the next save.
 fn trim_braces(latex: &str) -> String {
     let mut output = String::with_capacity(latex.len());
     let mut rest = latex;
@@ -684,7 +605,6 @@ fn trim_braces(latex: &str) -> String {
     output
 }
 
-/// The text after one character, with a space that only pads a brace gone.
 fn trimmed_after(character: char, rest: &str) -> &str {
     let trimmed = rest.trim_start();
     if matches!(character, '{' | '}') || trimmed.starts_with('}') {
@@ -693,10 +613,6 @@ fn trimmed_after(character: char, rest: &str) -> &str {
     rest
 }
 
-/// Drops the brackets Tylax adds around a one-character script.
-///
-/// `x^(2)` and `x^2` mean the same thing in Typst math, and the bare form is
-/// what an author writes.
 fn tighten_scripts(latex: &str) -> String {
     let mut output = String::with_capacity(latex.len());
     let mut copied = 0usize;
@@ -705,7 +621,6 @@ fn tighten_scripts(latex: &str) -> String {
         if let Some(tight) = tight_script(window) {
             output.push_str(latex.get(copied..cursor).unwrap_or_default());
             output.push_str(&tight);
-            // The pattern is four ASCII characters: marker, bracket, letter.
             cursor = cursor.saturating_add(4);
             copied = cursor;
             continue;
@@ -719,7 +634,6 @@ fn tighten_scripts(latex: &str) -> String {
     output
 }
 
-/// `^(c)` as `^c` when the script is a single ASCII character.
 fn tight_script(window: &str) -> Option<String> {
     let mut chars = window.chars();
     let marker = chars.next()?;

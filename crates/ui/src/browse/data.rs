@@ -1,5 +1,3 @@
-//! Search results, table grouping, and plain-text card labels.
-
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -12,7 +10,6 @@ use crate::{
     card_view, theme,
 };
 
-/// One search match, before its card and note are read.
 #[derive(Clone, Debug)]
 pub struct BrowseHit {
     pub card_id: Id,
@@ -23,7 +20,6 @@ pub struct BrowseHit {
     pub reps: u32,
 }
 
-/// One prepared result row, shared by the table and the detail panel.
 #[expect(
     clippy::struct_excessive_bools,
     reason = "occlusion and leech are independent row marks"
@@ -38,24 +34,18 @@ pub struct BrowserRow {
     pub due: String,
     pub model: String,
     pub ordinal: u16,
-    /// True when the row's note draws image-occlusion masks.
     pub occlusion: bool,
-    /// True when the note carries the tag review adds to a leech.
     pub leech: bool,
     pub reps: u32,
     pub lapses: u32,
     pub factor: u32,
     pub interval: i32,
-    /// The stored due value before it was labelled for the table.
     pub due_raw: i64,
     pub card_type: CardType,
-    /// Unix seconds of the newest revlog row, when the card has one.
     pub last_review_secs: Option<i64>,
-    /// The card's most recent revlog rows, newest first.
     pub history: Vec<RevLog>,
 }
 
-/// One expandable deck in the browse table.
 #[expect(
     clippy::struct_excessive_bools,
     reason = "children and open state are independent row properties"
@@ -63,29 +53,22 @@ pub struct BrowserRow {
 #[derive(Clone, Debug)]
 pub struct BrowseGroup {
     pub path: String,
-    /// The deck this group is, or nothing for a parent the cards sit under
-    /// that has no deck of its own. The deck menu acts on it.
     pub deck_id: Option<Id>,
     pub count: usize,
     pub has_children: bool,
     pub expanded: bool,
 }
 
-/// One visible line of the grouped browse table.
 #[derive(Clone, Debug)]
 pub enum BrowseEntry {
     Group(BrowseGroup),
     Card { row: usize },
 }
 
-/// Rows beyond the visible range that stay loaded in each direction.
 pub(super) const ROW_OVERSCAN: usize = 16;
 
-/// The tag review adds to a note when one of its cards becomes a leech.
 pub(super) const LEECH_TAG: &str = "leech";
 
-/// Loads the requested cards and notes in one store call. Returns whether every
-/// requested row is available after the call.
 pub(super) fn load_rows(state: &mut AppState, needed: &[Id]) -> bool {
     if needed.is_empty() {
         return true;
@@ -104,8 +87,6 @@ pub(super) fn load_rows(state: &mut AppState, needed: &[Id]) -> bool {
         .map(|model| (model.id, model))
         .collect::<HashMap<_, _>>();
     let needed_ids: Vec<Id> = loaded.iter().map(|(card, _)| card.id).collect();
-    // A failed history read must not cache the row as if it had no
-    // history, or the detail panel would keep showing blanks on retry.
     let Ok(mut histories) = state.store.card_histories(&needed_ids, 5) else {
         return false;
     };
@@ -129,10 +110,6 @@ pub(super) fn load_rows(state: &mut AppState, needed: &[Id]) -> bool {
     needed.iter().all(|id| rows.contains_key(id))
 }
 
-/// Loads card rows for the entries the virtual table shows, plus an overscan
-/// window, and remembers the range so expanding a deck can load the rows it
-/// reveals. The selected card and an open menu's card stay cached wherever
-/// they scroll.
 pub(super) fn load_visible_rows(
     state: &mut AppState,
     range: Range<usize>,
@@ -178,7 +155,6 @@ pub(super) fn load_visible_rows(
     true
 }
 
-/// Loads one card when keyboard selection moves past the loaded window.
 pub(super) fn ensure_card_loaded(state: &mut AppState, id: Id) -> bool {
     if state.browse.rows.contains_key(&id) {
         return false;
@@ -200,7 +176,6 @@ fn pinned_rows(state: &AppState) -> Vec<Id> {
     }
     pinned
 }
-/// The column `sort` reads out of one search hit.
 const fn sort_key(
     card: &BrowseCard,
     sort: super::BrowseSort,
@@ -213,8 +188,6 @@ const fn sort_key(
     }
 }
 
-/// Sorts by the chosen column, then id, so the table order is stable. The
-/// default sorts by the note's sort field.
 pub(super) fn sort_browse_cards(
     cards: &mut [BrowseCard],
     sort: super::BrowseSort,
@@ -237,8 +210,6 @@ pub(super) fn sort_browse_cards(
     });
 }
 
-/// Sorts hits already on screen by the chosen column, for a header click
-/// that needs no new search.
 pub(super) fn sort_hits(
     hits: &mut [BrowseHit],
     sort: super::BrowseSort,
@@ -256,7 +227,6 @@ pub(super) fn sort_hits(
     });
 }
 
-/// Builds the visible lines: deck groups and, for open groups, their cards.
 pub(super) fn build_browse_entries(
     hits: &[BrowseHit],
     expanded: &HashSet<String>,
@@ -336,8 +306,6 @@ pub(super) fn build_browse_entries(
     entries
 }
 
-/// Opens `path` and every deck above it, so the row of a card it holds is on
-/// screen.
 pub(super) fn expand_path(expanded: &mut HashSet<String>, path: &str) {
     let _ = expanded.insert(path.to_owned());
     for (index, _) in path.match_indices("::") {
@@ -345,7 +313,6 @@ pub(super) fn expand_path(expanded: &mut HashSet<String>, path: &str) {
     }
 }
 
-/// Builds the row both the table and the detail panel read from.
 #[expect(
     clippy::too_many_arguments,
     reason = "a row is built from one card, note, and two cached lookup maps"
@@ -395,9 +362,6 @@ pub(super) fn browser_row(
     })
 }
 
-/// The rendered question is the first field for ordinary notes and the active
-/// cloze for cloze notes. Image occlusion cards name their picture, because
-/// their first field holds masks rather than text.
 fn front_text(model: &NoteModel, note: &Note, ordinal: u16) -> String {
     if model.is_image_occlusion() {
         return occlusion_image_name(note);
@@ -412,14 +376,12 @@ fn front_text(model: &NoteModel, note: &Note, ordinal: u16) -> String {
     if !plain.trim().is_empty() {
         return plain;
     }
-    // An image-only front names the picture instead of showing a blank row.
     card_view::media_refs(&text)
         .into_iter()
         .next()
         .map_or(plain, |media| media.name)
 }
 
-/// File name of the image an occlusion note draws its masks over.
 fn occlusion_image_name(note: &Note) -> String {
     note.fields
         .iter()
@@ -464,7 +426,6 @@ fn cloze_text(raw: &str, active: u16) -> String {
     out
 }
 
-/// Strips markup and collapses whitespace in card text.
 pub(super) fn plain_text(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut in_tag = false;
@@ -485,9 +446,6 @@ pub(super) fn plain_text(raw: &str) -> String {
         .join(" ")
 }
 
-/// Short status of a card in the browser table. Review cards label from
-/// how many collection days are left until their due day, which Set Due
-/// Date can move without changing the interval the card keeps.
 fn due_label(card: &Card, today: i64) -> String {
     match card.queue {
         CardQueue::Review => {

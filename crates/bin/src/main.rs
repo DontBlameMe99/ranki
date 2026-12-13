@@ -1,7 +1,5 @@
 #![cfg(not(any(target_os = "android", target_os = "ios")))]
 
-//! Command line entry point for Ranki.
-
 mod backup;
 mod cli;
 mod commands;

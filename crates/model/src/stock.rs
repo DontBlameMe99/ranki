@@ -1,20 +1,12 @@
-//! Anki-compatible stock note types used by the CLI and storage.
-
 use crate::CardTemplate;
 use crate::NoteKind;
 use crate::NoteModel;
 
-/// Anki's `originalStockKind` value for Basic.
 pub const ORIGINAL_STOCK_KIND_BASIC: i32 = 1;
-/// Anki's `originalStockKind` value for Basic (and reversed card).
 pub const ORIGINAL_STOCK_KIND_BASIC_AND_REVERSED: i32 = 2;
-/// Anki's `originalStockKind` value for Basic (optional reversed card).
 pub const ORIGINAL_STOCK_KIND_BASIC_OPTIONAL_REVERSED: i32 = 3;
-/// Anki's `originalStockKind` value for Basic (type in the answer).
 pub const ORIGINAL_STOCK_KIND_BASIC_TYPING: i32 = 4;
-/// Anki's `originalStockKind` value for Cloze.
 pub const ORIGINAL_STOCK_KIND_CLOZE: i32 = 5;
-/// Anki's `originalStockKind` value for Image Occlusion.
 pub const ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION: i32 = 6;
 
 const NORMAL_CSS: &str = ".card {\n    font-family: arial;\n    font-size: 20px;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n";
@@ -23,7 +15,6 @@ const IMAGE_OCCLUSION_CSS: &str = "#image-occlusion-canvas {\n    --inactive-sha
 const IMAGE_OCCLUSION_QFMT: &str = "{{#Header}}<div>{{Header}}</div>{{/Header}}\n<div style=\"display: none\">{{cloze:Occlusion}}</div>\n<div id=\"err\"></div>\n<div id=\"image-occlusion-container\">\n    {{Image}}\n    <canvas id=\"image-occlusion-canvas\"></canvas>\n</div>\n<script>\ntry { anki.imageOcclusion.setup(); }\ncatch (exc) { document.getElementById(\"err\").innerHTML = `<error><br><br>${exc}`; }\n</script>\n";
 const IMAGE_OCCLUSION_AFMT: &str = "{{#Header}}<div>{{Header}}</div>{{/Header}}\n<div style=\"display: none\">{{cloze:Occlusion}}</div>\n<div id=\"err\"></div>\n<div id=\"image-occlusion-container\">\n    {{Image}}\n    <canvas id=\"image-occlusion-canvas\"></canvas>\n</div>\n<script>\ntry { anki.imageOcclusion.setup(); }\ncatch (exc) { document.getElementById(\"err\").innerHTML = `<error><br><br>${exc}`; }\n</script>\n\n<div><button id=\"toggle\">Toggle masks</button></div>\n{{#Back Extra}}<div>{{Back Extra}}</div>{{/Back Extra}}\n";
 
-/// Stock note types Ranki can install into a collection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StockModelKind {
     Basic,
@@ -35,7 +26,6 @@ pub enum StockModelKind {
 }
 
 impl StockModelKind {
-    /// Every stock type, in Anki's new-collection order.
     pub const ALL: [Self; 6] = [
         Self::Basic,
         Self::BasicAndReversed,
@@ -45,7 +35,6 @@ impl StockModelKind {
         Self::ImageOcclusion,
     ];
 
-    /// Name the stock type is installed under.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -58,7 +47,6 @@ impl StockModelKind {
         }
     }
 
-    /// Stock kind for a note type name, including genanki-suffixed names.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         let lower = name.trim().to_ascii_lowercase();
@@ -71,11 +59,6 @@ impl StockModelKind {
             .find(|kind| kind.name().eq_ignore_ascii_case(base))
     }
 
-    /// Stock kind of the stock type itself: the name matches the stock
-    /// name, ignoring case and surrounding space. A clone keeps its
-    /// origin in `originalStockKind` and a genanki type carries a
-    /// "(genanki)" suffix, so both read as a stock kind through
-    /// [`Self::of`] without being the stock type. This ignores both.
     #[must_use]
     pub fn from_exact_name(name: &str) -> Option<Self> {
         let base = name.trim();
@@ -84,8 +67,6 @@ impl StockModelKind {
             .find(|kind| kind.name().eq_ignore_ascii_case(base))
     }
 
-    /// Stock kind of a stored model. Names take priority because imported
-    /// decks can set `originalStockKind` inconsistently.
     #[must_use]
     pub fn of(model: &NoteModel) -> Option<Self> {
         if let Some(kind) = Self::from_name(&model.name) {
@@ -108,7 +89,6 @@ impl StockModelKind {
         }
     }
 
-    /// Definition installed into a collection. The id is a placeholder.
     #[must_use]
     pub fn definition(self) -> NoteModel {
         match self {
@@ -257,9 +237,6 @@ fn image_occlusion() -> NoteModel {
     }
 }
 
-/// Stock note types available to Ranki, with placeholder ids.
-///
-/// Ids are assigned by the collection when a stock type is installed.
 #[must_use]
 pub fn stock_models() -> Vec<NoteModel> {
     StockModelKind::ALL.map(StockModelKind::definition).to_vec()

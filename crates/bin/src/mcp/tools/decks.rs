@@ -1,5 +1,3 @@
-//! Deck tools: listing, creation, renaming, and removal.
-
 use ranki_model::Store;
 use rmcp::Json;
 

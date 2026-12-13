@@ -5,11 +5,6 @@ use crate::Id;
 
 static LAST_ID: AtomicI64 = AtomicI64::new(0);
 
-/// Allocates a unique, increasing millisecond id.
-///
-/// `at_millis` is the caller's clock reading. All modules share this counter so
-/// notes, cards, review logs, and manual logs cannot collide. Once the counter
-/// reaches `i64::MAX` it stays there instead of wrapping into negative ids.
 #[must_use]
 pub fn next_id(at_millis: i64) -> Id {
     const MAX_AT_MILLIS: i64 = i64::MAX - 1_000_000_000;

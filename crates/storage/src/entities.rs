@@ -1,5 +1,3 @@
-//! HTML4 named entities decoded by Anki's text normalizer.
-
 #[expect(
     clippy::too_many_lines,
     reason = "the entity table is a direct transcription of Anki's decoder"

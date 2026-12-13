@@ -1,5 +1,3 @@
-//! The phone bottom tab bar and the More sheet it opens.
-
 use rune::{Cx, El, Icon, TextStyle, Tx, col, row, text};
 
 use crate::{
@@ -40,9 +38,7 @@ impl State {
 struct TabItem {
     label: &'static str,
     glyph: &'static Icon,
-    /// The screens this tab reads as the current one.
     views: &'static [View],
-    /// What a pick opens, or nothing for the More sheet.
     action: Option<UiAction>,
 }
 
@@ -110,7 +106,6 @@ fn tab(state: &AppState, item: &TabItem) -> El {
     )
 }
 
-/// The More sheet: the destinations the phone's bottom bar keeps behind it.
 pub fn more_sheet(state: &AppState, layer: &mut Vec<El>) {
     if !state.nav.more_open {
         return;

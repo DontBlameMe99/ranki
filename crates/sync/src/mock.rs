@@ -10,38 +10,22 @@ use serde::Serialize;
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
-/// A request observed by [`MockTransport`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordedRequest {
-    /// Endpoint called by the client.
     pub method: SyncMethod,
-    /// Framed request body.
     pub body: Vec<u8>,
-    /// Endpoint recorded at call time.
     pub endpoint: String,
-    /// Host key recorded at call time.
     pub host_key: String,
 }
 
-/// Scripted response for [`MockTransport`].
 pub type MockResponse = SyncResponse;
 
 impl SyncResponse {
-    /// Build a successful zstd-framed JSON response.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when serialization or zstd framing fails.
     pub fn ok_json<T: Serialize>(value: &T) -> Result<Self> {
         let json = serde_json::to_vec(value)?;
         Self::ok_bytes(json)
     }
 
-    /// Build a successful zstd-framed response around raw bytes.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when zstd framing fails.
     pub fn ok_bytes(raw: impl Into<Vec<u8>>) -> Result<Self> {
         let bytes = raw.into();
         let body = wire::frame(&bytes)?;
@@ -57,7 +41,6 @@ impl SyncResponse {
         })
     }
 
-    /// Build an error response with a plain text body.
     #[must_use]
     pub fn error(status: u16, message: impl Into<String>) -> Self {
         Self {
@@ -67,7 +50,6 @@ impl SyncResponse {
         }
     }
 
-    /// Build a response without framing it.
     #[must_use]
     pub const fn raw(status: u16, body: Vec<u8>, headers: HeaderMap) -> Self {
         Self {
@@ -78,7 +60,6 @@ impl SyncResponse {
     }
 }
 
-/// In-memory transport with scripted responses and failures.
 #[derive(Clone, Debug)]
 pub struct MockTransport {
     responses: BTreeMap<SyncMethod, VecDeque<MockResponse>>,
@@ -96,7 +77,6 @@ impl Default for MockTransport {
 }
 
 impl MockTransport {
-    /// Create an empty transport.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -112,7 +92,6 @@ impl MockTransport {
         }
     }
 
-    /// Queue a response for a method. Responses are consumed in insertion order.
     #[must_use]
     pub fn with_response(
         mut self,
@@ -126,7 +105,6 @@ impl MockTransport {
         self
     }
 
-    /// Queue a transport failure for a method. Failures take priority over responses.
     #[must_use]
     pub fn with_failure(
         mut self,
@@ -137,13 +115,11 @@ impl MockTransport {
         self
     }
 
-    /// Requests seen so far.
     #[must_use]
     pub fn requests(&self) -> &[RecordedRequest] {
         &self.requests
     }
 
-    /// Number of requests seen so far.
     #[must_use]
     pub const fn request_count(&self) -> usize {
         self.requests.len()

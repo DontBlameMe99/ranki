@@ -1,9 +1,3 @@
-//! The shared kit bound to Ranki's state.
-//!
-//! Every component comes from [`ranki_components`]. A control that records a
-//! press or runs a handler needs the app's state type, which this module fixes
-//! to [`AppState`], so screens name one path and no type argument.
-
 use crate::app::State as AppState;
 use ranki_components::theme::MOBILE_TOUCH_TARGET;
 use ranki_components::theme::Style;
@@ -11,19 +5,14 @@ use rune::{Cursor, Cx, El, Icon, Tx};
 
 pub use ranki_components::*;
 
-/// A scrolling page bound to this app's state.
 pub type Page = ranki_components::Page<AppState>;
 
-/// A modal dialog bound to this app's state.
 pub type Modal = ranki_components::Modal<AppState>;
 
-/// A row of exclusive options bound to this app's state.
 pub type Segmented = ranki_components::Segmented<AppState>;
 
-/// The one search bar, bound to this app's state.
 pub type SearchBar<'a> = ranki_components::SearchBar<'a, AppState>;
 
-/// An action button with a leading icon, `label` wide.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,
@@ -38,7 +27,6 @@ pub fn button(
     ranki_components::button::<AppState>(style, tone, glyph, label)
 }
 
-/// The quiet action in a screen's header: an icon, `label`, and key `key`.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,
@@ -56,7 +44,6 @@ pub fn toolbar_button(
     )
 }
 
-/// A dialog action with its key and optional trailing keycap.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,
@@ -75,7 +62,6 @@ pub fn dialog_button(
     )
 }
 
-/// A square icon-only control, named for assistive technology and its tooltip.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,
@@ -90,8 +76,6 @@ pub fn icon_button(
     ranki_components::icon_button::<AppState>(style, tone, glyph, label)
 }
 
-/// A ghost icon button sized to the touch target, identified by `key` and
-/// running `handler` on press.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,
@@ -110,34 +94,21 @@ pub fn icon_action(
         .on_press_tx(handler)
 }
 
-/// Applies one interaction's rest, hover, pressed, and focus visuals.
 #[must_use]
 pub fn interaction(shades: Shades, element: El) -> El {
     ranki_components::interaction::<AppState>(shades, element)
 }
 
-/// [`interaction`] plus the pointer cursor that pressable controls show.
 #[must_use]
 pub fn pressable(shades: Shades, element: El) -> El {
     ranki_components::pressable::<AppState>(shades, element)
 }
 
-/// A field's wrapper, which focuses its editor from a tap anywhere on itself, its label
-/// included, as a web `<label>` does. A kit field names only its box, so a tap on the label
-/// or the gap above it went nowhere and the field looked dead until it was tapped again.
-///
-/// The label keeps the arrow: only the box itself reads as text to the pointer.
 #[must_use]
 pub fn text_field(field: El) -> El {
     field.role("textbox").cursor(Cursor::Default)
 }
 
-/// A kit dialog body whose empty presses keep the focused field and the arrow cursor.
-///
-/// Kit dialogs mount a full-panel press shield that keeps focus on an empty press, but the
-/// shield is a press target, so the global press cursor paints the hand over the whole panel.
-/// Ranki turns that shield off with `preserve_focus_on_body_press(false)` and puts the same
-/// focus keeping on the body itself, with an explicit arrow so only real controls show the hand.
 #[must_use]
 pub fn dialog_body(body: El) -> El {
     body.preserve_focus_on_press(true)
@@ -145,16 +116,11 @@ pub fn dialog_body(body: El) -> El {
         .on_background_press(|_: &mut AppState| {})
 }
 
-/// A control in a row lands where the row puts it. A kit field carries its own
-/// layout spring, so a window that resized under one left the field and its
-/// step buttons sliding after the card while the rest of the row landed.
 #[must_use]
 pub fn land(control: El) -> El {
     control.motion(rune::Spring::NONE)
 }
 
-/// Dialog width, height, and mobile flag for the current window: the shared
-/// clamp every modal uses, reserving the phone nav bar on mobile widths.
 #[expect(
     clippy::too_many_arguments,
     reason = "the window, its context, and the two caps are separate inputs"
@@ -176,9 +142,6 @@ pub fn dialog_size(
     (width, height, mobile)
 }
 
-/// A switch row whose whole labelled surface is the tap target, with
-/// `help` as the row's tooltip. The caller builds `label_el` so each
-/// screen keeps its own label style.
 #[expect(
     clippy::too_many_arguments,
     reason = "a toggle row takes its kit, style, key, label, help, state and action"
@@ -199,8 +162,6 @@ pub fn toggle_row(
 
     let shared = Arc::new(toggle);
     let row_toggle = Arc::clone(&shared);
-    // The whole labelled row is the tap target. The switch track alone is
-    // 52x32, under the 44px floor, and its label is the bigger target.
     rune::row()
         .on_press_tx(move |state, tx| row_toggle(state, tx))
         .min_h(44.0)

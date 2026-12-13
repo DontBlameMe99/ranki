@@ -1,17 +1,8 @@
-//! The parentheses a matrix draws.
-//!
-//! Typst draws `mat(...)` in parentheses, and a note Ranki writes stores that
-//! as `pmatrix`. A note from elsewhere can hold a bare `matrix`, which
-//! `MathJax` draws without delimiters, so the card draws that matrix in the
-//! parentheses a matrix has, unless the author already bracketed it.
-
 use crate::brace_close;
 use crate::scan::control_word;
 use crate::skip_spaces;
-/// The matrix environments that draw a pair of parentheses.
 const BARE: [&str; 2] = ["matrix", "smallmatrix"];
 
-/// Delimiters that open a pair the author wrote around a matrix.
 const OPENERS: &[&str] = &[
     "(",
     "[",
@@ -33,14 +24,8 @@ const OPENERS: &[&str] = &[
     "\\lmoustache",
 ];
 
-/// Draws every bare matrix in the parentheses a matrix has.
-///
-/// Brackets the author wrote around the matrix stay the only ones:
-/// `\left\{ \begin{matrix} ... \end{matrix} \right\}` and
-/// `( \begin{matrix} ... \end{matrix} )` gain no second pair.
 pub fn parenthesized(latex: &str) -> String {
     let mut output = String::with_capacity(latex.len());
-    // Whether each open matrix was rewritten, innermost last.
     let mut drawn: Vec<bool> = Vec::new();
     let mut cursor = 0usize;
     while let Some(rest) = latex.get(cursor..) {
@@ -61,8 +46,6 @@ pub fn parenthesized(latex: &str) -> String {
     output
 }
 
-/// How the control sequence at `at` is written: the byte just past it, and the
-/// `pmatrix` name when a bare matrix gains its parentheses.
 fn step(
     latex: &str,
     at: usize,
@@ -101,7 +84,6 @@ fn step(
     (end, Some(replacement))
 }
 
-/// The name inside the brace group at `cursor`, and what follows the group.
 fn braced(latex: &str, cursor: usize) -> Option<(&str, usize)> {
     let start = skip_spaces(latex, cursor);
     let rest = latex.get(start..)?.strip_prefix('{')?;
@@ -112,7 +94,6 @@ fn braced(latex: &str, cursor: usize) -> Option<(&str, usize)> {
     ))
 }
 
-/// Index just past the balanced brace group at `cursor`, when one starts there.
 fn group_end(latex: &str, cursor: usize) -> Option<usize> {
     let start = skip_spaces(latex, cursor);
     let rest = latex.get(start..)?.strip_prefix('{')?;
@@ -120,7 +101,6 @@ fn group_end(latex: &str, cursor: usize) -> Option<usize> {
     Some(start.saturating_add(offset).saturating_add(2))
 }
 
-/// Whether the author already put a delimiter right before the matrix at `at`.
 fn bracketed(latex: &str, at: usize) -> bool {
     let before = latex.get(..at).unwrap_or_default().trim_end();
     OPENERS.iter().any(|opener| before.ends_with(opener))

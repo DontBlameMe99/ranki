@@ -1,5 +1,3 @@
-//! Export data: the automatic launch backup and its "Back up now" action.
-
 use ranki_format::backup::{BackupRun, LATEST_BACKUP, backup, data_dir};
 use ranki_model::config::MAX_BACKUP_KEEP;
 use rune::{Cursor, El, Tx};
@@ -15,7 +13,6 @@ use crate::{
 use super::export;
 use super::widgets::{STEPPER_WIDTH, button, card, card_kit, setting_row};
 
-/// The export data card.
 pub(super) fn backup_card(
     state: &AppState,
     colors: Palette,
@@ -23,8 +20,6 @@ pub(super) fn backup_card(
 ) -> El {
     let style = Style::new(colors, state.theme());
     let kit = card_kit(state);
-    // A phone has nowhere to rotate copies into that the user can reach, so
-    // the launch copy and its retention stay off this card.
     let mut rows = vec![components::card_header(
         colors,
         &icons::ARCHIVE,
@@ -94,7 +89,6 @@ pub(super) fn backup_card(
     card(colors, "settings-backup", "Export data", rows)
 }
 
-/// The stepper that sets how many older copies a launch keeps.
 fn keep_field(state: &AppState, kit: &kit::Kit) -> El {
     kit::NumberField::new(&state.settings.backup_keep)
         .label("Keep backups")
@@ -120,7 +114,6 @@ fn keep_field(state: &AppState, kit: &kit::Kit) -> El {
         .build(kit)
 }
 
-/// Turns the launch backup on or off and saves the choice.
 pub fn set_enabled(state: &mut AppState, enabled: bool) {
     if state.options.backup.enabled == enabled {
         return;
@@ -129,8 +122,6 @@ pub fn set_enabled(state: &mut AppState, enabled: bool) {
     state.save_toast("Could not save backup settings");
 }
 
-/// Sets how many older copies a launch keeps, from zero to
-/// [`MAX_BACKUP_KEEP`], and saves the choice.
 pub fn set_keep(state: &mut AppState, keep: u32) {
     let bounded = keep.min(MAX_BACKUP_KEEP);
     if state.options.backup.keep == bounded {
@@ -140,10 +131,6 @@ pub fn set_keep(state: &mut AppState, keep: u32) {
     state.save_toast("Could not save backup settings");
 }
 
-/// Writes a backup now, whatever the launch setting says.
-///
-/// The toast names the copy rather than its full path: a toast does not wrap a
-/// long path, so the tail of it would be cut off.
 pub fn back_up_now(state: &mut AppState) {
     match write_now(state) {
         Ok(BackupRun::Skipped) => {

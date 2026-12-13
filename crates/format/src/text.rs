@@ -55,8 +55,6 @@ static SOUND_TAGS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)\[sound:(.+?)\]").expect("valid sound tag pattern")
 });
 
-/// Quoted strings, sound tags and `src` or `data` values naming a file that
-/// starts with an underscore, which Anki keeps out of reference tracking.
 static UNDERSCORED_REFERENCES: LazyLock<Regex> = LazyLock::new(|| {
     #[expect(
         clippy::expect_used,
@@ -118,7 +116,6 @@ fn lowercase_markers(text: &str) -> Cow<'_, str> {
     }
 }
 
-/// Removes HTML tags and decodes the entities Anki uses in note fields.
 pub fn strip_html(input: &str) -> String {
     let mut output = String::with_capacity(input.len());
     let mut rest = input;
@@ -186,7 +183,6 @@ pub fn decode_entities(input: &str) -> Cow<'_, str> {
     Cow::Owned(output)
 }
 
-/// Encodes characters that would otherwise be read as HTML markup.
 pub fn encode_entities(input: &str) -> String {
     let mut output = String::with_capacity(input.len());
     for character in input.chars() {
@@ -202,7 +198,6 @@ pub fn encode_entities(input: &str) -> String {
     output
 }
 
-/// Returns every media filename mentioned by a media tag or sound tag.
 pub fn media_reference_names(text: &str) -> Vec<String> {
     let mut names = Vec::new();
     let lower = lowercase_markers(text);
@@ -262,10 +257,6 @@ fn underscored_reference_names(text: &str) -> Vec<String> {
     names
 }
 
-/// Returns the LaTeX image filenames Anki renders for `[latex]` markers.
-///
-/// A note field does not record whether its note type renders LaTeX as SVG,
-/// so both extensions are offered and only the files that exist are kept.
 pub fn latex_media_names(text: &str) -> Vec<String> {
     let mut names = Vec::new();
     for captures in LATEX.captures_iter(text) {
@@ -279,8 +270,6 @@ pub fn latex_media_names(text: &str) -> Vec<String> {
             _ => continue,
         };
         let source = strip_html(&LATEX_NEWLINES.replace_all(&latex, "\n"));
-        // Anki's strip folds a non-breaking space into an ordinary one before
-        // it hashes the rendered source.
         let folded = source.replace('\u{a0}', " ");
         let hash = sha1_hex(folded.as_bytes());
         names.push(format!("latex-{hash}.png"));
@@ -289,7 +278,6 @@ pub fn latex_media_names(text: &str) -> Vec<String> {
     names
 }
 
-/// Rewrites only filenames inside media tags, leaving ordinary text alone.
 #[expect(
     clippy::excessive_nesting,
     reason = "each match type follows the same fixed rewrite pattern"
@@ -387,10 +375,4 @@ fn percent_decode(value: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-
-    // Reference handling generalized from fb2b63a3 (keep a reference as the
-    // note wrote it), 84ce22c6 (keep filename case), and f4a9d671 (LaTeX
-    // media names), plus the entity round trip the sort-field work in
-    // 4e7906df stands on.
-}
+mod tests {}

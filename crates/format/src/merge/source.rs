@@ -1,5 +1,3 @@
-//! Reading decks, presets and note types out of one collection database.
-
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
 use rusqlite::types::Value as SqlValue;

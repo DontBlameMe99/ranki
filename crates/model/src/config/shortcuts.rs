@@ -1,31 +1,21 @@
-//! The `[shortcuts]` table: one key per action, by id.
-
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;
 
-/// The longest stored sequence, matching the old `[study]` answer keys.
 pub const MAX_KEY_CHARS: usize = 24;
 
-/// Key overrides saved in `[shortcuts]`.
-///
-/// A missing id uses the action's default key, and an empty value disables the
-/// action. The window owns the ids and their defaults, so this table stores
-/// only what differs from them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct Shortcuts(BTreeMap<String, String>);
 
 impl Shortcuts {
-    /// The saved key for an action, if it overrides its default.
     #[must_use]
     pub fn get(&self, id: &str) -> Option<&str> {
         self.0.get(id).map(String::as_str)
     }
 
-    /// Saves a key for an action, trimmed. Returns whether its length fits.
     pub fn insert(&mut self, id: impl Into<String>, key: &str) -> bool {
         let trimmed = key.trim();
         if trimmed.chars().count() > MAX_KEY_CHARS {
@@ -35,18 +25,15 @@ impl Shortcuts {
         true
     }
 
-    /// Drops an override, so the action uses its default again.
     pub fn remove(&mut self, id: &str) {
         self.0.remove(id);
     }
 
-    /// Whether no action overrides its default.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
-    /// Drops every override.
     pub fn clear(&mut self) {
         self.0.clear();
     }

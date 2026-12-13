@@ -1,5 +1,3 @@
-//! HTML stripping, media references and entity decoding.
-
 use std::convert::Infallible;
 
 use html5gum::Span;
@@ -9,10 +7,6 @@ use html5gum::emitters::callback::{CallbackEmitter, CallbackEvent};
 use super::fields::normalize_field;
 use crate::entities;
 
-/// Converts one field to the text Anki uses for display, sorting, and checking.
-///
-/// Media references remain as filenames so `<img src="x.png">` and
-/// `[sound:x.mp3]` both become `x.png` and `x.mp3` respectively.
 #[must_use]
 #[expect(
     clippy::fn_params_excessive_bools,
@@ -158,7 +152,6 @@ fn replace_sound_tags(input: &str, preserve_filename: bool) -> String {
 const MEDIA_TAGS: [&[u8]; 5] =
     [b"img", b"audio", b"video", b"object", b"source"];
 
-/// Replaces media tags with their filename, keeping every other byte as is.
 fn replace_media_tags(html: &str) -> String {
     let mut rewrite = MediaRewrite {
         html,
@@ -238,7 +231,6 @@ impl MediaRewrite<'_> {
         }
     }
 
-    /// Writes the tag's filename, or the tag itself when it names no media.
     fn push(&mut self, tag: MediaTag, end: usize) {
         self.output
             .push_str(self.html.get(self.copied..tag.start).unwrap_or(""));
@@ -263,7 +255,6 @@ impl MediaRewrite<'_> {
     }
 }
 
-/// The filename a media tag names, or `None` for tags without `src` or `data`.
 fn filename(html: &str, tag: MediaTag) -> Option<&str> {
     if !tag.reference {
         return None;
@@ -272,8 +263,6 @@ fn filename(html: &str, tag: MediaTag) -> Option<&str> {
         .map_or(Some(""), |value| html.get(value.start..value.end))
 }
 
-/// Whether an attribute name is followed by `=`, which the tokenizer only
-/// reports indirectly, through a value event when the value is not empty.
 fn assigned(html: &str, name_end: usize) -> bool {
     html.get(name_end..)
         .unwrap_or("")
@@ -370,10 +359,6 @@ mod recorded {
     use super::html_to_text_line;
     use super::strip_html_preserving_media_filenames_with;
 
-    /// Field text and display text for the same inputs, recorded from the
-    /// hand-rolled scanner this tokenizer replaces. Sort fields, checksums and
-    /// note text all come from these two functions, so each value is pinned
-    /// byte for byte.
     const FIELD_TEXT: &[(&str, &str, &str)] = &[
         ("plain", "plain", "plain"),
         (

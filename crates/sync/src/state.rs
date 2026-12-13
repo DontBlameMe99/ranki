@@ -15,61 +15,26 @@ use std::path::Path;
 const STATE_VERSION: u8 = 1;
 #[cfg(unix)]
 const STATE_MODE: u32 = 0o600;
-/// Persisted sync state.
-///
-/// Only the host key and sync metadata are stored. Passwords never reach this
-/// file. The `Debug` implementation redacts the host key.
 #[derive(Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct SyncState {
-    /// State format version.
     pub version: u8,
-    /// Current `AnkiWeb` endpoint.
     pub endpoint: String,
-    /// Long-lived host key.
     pub host_key: String,
-    /// Last successful remote collection modification time in milliseconds.
-    ///
-    /// With [`Self::last_usn`] this is the server collection this copy is based
-    /// on. `sync/upload` has no precondition, so two copies that read the same
-    /// USN both upload as the next one and the later upload replaces the
-    /// earlier. The number cannot show that, because both writes used it, but
-    /// the stamp for that number can: the server reports this copy's own stamp
-    /// until another upload replaces the collection.
+    /// Remote mod in milliseconds; with `last_usn` it names the base collection. Two copies at the
+    /// same USN both upload as the next number, and the stamp shows which upload the server holds.
     pub last_mod: Option<i64>,
-    /// Local collection modification time the last successful sync covered.
-    ///
-    /// `AnkiWeb` stamps its own `mod` on an upload or download, so comparing
-    /// the local file with `last_mod` alone reads every server re-stamp as a
-    /// local change too.
+    /// `AnkiWeb` re-stamps mod on upload and download, so `last_mod` alone would read every
+    /// re-stamp as a local change.
     pub last_local_mod: Option<i64>,
-    /// Last server USN observed during a successful sync.
-    ///
-    /// This is also the number the last upload wrote, so it pairs with
-    /// [`Self::last_mod`] to notice an upload another copy replaced.
     pub last_usn: i32,
-    /// Last media USN observed during a successful sync.
-    /// Last media USN observed during a successful sync.
     pub last_media_usn: i32,
-    /// Last media change USN whose files are all present locally.
-    ///
-    /// A refresh can stop part way through a large library. The next run starts
-    /// from this stamp instead of walking the whole manifest again.
     #[serde(default)]
     pub media_scan_usn: i32,
-    /// A media refill started and has not completed.
     #[serde(default)]
     pub media_refill_needed: bool,
-    /// Last successful sync time in Unix seconds.
+    /// Unix seconds.
     pub last_success: Option<i64>,
-    /// Number of consecutive failed attempts.
     pub failures: u32,
-    /// Structure stamp both copies shared at the last successful sync.
-    ///
-    /// When the two copies disagree on structure after both changed, this
-    /// stamp says which side moved: the side still carrying it kept the
-    /// shared structure, so the other side's structure can take the
-    /// replay. Absent on state written before it was recorded, and after
-    /// a restore clears it.
     #[serde(default)]
     pub last_scm: Option<i64>,
 }
@@ -114,11 +79,6 @@ impl fmt::Debug for SyncState {
 }
 
 impl SyncState {
-    /// Reads the state file, returning defaults when it does not exist.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the file cannot be read or has an unknown version.
     pub fn load(path: &Path) -> Result<Self> {
         let text = match fs::read_to_string(path) {
             Ok(text) => text,
@@ -171,11 +131,6 @@ fn restrict_permissions(_: &File) -> IoResult<()> {
     Ok(())
 }
 
-/// Stores a host key atomically while preserving the rest of the state.
-///
-/// # Errors
-///
-/// Returns an error when the state file cannot be read or written.
 pub fn set_host_key(path: &Path, key: &str) -> Result<()> {
     let mut state = SyncState::load(path)?;
     if state.host_key == key {
@@ -185,11 +140,6 @@ pub fn set_host_key(path: &Path, key: &str) -> Result<()> {
     state.save(path)
 }
 
-/// Clears the host key while keeping the last sync stamps.
-///
-/// # Errors
-///
-/// Returns an error when an existing state file cannot be read or written.
 pub fn clear_host_key(path: &Path) -> Result<()> {
     if !path.exists() {
         return Ok(());
@@ -199,13 +149,6 @@ pub fn clear_host_key(path: &Path) -> Result<()> {
     state.save(path)
 }
 
-/// Stores an explicitly configured endpoint atomically while preserving
-/// the rest of the state.
-///
-/// # Errors
-///
-/// Returns an error when the endpoint is not a usable URL, the state file
-/// cannot be read, or it cannot be written.
 pub fn set_endpoint(path: &Path, endpoint: &str) -> Result<()> {
     let normalized = normalize_endpoint_explicit(endpoint)?;
     let mut state = SyncState::load(path)?;
@@ -214,10 +157,4 @@ pub fn set_endpoint(path: &Path, endpoint: &str) -> Result<()> {
     }
     state.endpoint = normalized;
     state.save(path)
-}
-#[cfg(test)]
-mod tests {
-
-    // c4a0a817 and dfd7c28d: dropping a stamp field re-asked conflicts or
-    // lost edits, so every field must survive the file round trip.
 }

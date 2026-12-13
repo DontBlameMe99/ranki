@@ -1,5 +1,3 @@
-//! The confirmation dialog, the help sheet, and the rail's resize tooltip.
-
 use crate::theme::Pad;
 use crate::theme::Space;
 use rune::{
@@ -18,7 +16,6 @@ use crate::{
     theme::{self, Bordered, Rounding},
 };
 
-/// Dialogs and sheets owned by the shell.
 pub fn overlays(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     confirmation_dialog(state, layer);
     help_dialog(state, cx, layer);
@@ -149,8 +146,6 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
         .pad_x(Space::SECTION)
         .pad_b(Space::SECTION)
         .child(accept_button);
-    // A tag or a card front can arrive as one long word, and the dialog breaks
-    // its description at spaces only.
     Dialog::new("confirm", title)
         .preserve_focus_on_body_press(false)
         .description(breakable(&detail))
@@ -164,7 +159,6 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
         .build(&kit, layer);
 }
 
-/// Closes the sheet and drops a row that was still listening.
 pub fn close_help(state: &mut AppState) {
     state.help_open = false;
     state.nav.help_capture = None;
@@ -237,7 +231,6 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     layer.push(dialog.build(style, &kit));
 }
 
-/// The groups of rebindable shortcuts, then the keys the system owns.
 fn shortcut_sections(state: &AppState, colors: theme::Palette) -> Vec<El> {
     let mut sections = Vec::new();
     for group in Group::ALL {
@@ -269,7 +262,6 @@ fn group_heading(colors: theme::Palette, label: &str) -> El {
         .color(colors.overlay)
 }
 
-/// One shortcut: its name, its key, and the state of a rebind.
 fn shortcut_row(
     state: &AppState,
     colors: theme::Palette,
@@ -321,8 +313,6 @@ fn shortcut_row(
         line = line.child(keycap_button(colors, action, sequence));
     }
 
-    // Why a key did not bind takes a line of its own, so a long action name
-    // and a long holder name never squeeze the row's text out of the sheet.
     let mut row = col()
         .key(format!("help-row-{}", action.id()))
         .w_full()
@@ -337,8 +327,6 @@ fn shortcut_row(
     row
 }
 
-/// The keycap box every help row shares: its height, padding, rounding, and
-/// centering. `min_w` is the floor a fixed key's box keeps.
 fn keycap_shell(min_w: Option<f32>, fill: rune::Color) -> El {
     let mut shell = row()
         .h(24.0)
@@ -352,7 +340,6 @@ fn keycap_shell(min_w: Option<f32>, fill: rune::Color) -> El {
     }
     shell
 }
-/// The key that rebinds an action when pressed.
 fn keycap_button(colors: theme::Palette, action: Action, sequence: &str) -> El {
     let empty = sequence.is_empty();
     let ink = if empty {
@@ -382,8 +369,6 @@ fn keycap_button(colors: theme::Palette, action: Action, sequence: &str) -> El {
         action.label(),
         keycap_text(sequence)
     );
-    // The 44px outer row carries the press. The 24px keycap visual inside
-    // it stays the size a keycap reads at, on desktop and phone alike.
     row()
         .key(format!("help-key-{}", action.id()))
         .role("button")
@@ -407,7 +392,6 @@ fn keycap_button(colors: theme::Palette, action: Action, sequence: &str) -> El {
         )
 }
 
-/// The keycap a listening row shows until a key arrives.
 fn listening_keycap(colors: theme::Palette, action: Action) -> El {
     let shades = capture_shades(colors.mauve);
     components::pressable(
@@ -433,8 +417,6 @@ fn listening_keycap(colors: theme::Palette, action: Action) -> El {
     )
 }
 
-/// The refused keycap, showing the key another action already holds.
-/// The refused keycap, showing the key another action already holds.
 fn refused_keycap(colors: theme::Palette, sequence: &str) -> El {
     keycap_shell(Some(28.0), theme::alpha(colors.red, 0.12))
         .rim(colors.red)
@@ -453,8 +435,6 @@ fn refusal_text(colors: theme::Palette, reason: String) -> El {
         .help_when_truncated(reason)
 }
 
-/// The field a touch device types its sequence into. Keys land in the field,
-/// not in the sheet's key handler, so the soft keyboard can open.
 #[expect(
     clippy::too_many_arguments,
     reason = "the field needs its state, palette, action, and refused flag"
@@ -498,7 +478,6 @@ fn typed_field(
     field
 }
 
-/// The way back out of a listening row, for touch and pointer.
 fn cancel_capture(colors: theme::Palette) -> El {
     let shades = components::Shades {
         border: theme::alpha(colors.surface0, 0.0),
@@ -531,7 +510,6 @@ fn cancel_capture(colors: theme::Palette) -> El {
     )
 }
 
-/// The reset arrow a changed row shows, so a key can go back to its default.
 fn reset_button(
     state: &AppState,
     colors: theme::Palette,
@@ -577,7 +555,6 @@ fn keycap_text(sequence: &str) -> String {
     }
 }
 
-/// The fixed keys: focus movement and the Decks arrows, which cannot be rebound.
 fn system_section(colors: theme::Palette) -> El {
     let mut list = col()
         .w_full()
@@ -641,20 +618,12 @@ fn system_row(colors: theme::Palette, label: &str, key: &str) -> El {
         )
 }
 
-/// A zero-width space: the dialog's word wrap breaks at it and it draws nothing.
 const BREAK: char = '\u{200b}';
 
-/// A word this long can pass a dialog's width before word wrap finds a space.
 const LONG_WORD: usize = 24;
 
-/// Characters between the break opportunities a long word gets.
 const BREAK_EVERY: usize = 8;
 
-/// `detail` with a break opportunity inside every word too long to wrap.
-///
-/// The confirmation's description wraps at spaces, so a tag name or a card
-/// front without one runs past the panel. Shorter words are left alone, and
-/// the text on screen is unchanged: a zero-width space takes no room.
 fn breakable(detail: &str) -> String {
     detail
         .split(' ')
@@ -663,8 +632,6 @@ fn breakable(detail: &str) -> String {
         .join(" ")
 }
 
-/// One word, broken every [`BREAK_EVERY`] characters when it can outrun a
-/// dialog's width.
 fn breakable_word(word: &str) -> String {
     if word.chars().count() <= LONG_WORD {
         return word.to_owned();
@@ -681,10 +648,6 @@ fn breakable_word(word: &str) -> String {
     out
 }
 
-/// What a tag removal does, spelled out for the confirmation.
-///
-/// Removing a tag takes the tags under it with it, so the note count only
-/// speaks for the tag alone.
 fn removed_detail(name: &str, notes: usize, children: usize) -> String {
     if children > 0 {
         return format!(
@@ -698,7 +661,6 @@ fn removed_detail(name: &str, notes: usize, children: usize) -> String {
     }
 }
 
-/// What a delete of unused tags does, spelled out for the confirmation.
 fn unused_tags_detail(tags: usize) -> String {
     match tags {
         1 => String::from("1 tag that no note uses will be deleted."),
@@ -706,7 +668,6 @@ fn unused_tags_detail(tags: usize) -> String {
     }
 }
 
-/// Runs the action a confirmation dialog accepted.
 pub fn confirm(state: &mut AppState, tx: &mut Tx) {
     let Some(confirmation) = state.confirmation.take() else {
         return;

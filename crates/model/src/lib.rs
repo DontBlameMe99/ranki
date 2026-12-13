@@ -1,8 +1,3 @@
-//! Data model shared by storage, scheduling, import/export and the UI.
-//!
-//! Field names and numeric values mirror Anki's `collection.anki2` schema so
-//! records can be read and written without conversion loss.
-
 mod card;
 mod clock;
 pub mod cloze;
@@ -84,15 +79,12 @@ pub use store::StoreError;
 pub use store::TagUsage;
 pub use timing::Timing;
 
-/// Anki identifiers are 64-bit integers.
 pub type Id = i64;
 
-/// Separator between note fields in `notes.flds`.
 pub const FIELD_SEPARATOR: char = '\u{001f}';
 pub const DEFAULT_DECK_ID: Id = 1;
 pub const DEFAULT_MODEL_ID: Id = 1;
 
-/// The code `table` gives `value`, or `fallback` when it is not listed.
 pub(crate) fn code_of<T, C>(table: &[(T, C)], value: T, fallback: C) -> C
 where
     T: PartialEq + Copy,
@@ -106,7 +98,6 @@ where
     fallback
 }
 
-/// The variant `table` gives `code`, or `fallback` when it is not listed.
 pub(crate) fn enum_of<T, C>(table: &[(T, C)], code: C, fallback: T) -> T
 where
     T: Copy,

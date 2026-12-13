@@ -483,8 +483,6 @@ open class RuneView(
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_YES
         setAutofillHints(autofillHint)
 
-        // A fill moves focus to the other half of the login and back within one frame. That
-        // restart is not a new field, so the login that just filled is not offered again.
         val filledHere = ownFill && restart && autofillHint == prevHint && autofillVirtualId != 0
         val needNewSession = !wasEnabled || restart || prevHint != autofillHint || autofillVirtualId == 0
         if (needNewSession && !filledHere) {
@@ -877,8 +875,6 @@ open class RuneView(
         nativeFrame()
         if (!firstFrameDrawn) {
             firstFrameDrawn = true
-            // The frame reaches the surface on the next vsync. Close the cover then, not while
-            // the surface still holds its empty buffer.
             Choreographer.getInstance().postFrameCallback { onFirstFrame?.invoke() }
         }
     }
@@ -1187,7 +1183,6 @@ open class RuneView(
                 }
             }
         } catch (_: Throwable) {
-            // Fall back to URI segment when a provider refuses metadata queries.
         }
         return uri.lastPathSegment
             ?.substringAfterLast('/')

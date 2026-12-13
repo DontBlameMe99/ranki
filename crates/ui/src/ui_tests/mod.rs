@@ -1,6 +1,3 @@
-//! Behavior tests for the headless Rune UI. Real SQLite collections keep the
-//! store assertions honest; `rune::Runtime` supplies frames, pointers and keys.
-
 mod add_card;
 mod browse;
 mod decks;
@@ -28,7 +25,6 @@ use std::sync::{Arc, Mutex};
 
 type Rt = Runtime<State>;
 
-/// Enough time between key presses to clear the review grade debounce.
 const STEP: f64 = 0.2;
 
 struct Fixture {
@@ -88,7 +84,6 @@ fn seed(count: usize, save_settings: SettingsSaver) -> Result<Fixture, String> {
     })
 }
 
-/// A collection holding one type-in-the-answer card.
 fn typing_seed() -> Result<Fixture, String> {
     let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
     let path = dir.path().join("collection.anki2");
@@ -127,12 +122,10 @@ fn typing_seed() -> Result<Fixture, String> {
     })
 }
 
-/// A collection holding one Basic card, its question and answer as given.
 fn question_seed(question: &str, answer: &str) -> Result<Fixture, String> {
     fields_seed(&[(question, answer)])
 }
 
-/// A collection holding one Basic card per front and back pair, in order.
 fn fields_seed(notes: &[(&str, &str)]) -> Result<Fixture, String> {
     let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
     let path = dir.path().join("collection.anki2");
@@ -185,8 +178,6 @@ fn runtime_at(state: State, viewport: (f32, f32)) -> Rt {
 }
 
 fn runtime_in(mut state: State, viewport: (f32, f32), dark: bool) -> Rt {
-    // A test asserts on the collection right after an action, so the write
-    // lands before the action returns.
     state.browse.queue = Queue::inline();
     let mut rt = Runtime::new(state, view, viewport, Env::new(dark, 1.0));
     rt.poll = Some(poll);
@@ -218,7 +209,6 @@ fn click_key(rt: &mut Rt, key: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Clicks with modifiers held, as a Shift or Ctrl click arrives.
 fn click_key_with(rt: &mut Rt, key: &str, mods: Mods) -> Result<(), String> {
     let (x, y) = rt
         .find(key)

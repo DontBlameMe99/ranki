@@ -1,5 +1,3 @@
-//! Card-form page: header, field column, preview rail, save bar, and pickers.
-
 use ranki_model::NoteModel;
 use rune::{Cx, El, KeyEvent, TextCase, Tx, col, el, row, text};
 use rune_kit::{self as kit, ScrollBar, ScrollBarStyle};
@@ -27,7 +25,6 @@ use crate::theme::Pad;
 use crate::theme::Space;
 
 impl State {
-    /// The form, its toolbar, and the live preview.
     #[expect(
         clippy::too_many_lines,
         clippy::excessive_nesting,
@@ -57,8 +54,6 @@ impl State {
             content_width
         };
         let tabs = note_tabs(&state.models);
-        // An occlusion note leads with the markers and the picture, so its
-        // title comes from the fields the form shows.
         let first_title_field = if occlusion_mode { 2 } else { 0 };
         let title = add
             .edit
@@ -76,8 +71,6 @@ impl State {
                 }
             });
 
-        // The title and the deck button share the row: the title keeps half of
-        // it, or all of it once the button has to wrap below.
         let title_half = (content_width - s::HEADER_GAP.px()) / 2.0;
         let title_max = if title_half + s::HEADER_GAP.px() + s::DECK_MIN_W
             <= content_width
@@ -243,7 +236,6 @@ impl State {
             .scroll_bar_styled(ScrollBarStyle::from_kit(&kit))
     }
 
-    /// Deck picker and color picker surfaces.
     #[expect(
         clippy::unused_self,
         clippy::too_many_arguments,
@@ -279,8 +271,6 @@ impl State {
             layer.push(deck_popup(state, kit));
         }
         if state.add.color_picker.is_some() || state.add.link_picker.is_some() {
-            // The layer sits in the band the soft keyboard leaves, so the
-            // picker must fit that band rather than the whole window.
             let bottom = cx
                 .layout("root")
                 .map_or(state.height, |rect| rect[1] + rect[3]);

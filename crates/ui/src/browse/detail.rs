@@ -1,5 +1,3 @@
-//! Browse detail panel: the selected card's deck, key values, and fields.
-
 use crate::components::Tip;
 use rune::{El, ScrollSpec, TextStyle, col, row, text};
 
@@ -17,7 +15,6 @@ use super::metrics::{
 use crate::theme::Pad;
 use crate::theme::Space;
 
-/// The text style every key-value in the preview uses.
 const VALUE_STYLE: TextStyle = TextStyle::new(15.0, 400.0);
 
 impl super::State {
@@ -51,9 +48,7 @@ impl super::State {
             detail = detail.w_full().min_h(MOBILE_PREVIEW_MIN_HEIGHT);
         }
         detail = detail.max_h(max_height).scroll(ScrollSpec::default());
-        // The inset sits on the content, not the viewport: a scroll viewport
-        // sizes its scrollable height to its last child, so its own bottom
-        // padding would never show at the end of the scroll.
+        // Bottom padding sits on the content: a scroll viewport sizes to its last child and never shows its own bottom padding.
         let mut content = col()
             .key("browse-preview-content")
             .w_full()
@@ -186,7 +181,6 @@ impl super::State {
             .find(|entry| entry.id == card.note.model_id);
         let labels: &[String] =
             model.map_or(&[], |entry| entry.fields.as_slice());
-        // Image occlusion fields draw masks over a picture instead of text.
         let occlusion = model
             .filter(|entry| entry.is_image_occlusion())
             .map(|entry| {
@@ -216,9 +210,6 @@ impl super::State {
     }
 }
 
-/// The preview panel's place: stuck beside the table on a wide window. The
-/// stick belongs on the bar's wrapper, not the viewport: a sticky viewport
-/// paints over the bar its wrapper draws on top of it.
 fn preview_panel(scrolled: El, wide: bool) -> El {
     if wide {
         scrolled.sticky_top(PREVIEW_STICKY_TOP.px())
@@ -227,8 +218,6 @@ fn preview_panel(scrolled: El, wide: bool) -> El {
     }
 }
 
-/// One note field with the images it references, so a card preview shows what
-/// the card shows.
 #[expect(
     clippy::too_many_arguments,
     reason = "a field preview needs its index, label, value, palette, and width"
@@ -294,9 +283,6 @@ fn field_preview(
         .child(field_box)
 }
 
-/// The image behind the masks, drawn for the field that owns it: the mask
-/// field shows the card's occluded question, the picture field outlines every
-/// mask instead.
 #[expect(
     clippy::too_many_arguments,
     reason = "the drawn picture needs the body, field, palette, and width"
@@ -338,7 +324,6 @@ fn detail_label(label: &str, colors: theme::Palette) -> El {
         .margin_b(Space::GROUP)
 }
 
-/// A labelled value that spans the panel, as Deck and Tags do.
 fn fact(label: &str, value: El, colors: theme::Palette) -> El {
     col()
         .w_full()
@@ -347,7 +332,6 @@ fn fact(label: &str, value: El, colors: theme::Palette) -> El {
         .child(value)
 }
 
-/// The note's tags as chips.
 fn tag_row(tags: &[String], colors: theme::Palette) -> El {
     let mut row = row()
         .key("browse-preview-tags")
@@ -360,7 +344,6 @@ fn tag_row(tags: &[String], colors: theme::Palette) -> El {
     row
 }
 
-/// Field labels and values the preview draws, leaving out empty fields.
 fn fields_to_draw<'a>(
     labels: &'a [String],
     values: &'a [String],
@@ -373,7 +356,6 @@ fn fields_to_draw<'a>(
         .map(|(index, (label, value))| (index, label.as_str(), value.as_str()))
 }
 
-/// True when a field draws no text and no media, so the preview leaves it out.
 fn field_is_empty(value: &str) -> bool {
     plain_text(value).trim().is_empty()
         && card_view::media_refs(value).is_empty()
@@ -393,7 +375,6 @@ fn tag_chip(tag: &str, colors: theme::Palette) -> El {
         )
 }
 
-/// Two labelled values side by side, as the note type and due row lays out.
 #[expect(
     clippy::too_many_arguments,
     reason = "a pair names both values, keys, and the palette"

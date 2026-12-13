@@ -1,5 +1,4 @@
 #![expect(clippy::expect_used, reason = "test fixtures panic when setup fails")]
-//! Card-type compatibility tests for decoded note types and card generation.
 
 use std::path::PathBuf;
 

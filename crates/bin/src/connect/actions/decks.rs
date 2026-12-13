@@ -1,5 +1,3 @@
-//! Deck actions: listing, creating, renaming, and deleting decks.
-
 use ranki_model::Id;
 use ranki_model::Store;
 use ranki_storage::Collection;
@@ -62,8 +60,7 @@ fn named_deck_id(
                 .into()
         })
 }
-/// Resolves a deck by the `id` or `deck` param. Reads the full deck list
-/// so the empty Default deck stays reachable by name.
+// Reads the full deck list so the empty Default deck stays reachable by name.
 fn deck_id_param(store: &Collection, params: &Value) -> Result<Id, RpcError> {
     if let Some(id) = params.get("id").and_then(Value::as_i64) {
         return Ok(id);
@@ -118,10 +115,6 @@ pub fn get_deck_config(
     Ok(ranki_storage::preset_to_json(&preset))
 }
 
-/// Config paths this server writes through. A client that sends any other
-/// value back unchanged is echoing what `getDeckConfig` returned, so that
-/// passes. A changed value we cannot write is rejected by name instead of
-/// being dropped silently.
 const WRITTEN_CONFIG_PATHS: [&str; 6] = [
     "new.perDay",
     "rev.perDay",
@@ -131,7 +124,6 @@ const WRITTEN_CONFIG_PATHS: [&str; 6] = [
     "fsrsParams6",
 ];
 
-/// Stamped by the server on every write, so a client's copy is never a change.
 const SERVER_STAMPED_PATHS: [&str; 3] = ["id", "mod", "usn"];
 
 #[expect(
@@ -172,8 +164,6 @@ fn collect_unsupported(
     }
 }
 
-/// JSON equality that treats `1` and `1.0` as the same number, because a
-/// JavaScript or Go client round trip loses the fraction on whole floats.
 #[expect(
     clippy::float_cmp,
     reason = "whole floats must compare equal after a client round trip"
@@ -254,9 +244,6 @@ fn apply_config_name(
     text.clone_into(&mut preset.name);
     Ok(())
 }
-/// Writes the deck config fields a client sends through the preset store:
-/// the daily limits, the name, desired retention, and the FSRS weights.
-/// Any other changed field is rejected by name before anything is written.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "desired retention is stored as f32"

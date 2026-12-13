@@ -1,5 +1,3 @@
-//! Field and template ordinal remapping between two note types.
-
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 

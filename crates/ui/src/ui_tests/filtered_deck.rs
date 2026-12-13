@@ -1,12 +1,8 @@
-//! The filtered deck dialog: its ordering listbox, its buttons and what
-//! `Create deck` sends to the store.
-
 use super::{Fixture, STEP, click_key, no_save, seed};
 use crate::filtered_deck;
 use ranki_model::{FilteredDeck, FilteredOrder};
 use rune::TextEdit;
 
-/// A decks screen with the create dialog open on a search that matches cards.
 fn dialog() -> Result<Fixture, String> {
     let mut f = seed(1, no_save())?;
     f.rt.update(|state, _| {

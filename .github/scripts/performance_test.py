@@ -202,7 +202,6 @@ class GateTest(unittest.TestCase):
         ]
         ceiling = report([(name, budget, 10.0) for name, budget in names])
         head = copy.deepcopy(ceiling)
-        # The whole round ran about a fifth slower, on every workload but one.
         for result in head["results"]:
             result["median_ms"] = 12.0
             result["p95_ms"] = 12.1
@@ -226,7 +225,6 @@ class GateTest(unittest.TestCase):
         ]
         ceiling = report([(name, budget, 10.0) for name, budget in names])
         head = copy.deepcopy(ceiling)
-        # Four pairs are timer-noise dominated: a gap larger than any margin.
         for result in head["results"][:4]:
             result.update({
                 "median_ms": 12.0,
@@ -236,7 +234,6 @@ class GateTest(unittest.TestCase):
                 "max_gap_ms": 5.0,
                 "worst_gap_ms": 5.0,
             })
-        # The clean pair carries the only real regression.
         head["results"][-1].update({
             "median_ms": 11.5,
             "p95_ms": 11.6,

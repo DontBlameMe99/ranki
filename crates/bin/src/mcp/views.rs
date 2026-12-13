@@ -1,5 +1,3 @@
-//! Serialized projections of decks, cards, notes, and reviews for tool results.
-
 use ranki_model::Id;
 use rmcp::schemars;
 use rmcp::schemars::JsonSchema;

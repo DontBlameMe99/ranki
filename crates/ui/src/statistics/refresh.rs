@@ -1,6 +1,3 @@
-//! Cached screen data: the background read of the review log and the
-//! generations that keep a late result from landing.
-
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -13,10 +10,8 @@ use crate::app::{State as AppState, UiAction, now_secs};
 use super::Statistics;
 use super::aggregate::{FORECAST_DAYS, build_statistics_timed};
 
-/// Wake interval while a background read is in flight.
 const POLL_SECONDS: f64 = 0.05;
 
-/// One store read that fills the whole screen.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Snapshot {
     modified: i64,
@@ -93,10 +88,6 @@ fn commit(state: &mut AppState, snapshot: Snapshot) {
     cache.selected_bar = None;
 }
 
-/// Starts a background read of the review log when the cache is stale.
-///
-/// The small counters are filled inline so the first frame has data. The
-/// review log, which can be large, is read on a separate connection.
 pub fn refresh(state: &mut AppState, tx: &mut Tx) {
     poll(state);
     let now = now_secs();
@@ -134,7 +125,6 @@ pub fn refresh(state: &mut AppState, tx: &mut Tx) {
     poll_with_tx(state, tx);
 }
 
-/// Reads the statistics inline, for headless scenes and tests at t=0.
 pub fn refresh_now(state: &mut AppState) {
     let now = now_secs();
     let timing = timing_for(state, now);
@@ -149,7 +139,6 @@ pub fn refresh_now(state: &mut AppState) {
     }
 }
 
-/// Commits a finished background read, if it is still current.
 pub fn poll(state: &mut AppState) -> bool {
     let received = state
         .statistics
@@ -171,7 +160,6 @@ pub fn poll(state: &mut AppState) -> bool {
     true
 }
 
-/// Same as [`poll`], re-arming the wake while a read is still in flight.
 pub fn poll_with_tx(state: &mut AppState, tx: &mut Tx) -> bool {
     let changed = poll(state);
     if state.statistics.pending {
@@ -180,15 +168,12 @@ pub fn poll_with_tx(state: &mut AppState, tx: &mut Tx) -> bool {
     changed
 }
 
-/// Routes a statistics action.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "module contract takes the shared action enum"
 )]
 pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
     if let UiAction::SetStatsRange(range) = action {
-        // A new range rebuckets every chart, so the bar a tap picked no
-        // longer names the bar under its key.
         if state.statistics.range != range {
             state.statistics.selected_bar = None;
         }

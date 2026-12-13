@@ -38,21 +38,18 @@ use crate::text::rewrite_media_references;
 
 const MAX_MEDIA_FILENAME_LENGTH: usize = 120;
 
-/// A media file stored in a package.
 #[derive(Debug, Clone)]
 pub struct MediaEntry {
     pub name: String,
     pub bytes: Vec<u8>,
 }
 
-/// A filename change that must be applied to note fields.
 #[derive(Debug, Clone)]
 pub struct MediaRename {
     pub from: String,
     pub to: String,
 }
 
-/// Tracks media written during one import and removes it unless kept.
 #[derive(Debug, Default)]
 pub struct MediaCopy {
     renames: Vec<MediaRename>,
@@ -77,14 +74,12 @@ impl Drop for MediaCopy {
     }
 }
 
-/// A media file found in a media directory during export.
 #[derive(Debug, Clone)]
 pub struct MediaFile {
     pub name: String,
     pub path: PathBuf,
 }
 
-/// Normalizes a media filename the way Anki does.
 #[expect(
     clippy::manual_pattern_char_comparison,
     reason = "an array pattern matches a sequence, not either separator"
@@ -308,38 +303,17 @@ fn file_mtime(path: &Path) -> Result<i64, FormatError> {
         .map_err(|_| FormatError::new("media file time is out of range"))
 }
 
-/// A media file taken out of the folder, and where it waits.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PrunedMedia {
-    /// Where the file was.
     pub original: PathBuf,
-    /// Where it waits, so a removal can be undone.
     pub trashed: PathBuf,
-    /// The media row as it stood before the file was trashed, so undoing
-    /// the removal can put it back instead of leaving the tombstone.
     prior_row: Option<MediaRowBackup>,
 }
 
-/// The folder pruned media waits in, as Anki names it.
 pub fn trash_dir(media_dir: &Path) -> PathBuf {
     media_dir.with_file_name("media.trash")
 }
 
-/// Removes the media the deleted note's `fields` referred to and nothing else
-/// refers to any more.
-///
-/// An image or sound another note or a note type still names is kept, so a
-/// file shared between notes survives the deletion of one of them. The names
-/// come from the note as it was before it was deleted. The next media sync
-/// uploads the removals, so `AnkiWeb` drops the files too.
-///
-/// A file is moved into [`trash_dir`] rather than deleted, so undoing the
-/// removal can put it back.
-///
-/// # Errors
-///
-/// Returns an error when the collection cannot be read or a file that should
-/// go cannot be moved.
 pub fn remove_unused_media(
     collection: &Path,
     media_dir: &Path,
@@ -365,14 +339,10 @@ pub fn remove_unused_media(
     Ok(removed)
 }
 
-/// What a media check found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MediaCheck {
-    /// Names the collection refers to with no file on disk.
     pub missing: Vec<String>,
-    /// Files on disk nothing refers to. Static names are left out.
     pub unreferenced: Vec<String>,
-    /// Files whose bytes do not match the checksum the media database holds.
     pub checksum_mismatches: Vec<String>,
 }
 
@@ -385,12 +355,6 @@ impl MediaCheck {
     }
 }
 
-/// Reports missing files, unreferenced files, and checksum mismatches
-/// without changing anything.
-///
-/// # Errors
-///
-/// Returns an error when the collection or a media file cannot be read.
 pub fn check_media(
     collection: &Path,
     media_dir: &Path,
@@ -431,14 +395,6 @@ pub fn check_media(
     })
 }
 
-/// Moves every unreferenced file into the trash, as [`remove_unused_media`]
-/// does for one deleted note. Each media database row becomes a tombstone
-/// so the next media sync uploads the deletion. Files are
-/// trashed rather than deleted, so a caller can put them back.
-///
-/// # Errors
-///
-/// Returns an error when the collection cannot be read or a file cannot move.
 pub fn purge_unused_media(
     collection: &Path,
     media_dir: &Path,
@@ -453,7 +409,6 @@ pub fn purge_unused_media(
     Ok(removed)
 }
 
-/// The SHA1 of a file, read in chunks so a large file stays out of memory.
 fn sha1_file_hex(path: &Path) -> Result<String, FormatError> {
     let mut file = fs::File::open(path).map_err(io_error(format!(
         "cannot read media file {}",
@@ -477,7 +432,6 @@ fn sha1_file_hex(path: &Path) -> Result<String, FormatError> {
     Ok(encode_hex(&bytes))
 }
 
-/// Files whose bytes do not match the checksum the media database holds.
 fn checksum_mismatches(
     files: &[MediaFile],
     recorded: &HashMap<String, String>,
@@ -495,11 +449,6 @@ fn checksum_mismatches(
     Ok(mismatches)
 }
 
-/// Moves pruned files back where they were, for an undone removal.
-///
-/// # Errors
-///
-/// Returns an error when a file cannot be moved back.
 pub fn restore_media(pruned: &[PrunedMedia]) -> Result<(), FormatError> {
     for file in pruned {
         if file.original.exists() || !file.trashed.exists() {
@@ -531,7 +480,6 @@ pub fn restore_media(pruned: &[PrunedMedia]) -> Result<(), FormatError> {
     Ok(())
 }
 
-/// The distinct files in `media_dir` that the note's fields name.
 #[expect(
     clippy::excessive_nesting,
     reason = "each field contributes ordinary and LaTeX references"
@@ -557,10 +505,6 @@ fn named_files(media_dir: &Path, fields: &[String]) -> Vec<String> {
     names
 }
 
-/// Moves one file into the trash folder, as Anki does.
-///
-/// A name already in the trash is replaced, so the folder cannot grow a second
-/// copy of the same file.
 fn trash_file(
     media_dir: &Path,
     name: &str,
@@ -596,10 +540,6 @@ fn trash_file(
     }
 }
 
-/// True for the package media Anki copies without tracking a reference.
-///
-/// Anki imports every entry whose name starts with an underscore or `latex-`,
-/// whatever the collection says about it.
 pub fn is_static_media_name(name: &str) -> bool {
     name.starts_with('_') || name.starts_with("latex-")
 }
@@ -738,7 +678,6 @@ fn hash_suffix_name(preferred: &str, hash: &[u8; 20]) -> String {
     }
 }
 
-/// Matches media renames inside HTML and sound references.
 #[derive(Debug, Default)]
 pub struct ReferenceMatcher {
     renames: HashMap<String, String>,
@@ -794,7 +733,6 @@ impl ReferenceMatcher {
     }
 }
 
-/// Every byte escapes except the four RFC 3986 unreserved punctuation marks.
 const MEDIA_NAME_SET: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'_')
@@ -841,9 +779,7 @@ mod tests {
         assert_eq!(removed.len(), 1);
         assert!(!media_dir.join("stray.png").exists());
         assert!(removed[0].trashed.exists());
-        // The row becomes a tombstone (no checksum, dirty) so the next
-        // media sync uploads the deletion instead of fetching the file
-        // back from AnkiWeb.
+        // Tombstone (no checksum, dirty): the next media sync uploads the deletion instead of fetching the file back.
         let connection =
             rusqlite::Connection::open(media_db_path(&media_dir)).unwrap();
         let row: (Option<String>, i64, i64) = connection
@@ -854,7 +790,6 @@ mod tests {
             )
             .unwrap();
         assert_eq!(row, (None, 0, 1));
-        // Undoing the purge puts the file and its prior row back.
         super::restore_media(&removed).unwrap();
         assert!(media_dir.join("stray.png").exists());
         let row: (Option<String>, i64, i64) = connection

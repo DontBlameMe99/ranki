@@ -12,7 +12,6 @@
     clippy::type_complexity,
     reason = "the card pipeline and Rune view builders favor direct trees and plain data"
 )]
-//! Card bodies: note fields turned into drawable blocks.
 
 mod content;
 mod css;

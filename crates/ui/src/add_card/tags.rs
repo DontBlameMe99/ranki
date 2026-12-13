@@ -1,5 +1,3 @@
-//! Tags: chips, the tag entry field, and its suggestion popup.
-
 use crate::components::Tip;
 use rune::{Color, El, Key, KeyEvent, Tx, col, row, text};
 use rune_kit as kit;
@@ -17,7 +15,6 @@ use crate::theme::Space;
 
 const TAG_LIMIT: usize = 6;
 
-/// Moves completed words out of the tag field and into chips.
 pub(super) fn sync_tags(state: &mut AppState) {
     components::tags::sync(&mut state.add.tags, &mut state.add.tag_chips);
     state.add.tag_suggestion = 0;
@@ -86,7 +83,6 @@ pub(super) fn tag_key(state: &mut AppState, event: &KeyEvent) -> bool {
     }
 }
 
-/// Tag chips and the entry field.
 pub(super) fn tags_group(
     state: &AppState,
     kit: &kit::Kit,
@@ -144,7 +140,6 @@ pub(super) fn tags_group(
     )
 }
 
-/// Suggestions for the tag being typed, anchored to the tag input.
 pub(super) fn tag_popup(state: &AppState) -> Option<El> {
     let suggestions = tag_suggestions(state);
     if suggestions.is_empty() {

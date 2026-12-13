@@ -1,10 +1,3 @@
-//! Rescheduling a deck subtree after retention or weight changes.
-//!
-//! Each review card with memory state gets a due recomputed from its last
-//! review under its deck preset. Changed cards are written with a
-//! Rescheduled log entry in one transaction. Deck counters stay untouched,
-//! because a rescheduled card remains a review card.
-
 use crate::records::insert_revlog_row;
 use ranki_model::Id;
 use ranki_model::Settings;
@@ -19,13 +12,6 @@ use crate::conn::backend;
 use crate::ids::fresh_revlog_id;
 
 impl Collection {
-    /// Reschedules every card in a deck subtree that gains a new due.
-    ///
-    /// Returns how many cards changed.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection or its cards cannot be
-    /// read or written.
     pub fn reschedule_deck_cards(
         &mut self,
         deck_id: Id,

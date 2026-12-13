@@ -1,5 +1,3 @@
-//! The exam date picker: a month grid of selectable days.
-
 use crate::components::Tip;
 use chrono::Datelike as _;
 use rune::Cursor;
@@ -32,11 +30,6 @@ const ROW_HEIGHT: f32 = 30.0;
 const GAP: Space = Space::INLINE;
 const WEEKDAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
-/// The picker block: the month header, the weekday row, six weeks and the
-/// chosen date. The grid fills the width it is given, so every cell stays a
-/// comfortable tap target at phone width. On a phone the sheet gives the
-/// grid the full window width and the rows and steppers grow to the touch
-/// target.
 #[expect(
     clippy::too_many_arguments,
     reason = "a picker is its state, palette, today and form factor"

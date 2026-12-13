@@ -1,5 +1,3 @@
-//! The blocking sync-conflict dialog.
-
 use rune::{Cx, El, Tx, col, text};
 
 use crate::{
@@ -11,8 +9,6 @@ use crate::{
 
 use super::actions::{cancel_sync, resolve_conflict, sign_out};
 
-/// The conflict dialog. It draws above every other layer while a conflict
-/// waits, and closing it does nothing: the user picks a copy first.
 pub(super) fn overlays(
     state: &AppState,
     cx: &Cx<AppState>,
@@ -41,7 +37,6 @@ pub(super) fn overlays(
     layer.push(dialog.build(style, &kit));
 }
 
-/// The dialog subtext, one short sentence like every other dialog here.
 const fn detail() -> &'static str {
     "AnkiWeb and this device differ. One replaces the other."
 }
@@ -80,8 +75,6 @@ fn body(state: &AppState, style: theme::Style) -> El {
     body
 }
 
-/// The two copies as equal choices: neither starts out emphasized as primary, and
-/// neither takes the keyboard default focus.
 fn footer(state: &AppState, style: theme::Style) -> El {
     if state.sync.running.is_some() {
         if state.sync.cancelling {
@@ -100,8 +93,6 @@ fn footer(state: &AppState, style: theme::Style) -> El {
         });
         return components::modal_actions(vec![cancel]);
     }
-    // A rejected key fails both choices the same way, so signing out to a
-    // fresh sign-in replaces them until the key is replaced.
     if state.sync.auto_disabled {
         let sign_out_button = components::dialog_button(
             style,

@@ -1,5 +1,3 @@
-//! `AnkiWeb` sync: sign-in, progress, conflicts, and the state file.
-
 mod actions;
 mod flow;
 mod job;
@@ -24,12 +22,10 @@ pub use self::actions::{handle, seed_signed_in_for_scene};
 pub use self::flow::{adopt_startup, focus, foreground, poll, start};
 pub use self::panel::view;
 
-/// Reads the local sync state without changing it.
 pub fn read_state(state_path: &Path) -> Option<SyncState> {
     SyncState::load(state_path).ok()
 }
 
-/// The step a running sync is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SyncActivity {
     SigningIn,
@@ -67,7 +63,6 @@ pub const fn should_auto_sync(
     enabled && auto && signed_in && !busy && !conflicted
 }
 
-/// Window-local sync state. The background thread writes only to `shared`.
 #[expect(
     clippy::struct_excessive_bools,
     reason = "these independent flags mirror the sync client's own state"
@@ -76,18 +71,13 @@ pub struct State {
     pub username: TextEdit,
     pub password: TextEdit,
     pub signed_in: bool,
-    /// Set when a configured key file cannot supply a usable key.
     pub auto_disabled: bool,
     pub running: Option<SyncActivity>,
     pub media: Option<MediaProgress>,
-    /// When the next media attempt falls due after a failure.
     pub media_retry: Option<f64>,
-    /// Media attempts made since the last success.
     pub media_attempts: u8,
     pub conflict: Option<String>,
-    /// A cancel was asked for and the worker has not answered yet.
     pub cancelling: bool,
-    /// Failure from the last attempt, kept after the toast fades.
     pub error: Option<String>,
     pub last_success: Option<i64>,
     pub sync_run: Arc<SyncRun>,
@@ -96,8 +86,6 @@ pub struct State {
     shared: Arc<Mutex<Shared>>,
     deadline: Option<f64>,
     completed_at: Option<f64>,
-    /// A return to the app still owes a sync, held back by a run in flight or
-    /// an import.
     owed: bool,
     initialized: bool,
 }
@@ -166,7 +154,6 @@ mod fixture {
 
     use crate::app::{Launch, State as AppState};
 
-    /// A window on a fresh collection, with sync and auto sync turned on.
     pub(super) fn window(root: &Path) -> AppState {
         let store = Collection::create(&root.join("collection.anki2"))
             .expect("test collection");

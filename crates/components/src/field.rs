@@ -1,9 +1,3 @@
-//! The one search bar every screen uses.
-//!
-//! A search bar is the same row everywhere: one icon, one field, and an
-//! optional keycap, on the raised surface. The field gives way to the row and
-//! the label truncates, so a long query never widens the bar past its width.
-
 use std::sync::Arc;
 
 use rune::{
@@ -24,18 +18,14 @@ use crate::icons;
 use super::badge::{icon, keycap};
 use super::tip::Tip;
 
-/// The search field's text size.
 const SEARCH_TEXT: TextStyle = TextStyle::new(15.0, 400.0);
-/// The space an icon keeps from the field's edges.
 const ICON_PAD: Space = Space::RELATED;
 
 type Edit<S> = Arc<dyn for<'b> Fn(&'b mut S) -> &'b mut TextEdit + 'static>;
 type Change<S> = Arc<dyn Fn(&mut S, &mut Tx) + 'static>;
 
-/// The bar's width when it shows the `/` keycap.
 pub const SEARCH_WIDTH: f32 = 320.0;
 
-/// A search bar: an icon, a single-line field, and a keycap.
 pub struct SearchBar<'a, S: 'static> {
     style: Style,
     key: String,
@@ -48,8 +38,6 @@ pub struct SearchBar<'a, S: 'static> {
 }
 
 impl<'a, S: 'static> SearchBar<'a, S> {
-    /// The bar for the field `input`, keyed `key`. A mobile bar fills its row
-    /// and drops the keycap, since a phone has no `/` key to press.
     #[must_use]
     #[expect(
         clippy::too_many_arguments,
@@ -73,23 +61,18 @@ impl<'a, S: 'static> SearchBar<'a, S> {
         }
     }
 
-    /// The leading glyph. A search bar shows a magnifier unless it asks for
-    /// another mark.
     #[must_use]
     pub const fn glyph(mut self, glyph: &'static Icon) -> Self {
         self.glyph = glyph;
         self
     }
 
-    /// The grey words the empty field shows, so a screen can teach its query
-    /// language without a tooltip.
     #[must_use]
     pub const fn hint(mut self, hint: &'static str) -> Self {
         self.hint = hint;
         self
     }
 
-    /// Binds the field to the app's own text edit.
     #[must_use]
     pub fn on_edit(
         mut self,
@@ -99,7 +82,6 @@ impl<'a, S: 'static> SearchBar<'a, S> {
         self
     }
 
-    /// Runs after every edit, so the screen can refresh what it shows.
     #[must_use]
     pub fn on_change(
         mut self,
@@ -109,13 +91,11 @@ impl<'a, S: 'static> SearchBar<'a, S> {
         self
     }
 
-    /// The bar, its icon, its field, and its keycap.
     #[must_use]
     pub fn build(self) -> El {
         let colors = self.style.colors;
         let input_key = format!("{}-input", self.key);
-        // The edit binding belongs on the field itself: Rune keeps the access
-        // on the element that owns the input, not on the row around it.
+        // Rune keeps accessibility on the element that owns the input, not the row around it.
         let mut field = text_input(self.input, SEARCH_TEXT)
             .key(input_key.clone())
             .label("Search")
@@ -133,9 +113,6 @@ impl<'a, S: 'static> SearchBar<'a, S> {
             let hook = move |state: &mut S, tx: &mut Tx| change(state, tx);
             field = field.on_input_change(hook);
         }
-        // A press anywhere on the bar focuses the field, icon and keycap
-        // included. The field keeps its own press, so caret placement on the
-        // text itself is untouched.
         let shell = row()
             .key(self.key.clone())
             .h(BUTTON_HEIGHT)
@@ -163,16 +140,11 @@ impl<'a, S: 'static> SearchBar<'a, S> {
     }
 }
 
-/// A one point divider that fills its row.
 #[must_use]
 pub fn divider(color: rune::Color) -> El {
     el().w_full().h(1.0).fill(color)
 }
 
-/// A single-line field under its label, with an optional tip for the label.
-///
-/// The field's own name defaults to the label; a screen whose field is named
-/// otherwise in assistive technology passes [`Self::input_label`].
 pub struct LabelledField<'a, S: 'static> {
     kit: &'a kit::Kit,
     label: &'a str,
@@ -185,7 +157,6 @@ pub struct LabelledField<'a, S: 'static> {
 }
 
 impl<'a, S: 'static> LabelledField<'a, S> {
-    /// The field for `edit`, under `label`.
     #[must_use]
     pub const fn new(
         kit: &'a kit::Kit,
@@ -204,28 +175,24 @@ impl<'a, S: 'static> LabelledField<'a, S> {
         }
     }
 
-    /// The name the input itself carries, when it differs from the label.
     #[must_use]
     pub const fn input_label(mut self, input_label: &'a str) -> Self {
         self.input_label = input_label;
         self
     }
 
-    /// The tip the label's hover shows.
     #[must_use]
     pub const fn help(mut self, help: &'static str) -> Self {
         self.help = Some(help);
         self
     }
 
-    /// The grey words the empty field shows.
     #[must_use]
     pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
         self.placeholder = Some(placeholder.into());
         self
     }
 
-    /// Binds the field to the state's own text edit.
     #[must_use]
     pub fn on_edit(
         mut self,
@@ -235,7 +202,6 @@ impl<'a, S: 'static> LabelledField<'a, S> {
         self
     }
 
-    /// Runs after every edit, so the screen can refresh what it shows.
     #[must_use]
     pub fn on_change(
         mut self,
@@ -245,7 +211,6 @@ impl<'a, S: 'static> LabelledField<'a, S> {
         self
     }
 
-    /// The labelled field, wrapped so a tap on the label focuses it.
     #[must_use]
     pub fn build(self) -> El {
         let mut input = kit::TextInput::new(self.edit)
@@ -274,8 +239,6 @@ impl<'a, S: 'static> LabelledField<'a, S> {
     }
 }
 
-/// A one-line input in its box. The key sits on the text itself, so a press
-/// focuses the field. `rim` is the box's border color.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,
