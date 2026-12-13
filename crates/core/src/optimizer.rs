@@ -1,4 +1,4 @@
-//! Dependency-free FSRS optimizer and auto-optimization trigger policy.
+//! FSRS optimizer and auto-optimization trigger policy.
 //!
 //! Anki only optimizes when the user opens deck options and clicks Optimize.
 //! Ranki deliberately simplifies this: auto optimization runs on session
@@ -18,6 +18,9 @@
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
+use rand::SeedableRng as _;
+use rand::rngs::StdRng;
+use rand::seq::SliceRandom as _;
 use ranki_model::{Rating, RevLogKind};
 
 use crate::fsrs::{ANKI_DEFAULT_PARAMS, FsrsParams};
@@ -300,34 +303,6 @@ fn learning_rate(epoch: u32) -> f64 {
     LEARNING_RATE * 0.5 * (1.0 + (PI * progress).cos())
 }
 
-struct Rng(u64);
-
-impl Rng {
-    const fn new(seed: u64) -> Self {
-        Self(seed)
-    }
-
-    const fn next_u64(&mut self) -> u64 {
-        let mut state = self.0;
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        self.0 = state;
-        state
-    }
-}
-
-fn shuffle<T>(items: &mut [T], rng: &mut Rng) {
-    for index in (1..items.len()).rev() {
-        let span = u64::from(u32::try_from(index).unwrap_or(u32::MAX))
-            .saturating_add(1);
-        let pick =
-            usize::try_from(rng.next_u64().checked_rem(span).unwrap_or(0))
-                .unwrap_or(0);
-        items.swap(index, pick);
-    }
-}
-
 fn fit(
     items: &[TrainingItem],
     current: &FsrsParams,
@@ -335,10 +310,10 @@ fn fit(
 ) -> FsrsParams {
     let mut weights = *current.weights();
     let mut order = items.to_vec();
-    let mut rng = Rng::new(RANDOM_SEED);
+    let mut rng = StdRng::seed_from_u64(RANDOM_SEED);
     let decay = f64::from(current.decay());
     for epoch in 0..EPOCHS {
-        shuffle(&mut order, &mut rng);
+        order.shuffle(&mut rng);
         let rate = learning_rate(epoch);
         for batch in order.chunks(BATCH_SIZE) {
             let gradient = batch_gradient(batch, &weights, factor, decay);
