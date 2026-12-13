@@ -48,6 +48,10 @@ pub fn change_deck(
 
 /// Applies `mutate` to each distinct existing card in `params`, skipping
 /// ids with no card, then writes the batch back once.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the batch takes its store, params, stamp, and mutation"
+)]
 fn mutate_cards(
     store: &mut Collection,
     params: &Value,

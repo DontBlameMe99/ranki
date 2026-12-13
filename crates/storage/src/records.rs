@@ -1117,6 +1117,7 @@ fn infer_cloze_tags(model: &mut NoteModel) {
     }
 }
 
+#[must_use]
 pub fn text(raw: Value) -> String {
     match raw {
         Value::Text(value) => value,

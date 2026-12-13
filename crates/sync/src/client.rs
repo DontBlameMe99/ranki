@@ -20,6 +20,7 @@ use std::fmt;
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::result::Result as StdResult;
 use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
@@ -2237,9 +2238,7 @@ fn is_server_error(status: u16) -> bool {
     (500..600).contains(&status)
 }
 
-fn clock_seen(
-    value: std::result::Result<i64, ranki_model::ClockError>,
-) -> Result<i64> {
+fn clock_seen(value: StdResult<i64, ranki_model::ClockError>) -> Result<i64> {
     value.map_err(|clock_error| match clock_error {
         ranki_model::ClockError::BeforeEpoch(error) => {
             SyncError::State(error.to_string())

@@ -413,6 +413,10 @@ pub fn tag_ink(hue: Color, colors: Palette) -> Color {
 /// How tall one chart bar stands: `count` scaled against the busiest
 /// day's `peak`, rounded, never below `min_height`, and `min_height`
 /// itself for an empty day or an empty chart.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a bar height needs its count, peak, and both height bounds"
+)]
 #[must_use]
 pub fn bar_height(
     count: usize,

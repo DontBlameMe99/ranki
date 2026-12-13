@@ -197,8 +197,8 @@ pub fn toggle_row(
     use crate::theme::Space;
     use std::sync::Arc;
 
-    let toggle = Arc::new(toggle);
-    let row_toggle = Arc::clone(&toggle);
+    let shared = Arc::new(toggle);
+    let row_toggle = Arc::clone(&shared);
     // The whole labelled row is the tap target. The switch track alone is
     // 52x32, under the 44px floor, and its label is the bigger target.
     rune::row()
@@ -215,7 +215,7 @@ pub fn toggle_row(
             rune_kit::Switch::new(on)
                 .label(label)
                 .hide_label()
-                .on_toggle_tx(move |state, tx| toggle(state, tx))
+                .on_toggle_tx(move |state, tx| shared(state, tx))
                 .build(kit)
                 .cursor(Cursor::Pointer)
                 .key(key.into()),

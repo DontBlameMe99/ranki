@@ -286,9 +286,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
         .child(order_select(state, &kit, &mut popups, order_width))
         .child(components::toggle_row(
             &kit,
-            format!(
-                "filtered-deck-toggle-Reschedule cards based on my answers"
-            ),
+            "filtered-deck-toggle-Reschedule cards based on my answers",
             "Reschedule cards based on my answers",
             text("Reschedule cards based on my answers")
                 .font(theme::text_style(14.0, 400.0))
