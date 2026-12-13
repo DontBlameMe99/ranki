@@ -75,7 +75,6 @@ wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "cf420da3df44f4900
 naga = { git = "https://github.com/anomalyco/rune", rev = "cf420da3df44f490039f8c0a01380ce256377b5d" }
 accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "cf420da3df44f490039f8c0a01380ce256377b5d" }
 accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "cf420da3df44f490039f8c0a01380ce256377b5d" }
-accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "cf420da3df44f490039f8c0a01380ce256377b5d" }
 
 [workspace.lints.rust]
 unsafe_code      = "deny"
