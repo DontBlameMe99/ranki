@@ -282,7 +282,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     concurrency:
-      group: cachix-mutation
+      # Only a job that pushes mutates the cache. Pull requests queue
+      # under their own ref instead of behind a full build on main.
+      group: ${{ github.event_name == 'pull_request' && format('flake-check-{0}', github.ref) || 'cachix-mutation' }}
       queue: max
     steps:
       # A manual run can name another ref here, for example the latest
@@ -299,10 +301,18 @@ jobs:
             extra-substituters = https://ranki.cachix.org
             extra-trusted-public-keys = ranki.cachix.org-1:HdY7BA6Tc2OMjMlsT/G37gVMOcPPCdRNs5FDX+SRP5k=
 
+      # A pull request never pushes to the cache, so a full build there
+      # would only repeat the build on main after the merge. The dry run
+      # evaluates the package and its whole derivation graph instead. The
+      # vendor hash has its own job above, and the jobs above compile and
+      # test the code itself.
+      - name: Evaluate the package
+        if: github.event_name == 'pull_request'
+        run: nix build .#packages.x86_64-linux.default --dry-run --no-link
+
       # Pulls from the cache on every event. The push step below is the
-      # only step that uploads, and it does not run on pull requests, so a
-      # pull request runner never receives the cache token and cannot push
-      # no matter what its build produces. Pushes are explicit and final:
+      # only step that uploads, and it does not run on pull requests.
+      # Pushes are explicit and final:
       # one `cachix push` of ./result after the build, uploading its closure
       # minus paths the cache already holds, then a pin for the kept root.
       # The daemon mode this replaces pushed every path as it was built,
@@ -310,7 +320,9 @@ jobs:
       # deps-only build rode along inside another path's closure even
       # though pushFilter excluded them by name, so each lockfile change
       # added well over a gigabyte to a cache capped at 5 GiB.
-      - run: nix build .#packages.x86_64-linux.default --print-build-logs -o result
+      - name: Build the package
+        if: github.event_name != 'pull_request'
+        run: nix build .#packages.x86_64-linux.default --print-build-logs -o result
 
       - name: Push the package to the cache
         if: github.event_name != 'pull_request'
