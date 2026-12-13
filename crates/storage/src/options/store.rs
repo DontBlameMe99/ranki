@@ -202,11 +202,23 @@ pub fn write_deck_with_layout(
     deck: &EffectiveDeck,
     normalized: bool,
 ) -> Result<(), StoreError> {
+    let stamp = crate::col::stamp_from(&crate::col::read_stamps(conn)?)?;
+    write_deck_stamped(conn, deck, normalized, &stamp, stamp.scm)
+}
+
+/// Writes one deck with a caller-computed stamp, so a burst of counter
+/// writes in one transaction reads the stamps once and can keep the
+/// schema stamp untouched instead of restoring it afterwards.
+pub fn write_deck_stamped(
+    conn: &Connection,
+    deck: &EffectiveDeck,
+    normalized: bool,
+    stamp: &crate::col::ColStamp,
+    scm: i64,
+) -> Result<(), StoreError> {
     if normalized {
         let (common, kind) = deck_to_proto(deck);
         atomic_write(conn, |conn| {
-            let stamp =
-                crate::col::stamp_from(&crate::col::read_stamps(conn)?)?;
             let updated = conn
                 .execute(
                     "UPDATE decks SET name = ?1, mtime_secs = ?2, usn = ?3, common = ?4, kind = ?5 WHERE id = ?6",
@@ -225,7 +237,7 @@ pub fn write_deck_with_layout(
             }
             conn.execute(
                 "UPDATE col SET mod = ?1, scm = ?2 WHERE id = 1",
-                params![stamp.modified, stamp.scm],
+                params![stamp.modified, scm],
             )
             .map_err(crate::backend)?;
             Ok(())
@@ -233,7 +245,6 @@ pub fn write_deck_with_layout(
         return Ok(());
     }
     atomic_write(conn, |conn| {
-        let stamp = crate::col::stamp_from(&crate::col::read_stamps(conn)?)?;
         let decks_text = records::read_col_decks(conn)?;
         let mut decks = parse_json(&decks_text, "decks")?;
         let Some(object) = decks.as_object_mut() else {
@@ -252,7 +263,7 @@ pub fn write_deck_with_layout(
             .map_err(|error| invalid(error.to_string()))?;
         conn.execute(
             "UPDATE col SET mod = ?1, scm = ?2, decks = ?3 WHERE id = 1",
-            params![stamp.modified, stamp.scm, json],
+            params![stamp.modified, scm, json],
         )
         .map_err(crate::backend)?;
         Ok(())

@@ -111,6 +111,22 @@ pub fn open_collection_read_only(
     open_with_collations(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
 }
 
+/// Opens an export snapshot: a temp file whose contents only matter
+/// until the package is written, so journal and sync durability that
+/// a real collection pays for would be pure cost here.
+pub fn open_snapshot_collection(
+    path: &Path,
+) -> Result<Connection, FormatError> {
+    let connection = open_collection(path)?;
+    connection
+        .pragma_update(None, "journal_mode", "MEMORY")
+        .map_err(db_error("cannot configure collection snapshot"))?;
+    connection
+        .pragma_update(None, "synchronous", "OFF")
+        .map_err(db_error("cannot configure collection snapshot"))?;
+    Ok(connection)
+}
+
 fn open_with_collations(
     path: &Path,
     flags: rusqlite::OpenFlags,

@@ -18,6 +18,7 @@ use crate::col::Graves;
 use crate::col::col_mod;
 use crate::col::col_stamp;
 use crate::col::ensure_due_indexes;
+use crate::col::legacy_scheduler_v1;
 use crate::col::read_stamps;
 use crate::col::update_col;
 use crate::col::upgrade_scheduler_v2;
@@ -116,6 +117,8 @@ use std::cell::OnceCell;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::ffi::OsString;
+use std::fs;
 use std::fs::File;
 use std::io;
 use std::path::Path;
@@ -1550,6 +1553,15 @@ impl Collection {
                 path.display()
             )));
         }
+        // Fast path: with no WAL content to recover and no legacy
+        // scheduler to migrate, the file reads in place and every
+        // read-only command skips copying the whole collection. Any
+        // doubt falls through to the copy path below.
+        if wal_absent_or_empty(path)
+            && let Ok(collection) = Self::open_in_place_read_only(path)
+        {
+            return Ok(collection);
+        }
         let name = path.file_name().ok_or_else(|| {
             invalid(format!("invalid collection path: {}", path.display()))
         })?;
@@ -1632,6 +1644,42 @@ impl Collection {
         })
     }
 
+    /// Opens the collection in place, read-only. Only called when no
+    /// WAL content waits to be recovered and the scheduler needs no
+    /// migration, because both of those the copy path handles instead.
+    fn open_in_place_read_only(path: &Path) -> Result<Self, StoreError> {
+        let conn =
+            Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(backend)?;
+        conn.set_prepared_statement_cache_capacity(64);
+        conn.execute_batch("PRAGMA query_only = ON;")
+            .map_err(backend)?;
+        register_collations(&conn)?;
+        register_functions(&conn)?;
+        if !records::table_exists(&conn, "col")? {
+            return Err(invalid(format!(
+                "not an Anki collection: {}",
+                path.display()
+            )));
+        }
+        if legacy_scheduler_v1(&conn)? {
+            return Err(invalid("legacy scheduler needs the copy path"));
+        }
+        Ok(Self {
+            conn,
+            scratch: None,
+            path: path.to_path_buf(),
+            read_only: true,
+            created: OnceCell::new(),
+            timing_config: RefCell::new(None),
+            timing_now: Cell::new([None, None]),
+            options_cache: RefCell::new(None),
+            preset_cache: RefCell::new(None),
+            tags_cache: RefCell::new(None),
+            exam_empty_at: Cell::new(None),
+            layout_normalized: Cell::new(None),
+        })
+    }
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -1739,6 +1787,18 @@ params![stamp.modified, stamp.scm, json],
     }
 }
 
+/// True when no WAL sidecar carries uncheckpointed content, so a
+/// read-only open sees the whole database.
+fn wal_absent_or_empty(path: &Path) -> bool {
+    let Some(name) = path.file_name() else {
+        return true;
+    };
+    let mut wal_name = OsString::from(name);
+    wal_name.push("-wal");
+    let wal_path = path.with_file_name(wal_name);
+    !wal_path.exists()
+        || fs::metadata(&wal_path).is_ok_and(|meta| meta.len() == 0)
+}
 #[cfg(unix)]
 pub(crate) fn scratch_dir() -> io::Result<tempfile::TempDir> {
     use std::fs::Permissions;

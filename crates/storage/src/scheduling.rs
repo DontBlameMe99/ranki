@@ -6,7 +6,7 @@
 use crate::Collection;
 use crate::anki;
 use crate::answers::adjust_deck_counts;
-use crate::answers::card_revision;
+use crate::answers::card_revision_full;
 use crate::answers::write_card_row;
 use crate::answers::write_review;
 use crate::col::col_mod;
@@ -475,7 +475,9 @@ impl Collection {
     pub(crate) fn layout_normalized(&self) -> Result<bool, StoreError> {
         let schema_version: i64 = self
             .conn
-            .pragma_query_value(None, "schema_version", |row| row.get(0))
+            .prepare_cached("PRAGMA schema_version")
+            .map_err(backend)?
+            .query_row([], |row| row.get(0))
             .map_err(backend)?;
         if let Some((cached_version, value)) = self.layout_normalized.get()
             && cached_version == schema_version
@@ -535,8 +537,8 @@ impl Collection {
     ) -> Result<(), StoreError> {
         let today = self.timing(anki::now_secs()?)?.days_elapsed;
         let pre_mod = col_mod(&self.conn)?;
-        let (cached_decks, _) = self.queue_options()?;
-        let cached_presets = self.cached_presets(pre_mod)?;
+        let (cached_decks, cached_presets) =
+            self.queue_options_strict_at(pre_mod)?;
         let cached_normalized = self.layout_normalized()?;
         let transaction = self
             .conn
@@ -567,6 +569,7 @@ impl Collection {
                 &mut decks,
                 &presets,
                 normalized,
+                None,
             )?;
         }
         let new_mod = read_stamps(&transaction)?.modified;
@@ -582,8 +585,8 @@ impl Collection {
     ) -> Result<AppliedReview, StoreError> {
         let today = self.timing(anki::now_secs()?)?.days_elapsed;
         let pre_mod = col_mod(&self.conn)?;
-        let (cached_decks, _) = self.queue_options()?;
-        let cached_presets = self.cached_presets(pre_mod)?;
+        let (cached_decks, cached_presets) =
+            self.queue_options_strict_at(pre_mod)?;
         let cached_normalized = self.layout_normalized()?;
         let transaction = self
             .conn
@@ -603,11 +606,14 @@ impl Collection {
                 options::normalized(&transaction)?,
             )
         };
-        let current = card_revision(&transaction, decision.card.id)?;
-        if current != Some((decision.expected_modified, decision.expected_usn))
+        let current = card_revision_full(&transaction, decision.card.id)?;
+        let expected = (decision.expected_modified, decision.expected_usn);
+        if current.is_none_or(|(modified, usn, ..)| (modified, usn) != expected)
         {
             return Err(invalid("card changed since it was loaded"));
         }
+        let known_previous =
+            current.map(|(_, _, queue, did, odid)| (queue, did, odid));
         let usn = update_col(&transaction, false)?;
         let applied = write_review(
             &transaction,
@@ -618,6 +624,7 @@ impl Collection {
             &mut decks,
             &presets,
             normalized,
+            known_previous,
         )?;
         let new_mod = read_stamps(&transaction)?.modified;
         transaction.commit().map_err(backend)?;

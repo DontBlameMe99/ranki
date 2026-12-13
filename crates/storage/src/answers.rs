@@ -1,6 +1,7 @@
 use crate::anki;
 use crate::col::next_stamp;
 use crate::col::read_stamps;
+use crate::col::stamp_from;
 use crate::col::update_col;
 use crate::conn::backend;
 use crate::conn::invalid;
@@ -12,6 +13,7 @@ use crate::queue::restore_queue;
 use crate::records::CARD_COLUMNS;
 use crate::records::card_from_row;
 use crate::records::insert_revlog_row;
+use crate::records::read_col_ver;
 use crate::records::table_exists;
 use crate::scheduling::next_position;
 use crate::scheduling::set_next_position;
@@ -35,6 +37,9 @@ use std::collections::{HashMap, HashSet};
 
 pub type CardRevision = (i64, i32);
 
+/// A revision plus the queue and deck columns a graded write needs.
+pub type CardRevisionFull = (i64, i32, i64, i64, i64);
+
 pub fn card_revision(
     conn: &Connection,
     card_id: Id,
@@ -48,10 +53,33 @@ pub fn card_revision(
         .map_err(backend)
 }
 
-fn deck_exists(conn: &Connection, deck_id: Id) -> Result<bool, StoreError> {
-    let version: i64 = conn
-        .query_row("SELECT ver FROM col WHERE id = 1", [], |row| row.get(0))
+/// The revision a graded write checks, plus the queue and deck the
+/// counter update needs, read in one pass so a single grade does not
+/// probe the card row twice.
+pub fn card_revision_full(
+    conn: &Connection,
+    card_id: Id,
+) -> Result<Option<CardRevisionFull>, StoreError> {
+    let mut statement = conn
+        .prepare_cached(
+            "SELECT mod, usn, queue, did, odid FROM cards WHERE id = ?1",
+        )
         .map_err(backend)?;
+    statement
+        .query_row([card_id], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })
+        .optional()
+        .map_err(backend)
+}
+fn deck_exists(conn: &Connection, deck_id: Id) -> Result<bool, StoreError> {
+    let version: i64 = read_col_ver(conn)?;
     if version >= 18 && table_exists(conn, "decks")? {
         let mut statement = conn
             .prepare_cached("SELECT EXISTS(SELECT 1 FROM decks WHERE id = ?1)")
@@ -175,7 +203,7 @@ pub fn adjust_deck_counts(
     review_delta: i64,
     normalized: bool,
 ) -> Result<(), StoreError> {
-    let schema_modified = read_stamps(conn)?.scm;
+    let stamps = read_stamps(conn)?;
     let Some(root) = decks.iter().find(|deck| deck.id == deck_id).cloned()
     else {
         return Ok(());
@@ -197,6 +225,7 @@ pub fn adjust_deck_counts(
             .and_then(|deck| deck.name.rsplit_once("::"))
             .map(|entry| entry.0);
     }
+    let stamp = stamp_from(&stamps)?;
     for deck in decks.iter_mut() {
         if !affected.contains(&deck.id) {
             continue;
@@ -222,10 +251,10 @@ pub fn adjust_deck_counts(
         deck.overrides.new_today.today = u32::try_from(new_count).unwrap_or(0);
         deck.overrides.review_today.today =
             u32::try_from(review_count).unwrap_or(0);
-        options::write_deck_with_layout(conn, deck, normalized)?;
+        options::write_deck_stamped(
+            conn, deck, normalized, &stamp, stamps.scm,
+        )?;
     }
-    conn.execute("UPDATE col SET scm = ?1 WHERE id = 1", [schema_modified])
-        .map_err(backend)?;
     Ok(())
 }
 
@@ -638,6 +667,24 @@ pub fn set_due_cards(
     Ok(cards.len())
 }
 
+/// The queue and deck a graded card had before this write, taken
+/// from the caller's revision read when it has one.
+fn previous_card_row(
+    transaction: &Transaction<'_>,
+    card_id: Id,
+    known_previous: Option<(i64, i64, i64)>,
+) -> Result<Option<PreviousCardRow>, StoreError> {
+    if let Some(previous) = known_previous {
+        return Ok(Some(previous));
+    }
+    let mut statement = transaction
+        .prepare_cached("SELECT queue, did, odid FROM cards WHERE id = ?1")
+        .map_err(backend)?;
+    statement
+        .query_row([card_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .optional()
+        .map_err(backend)
+}
 #[expect(
     clippy::too_many_arguments,
     clippy::fn_params_excessive_bools,
@@ -652,19 +699,10 @@ pub fn write_review(
     decks: &mut [EffectiveDeck],
     presets: &[DeckPreset],
     normalized: bool,
+    known_previous: Option<PreviousCardRow>,
 ) -> Result<AppliedReview, StoreError> {
     let card = &decision.card;
-    let previous: Option<(i64, i64, i64)> = {
-        let mut statement = transaction
-            .prepare_cached("SELECT queue, did, odid FROM cards WHERE id = ?1")
-            .map_err(backend)?;
-        statement
-            .query_row([card.id], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })
-            .optional()
-            .map_err(backend)?
-    };
+    let previous = previous_card_row(transaction, card.id, known_previous)?;
     let (from_queue, home) = previous.map_or(
         (CardQueue::New, card.deck_id),
         |(queue, did, odid)| {
@@ -717,6 +755,8 @@ pub fn write_review(
     })
 }
 
+/// Queue, deck, and original deck of a card before a graded write.
+type PreviousCardRow = (i64, i64, i64);
 #[expect(
     clippy::too_many_arguments,
     reason = "leech marking needs the review and deck context"

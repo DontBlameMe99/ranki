@@ -68,6 +68,7 @@ impl BenchApp {
         self.runtime.update(|state, _| {
             state.view = View::Decks;
             state.expanded = roots.into_iter().collect();
+            state.decks_ui.reflow();
             decks::refresh(state);
         });
     }

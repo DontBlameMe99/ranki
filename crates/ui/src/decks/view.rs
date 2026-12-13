@@ -17,7 +17,7 @@ use crate::{
 };
 
 use super::{
-    MenuState, State,
+    State,
     actions::{on_search_change, open_create, open_menu, study, toggle_deck},
     tree::{DeckRow, build_rows},
 };
@@ -147,6 +147,7 @@ impl State {
                     })
                 },
             )
+            .virtual_overscan(0.5, 0.25)
             .virtual_rows_version(self.revision.get());
         let rows = if self.replaced.replace(false) {
             rows.no_scroll_anchor()
@@ -202,6 +203,11 @@ fn visible_rows(
         .collect()
 }
 
+/// Builds one deck row, reusing the subtree while every input it
+/// reads is unchanged. The version carries the whole row, the column
+/// widths, and the resolved selection, chip, and menu-lit values, so
+/// a reused row's handlers (which capture only the deck id and the
+/// chevron path, both in the version) cannot go stale.
 fn deck_row(
     state: &AppState,
     style: Style,
@@ -209,11 +215,80 @@ fn deck_row(
     columns: Columns,
     fold_offset: f32,
 ) -> El {
+    let selected =
+        state.decks_ui.cursor.as_deref() == Some(deck_row.path.as_str());
+    let chip = exam::chip_label(state, &deck_row.path).map(|label| {
+        if theme::is_mobile_width(state.width) {
+            chip_days(&label)
+        } else {
+            label
+        }
+    });
+    let menu_open = deck_row.id.is_some_and(|id| {
+        state.decks_ui.menu.is_some_and(|menu| menu.lit_for(id))
+    });
+    // Two nested 12-tuples: Hash stops at 12 fields per tuple.
+    let version = (
+        (
+            deck_row.id,
+            deck_row.path.as_str(),
+            deck_row.name.as_str(),
+            deck_row.depth,
+            deck_row.stats.new_cards,
+            deck_row.stats.learning_cards,
+            deck_row.stats.review_cards,
+            deck_row.stats.total_cards,
+            deck_row.has_children,
+            deck_row.expanded,
+            deck_row.meta.as_str(),
+            selected,
+        ),
+        (
+            columns.new.to_bits(),
+            columns.learning.to_bits(),
+            columns.review.to_bits(),
+            columns.action.to_bits(),
+            columns.max_indent.to_bits(),
+            columns.compact,
+            fold_offset.to_bits(),
+            style.theme,
+            state.width.to_bits(),
+            state.animations(),
+            menu_open,
+            chip.as_deref(),
+        ),
+    );
+    rune::memo(format!("deck-row-memo-{}", deck_row.path), version, || {
+        deck_row_inner(
+            state,
+            style,
+            deck_row,
+            columns,
+            fold_offset,
+            selected,
+            chip.as_deref(),
+            menu_open,
+        )
+    })
+}
+#[expect(
+    clippy::too_many_arguments,
+    clippy::fn_params_excessive_bools,
+    reason = "the memoized row version resolves selection, chip and menu state for the builder"
+)]
+fn deck_row_inner(
+    state: &AppState,
+    style: Style,
+    deck_row: &DeckRow,
+    columns: Columns,
+    fold_offset: f32,
+    selected: bool,
+    chip: Option<&str>,
+    menu_open: bool,
+) -> El {
     let colors = style.colors;
     let depth = deck_row.depth;
     let row_id = deck_row.id;
-    let selected =
-        state.decks_ui.cursor.as_deref() == Some(deck_row.path.as_str());
     let fill = row_fill(deck_row, colors, selected);
     let shades = components::Shades {
         border: theme::alpha(colors.text, 0.0),
@@ -280,15 +355,7 @@ fn deck_row(
                 .fill(colors.mauve),
         );
     }
-    let chip = exam::chip_label(state, &deck_row.path);
-    let chip = chip.map(|label| {
-        if theme::is_mobile_width(state.width) {
-            chip_days(&label)
-        } else {
-            label
-        }
-    });
-    line = line.child(name_cell(style, deck_row, columns, chip.as_deref()));
+    line = line.child(name_cell(style, deck_row, columns, chip));
     if !columns.compact {
         line = line
             .child(
@@ -322,7 +389,7 @@ fn deck_row(
                 .tip("Review cards here and in its subdecks, back in days or months."),
             );
     }
-    line.child(row_actions(state.decks_ui.menu, style, deck_row, columns))
+    line.child(row_actions(menu_open, style, deck_row, columns))
 }
 
 fn name_cell(
@@ -473,7 +540,7 @@ fn row_fill(
     }
 }
 fn row_actions(
-    menu: Option<MenuState>,
+    menu_open: bool,
     style: Style,
     deck_row: &DeckRow,
     columns: Columns,
@@ -485,7 +552,7 @@ fn row_actions(
         .justify_end()
         .gap_by(Space::INLINE);
     if let Some(id) = deck_row.id {
-        let is_open = menu.is_some_and(|menu| menu.lit_for(id));
+        let is_open = menu_open;
         let key = format!("decks-menu-{id}-trigger");
         let shades = components::Shades {
             border: theme::alpha(colors.text, 0.0),

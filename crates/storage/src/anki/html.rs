@@ -30,6 +30,14 @@ pub fn html_to_text_line(
     stripped.trim().to_owned()
 }
 
+/// Printable ASCII with no markup, entity, or media marker: the
+/// range where normalization and stripping are all identity passes.
+fn is_plain_ascii(html: &str) -> bool {
+    html.bytes().all(|byte| {
+        (b' '..=b'~').contains(&byte) && !matches!(byte, b'<' | b'&')
+    })
+}
+
 #[must_use]
 pub fn strip_html(input: &str) -> String {
     decode_entities(&remove_tags(input)).replace('\u{a0}', " ")
@@ -45,6 +53,12 @@ pub fn strip_html_preserving_media_filenames_with(
     html: &str,
     normalize_text: bool,
 ) -> String {
+    // Plain printable ASCII has nothing to normalize, tag, decode, or
+    // replace: every pass below is the identity on it, so skip building
+    // the five intermediate strings and the tokenizer.
+    if is_plain_ascii(html) {
+        return html.to_owned();
+    }
     let mut field = html.to_owned();
     normalize_field(&mut field, normalize_text);
     let with_media = replace_media_tags(&field);

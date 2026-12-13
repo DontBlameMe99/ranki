@@ -431,7 +431,24 @@ impl Collection {
     }
 
     pub(crate) fn queue_options(&self) -> Result<QueueOptions, StoreError> {
-        let modified = col_mod(&self.conn)?;
+        self.queue_options_at(col_mod(&self.conn)?, false)
+    }
+
+    /// Like [`Self::queue_options`] at a known stamp, but a presets
+    /// failure propagates instead of reading as no presets: the review
+    /// path must not grade against an empty preset set.
+    pub(crate) fn queue_options_strict_at(
+        &self,
+        modified: i64,
+    ) -> Result<QueueOptions, StoreError> {
+        self.queue_options_at(modified, true)
+    }
+
+    fn queue_options_at(
+        &self,
+        modified: i64,
+        strict: bool,
+    ) -> Result<QueueOptions, StoreError> {
         if self
             .options_cache
             .borrow()
@@ -442,16 +459,28 @@ impl Collection {
             let Some(cached) = borrowed.as_ref() else {
                 return Err(invalid("options cache disappeared"));
             };
-            let presets = self.cached_presets(modified).unwrap_or_default();
+            let presets = self.presets_at(modified, strict)?;
             return Ok((cached.decks.clone(), presets));
         }
         let decks = options::effective_decks(&self.conn)?;
-        let presets = self.cached_presets(modified).unwrap_or_default();
+        let presets = self.presets_at(modified, strict)?;
         let _ = self.options_cache.borrow_mut().replace(OptionsCache {
             modified,
             decks: decks.clone(),
         });
         Ok((decks, presets))
+    }
+
+    fn presets_at(
+        &self,
+        modified: i64,
+        strict: bool,
+    ) -> Result<Vec<DeckPreset>, StoreError> {
+        if strict {
+            self.cached_presets(modified)
+        } else {
+            Ok(self.cached_presets(modified).unwrap_or_default())
+        }
     }
 
     pub(crate) fn cached_presets(

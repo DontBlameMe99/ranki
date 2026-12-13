@@ -339,17 +339,24 @@ fn prune_decks_value(
     let Some((value, text)) = decks_state else {
         return Ok(BTreeSet::new());
     };
+    let before = value.as_object().map_or(0, serde_json::Map::len);
     if let Some(object) = value.as_object_mut() {
         object.retain(|id, _| {
             id.parse::<i64>().is_ok_and(|value| decks.contains(&value))
         });
     }
-    let encoded = serde_json::to_string(value)
-        .map_err(json_error("cannot write exported metadata"))?;
-    if encoded != *text {
-        connection
-            .execute("UPDATE col SET decks = ?1 WHERE id = 1", params![encoded])
-            .map_err(db_error("cannot write exported metadata"))?;
+    let after = value.as_object().map_or(0, serde_json::Map::len);
+    if after != before {
+        let encoded = serde_json::to_string(value)
+            .map_err(json_error("cannot write exported metadata"))?;
+        if encoded != *text {
+            connection
+                .execute(
+                    "UPDATE col SET decks = ?1 WHERE id = 1",
+                    params![encoded],
+                )
+                .map_err(db_error("cannot write exported metadata"))?;
+        }
     }
     Ok(value
         .as_object()
@@ -383,18 +390,21 @@ fn prune_json_ids(
     let Some(object) = value.as_object_mut() else {
         return Ok(());
     };
+    let before = object.len();
     object.retain(|id, _| {
         id.parse::<i64>().is_ok_and(|value| ids.contains(&value))
     });
-    let encoded = serde_json::to_string(&value)
-        .map_err(json_error("cannot write exported metadata"))?;
-    if encoded != json_text {
-        connection
-            .execute(
-                &format!("UPDATE col SET {key} = ?1 WHERE id = 1"),
-                params![encoded],
-            )
-            .map_err(db_error("cannot write exported metadata"))?;
+    if value.as_object().map_or(0, serde_json::Map::len) != before {
+        let encoded = serde_json::to_string(&value)
+            .map_err(json_error("cannot write exported metadata"))?;
+        if encoded != json_text {
+            connection
+                .execute(
+                    &format!("UPDATE col SET {key} = ?1 WHERE id = 1"),
+                    params![encoded],
+                )
+                .map_err(db_error("cannot write exported metadata"))?;
+        }
     }
     Ok(())
 }
