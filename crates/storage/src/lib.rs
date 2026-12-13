@@ -65,6 +65,7 @@ pub use anki::{
     sort_field, strip_html_preserving_media_filenames, stripped_field,
 };
 pub use conn::register_collations;
+pub use decks::validate_deck_name;
 pub use entities::named as named_entity;
 pub use ids::insert_model_tables_for_import;
 pub use options::{

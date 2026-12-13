@@ -2,7 +2,6 @@
 
 use ranki_model::Id;
 use ranki_model::Store;
-use ranki_model::config::MAX_LIMIT;
 use ranki_storage::Collection;
 use ranki_storage::DeckPreset;
 use serde_json::Value;
@@ -13,6 +12,7 @@ use crate::connect::rpc::RpcError;
 use crate::error::ErrorCode;
 use crate::error::InterfaceError;
 use crate::store::find_deck_named;
+use crate::store::validate_daily_limit;
 
 pub fn deck_names(store: &Collection) -> Result<Value, RpcError> {
     let decks = store.decks()?;
@@ -67,7 +67,7 @@ fn deck_id_param(store: &Collection, params: &Value) -> Result<Id, RpcError> {
         return Ok(id);
     }
     let name = required_string(params, "deck")?;
-    named_deck_id(&store.decks()?, name)
+    named_deck_id(&store.deck_list()?, name)
 }
 
 pub fn rename_deck(
@@ -352,19 +352,19 @@ fn config_per_day(
     let Some(value) = config.pointer(&format!("/{group}/perDay")) else {
         return Ok(None);
     };
-    value
+    let limit = value
         .as_u64()
         .and_then(|limit| u32::try_from(limit).ok())
-        .filter(|limit| *limit <= MAX_LIMIT)
-        .map_or_else(
-            || {
-                Err(InterfaceError::new(
-                    ErrorCode::InvalidData,
-                    format!("invalid parameter: config.{group}.perDay"),
-                ))
-            },
-            |limit| Ok(Some(limit)),
-        )
+        .and_then(|limit| validate_daily_limit(limit).ok());
+    limit.map_or_else(
+        || {
+            Err(InterfaceError::new(
+                ErrorCode::InvalidData,
+                format!("invalid parameter: config.{group}.perDay"),
+            ))
+        },
+        |validated| Ok(Some(validated)),
+    )
 }
 
 pub fn deck_config_names(store: &Collection) -> Result<Value, RpcError> {

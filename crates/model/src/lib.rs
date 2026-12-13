@@ -27,6 +27,7 @@ pub use card::Card;
 pub use card::CardQueue;
 pub use card::CardType;
 pub use card::CardWithNote;
+pub use card::restored_queue;
 pub use clock::{ClockError, now_ms, now_secs, unix_duration};
 pub use cloze::cloze_markers;
 pub use cloze::cloze_ordinal;
