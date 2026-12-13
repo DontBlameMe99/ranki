@@ -9,7 +9,7 @@ mod estimate;
 mod interval;
 mod load_balance;
 pub mod memory;
-pub(crate) mod params;
+pub mod params;
 mod scheduler;
 
 use crate::shared::positive_factor;

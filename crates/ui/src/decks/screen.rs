@@ -7,7 +7,7 @@ use rune::{Cx, El, TextEdit, Tx, col, el, row, text};
 use rune_kit as kit;
 
 use crate::{
-    app::{Confirmation, State as AppState, UiAction, dispatch},
+    app::{Confirmation, State as AppState, UiAction, dispatch, now_secs},
     components::{self, Tone, toolbar_button},
     icons, menu,
     theme::{self, Bordered, Style},
@@ -62,7 +62,7 @@ pub fn menu_overlay(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
         return;
     };
     let filtered = state.store.filtered_deck(menu.id).ok().flatten().is_some();
-    let today = crate::exam::local_day(crate::app::now_secs());
+    let today = crate::exam::local_day(now_secs());
     let planned = state.decks_ui.exam.iter().any(|status| {
         status.plan.deck == menu.id
             && crate::exam::cram_allowed(&status.plan, today)

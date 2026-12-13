@@ -43,6 +43,10 @@ pub enum PackageKind {
 ///
 /// `malformed` names the package kind in the zip error, as callers have
 /// always worded it.
+#[expect(
+    clippy::type_complexity,
+    reason = "one opened package is its archive, entry names, version, and collection entry"
+)]
 pub(super) fn open_package(
     package: &Path,
     malformed: &str,

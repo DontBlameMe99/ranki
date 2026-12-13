@@ -144,10 +144,6 @@ fn wide_columns(tabs: usize) -> f32 {
     tabs.clamp(1, 6) as f32
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the card grid view contract includes content width"
-)]
 pub(super) fn note_cards(
     state: &AppState,
     tabs: &[(String, usize)],

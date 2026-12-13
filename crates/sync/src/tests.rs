@@ -444,11 +444,10 @@ fn download_names(decoded: &[u8]) -> TestResult<Vec<String>> {
 impl FakeMediaTransport {
     fn begin(&self) -> crate::Result<SyncResponse> {
         let server = self.server.lock().expect("server lock");
-        Ok(MockResponse::ok_json(&json!({
+        MockResponse::ok_json(&json!({
             "data": { "usn": server.usn, "sk": "host-key" },
             "err": ""
-        }))?
-        .into())
+        }))
     }
 
     fn changes(&self, decoded: &[u8]) -> TestResult<SyncResponse> {
@@ -460,7 +459,7 @@ impl FakeMediaTransport {
             .filter(|(_, usn, _)| *usn > last_usn)
             .map(|(name, usn, sha1)| json!([name, usn, sha1]))
             .collect();
-        Ok(MockResponse::ok_json(&json!({ "data": data, "err": "" }))?.into())
+        MockResponse::ok_json(&json!({ "data": data, "err": "" }))
     }
 
     #[expect(
@@ -484,7 +483,7 @@ impl FakeMediaTransport {
                 break;
             }
         }
-        Ok(MockResponse::ok_bytes(media_zip_multi(&chosen)?)?.into())
+        MockResponse::ok_bytes(media_zip_multi(&chosen)?)
     }
 
     #[expect(
@@ -521,11 +520,10 @@ impl FakeMediaTransport {
             server.changes.push((name, usn, sha1));
         }
         let current_usn = server.usn;
-        Ok(MockResponse::ok_json(&json!({
+        MockResponse::ok_json(&json!({
             "data": [count, current_usn],
             "err": ""
-        }))?
-        .into())
+        }))
     }
 }
 

@@ -784,10 +784,6 @@ impl ReferenceMatcher {
         }
     }
 
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "lookup table fallback is clearer inline"
-    )]
     pub fn rewrite_css<'a>(&self, text: &'a str) -> Cow<'a, str> {
         rewrite_media_references(text, &|name| {
             self.renames
