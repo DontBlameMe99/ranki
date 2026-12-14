@@ -87,8 +87,8 @@ impl super::State {
             &card.model,
             "browse-preview-note-type",
             colors,
-            None,
-            None,
+            Some("Deck this card belongs to."),
+            Some("Note type this card was made from."),
         ));
         let last_review = card
             .last_review_secs
@@ -101,8 +101,8 @@ impl super::State {
             &last_review,
             "browse-preview-last-review",
             colors,
-            None,
-            None,
+            Some("When this card is next due."),
+            Some("When this card was last reviewed."),
         ));
         content.push_child(pair(
             "Reps",
@@ -124,14 +124,13 @@ impl super::State {
             "browse-preview-interval",
             colors,
             Some("Higher ease means longer gaps after a good answer."),
-            None,
+            Some("Gap until the next review."),
         ));
         if !card.tags.is_empty() {
-            content.push_child(fact(
-                "Tags",
-                tag_row(&card.tags, colors),
-                colors,
-            ));
+            content.push_child(
+                fact("Tags", tag_row(&card.tags, colors), colors)
+                    .tip("Tags on this note."),
+            );
         }
         let model = state
             .models
