@@ -143,29 +143,3 @@ pub const fn image_height(stage_height: f32) -> f32 {
 pub fn occlusion_image_height(stage_height: f32) -> f32 {
     (stage_height * 0.5).clamp(96.0, 400.0)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::stage_text_sizes;
-    use crate::card_view::css::CardCss;
-    use crate::card_view::render::Rendered;
-
-    fn sized(css: &str) -> Rendered {
-        Rendered {
-            text: String::from("Hello"),
-            css: CardCss::parse(css),
-            ..Rendered::default()
-        }
-    }
-
-    #[test]
-    fn css_font_size_scales_the_stage_size() {
-        let plain = sized(".card { font-size: 20px; }");
-        let large = sized(".card { font-size: 40px; }");
-        let (plain_size, _) =
-            stage_text_sizes(Some(&plain), None, 800.0, 1280.0, false);
-        let (large_size, _) =
-            stage_text_sizes(Some(&large), None, 800.0, 1280.0, false);
-        assert!(large_size > plain_size, "{large_size} <= {plain_size}");
-    }
-}

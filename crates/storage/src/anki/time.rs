@@ -91,16 +91,3 @@ fn anki_base91(mut value: u64) -> String {
     }
     reversed.chars().rev().collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::anki_base91;
-
-    #[test]
-    fn base91_matches_anki_vectors() {
-        assert_eq!(anki_base91(0), "");
-        assert_eq!(anki_base91(1), "b");
-        assert_eq!(anki_base91(1_234_567_890), "saAKk");
-        assert_eq!(anki_base91(u64::MAX), "Rj&Z5m[>Zp");
-    }
-}

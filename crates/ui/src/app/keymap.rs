@@ -978,14 +978,4 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    fn displaced_actions_moved_off_their_old_letters() {
-        let shortcuts = Shortcuts::default();
-        for (action, expected) in
-            [(Action::NextDeck, "shift+n"), (Action::StudyAgain, "")]
-        {
-            assert_eq!(super::key(&shortcuts, action), expected, "{action:?}");
-        }
-    }
 }

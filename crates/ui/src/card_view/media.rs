@@ -372,7 +372,21 @@ mod tests {
     use super::{MediaKind, media_refs};
 
     #[test]
-    fn audio_video_and_sound_refs_are_found() {
+    fn nested_source_and_hidden_media_are_handled() {
+        let refs = media_refs(
+            "<video><source src=\"v.webm\"></video><div style=\"display:none\"><img src=\"hidden.png\"></div><img style=\"display:none\" src=\"hidden2.png\"><audio style=\"display:none\" src=\"hidden.mp3\"></audio><img src=\"shown.png\">",
+        );
+        let found: Vec<(MediaKind, &str)> = refs
+            .iter()
+            .map(|media| (media.kind, media.name.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                (MediaKind::Video, "v.webm"),
+                (MediaKind::Image, "shown.png"),
+            ]
+        );
         let refs = media_refs(
             "<video src=\"clip.mp4\"></video><audio src=\"tone.mp3\"></audio>[sound:back.mp3]<img src=\"pic.png\">",
         );
@@ -387,24 +401,6 @@ mod tests {
                 (MediaKind::Sound, "tone.mp3"),
                 (MediaKind::Sound, "back.mp3"),
                 (MediaKind::Image, "pic.png"),
-            ]
-        );
-    }
-
-    #[test]
-    fn nested_source_and_hidden_media_are_handled() {
-        let refs = media_refs(
-            "<video><source src=\"v.webm\"></video><div style=\"display:none\"><img src=\"hidden.png\"></div><img style=\"display:none\" src=\"hidden2.png\"><audio style=\"display:none\" src=\"hidden.mp3\"></audio><img src=\"shown.png\">",
-        );
-        let found: Vec<(MediaKind, &str)> = refs
-            .iter()
-            .map(|media| (media.kind, media.name.as_str()))
-            .collect();
-        assert_eq!(
-            found,
-            vec![
-                (MediaKind::Video, "v.webm"),
-                (MediaKind::Image, "shown.png"),
             ]
         );
     }

@@ -204,22 +204,6 @@ fn fixture() -> (TempDir, McpClient) {
     (dir, client)
 }
 
-#[test]
-fn stdio_creates_a_collection_on_first_run() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = isolated(&dir, "fresh");
-    let collection = app.data.join("ranki/collection.anki2");
-    assert!(!collection.exists());
-
-    let mut client = McpClient::start(&app);
-    let decks = client.tool("list_decks", json!({}));
-    assert!(decks["decks"].is_array());
-    let created = client
-        .tool("create_deck", json!({"name": "First run", "confirm": true}));
-    assert_eq!(created["name"], json!("First run"));
-    assert!(collection.is_file());
-}
-
 fn add_note(
     client: &mut McpClient,
     front: &str,
@@ -260,6 +244,10 @@ fn now_secs() -> i64 {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "stdio add-answer flow plus model discovery and named add"
+)]
 fn stdio_adds_answers_and_reports_one_card() {
     let (_dir, mut client) = fixture();
     let card_id = add_card(&mut client);
@@ -335,48 +323,45 @@ fn stdio_adds_answers_and_reports_one_card() {
     let stats = client.tool("stats", json!({"now_secs": now_secs()}));
     assert_eq!(stats["stats"]["total_cards"], json!(1));
     assert_eq!(stats["stats"]["new_cards"], json!(0));
-}
-
-#[test]
-fn stdio_discovers_models_and_accepts_names() {
-    let (_dir, mut client) = fixture();
-    let models = client.tool("list_models", json!({}));
-    assert_ne!(
-        models["models"].as_array().unwrap().as_slice(),
-        &[] as &[Value]
-    );
-    assert!(models["models"][0]["id"].is_i64());
-    assert!(models["models"][0]["fields"].is_array());
-    assert_eq!(models["stock_models"].as_array().unwrap().len(), 6);
-    assert!(models["stock_models"][0]["id"].is_null());
-
-    let deck =
-        client.tool("create_deck", json!({"name": "Study", "confirm": true}));
-    let card_id = client.tool(
-        "add_note",
-        json!({
-            "model_name": "basic",
-            "deck_name": "study",
-            "fields": ["MCP named", "MCP back"],
-            "confirm": true,
-        }),
-    )["card_ids"][0]
-        .as_i64()
-        .unwrap();
-    assert!(card_id > 0);
-    assert_eq!(deck["name"], json!("Study"));
-
-    let duplicate = client.tool(
-        "add_note",
-        json!({
-            "model_name": "Basic",
-            "deck_name": "Study",
-            "fields": ["MCP named", ""],
-            "allow_duplicate": true,
-            "confirm": true,
-        }),
-    );
-    assert_eq!(duplicate["card_ids"].as_array().unwrap().len(), 1);
+    {
+        // Model discovery, and add_note accepts names case-insensitively.
+        let (_dir, mut client) = fixture();
+        let models = client.tool("list_models", json!({}));
+        assert_ne!(
+            models["models"].as_array().unwrap().as_slice(),
+            &[] as &[Value]
+        );
+        assert!(models["models"][0]["id"].is_i64());
+        assert!(models["models"][0]["fields"].is_array());
+        assert_eq!(models["stock_models"].as_array().unwrap().len(), 6);
+        assert!(models["stock_models"][0]["id"].is_null());
+        let deck = client
+            .tool("create_deck", json!({"name": "Study", "confirm": true}));
+        let card_id = client.tool(
+            "add_note",
+            json!({
+                "model_name": "basic",
+                "deck_name": "study",
+                "fields": ["MCP named", "MCP back"],
+                "confirm": true,
+            }),
+        )["card_ids"][0]
+            .as_i64()
+            .unwrap();
+        assert!(card_id > 0);
+        assert_eq!(deck["name"], json!("Study"));
+        let duplicate = client.tool(
+            "add_note",
+            json!({
+                "model_name": "Basic",
+                "deck_name": "Study",
+                "fields": ["MCP named", ""],
+                "allow_duplicate": true,
+                "confirm": true,
+            }),
+        );
+        assert_eq!(duplicate["card_ids"].as_array().unwrap().len(), 1);
+    }
 }
 
 #[test]

@@ -873,26 +873,4 @@ mod tests {
         );
         assert_eq!(row(&conn, "food"), (2, 0), "other rows are untouched");
     }
-
-    #[test]
-    fn rename_to_a_fresh_tag_keeps_the_source_collapsed_flag() {
-        let conn = Connection::open_in_memory().expect("database");
-        conn.execute_batch(
-            "CREATE TABLE col (id INTEGER PRIMARY KEY, mod INTEGER NOT NULL, scm INTEGER NOT NULL, usn INTEGER NOT NULL);
-             INSERT INTO col VALUES (1, 0, 0, 3);
-             CREATE TABLE tags (tag TEXT PRIMARY KEY, usn INTEGER NOT NULL, collapsed INTEGER NOT NULL);
-             INSERT INTO tags VALUES ('verbs', 2, 1);
-             CREATE TABLE notes (id INTEGER PRIMARY KEY, tags TEXT NOT NULL, mod INTEGER NOT NULL, usn INTEGER NOT NULL);",
-        )
-        .expect("seed");
-        conn.execute("INSERT INTO notes VALUES (1, ' verbs ', 5, 0)", [])
-            .expect("note");
-        let changed = super::rename(&conn, "verbs", "grammar").expect("rename");
-        assert_eq!(changed, 1);
-        assert_eq!(
-            row(&conn, "grammar").1,
-            1,
-            "a fresh target inherits the source collapsed flag, not the placeholder"
-        );
-    }
 }

@@ -366,46 +366,46 @@ mod tests {
     ];
 
     #[test]
-    fn accepted_typst_becomes_anki_latex() {
+    fn accepted_typst_becomes_anki_latex_and_rejected_blocks_the_save() {
         for (input, expected) in ACCEPTED {
             assert_eq!(storage(input).as_deref(), Ok(*expected), "{input}");
         }
-    }
-
-    #[test]
-    fn rejected_typst_blocks_the_save() {
         for input in REJECTED {
             assert!(storage(input).is_err(), "{input} must be rejected");
         }
-    }
-
-    #[test]
-    fn a_closing_brace_inside_math_does_not_end_a_cloze() {
-        let field = "{{c1::value $sqrt(frac(1, 2))$ math}}";
-        let converted = storage(field).expect("converted");
-        assert_eq!(converted, "{{c1::value \\(\\sqrt{\\frac{1}{2}}\\) math}}");
-        assert!(converted.contains("}}"), "{converted}");
-        let markers = ranki_model::cloze_markers(&converted);
-        assert_eq!(markers.len(), 1);
-        assert_eq!(
-            markers.first().map(|marker| marker.body),
-            Some("value \\(\\sqrt{\\frac{1}{2}}\\) math")
-        );
-    }
-
-    #[test]
-    fn unchanged_fields_keep_their_stored_latex() {
-        let stored = vec![String::from("\\(\\frac{a}{b}\\) and $x$")];
-        let loaded = to_editor(MathSyntax::Typst, &stored);
-        assert_eq!(
-            loaded.first().map(|field| field.editor.as_str()),
-            Some("\\(\\frac{a}{b}\\) and $x$")
-        );
-        let edited = vec![
-            loaded
-                .first()
-                .map_or_else(String::new, |field| field.editor.clone()),
-        ];
-        assert_eq!(to_storage(MathSyntax::Typst, &edited, &loaded), Ok(stored));
+        {
+            // A closing brace inside math does not end a cloze.
+            let field = "{{c1::value $sqrt(frac(1, 2))$ math}}";
+            let converted = storage(field).expect("converted");
+            assert_eq!(
+                converted,
+                "{{c1::value \\(\\sqrt{\\frac{1}{2}}\\) math}}"
+            );
+            assert!(converted.contains("}}"), "{converted}");
+            let markers = ranki_model::cloze_markers(&converted);
+            assert_eq!(markers.len(), 1);
+            assert_eq!(
+                markers.first().map(|marker| marker.body),
+                Some("value \\(\\sqrt{\\frac{1}{2}}\\) math")
+            );
+        }
+        {
+            // Unchanged fields keep their stored latex.
+            let stored = vec![String::from("\\(\\frac{a}{b}\\) and $x$")];
+            let loaded = to_editor(MathSyntax::Typst, &stored);
+            assert_eq!(
+                loaded.first().map(|field| field.editor.as_str()),
+                Some("\\(\\frac{a}{b}\\) and $x$")
+            );
+            let edited = vec![
+                loaded
+                    .first()
+                    .map_or_else(String::new, |field| field.editor.clone()),
+            ];
+            assert_eq!(
+                to_storage(MathSyntax::Typst, &edited, &loaded),
+                Ok(stored)
+            );
+        }
     }
 }

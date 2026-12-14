@@ -852,7 +852,46 @@ mod tests {
     }
 
     #[test]
-    fn timing_config_reads_toggles_from_the_config_table() {
+    fn dst_rollovers_name_the_right_anki_today() {
+        // America/New_York springs forward on 2024-03-10. The next Anki
+        // day starts 2024-03-11 00:00 EDT (04:00 UTC, west offset 14400).
+        let timing = Timing {
+            now: 1_710_072_000,
+            days_elapsed: 100,
+            next_day_at: 1_710_129_600,
+        };
+        assert_eq!(due_day_for_date(&timing, 14_400, date(2024, 3, 10)), 100);
+        assert_eq!(due_day_for_date(&timing, 14_400, date(2024, 3, 11)), 101);
+        // America/New_York falls back on 2024-11-03. With a 23:00 rollover
+        // the next Anki day starts 2024-11-03 23:00 EST (west offset 18000).
+        let timing = Timing {
+            now: 1_730_640_000,
+            days_elapsed: 100,
+            next_day_at: 1_730_692_800,
+        };
+        assert_eq!(due_day_for_date(&timing, 18_000, date(2024, 11, 2)), 100);
+        assert_eq!(due_day_for_date(&timing, 18_000, date(2024, 11, 3)), 101);
+        // Rollover 0, 01:30 EDT on 2024-11-03 (05:30 UTC). The timing
+        // already rolled to Nov 3 at midnight EDT, and the next rollover
+        // is 2024-11-04 00:00 EST built with the EDT offset still in
+        // effect at now (west 14400).
+        let timing = Timing {
+            now: 1_730_611_800,
+            days_elapsed: 200,
+            next_day_at: 1_730_692_800,
+        };
+        assert_eq!(due_day_for_date(&timing, 14_400, date(2024, 11, 3)), 200);
+        assert_eq!(due_day_for_date(&timing, 14_400, date(2024, 11, 4)), 201);
+        // Rollover 23, 23:30 EST on 2024-03-09 (04:30 UTC next day). The
+        // timing label is Mar 9, and the next rollover instant built with
+        // the EST offset in effect at now (west 18000) is 2024-03-11 04:00 UTC.
+        let timing = Timing {
+            now: 1_710_045_000,
+            days_elapsed: 100,
+            next_day_at: 1_710_129_600,
+        };
+        assert_eq!(due_day_for_date(&timing, 18_000, date(2024, 3, 9)), 100);
+        assert_eq!(due_day_for_date(&timing, 18_000, date(2024, 3, 10)), 101);
         let conn = Connection::open_in_memory().expect("connection");
         conn.execute_batch(
             "CREATE TABLE config (key TEXT PRIMARY KEY, val BLOB); \
@@ -866,60 +905,5 @@ mod tests {
         assert!(!config.load_balancer_enabled);
         assert!(!config.fsrs_enabled);
         assert!(!config.scheduler_v1);
-    }
-
-    #[test]
-    fn spring_forward_rollover_midnight_names_the_right_anki_today() {
-        // America/New_York springs forward on 2024-03-10. The next Anki
-        // day starts 2024-03-11 00:00 EDT (04:00 UTC, west offset 14400).
-        let timing = Timing {
-            now: 1_710_072_000,
-            days_elapsed: 100,
-            next_day_at: 1_710_129_600,
-        };
-        assert_eq!(due_day_for_date(&timing, 14_400, date(2024, 3, 10)), 100);
-        assert_eq!(due_day_for_date(&timing, 14_400, date(2024, 3, 11)), 101);
-    }
-
-    #[test]
-    fn fall_back_rollover_late_evening_names_the_right_anki_today() {
-        // America/New_York falls back on 2024-11-03. With a 23:00 rollover
-        // the next Anki day starts 2024-11-03 23:00 EST (west offset 18000).
-        let timing = Timing {
-            now: 1_730_640_000,
-            days_elapsed: 100,
-            next_day_at: 1_730_692_800,
-        };
-        assert_eq!(due_day_for_date(&timing, 18_000, date(2024, 11, 2)), 100);
-        assert_eq!(due_day_for_date(&timing, 18_000, date(2024, 11, 3)), 101);
-    }
-
-    #[test]
-    fn fall_back_before_the_transition_names_the_rolled_over_day() {
-        // Rollover 0, 01:30 EDT on 2024-11-03 (05:30 UTC). The timing
-        // already rolled to Nov 3 at midnight EDT, and the next rollover
-        // is 2024-11-04 00:00 EST built with the EDT offset still in
-        // effect at now (west 14400).
-        let timing = Timing {
-            now: 1_730_611_800,
-            days_elapsed: 200,
-            next_day_at: 1_730_692_800,
-        };
-        assert_eq!(due_day_for_date(&timing, 14_400, date(2024, 11, 3)), 200);
-        assert_eq!(due_day_for_date(&timing, 14_400, date(2024, 11, 4)), 201);
-    }
-
-    #[test]
-    fn spring_eve_after_rollover_names_the_timing_day() {
-        // Rollover 23, 23:30 EST on 2024-03-09 (04:30 UTC next day). The
-        // timing label is Mar 9, and the next rollover instant built with
-        // the EST offset in effect at now (west 18000) is 2024-03-11 04:00 UTC.
-        let timing = Timing {
-            now: 1_710_045_000,
-            days_elapsed: 100,
-            next_day_at: 1_710_129_600,
-        };
-        assert_eq!(due_day_for_date(&timing, 18_000, date(2024, 3, 9)), 100);
-        assert_eq!(due_day_for_date(&timing, 18_000, date(2024, 3, 10)), 101);
     }
 }

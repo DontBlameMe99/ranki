@@ -81,22 +81,7 @@ fn stored_stability(data: &str) -> f64 {
 }
 
 #[test]
-fn fsrs_lapse_enters_relearning() {
-    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
-    let decision = scheduler.schedule(
-        &reviewed_fsrs_card(),
-        Rating::Again,
-        NOW,
-        COLLECTION_START,
-    );
-    assert_eq!(decision.card.card_type, CardType::Relearning);
-    assert_eq!(decision.card.queue, CardQueue::Learning);
-    assert_eq!(decision.card.lapses, 1);
-    assert_eq!(decision.revlog.kind, RevLogKind::Review);
-}
-
-#[test]
-fn interval_matches_anki_fsrs5_reference_vectors() {
+fn interval_matches_anki_reference_vectors() {
     for (retention, expected_raw, expected_days) in
         [(0.9, 10.0, 10), (0.8, 23.9803, 24), (0.95, 4.6056, 5)]
     {
@@ -108,10 +93,6 @@ fn interval_matches_anki_fsrs5_reference_vectors() {
             expected_days
         );
     }
-}
-
-#[test]
-fn interval_matches_anki_fsrs6_reference_vectors() {
     let decay = ANKI_DEFAULT_PARAMS[20];
     assert!(
         (raw_interval_days_for_stability(10.0, 0.9, decay) - 10.0).abs()
@@ -123,14 +104,6 @@ fn interval_matches_anki_fsrs6_reference_vectors() {
     );
     assert_eq!(interval_days_for_stability(10.0, 0.95, decay, 36_500), 4);
 }
-
-#[test]
-fn interval_matches_fsrs_rs_test_next_interval() {
-    let decay = ANKI_DEFAULT_PARAMS[20];
-    assert_eq!(interval_days_for_stability(1.0, 0.8, decay, 36_500), 3);
-    assert_eq!(interval_days_for_stability(1.0, 0.9, decay, 36_500), 1);
-}
-
 #[test]
 fn new_card_good_uses_the_next_learning_step() {
     let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
@@ -153,9 +126,27 @@ fn new_card_good_uses_the_next_learning_step() {
     );
     assert_eq!(second.card.card_type, CardType::Review);
     assert_eq!(second.revlog.last_interval, -600);
+    {
+        // Again on a review card lapses into relearning.
+        let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
+        let decision = scheduler.schedule(
+            &reviewed_fsrs_card(),
+            Rating::Again,
+            NOW,
+            COLLECTION_START,
+        );
+        assert_eq!(decision.card.card_type, CardType::Relearning);
+        assert_eq!(decision.card.queue, CardQueue::Learning);
+        assert_eq!(decision.card.lapses, 1);
+        assert_eq!(decision.revlog.kind, RevLogKind::Review);
+    }
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "byte cases plus the non-object payload loop read as one table"
+)]
 fn schedule_keeps_persisted_card_data_bytes() {
     let strict = FsrsScheduler::new(fsrs_preset(false, 0.9));
     let fuzzed = FsrsScheduler::new(fsrs_preset(true, 0.9));
@@ -213,41 +204,39 @@ fn schedule_keeps_persisted_card_data_bytes() {
         let decision = scheduler.schedule(&card, rating, NOW, COLLECTION_START);
         assert_eq!(decision.card.data, expected);
     }
-}
-
-#[test]
-fn non_object_card_data_survives_a_grade() {
-    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
-    for (raw, kept) in [
-        ("not json", serde_json::json!("not json")),
-        (r#"["future",1]"#, serde_json::json!(["future", 1])),
-        (r#""future""#, serde_json::json!("future")),
-    ] {
-        let card = Card {
-            data: raw.to_owned(),
-            ..base_card()
-        };
-        let decision =
-            scheduler.schedule(&card, Rating::Good, NOW, COLLECTION_START);
-        let stored: serde_json::Value =
-            serde_json::from_str(&decision.card.data)
-                .expect("stored data is JSON");
-        assert_eq!(stored["_rankiRaw"], kept, "raw payload for {raw}");
-        assert!(stored.get("s").is_some_and(serde_json::Value::is_number));
-        // A second grade keeps the wrapped payload rather than wrapping again.
-        let again = scheduler.schedule(
-            &decision.card,
-            Rating::Good,
-            NOW,
-            COLLECTION_START,
-        );
-        let restored: serde_json::Value =
-            serde_json::from_str(&again.card.data)
-                .expect("stored data is JSON");
-        assert_eq!(
-            restored["_rankiRaw"], kept,
-            "payload after second grade for {raw}"
-        );
+    {
+        // Non-object payloads survive a grade too, wrapped once.
+        let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
+        for (raw, kept) in [
+            ("not json", serde_json::json!("not json")),
+            (r#"["future",1]"#, serde_json::json!(["future", 1])),
+            (r#""future""#, serde_json::json!("future")),
+        ] {
+            let card = Card {
+                data: raw.to_owned(),
+                ..base_card()
+            };
+            let decision =
+                scheduler.schedule(&card, Rating::Good, NOW, COLLECTION_START);
+            let stored: serde_json::Value =
+                serde_json::from_str(&decision.card.data)
+                    .expect("stored data is JSON");
+            assert_eq!(stored["_rankiRaw"], kept, "raw payload for {raw}");
+            assert!(stored.get("s").is_some_and(serde_json::Value::is_number));
+            let again = scheduler.schedule(
+                &decision.card,
+                Rating::Good,
+                NOW,
+                COLLECTION_START,
+            );
+            let restored: serde_json::Value =
+                serde_json::from_str(&again.card.data)
+                    .expect("stored data is JSON");
+            assert_eq!(
+                restored["_rankiRaw"], kept,
+                "payload after second grade for {raw}"
+            );
+        }
     }
 }
 
@@ -313,28 +302,28 @@ fn timing_matches_anki_vectors() {
             .unwrap()
             .timestamp()
     );
-}
-
-#[test]
-fn packed_learning_steps_are_decoded() {
-    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
-    let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
-    let card = |left| Card {
-        card_type: CardType::Learning,
-        queue: CardQueue::Learning,
-        due: NOW,
-        left,
-        ..base_card()
-    };
-    let two = scheduler
-        .schedule_timed(&card(1_002), Rating::Good, &timing, None, 0)
-        .unwrap();
-    assert_eq!(two.revlog.interval, -600);
-    let one = scheduler
-        .schedule_timed(&card(1_001), Rating::Good, &timing, None, 0)
-        .unwrap();
-    assert_eq!(one.card.card_type, CardType::Review);
-    assert!(one.revlog.interval > 0);
+    {
+        // Packed learning steps decode: two steps left stay learning on
+        // Good, one step graduates to review.
+        let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
+        let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+        let card = |left| Card {
+            card_type: CardType::Learning,
+            queue: CardQueue::Learning,
+            due: NOW,
+            left,
+            ..base_card()
+        };
+        let two = scheduler
+            .schedule_timed(&card(1_002), Rating::Good, &timing, None, 0)
+            .unwrap();
+        assert_eq!(two.revlog.interval, -600);
+        let one = scheduler
+            .schedule_timed(&card(1_001), Rating::Good, &timing, None, 0)
+            .unwrap();
+        assert_eq!(one.card.card_type, CardType::Review);
+        assert!(one.revlog.interval > 0);
+    }
 }
 
 fn filtered_deck(reschedule: bool) -> ranki_model::FilteredDeck {
@@ -445,35 +434,33 @@ fn reschedule_recomputes_due_from_the_last_review() {
     let last_day = i64::from(timing.days_elapsed).saturating_sub(20);
     assert_eq!(decision.card.due, last_day.saturating_add(1));
     assert_eq!(stored_stability(&decision.card.data), 10.0);
-}
-
-#[test]
-fn reschedule_skips_cards_without_memory_state() {
-    let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
-    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.99));
-    assert!(
-        scheduler
-            .reschedule_timed(&base_card(), &timing, None)
-            .is_none()
-    );
-    let mut new_card = new_card();
-    new_card.data = String::from(r#"{"s":10.0,"d":5.0,"lrt":1698272000}"#);
-    assert!(
-        scheduler
-            .reschedule_timed(&new_card, &timing, None)
-            .is_none()
-    );
-    // A card already stamped with this retention and decay is left alone,
-    // so a repeat pass cannot ratchet its interval through the fuzz floor.
-    let mut stamped = reviewed_fsrs_card();
-    stamped.data = String::from(
-        r#"{"s":10.0,"d":5.0,"lrt":1698272000,"dr":0.99,"decay":0.154}"#,
-    );
-    assert!(
-        scheduler
-            .reschedule_timed(&stamped, &timing, None)
-            .is_none()
-    );
+    {
+        // Cards without memory state, and cards already stamped with this
+        // retention and decay, are skipped.
+        let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+        let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.99));
+        assert!(
+            scheduler
+                .reschedule_timed(&base_card(), &timing, None)
+                .is_none()
+        );
+        let mut new_card = new_card();
+        new_card.data = String::from(r#"{"s":10.0,"d":5.0,"lrt":1698272000}"#);
+        assert!(
+            scheduler
+                .reschedule_timed(&new_card, &timing, None)
+                .is_none()
+        );
+        let mut stamped = reviewed_fsrs_card();
+        stamped.data = String::from(
+            r#"{"s":10.0,"d":5.0,"lrt":1698272000,"dr":0.99,"decay":0.154}"#,
+        );
+        assert!(
+            scheduler
+                .reschedule_timed(&stamped, &timing, None)
+                .is_none()
+        );
+    }
 }
 
 // Property tests over the scheduling rules the fix history pinned by

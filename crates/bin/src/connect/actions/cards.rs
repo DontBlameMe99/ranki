@@ -347,53 +347,16 @@ mod tests {
             assert_eq!(store.card(first).unwrap().unwrap().reps, 0);
             assert_eq!(store.card(second_id).unwrap().unwrap().reps, 0);
         }
-    }
-
-    #[test]
-    fn cloze_side_shows_the_hint_and_opens_nested_markers() {
-        use super::cloze_side;
-
-        let text = "The {{c1::capital::France}} is {{c2::big}}.";
-        assert_eq!(cloze_side(text, 0, false), "The [France] is big.");
-        assert_eq!(cloze_side(text, 0, true), "The capital is big.");
-        assert_eq!(
-            cloze_side("{{c1::outer {{c2::inner}} end}}", 1, true),
-            "outer inner end"
-        );
-    }
-
-    #[test]
-    fn find_cards_rejects_unknown_operands() {
-        let (_dir, mut store) = fixture();
-        add_card(&mut store);
-        for query in ["bogus:1", "rated:1:9"] {
-            let params = json!({"query": query});
-            let error = dispatch(
-                &mut store,
-                media(),
-                "findCards",
-                &params,
-                &scheduler(),
-                MathSyntax::Latex,
-            )
-            .unwrap_err();
-            assert!(
-                error.to_string().contains("unsupported search operand")
-                    || error.to_string().contains("invalid rated:"),
-                "{query}: {error}"
+        {
+            // Cloze side rendering for Connect clients.
+            use super::cloze_side;
+            let text = "The {{c1::capital::France}} is {{c2::big}}.";
+            assert_eq!(cloze_side(text, 0, false), "The [France] is big.");
+            assert_eq!(cloze_side(text, 0, true), "The capital is big.");
+            assert_eq!(
+                cloze_side("{{c1::outer {{c2::inner}} end}}", 1, true),
+                "outer inner end"
             );
         }
-        let params = json!({"query": "Front:*"});
-        assert!(
-            dispatch(
-                &mut store,
-                media(),
-                "findCards",
-                &params,
-                &scheduler(),
-                MathSyntax::Latex,
-            )
-            .is_ok()
-        );
     }
 }

@@ -65,60 +65,59 @@ fn an_anki_written_custom_note_type_reads_with_its_fields_and_template() {
     assert_eq!(note.fields, ["hola", "hello", "greeting"]);
     assert_eq!(note.tags, ["spanish", "verbs"]);
     assert_eq!(store.browse_cards("hola").expect("search").len(), 1);
-}
+    {
+        // Editing the Anki-written type keeps its notes whole.
+        let (_dir, path) = copy();
+        let mut store = Collection::open(&path).expect("open");
+        let note_id = vocab_note(&store);
 
-#[test]
-fn editing_an_anki_written_note_type_keeps_its_notes_whole() {
-    let (_dir, path) = copy();
-    let mut store = Collection::open(&path).expect("open");
-    let note_id = vocab_note(&store);
+        let mut edited = vocab(&store);
+        edited.fields.push(String::from("Example"));
+        store.update_model(&edited).expect("add field");
+        assert_eq!(
+            store.note(note_id).expect("note").expect("exists").fields,
+            ["hola", "hello", "greeting", ""]
+        );
 
-    let mut edited = vocab(&store);
-    edited.fields.push(String::from("Example"));
-    store.update_model(&edited).expect("add field");
-    assert_eq!(
-        store.note(note_id).expect("note").expect("exists").fields,
-        ["hola", "hello", "greeting", ""]
-    );
+        let mut edited = vocab(&store);
+        edited.fields[2] = String::from("Details");
+        store.update_model(&edited).expect("rename field");
+        let renamed = vocab(&store);
+        assert_eq!(renamed.fields, ["Front", "Back", "Details", "Example"]);
+        assert!(
+            renamed.templates[0].answer_format.contains("{{Details}}"),
+            "the template follows the rename: {}",
+            renamed.templates[0].answer_format
+        );
+        assert_eq!(
+            store.note(note_id).expect("note").expect("exists").fields,
+            ["hola", "hello", "greeting", ""],
+            "a rename moves no note text"
+        );
 
-    let mut edited = vocab(&store);
-    edited.fields[2] = String::from("Details");
-    store.update_model(&edited).expect("rename field");
-    let renamed = vocab(&store);
-    assert_eq!(renamed.fields, ["Front", "Back", "Details", "Example"]);
-    assert!(
-        renamed.templates[0].answer_format.contains("{{Details}}"),
-        "the template follows the rename: {}",
-        renamed.templates[0].answer_format
-    );
-    assert_eq!(
-        store.note(note_id).expect("note").expect("exists").fields,
-        ["hola", "hello", "greeting", ""],
-        "a rename moves no note text"
-    );
+        let mut edited = vocab(&store);
+        edited.templates.push(CardTemplate {
+            name: String::from("Card 2"),
+            question_format: String::from("{{Back}}"),
+            answer_format: String::from("{{Front}}"),
+            ord: 1,
+        });
+        edited.template_ordinals.push(1);
+        store.update_model(&edited).expect("add card template");
+        assert_eq!(
+            store.browse_cards("hola").expect("search").len(),
+            2,
+            "the new template makes a card"
+        );
 
-    let mut edited = vocab(&store);
-    edited.templates.push(CardTemplate {
-        name: String::from("Card 2"),
-        question_format: String::from("{{Back}}"),
-        answer_format: String::from("{{Front}}"),
-        ord: 1,
-    });
-    edited.template_ordinals.push(1);
-    store.update_model(&edited).expect("add card template");
-    assert_eq!(
-        store.browse_cards("hola").expect("search").len(),
-        2,
-        "the new template makes a card"
-    );
-
-    let mut edited = vocab(&store);
-    edited.templates.truncate(1);
-    edited.template_ordinals.truncate(1);
-    store.update_model(&edited).expect("remove card template");
-    assert_eq!(
-        store.browse_cards("hola").expect("search").len(),
-        1,
-        "the removed template takes its card"
-    );
+        let mut edited = vocab(&store);
+        edited.templates.truncate(1);
+        edited.template_ordinals.truncate(1);
+        store.update_model(&edited).expect("remove card template");
+        assert_eq!(
+            store.browse_cards("hola").expect("search").len(),
+            1,
+            "the removed template takes its card"
+        );
+    }
 }

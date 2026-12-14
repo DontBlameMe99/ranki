@@ -493,10 +493,6 @@ mod tests {
                 "{template}"
             );
         }
-    }
-
-    #[test]
-    fn typing_modifiers_name_the_field_to_type() {
         for template in [
             "{{type:Front}}",
             "{{type:ec:Front}}",

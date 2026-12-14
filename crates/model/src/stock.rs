@@ -264,19 +264,3 @@ fn image_occlusion() -> NoteModel {
 pub fn stock_models() -> Vec<NoteModel> {
     StockModelKind::ALL.map(StockModelKind::definition).to_vec()
 }
-
-#[cfg(test)]
-mod tests {
-
-    use super::StockModelKind;
-
-    #[test]
-    fn optional_reversed_needs_the_add_reverse_field() {
-        let model = StockModelKind::BasicOptionalReversed.definition();
-        let plain = ["Front".to_owned(), "Back".to_owned(), String::new()];
-        let reversed =
-            ["Front".to_owned(), "Back".to_owned(), "yes".to_owned()];
-        assert_eq!(model.card_ordinals(&plain), [0]);
-        assert_eq!(model.card_ordinals(&reversed), [0, 1]);
-    }
-}

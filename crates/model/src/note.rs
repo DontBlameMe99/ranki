@@ -298,12 +298,14 @@ mod tests {
         let both = ["front".to_owned(), "back".to_owned()];
         assert_eq!(model.card_ordinals(&only_back), Vec::<u16>::new());
         assert_eq!(model.card_ordinals(&both), [0, 1]);
-    }
-
-    #[test]
-    fn image_occlusion_falls_back_to_the_stock_name() {
         let mut model = StockModelKind::ImageOcclusion.definition();
         model.original_stock_kind = None;
         assert!(model.is_image_occlusion());
+        let model = StockModelKind::BasicOptionalReversed.definition();
+        let plain = ["Front".to_owned(), "Back".to_owned(), String::new()];
+        let reversed =
+            ["Front".to_owned(), "Back".to_owned(), "yes".to_owned()];
+        assert_eq!(model.card_ordinals(&plain), [0]);
+        assert_eq!(model.card_ordinals(&reversed), [0, 1]);
     }
 }

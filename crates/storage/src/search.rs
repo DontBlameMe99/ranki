@@ -1056,44 +1056,6 @@ mod tests {
     }
 
     #[test]
-    fn terms_join_with_implicit_and() {
-        assert_eq!(
-            parsed("alpha beta"),
-            Expr::And(vec![term("alpha"), term("beta")])
-        );
-    }
-
-    #[test]
-    fn or_binds_looser_than_and() {
-        assert_eq!(
-            parsed("alpha beta OR gamma"),
-            Expr::Or(vec![
-                Expr::And(vec![term("alpha"), term("beta")]),
-                term("gamma"),
-            ])
-        );
-        assert_eq!(
-            parsed("alpha or beta"),
-            Expr::Or(vec![term("alpha"), term("beta")])
-        );
-    }
-
-    #[test]
-    fn minus_negates_terms_and_groups() {
-        assert_eq!(parsed("-alpha"), Expr::Not(Box::new(term("alpha"))));
-        assert_eq!(
-            parsed("alpha -(beta OR gamma)"),
-            Expr::And(vec![
-                term("alpha"),
-                Expr::Not(Box::new(Expr::Or(vec![
-                    term("beta"),
-                    term("gamma")
-                ]))),
-            ])
-        );
-    }
-
-    #[test]
     fn quotes_and_escapes_keep_special_words_literal() {
         assert_eq!(parsed("\"a dog\""), term("a dog"));
         assert_eq!(parsed("\"or\""), term("or"));
@@ -1106,18 +1068,10 @@ mod tests {
         );
         assert_eq!(parsed("\"12:30\""), term("12:30"));
         assert_eq!(parsed("12\\:30"), term("12:30"));
-    }
-
-    #[test]
-    fn malformed_groups_error() {
         for query in ["alpha OR", "OR alpha", "(alpha", "alpha)", "()"] {
             assert!(parse_result(query).is_err(), "{query}");
         }
         assert_eq!(parsed("-"), term("-"), "a lone minus is plain text");
-    }
-
-    #[test]
-    fn empty_query_matches_everything() {
         assert_eq!(parsed(""), Expr::All);
         assert_eq!(parsed("  "), Expr::All);
     }

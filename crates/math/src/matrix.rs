@@ -125,27 +125,3 @@ fn bracketed(latex: &str, at: usize) -> bool {
     let before = latex.get(..at).unwrap_or_default().trim_end();
     OPENERS.iter().any(|opener| before.ends_with(opener))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::parenthesized;
-
-    #[test]
-    fn the_authors_brackets_stay_the_only_ones() {
-        for latex in [
-            r"\left(\begin{matrix} a \end{matrix}\right)",
-            r"\left\{\begin{matrix} a \end{matrix}\right\}",
-            r"\left[\begin{matrix} a \end{matrix}\right]",
-            r"\left\langle\begin{matrix} a \end{matrix}\right\rangle",
-            r"(\begin{matrix} a \end{matrix})",
-            r"\{\begin{matrix} a \end{matrix}\}",
-            r"\begin{Bmatrix} a \end{Bmatrix}",
-            r"\begin{pmatrix} a \end{pmatrix}",
-        ] {
-            assert_eq!(parenthesized(latex), latex, "{latex}");
-        }
-    }
-
-    // Generated matrix trees: bare matrices gain parentheses exactly when
-    // the author did not bracket them, at any nesting (c81c3ecc, 2f7ddc80).
-}

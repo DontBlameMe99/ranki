@@ -553,10 +553,26 @@ mod tests {
     use std::fs;
     use std::io;
 
-    use crate::test_cli::seeded_package_source;
-    use ranki_format::export_colpkg;
+    #[derive(Default)]
+    struct FailingWriter {
+        write_failed: bool,
+    }
 
+    impl io::Write for FailingWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            self.write_failed = true;
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "rollback and committed-restore failure paths are one restore scenario"
+    )]
     fn failed_restore_leaves_the_collection_usable() {
         let directory = tempfile::tempdir().unwrap();
         let paths = ranki_model::DataPaths::new(directory.path());
@@ -610,64 +626,53 @@ mod tests {
             .filter(|name| name.starts_with(".ranki-sync-"))
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
-    }
-    #[derive(Default)]
-    struct FailingWriter {
-        write_failed: bool,
-    }
+        {
+            // A restore that commits and then fails to write its report says so,
+            // and the sync state stays invalidated.
+            use crate::test_cli::seeded_package_source;
+            use ranki_format::export_colpkg;
 
-    impl io::Write for FailingWriter {
-        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
-            self.write_failed = true;
-            Err(io::ErrorKind::BrokenPipe.into())
+            let directory = tempfile::tempdir().unwrap();
+            let paths = ranki_model::DataPaths::new(directory.path());
+            let source = directory.path().join("source.anki2");
+            seeded_package_source(&source);
+            let package = directory.path().join("backup.colpkg");
+            export_colpkg(&source, &paths.media_dir, &package).unwrap();
+            fs::write(
+                &paths.sync_state,
+                serde_json::json!({
+                    "version": 1,
+                    "last_local_mod": 7,
+                    "kept": true
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let mut output = FailingWriter::default();
+            let error = super::restore_package_to(
+                &mut output,
+                &paths.collection,
+                &paths.media_dir,
+                &paths.sync_state,
+                &package,
+                false,
+            )
+            .expect_err("a report that cannot be written fails the command");
+            assert!(
+                output.write_failed,
+                "report write failure was not reached"
+            );
+            let message = error.to_string();
+            assert!(message.contains("restore committed"), "{message}");
+            assert!(message.contains("do not retry"), "{message}");
+            let state: serde_json::Value =
+                serde_json::from_slice(&fs::read(&paths.sync_state).unwrap())
+                    .unwrap();
+            assert_eq!(state["last_local_mod"], 0);
+            assert!(state["last_mod"].is_null(), "a restore invents no stamp");
+            assert_eq!(state["kept"], true);
+            let store = Collection::open(&paths.collection).unwrap();
+            assert_eq!(store.find_cards("package front").unwrap().len(), 1);
         }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn colpkg_restore_invalidates_sync_state_when_report_write_fails() {
-        let directory = tempfile::tempdir().unwrap();
-        let paths = ranki_model::DataPaths::new(directory.path());
-        let source = directory.path().join("source.anki2");
-        seeded_package_source(&source);
-        let package = directory.path().join("backup.colpkg");
-        export_colpkg(&source, &paths.media_dir, &package).unwrap();
-        fs::write(
-            &paths.sync_state,
-            serde_json::json!({
-                "version": 1,
-                "last_local_mod": 7,
-                "kept": true
-            })
-            .to_string(),
-        )
-        .unwrap();
-        let mut output = FailingWriter::default();
-
-        let error = super::restore_package_to(
-            &mut output,
-            &paths.collection,
-            &paths.media_dir,
-            &paths.sync_state,
-            &package,
-            false,
-        )
-        .expect_err("a report that cannot be written fails the command");
-        assert!(output.write_failed, "report write failure was not reached");
-        let message = error.to_string();
-        assert!(message.contains("restore committed"), "{message}");
-        assert!(message.contains("do not retry"), "{message}");
-
-        let state: serde_json::Value =
-            serde_json::from_slice(&fs::read(&paths.sync_state).unwrap())
-                .unwrap();
-        assert_eq!(state["last_local_mod"], 0);
-        assert!(state["last_mod"].is_null(), "a restore invents no stamp");
-        assert_eq!(state["kept"], true);
-        let store = Collection::open(&paths.collection).unwrap();
-        assert_eq!(store.find_cards("package front").unwrap().len(), 1);
     }
 }

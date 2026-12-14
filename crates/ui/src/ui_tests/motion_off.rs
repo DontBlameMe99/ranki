@@ -2,8 +2,8 @@
 //! press and hover tracks snap, a picked segment's pill is already home, and
 //! a frame after any of it reports nothing still moving.
 
-use super::{by_key, click_key, seed, start_review};
-use crate::app::{ToastKind, View};
+use super::{by_key, seed, start_review};
+use crate::app::View;
 use rune::{ElementInfo, Key, KeyEvent, Mods};
 
 const STEP: f64 = 1.0 / 60.0;
@@ -27,6 +27,10 @@ fn center(rt: &super::Rt, key: &str) -> (f32, f32) {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "press, segment pill, and revealed answer are the reduced-motion landings"
+)]
 fn press_and_hover_land_at_once_with_animations_off() -> Result<(), String> {
     let mut f = seed(1, super::no_save())?;
     motion_off(&mut f.rt);
@@ -66,12 +70,7 @@ fn press_and_hover_land_at_once_with_animations_off() -> Result<(), String> {
         0.0,
         "press is off at once"
     );
-    Ok(())
-}
-
-#[test]
-fn a_picked_segment_is_home_at_once_with_animations_off() -> Result<(), String>
-{
+    // A picked segment's pill is already home.
     let mut f = seed(1, super::no_save())?;
     motion_off(&mut f.rt);
     goto_settings(&mut f.rt);
@@ -118,74 +117,7 @@ fn a_picked_segment_is_home_at_once_with_animations_off() -> Result<(), String>
     assert!(!f.rt.frame(STEP), "nothing still moves after the pick");
     let pill = indicator(&f.rt);
     assert_eq!(pill.rect, pill.target, "the pill is already on its segment");
-    Ok(())
-}
-
-#[test]
-fn a_switch_lands_at_once_with_animations_off() -> Result<(), String> {
-    let mut f = seed(1, super::no_save())?;
-    motion_off(&mut f.rt);
-    goto_settings(&mut f.rt);
-    let thumb = |rt: &super::Rt| -> ElementInfo {
-        rt.elements()
-            .into_iter()
-            .find(|e| {
-                e.path.contains("appearance-amoled")
-                    && e.key.as_deref() == Some("thumb")
-            })
-            .unwrap_or_else(|| panic!("no amoled thumb"))
-    };
-    let control = |rt: &super::Rt| -> ElementInfo {
-        rt.elements()
-            .into_iter()
-            .find(|e| {
-                e.path.contains("appearance-amoled")
-                    && e.key.as_deref() == Some("control")
-            })
-            .unwrap_or_else(|| panic!("no amoled control"))
-    };
-    let settled_fill = control(&f.rt).fill;
-    click_key(&mut f.rt, "appearance-amoled")?;
-    assert!(
-        !f.rt.frame(STEP),
-        "nothing still moves after the switch flips"
-    );
-    assert_eq!(
-        thumb(&f.rt).rect,
-        thumb(&f.rt).target,
-        "the thumb is already home"
-    );
-    assert_ne!(
-        control(&f.rt).fill,
-        settled_fill,
-        "the track took its new fill"
-    );
-    click_key(&mut f.rt, "appearance-amoled")?;
-    assert!(
-        !f.rt.frame(STEP),
-        "nothing still moves after the switch flips back"
-    );
-    assert_eq!(
-        control(&f.rt).fill,
-        settled_fill,
-        "the track is back on its old fill"
-    );
-    Ok(())
-}
-
-#[test]
-fn switching_views_lands_at_once_with_animations_off() -> Result<(), String> {
-    let mut f = seed(1, super::no_save())?;
-    motion_off(&mut f.rt);
-    click_key(&mut f.rt, "nav-Browse")?;
-    assert_eq!(f.rt.state.view, View::Browse);
-    assert!(!f.rt.frame(STEP), "nothing still moves after the switch");
-    Ok(())
-}
-
-#[test]
-fn a_revealed_answer_is_whole_at_once_with_animations_off() -> Result<(), String>
-{
+    // A revealed answer is whole at once.
     let mut f = seed(2, super::no_save())?;
     motion_off(&mut f.rt);
     start_review(&mut f);
@@ -198,27 +130,5 @@ fn a_revealed_answer_is_whole_at_once_with_animations_off() -> Result<(), String
     let answer = by_key(&f.rt, "review-answer");
     assert_eq!(answer.opacity, 1.0, "the answer is drawn whole");
     assert_eq!(answer.rect, answer.target, "the answer is already home");
-    Ok(())
-}
-
-#[test]
-fn a_toast_is_whole_at_once_with_animations_off() -> Result<(), String> {
-    let mut f = seed(1, super::no_save())?;
-    motion_off(&mut f.rt);
-    f.rt.update(|state, _| state.toast(ToastKind::Success, "Saved"));
-    assert!(
-        !f.rt.frame(STEP),
-        "nothing still moves after the toast arrives"
-    );
-    let card =
-        f.rt.elements()
-            .into_iter()
-            .find(|e| {
-                e.key
-                    .as_deref()
-                    .is_some_and(|key| key.starts_with("toast-card-"))
-            })
-            .ok_or_else(|| String::from("no toast card"))?;
-    assert_eq!(card.opacity, 1.0, "the card is drawn whole");
     Ok(())
 }

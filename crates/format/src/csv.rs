@@ -526,18 +526,12 @@ mod tests {
         assert!(csv.has_header);
         assert_eq!(csv.rows, [["uno", "one", "Spanish"]]);
         assert_eq!(row_tags(&csv, &csv.rows[0]), ["spanish", "verbs"]);
-    }
-
-    #[test]
-    fn html_false_escapes_field_text() {
+        // With html off, field text is escaped on the way in.
         let csv =
             parse(b"#html:false\nFront,Back\n<b>x</b> & y,plain\n").unwrap();
         assert_eq!(csv.rows[0][0], "&lt;b&gt;x&lt;/b&gt; &amp; y");
         assert_eq!(csv.rows[0][1], "plain");
-    }
-
-    #[test]
-    fn columns_directive_makes_the_first_row_data() {
+        // The columns directive names the fields, so the first row is data.
         let csv = parse(
             b"#separator:tab\n#columns:Front\tBack\nuno\tone\ndos\ttwo\n",
         )
@@ -550,10 +544,7 @@ mod tests {
             parse(b"#separator:pipe\n#columns:Front|Back\nuno|one\n").unwrap();
         assert_eq!(piped.header, ["Front", "Back"]);
         assert!(piped.directives.named_columns);
-    }
-
-    #[test]
-    fn a_tags_header_names_the_tags_column() {
+        // A Tags header names the tags column.
         let csv = parse(b"Front,Back,Tags\nuno,one,spanish verbs\n").unwrap();
         assert_eq!(csv.directives.tags_column, Some(2));
         assert_eq!(row_tags(&csv, &csv.rows[0]), ["spanish", "verbs"]);

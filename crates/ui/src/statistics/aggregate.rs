@@ -747,33 +747,21 @@ mod tests {
         assert_eq!(summary.slice(Range::Month).reviews, 4);
         assert_eq!(summary.streak, 2);
         assert_eq!(summary.days.last().unwrap().reviews, 3);
-    }
-
-    #[test]
-    fn true_retention_counts_only_answers_out_of_learning() {
-        #[expect(
-            clippy::too_many_arguments,
-            reason = "a test log names every field it varies"
-        )]
-        fn entry(
-            day: i64,
-            rating: Rating,
-            kind: RevLogKind,
-            last_interval: i32,
-            factor: u32,
-        ) -> RevLog {
-            RevLog {
-                id: (START + day * 86_400) * 1_000,
-                card_id: 1,
-                usn: 0,
-                ease: rating.code(),
-                interval: 1,
-                last_interval,
-                factor,
-                time_ms: 100,
-                kind,
-            }
-        }
+        let entry = |day: i64,
+                     rating: Rating,
+                     kind: RevLogKind,
+                     last_interval: i32,
+                     factor: u32| RevLog {
+            id: (START + day * 86_400) * 1_000,
+            card_id: 1,
+            usn: 0,
+            ease: rating.code(),
+            interval: 1,
+            last_interval,
+            factor,
+            time_ms: 100,
+            kind,
+        };
         let logs = [
             // A review remembered on a young card.
             entry(3, Rating::Good, RevLogKind::Review, 10, 2_500),

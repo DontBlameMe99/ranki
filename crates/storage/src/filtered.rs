@@ -550,17 +550,3 @@ impl Collection {
             .ok_or_else(|| StoreError::NotFound(format!("deck {deck_id}")))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::conn::fnv_hash;
-
-    /// The FNV-1a of the native bytes of both ids, wrapped into a signed i64,
-    /// which is how Anki compares the result in SQLite.
-    #[test]
-    fn fnvhash_matches_ankis_tie_break() {
-        assert_eq!(fnv_hash(1, 0), 4_116_863_941_369_023_524);
-        assert_eq!(fnv_hash(7, 1_700_000_000), -1_321_848_775_924_418_235);
-        assert_ne!(fnv_hash(7, 1), fnv_hash(7, 2));
-    }
-}

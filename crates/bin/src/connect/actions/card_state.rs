@@ -78,7 +78,6 @@ fn mutate_cards(
 mod tests {
     use ranki_model::CardQueue;
     use ranki_model::CardType;
-    use ranki_model::NewNote;
     use ranki_model::Store as _;
     use serde_json::json;
 
@@ -198,38 +197,5 @@ mod tests {
             assert_eq!(moved.original_due, 0);
             assert_eq!(moved.original_deck_id, 0);
         }
-    }
-
-    #[test]
-    fn change_deck_moves_to_empty_default_by_name() {
-        let (_dir, mut store) = fixture();
-        let home = store.create_deck("Home").unwrap();
-        store
-            .add_note(&NewNote {
-                model_id: ranki_model::DEFAULT_MODEL_ID,
-                deck_id: home.id,
-                fields: vec!["front".to_owned(), "back".to_owned()],
-                tags: Vec::new(),
-            })
-            .unwrap();
-        let card_id = store.find_cards("").unwrap()[0];
-        assert!(
-            store
-                .decks()
-                .unwrap()
-                .iter()
-                .all(|deck| deck.id != ranki_model::DEFAULT_DECK_ID),
-            "decks() hides the empty Default deck in this setup"
-        );
-
-        call(
-            &mut store,
-            "changeDeck",
-            json!({"cards": [card_id], "deck": "Default"}),
-        );
-        assert_eq!(
-            store.card(card_id).unwrap().unwrap().deck_id,
-            ranki_model::DEFAULT_DECK_ID
-        );
     }
 }

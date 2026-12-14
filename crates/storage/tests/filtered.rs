@@ -217,10 +217,6 @@ fn retrievability_orders_use_memory_state() {
         ordered_ids(FilteredOrder::RetrievabilityDescending),
         [0, 2, 1, 3]
     );
-}
-
-#[test]
-fn relative_overdueness_orders_by_overdue_per_interval() {
     // Stored retentions are A 0.9, B 0.7, and C 0.99, so relative
     // retrievability puts C first despite middling retrievability.
     assert_eq!(

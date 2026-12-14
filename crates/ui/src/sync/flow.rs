@@ -522,10 +522,7 @@ mod tests {
                 "the runner receives the choice the user made"
             );
         }
-    }
-
-    #[test]
-    fn cancelling_a_resolution_keeps_the_conflict_open() {
+        // Cancelling a resolution keeps the conflict open.
         let directory = tempfile::tempdir().expect("temp dir");
         let (mut state, _calls) = window_with_idle_runs(directory.path());
         state.sync.signed_in = true;
@@ -554,10 +551,7 @@ mod tests {
                 .iter()
                 .any(|toast| toast.text == "Sync cancelled")
         );
-    }
-
-    #[test]
-    fn dispatch_does_nothing_while_a_conflict_waits() {
+        // Dispatch does nothing while a conflict waits.
         let directory = tempfile::tempdir().expect("temp dir");
         let (mut state, _calls) = window_with_idle_runs(directory.path());
         state.sync.signed_in = true;

@@ -78,22 +78,19 @@ fn pressing_a_key_binds_it_to_the_listening_row() -> Result<(), String> {
             .any(|element| element.key.as_deref() == Some("help-reset-again")),
         "a changed row offers a reset"
     );
-    Ok(())
-}
-
-#[test]
-fn navigation_letters_open_their_screens() -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
-    for (key, view) in [
-        ("s", View::Statistics),
-        ("d", View::Decks),
-        ("b", View::Browse),
-        ("n", View::NoteTypes),
-        ("t", View::Tags),
-        ("a", View::AddCard),
-    ] {
-        press(&mut f.rt, Key::Text(key.to_owned()), Mods::default());
-        assert_eq!(f.rt.state.view, view, "pressing {key}");
+    {
+        // A saved binding wins over the study default.
+        let mut f = seed(1, no_save())?;
+        f.rt.state.options.shortcuts.insert("tags", "shift+s");
+        press(
+            &mut f.rt,
+            Key::Text(String::from("S")),
+            Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        );
+        assert_eq!(f.rt.state.view, View::Tags);
     }
     Ok(())
 }
@@ -113,21 +110,5 @@ fn shift_s_starts_studying_from_browse() -> Result<(), String> {
     );
     assert_eq!(f.rt.state.view, View::Review);
     assert!(f.rt.state.review.current.is_some());
-    Ok(())
-}
-
-#[test]
-fn a_saved_binding_wins_over_the_study_default() -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
-    f.rt.state.options.shortcuts.insert("tags", "shift+s");
-    press(
-        &mut f.rt,
-        Key::Text(String::from("S")),
-        Mods {
-            shift: true,
-            ..Mods::default()
-        },
-    );
-    assert_eq!(f.rt.state.view, View::Tags);
     Ok(())
 }

@@ -758,62 +758,63 @@ mod tests {
                 .unwrap();
         assert_eq!(store.stats(Some(deck), 0).unwrap().total_cards, 2);
         assert!(dir.path().join("collection.anki2").is_file());
-    }
+        {
+            // Directives and headerless files land tags and fields through
+            // the screen's open path.
+            use std::fs;
 
-    #[test]
-    fn directives_and_headerless_files_land_tags_and_fields() {
-        use std::fs;
+            use super::open;
+            use super::row_note;
 
-        use super::open;
-        use super::row_note;
+            let (dir, mut state, deck) = launched();
+            let tagged = dir.path().join("tagged.txt");
+            fs::write(
+                &tagged,
+                "#separator:tab\n#html:false\n#tags:spanish verbs\nFront\tBack\ngato\t<d>cat</d>\n",
+            )
+            .unwrap();
+            open(&mut state, &tagged);
+            let import = state.decks_ui.csv.as_ref().unwrap();
+            assert!(import.csv.has_header);
+            assert_eq!(import.csv.directives.html, Some(false));
+            let note = row_note(&state, import, &import.csv.rows[0].clone());
+            assert_eq!(note.tags, ["spanish", "verbs"]);
+            assert_eq!(note.fields[0], "gato");
+            assert_eq!(note.fields[1], "&lt;d&gt;cat&lt;/d&gt;");
 
-        let (dir, mut state, deck) = launched();
-        let tagged = dir.path().join("tagged.txt");
-        fs::write(
-            &tagged,
-            "#separator:tab\n#html:false\n#tags:spanish verbs\nFront\tBack\ngato\t<d>cat</d>\n",
-        )
-        .unwrap();
-        open(&mut state, &tagged);
-        let import = state.decks_ui.csv.as_ref().unwrap();
-        assert!(import.csv.has_header);
-        assert_eq!(import.csv.directives.html, Some(false));
-        let note = row_note(&state, import, &import.csv.rows[0].clone());
-        assert_eq!(note.tags, ["spanish", "verbs"]);
-        assert_eq!(note.fields[0], "gato");
-        assert_eq!(note.fields[1], "&lt;d&gt;cat&lt;/d&gt;");
+            let plain = dir.path().join("plain.csv");
+            fs::write(&plain, "perro,dog\npez,fish\n").unwrap();
+            open(&mut state, &plain);
+            let import = state.decks_ui.csv.as_ref().unwrap();
+            assert!(!import.csv.has_header);
+            assert_eq!(import.csv.rows.len(), 2);
+            let notes: Vec<NewNote> = import
+                .csv
+                .rows
+                .iter()
+                .map(|columns| row_note(&state, import, columns))
+                .collect();
+            let message =
+                write_notes(&state.options.paths.collection, &notes).unwrap();
+            assert_eq!(message, "Imported 2 notes, 2 cards");
 
-        let plain = dir.path().join("plain.csv");
-        fs::write(&plain, "perro,dog\npez,fish\n").unwrap();
-        open(&mut state, &plain);
-        let import = state.decks_ui.csv.as_ref().unwrap();
-        assert!(!import.csv.has_header);
-        assert_eq!(import.csv.rows.len(), 2);
-        let notes: Vec<NewNote> = import
-            .csv
-            .rows
-            .iter()
-            .map(|columns| row_note(&state, import, columns))
-            .collect();
-        let message =
-            write_notes(&state.options.paths.collection, &notes).unwrap();
-        assert_eq!(message, "Imported 2 notes, 2 cards");
+            let store = ranki_storage::Collection::open(
+                &state.options.paths.collection,
+            )
+            .unwrap();
+            assert_eq!(store.stats(Some(deck), 0).unwrap().total_cards, 2);
+            let card_id = store.find_cards("perro").unwrap()[0];
+            let card = store.card(card_id).unwrap().unwrap();
+            let saved = store.note(card.note_id).unwrap().unwrap();
+            assert_eq!(saved.fields, ["perro", "dog"]);
 
-        let store =
-            ranki_storage::Collection::open(&state.options.paths.collection)
-                .unwrap();
-        assert_eq!(store.stats(Some(deck), 0).unwrap().total_cards, 2);
-        let card_id = store.find_cards("perro").unwrap()[0];
-        let card = store.card(card_id).unwrap().unwrap();
-        let saved = store.note(card.note_id).unwrap().unwrap();
-        assert_eq!(saved.fields, ["perro", "dog"]);
-
-        let raw = dir.path().join("raw.txt");
-        fs::write(&raw, "#html:false\nx<y,plain\n").unwrap();
-        open(&mut state, &raw);
-        let import = state.decks_ui.csv.as_ref().unwrap();
-        assert!(!import.csv.has_header);
-        let note = row_note(&state, import, &import.csv.rows[0].clone());
-        assert_eq!(note.fields[0], "x&lt;y");
+            let raw = dir.path().join("raw.txt");
+            fs::write(&raw, "#html:false\nx<y,plain\n").unwrap();
+            open(&mut state, &raw);
+            let import = state.decks_ui.csv.as_ref().unwrap();
+            assert!(!import.csv.has_header);
+            let note = row_note(&state, import, &import.csv.rows[0].clone());
+            assert_eq!(note.fields[0], "x&lt;y");
+        }
     }
 }

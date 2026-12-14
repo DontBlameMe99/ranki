@@ -1180,13 +1180,9 @@ mod tests {
             &template_config_for(model, 0, "q", "a"),
             b"template-other"
         ));
-    }
-
-    #[test]
-    fn schema11_shim_other_bytes_survive_a_ranki_round_trip() {
-        // Anki drops _ranki* keys when it rewrites schema 11 JSON, so the
-        // other bytes cannot survive a trip through Anki in that layout.
-        // The Ranki side of the trip must keep them.
+        // The schema 11 shim trip the other way must keep the other bytes
+        // too. Anki drops _ranki* keys when it rewrites that layout, so the
+        // Ranki side of the trip is the only chance to keep them.
         let model = NoteModel {
             id: 77,
             name: "N".into(),

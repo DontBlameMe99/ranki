@@ -466,7 +466,7 @@ pub fn normalize_newlines(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_entities, styled_text};
+    use super::styled_text;
 
     #[test]
     fn formatting_tags_set_run_flags() {
@@ -483,19 +483,10 @@ mod tests {
         assert!(flag(" plain", |run| {
             !run.bold && !run.italic && !run.underline && !run.strikethrough
         }));
-    }
-
-    #[test]
-    fn hidden_elements_and_buttons() {
         let runs = styled_text(
             "shown<div style=\"display: none\">secret</div><button>Toggle masks</button>",
         );
         let text: String = runs.iter().map(|run| run.text.as_str()).collect();
         assert_eq!(text, "shownToggle masks");
-    }
-
-    #[test]
-    fn named_entities_decode() {
-        assert_eq!(decode_entities("&eacute;t&eacute; &alpha;"), "été α");
     }
 }

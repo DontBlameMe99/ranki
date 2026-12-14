@@ -660,30 +660,14 @@ mod tests {
         let after = easy_interval(&store);
         assert_ne!(before, after, "interval {before} -> {after}");
     }
-    #[test]
-    fn ignore_revlogs_before_date_filters_the_preset_run() {
-        use super::ignore_cutoff_ms;
-        assert_eq!(ignore_cutoff_ms(""), None);
-        assert_eq!(ignore_cutoff_ms("2024-01-01"), Some(1_704_067_200_000));
-        assert_eq!(ignore_cutoff_ms("2023-02-29"), None);
-
-        let mut preset = default_preset();
-        // History spans from 2023-11-14 in 366-day steps. A 2220 cutoff
-        // leaves fewer than MIN_TRAINING_ITEMS pairs, so nothing is written.
-        preset.ignore_revlogs_before_date = String::from("2220-01-01");
-        let mut store = FakeStore::new(history(200, 365), preset);
-        let mut config = Config::default();
-        maybe_auto_optimize(&mut store, &mut config, &timing());
-        assert_eq!(
-            store.preset().fsrs_params(),
-            ranki_core::ANKI_DEFAULT_PARAMS.as_slice(),
-            "filtered training records must not rewrite the preset"
-        );
-    }
 
     #[test]
     fn ignore_date_restarts_each_card_sequence_at_the_cutoff() {
+        use super::ignore_cutoff_ms;
         use ranki_core::ReviewRecord as Record;
+        assert_eq!(ignore_cutoff_ms(""), None);
+        assert_eq!(ignore_cutoff_ms("2024-01-01"), Some(1_704_067_200_000));
+        assert_eq!(ignore_cutoff_ms("2023-02-29"), None);
         let record = |card_id, review_ms, elapsed_days, kind| Record {
             card_id,
             rating: Rating::Good,

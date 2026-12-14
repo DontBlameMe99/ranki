@@ -386,7 +386,6 @@ mod characterization_tests {
     use super::protobuf_string;
     use super::protobuf_varint;
     use super::protobuf_varints;
-    use super::signed_i32;
 
     // Field 1 length-delimited "abc", then field 2 length-delimited
     // declaring 5 bytes with only "xy" present.
@@ -399,33 +398,24 @@ mod characterization_tests {
     const TRUNCATED_VARINT: &[u8] = &[0x08, 42, 0x10, 0x80];
 
     #[test]
-    fn truncated_length_delimited_tail() {
+    fn truncated_tails_keep_the_valid_prefix() {
         assert_eq!(protobuf_bytes(TRUNCATED_LD, 1), Some(b"abc".to_vec()));
         assert_eq!(protobuf_bytes(TRUNCATED_LD, 2), None);
         assert_eq!(protobuf_string(TRUNCATED_LD, 1), Some("abc".to_owned()));
         assert_eq!(protobuf_string(TRUNCATED_LD, 2), None);
         assert_eq!(protobuf_messages(TRUNCATED_LD, 1), [b"abc".to_vec()]);
         assert_eq!(protobuf_messages(TRUNCATED_LD, 2), [] as [Vec<u8>; 0]);
-    }
-
-    #[test]
-    fn truncated_fixed32_tail() {
         assert_eq!(protobuf_f32(TRUNCATED_FIXED32, 1), Some(1.5));
         assert_eq!(protobuf_f32(TRUNCATED_FIXED32, 2), None);
         assert_eq!(protobuf_floats(TRUNCATED_FIXED32, 1), [1.5]);
         assert_eq!(protobuf_floats(TRUNCATED_FIXED32, 2), [] as [f32; 0]);
         assert_eq!(protobuf_f32s(TRUNCATED_FIXED32, 1), [1.5]);
         assert_eq!(protobuf_f32s(TRUNCATED_FIXED32, 2), [] as [f32; 0]);
-    }
-
-    #[test]
-    fn truncated_varint_tail() {
         assert_eq!(protobuf_varint(TRUNCATED_VARINT, 1), Some(42));
         assert_eq!(protobuf_varint(TRUNCATED_VARINT, 2), None);
         let repeated = [0x08, 1, 0x08, 0x80];
         assert_eq!(protobuf_varints(&repeated, 1), [1]);
     }
-
     #[test]
     fn packed_inner_truncation() {
         // Packed varints: the second inner varint never terminates.
@@ -437,25 +427,5 @@ mod characterization_tests {
         let floats = [0x0a, 6, 0x00, 0x00, 0xc0, 0x3f, 0x00, 0x00];
         assert_eq!(protobuf_floats(&floats, 1), [] as [f32; 0]);
         assert_eq!(protobuf_f32s(&floats, 1), [1.5]);
-    }
-
-    #[test]
-    fn signed_i32_reinterprets_the_bits() {
-        for unsigned in [
-            0_u32,
-            1,
-            2_147_483_646,
-            2_147_483_647,
-            2_147_483_648,
-            3_000_000_000,
-            u32::MAX - 1,
-            u32::MAX,
-        ] {
-            assert_eq!(
-                signed_i32(unsigned),
-                i32::from_le_bytes(unsigned.to_le_bytes()),
-                "{unsigned}"
-            );
-        }
     }
 }

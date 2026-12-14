@@ -461,6 +461,10 @@ fn guid_updates_follow_mtime_and_detect_conflicts() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the originalId remap plus the cloze merge separation read as one import scenario"
+)]
 fn original_id_maps_note_type_and_remaps_fields() {
     let fixture = Fixture::new();
     let mut target = model(50, "Basic", &["Front", "Back"]);
@@ -542,6 +546,58 @@ fn original_id_maps_note_type_and_remaps_fields() {
         number(&connection, "SELECT ord FROM cards WHERE id = 20"),
         0
     );
+    {
+        // Merging note types keeps a cloze type and a normal type separate
+        // even when they share a name and id.
+        let fixture = Fixture::new();
+        let mut target = model(50, "Basic", &["Front"]);
+        let mut source = model(50, "Basic", &["Front"]);
+        if let Some(object) = source.as_object_mut() {
+            let _ = object.insert("type".to_owned(), json!(1));
+            let _ = object.insert("mod".to_owned(), json!(200));
+        }
+        if let Some(object) = target.as_object_mut() {
+            let _ = object.insert("mod".to_owned(), json!(100));
+        }
+        let decks = entries(&[deck(1, "Default", 1)]);
+        let presets = entries(&[preset(1, "Default", &[1.0])]);
+        fixture.collection11(
+            "cloze-dest",
+            entries(slice::from_ref(&target)),
+            decks.clone(),
+            presets.clone(),
+            &[],
+            &[],
+            &[],
+        );
+        let source_path = fixture.collection11(
+            "cloze-source",
+            entries(slice::from_ref(&source)),
+            decks,
+            presets,
+            &[note(1, "cloze", 50, 200, "{{c1::Paris}}\u{001f}back")],
+            &[],
+            &[],
+        );
+        let package = fixture.package(&source_path, "cloze");
+        let (collection, _) = fixture.import_with(
+            &package,
+            "cloze-dest",
+            ImportOptions {
+                merge_notetypes: true,
+                ..ImportOptions::default()
+            },
+        );
+        let connection = Connection::open(collection).unwrap();
+        let models = col_value(&connection, "models");
+        assert_eq!(models.as_object().unwrap().len(), 2);
+        let mid =
+            number(&connection, "SELECT mid FROM notes WHERE guid = 'cloze'");
+        assert_eq!(
+            models.get(&mid.to_string()).unwrap().get("type").unwrap(),
+            1
+        );
+    }
 }
 
 #[test]
@@ -609,57 +665,6 @@ impl Fixture {
             .unwrap();
         path
     }
-}
-
-#[test]
-fn merge_notetypes_keeps_cloze_and_normal_separate() {
-    let fixture = Fixture::new();
-    let mut target = model(50, "Basic", &["Front"]);
-    let mut source = model(50, "Basic", &["Front"]);
-    if let Some(object) = source.as_object_mut() {
-        let _ = object.insert("type".to_owned(), json!(1));
-        let _ = object.insert("mod".to_owned(), json!(200));
-    }
-    if let Some(object) = target.as_object_mut() {
-        let _ = object.insert("mod".to_owned(), json!(100));
-    }
-    let decks = entries(&[deck(1, "Default", 1)]);
-    let presets = entries(&[preset(1, "Default", &[1.0])]);
-    fixture.collection11(
-        "cloze-dest",
-        entries(slice::from_ref(&target)),
-        decks.clone(),
-        presets.clone(),
-        &[],
-        &[],
-        &[],
-    );
-    let source_path = fixture.collection11(
-        "cloze-source",
-        entries(slice::from_ref(&source)),
-        decks,
-        presets,
-        &[note(1, "cloze", 50, 200, "{{c1::Paris}}\u{001f}back")],
-        &[],
-        &[],
-    );
-    let package = fixture.package(&source_path, "cloze");
-    let (collection, _) = fixture.import_with(
-        &package,
-        "cloze-dest",
-        ImportOptions {
-            merge_notetypes: true,
-            ..ImportOptions::default()
-        },
-    );
-    let connection = Connection::open(collection).unwrap();
-    let models = col_value(&connection, "models");
-    assert_eq!(models.as_object().unwrap().len(), 2);
-    let mid = number(&connection, "SELECT mid FROM notes WHERE guid = 'cloze'");
-    assert_eq!(
-        models.get(&mid.to_string()).unwrap().get("type").unwrap(),
-        1
-    );
 }
 
 #[test]

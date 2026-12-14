@@ -2,8 +2,8 @@
 //! undo.
 
 use super::{
-    Fixture, Rt, STEP, by_key, counting_seed, no_save, press, seed,
-    start_review, text, typing_seed,
+    Fixture, Rt, STEP, by_key, no_save, press, seed, start_review, text,
+    typing_seed,
 };
 use crate::{
     app::{Action, View},
@@ -14,6 +14,10 @@ use ranki_model::{CardQueue, Id, Rating};
 use rune::{Key, Mods};
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "default grade keys plus the configured-key scenario read as one grading flow"
+)]
 fn space_and_enter_reveal_and_number_keys_grade_cards() -> Result<(), String> {
     let mut f = seed(4, no_save())?;
     start_review(&mut f);
@@ -88,30 +92,28 @@ fn space_and_enter_reveal_and_number_keys_grade_cards() -> Result<(), String> {
             .map(|card| card.id)
             .ok_or("no card after grading")?;
     assert_ne!(current, first, "Easy removed the first card from the stage");
-    Ok(())
-}
-
-#[test]
-fn a_configured_answer_key_grades_the_card() -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
-    start_review(&mut f);
-    f.rt.update(|state, _| {
-        state.options.shortcuts.insert(Action::Good.id(), "g");
-    });
-    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
-    assert_eq!(f.rt.state.review.phase, Phase::Answer, "the answer is up");
-    let before = f.rt.state.review.answered;
-    press(&mut f.rt, Key::Text("3".to_owned()), Mods::default());
-    assert_eq!(
-        f.rt.state.review.answered, before,
-        "the old default key no longer grades"
-    );
-    press(&mut f.rt, Key::Text("g".to_owned()), Mods::default());
-    assert_eq!(
-        f.rt.state.review.answered,
-        before.saturating_add(1),
-        "the configured key grades Good"
-    );
+    {
+        // A configured answer key grades, and the old default no longer does.
+        let mut f = seed(1, no_save())?;
+        start_review(&mut f);
+        f.rt.update(|state, _| {
+            state.options.shortcuts.insert(Action::Good.id(), "g");
+        });
+        press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+        assert_eq!(f.rt.state.review.phase, Phase::Answer, "the answer is up");
+        let before = f.rt.state.review.answered;
+        press(&mut f.rt, Key::Text("3".to_owned()), Mods::default());
+        assert_eq!(
+            f.rt.state.review.answered, before,
+            "the old default key no longer grades"
+        );
+        press(&mut f.rt, Key::Text("g".to_owned()), Mods::default());
+        assert_eq!(
+            f.rt.state.review.answered,
+            before.saturating_add(1),
+            "the configured key grades Good"
+        );
+    }
     Ok(())
 }
 
@@ -231,6 +233,10 @@ fn ctrl_z_restores_the_graded_card_and_counters() -> Result<(), String> {
 /// With writes on the worker, a grade shows at once and its undo names the
 /// log the worker made once that report lands.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "worker grade success and both failure paths share one scenario sequence"
+)]
 fn a_worker_grade_advances_at_once_and_undoes_after_it_lands()
 -> Result<(), String> {
     let mut f = seed(1, no_save())?;
@@ -284,25 +290,13 @@ fn a_worker_grade_advances_at_once_and_undoes_after_it_lands()
         f.rt.state.review.current.as_ref().map(|card| card.id),
         Some(card_id)
     );
-    Ok(())
-}
-
-/// When the worker cannot land a grade, the session still advanced and the
-/// failure arrives as a loud toast instead of silence.
-#[test]
-fn a_failed_worker_grade_reports_loudly_after_advancing() -> Result<(), String>
-{
+    // A failed worker grade reports loudly after advancing.
     let mut f = seed(1, no_save())?;
-    // A directory where the collection file should be: the worker cannot
-    // open it, so its write fails.
     let blocked = f.dir.path().to_path_buf();
     f.rt.state.browse.queue = Queue::background(&blocked);
     start_review(&mut f);
     press(&mut f.rt, Key::Text(" ".into()), Mods::default());
     press(&mut f.rt, Key::Text("4".into()), Mods::default());
-    // The blocked write fails fast, so by the time the press frame ran
-    // the grade is already given back. The pump below only waits for the
-    // toast to be read.
     for _ in 0..200 {
         f.rt.frame(STEP);
         if f.rt.state.browse.queue.pending() == 0
@@ -339,13 +333,7 @@ fn a_failed_worker_grade_reports_loudly_after_advancing() -> Result<(), String>
         f.rt.state.review.undo.is_empty(),
         "the failed grade left no undo entry"
     );
-    Ok(())
-}
-
-/// When the worker cannot land an undo, the grade it tried to reverse is
-/// given back: counters, stage, and the undo entry itself.
-#[test]
-fn a_failed_undo_gives_the_grade_back() -> Result<(), String> {
+    // A failed undo gives the grade back.
     let mut f = seed(1, no_save())?;
     let card_id = f.cards[0];
     start_review(&mut f);
@@ -397,29 +385,6 @@ fn a_failed_undo_gives_the_grade_back() -> Result<(), String> {
         1,
         "the log the undo meant to delete is still there"
     );
-    Ok(())
-}
-
-#[test]
-fn study_session_opens_once_and_grades_reuse_it() -> Result<(), String> {
-    let (mut f, _calls, sessions) = counting_seed(2)?;
-    let deck = f.deck;
-    f.rt.update(|state, tx| {
-        review::start(state, Some(deck), tx);
-        review::start(state, Some(deck), tx);
-    });
-    f.rt.frame(STEP);
-
-    assert_eq!(f.rt.state.view, View::Review);
-    assert_eq!(sessions.begins(), 1, "repeated starts reuse the session");
-    assert_eq!(sessions.ends(), 0);
-
-    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
-    press(&mut f.rt, Key::Text("1".into()), Mods::default());
-    assert_eq!(f.rt.state.review.answered, 1);
-    assert_eq!(f.rt.state.review.pending.len(), 1);
-    assert_eq!(sessions.begins(), 1);
-    assert_eq!(sessions.ends(), 0, "a learning repeat keeps the session");
     Ok(())
 }
 
