@@ -24,6 +24,10 @@ pub fn hovers() -> bool {
     HOVERS.with(Cell::get)
 }
 
+pub fn primary() -> bool {
+    PRIMARY.with(Cell::get)
+}
+
 pub fn set_animations(on: bool) {
     ANIMATIONS.set(on);
 }

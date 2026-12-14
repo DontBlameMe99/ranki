@@ -40,23 +40,22 @@ pub fn conf_text(conn: &Connection) -> Result<String, StoreError> {
 }
 
 pub fn legacy_scheduler_v1(conn: &Connection) -> Result<bool, StoreError> {
-    // SQLite json_extract returns the first duplicate key, serde_json the last, so a duplicated schedVer takes the parse path.
-    if conf_has_duplicate_key(conn, "schedVer") {
+    // SQLite json_extract returns the first duplicate key, serde_json the last, so a duplicated schedVer takes the parse path. One query carries both probes; any failure takes the parse path.
+    let Ok(mut statement) = conn.prepare_cached(
+        "SELECT (SELECT COUNT(*) > 1 FROM json_each((SELECT conf FROM col WHERE id = 1)) \
+         WHERE key = 'schedVer'), json_type(conf) = 'object', \
+         json_extract(conf, '$.schedVer') FROM col WHERE id = 1",
+    ) else {
         return legacy_v1_from_conf_text(conn);
-    }
-    let version: Result<(bool, SqlValue), StoreError> = conn
-        .query_row(
-            "SELECT json_type(conf) = 'object', json_extract(conf, '$.schedVer') \
-             FROM col WHERE id = 1",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
+    };
+    let version: Result<(bool, bool, SqlValue), StoreError> = statement
+        .query_row([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
         .map_err(backend);
     match version {
-        Ok((true, SqlValue::Integer(sched))) => Ok(sched < 2),
-        Ok((true, _)) => Ok(true),
-        Ok(_) => Ok(false),
-        Err(_) => legacy_v1_from_conf_text(conn),
+        Ok((true, _, _)) | Err(_) => legacy_v1_from_conf_text(conn),
+        Ok((false, true, SqlValue::Integer(sched))) => Ok(sched < 2),
+        Ok((false, true, _)) => Ok(true),
+        Ok((false, false, _)) => Ok(false),
     }
 }
 
@@ -81,20 +80,21 @@ pub fn conf_has_duplicate_key(conn: &Connection, key: &str) -> bool {
 }
 
 pub fn ensure_due_indexes(conn: &Connection) -> Result<(), StoreError> {
-    if !records::table_exists(conn, "cards")? {
-        return Ok(());
-    }
+    // The index count answers first: three indexes prove the cards
+    // table exists, so the common path skips its probe entirely.
     let existing: i64 = conn
-        .query_row(
+        .prepare_cached(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' \
              AND name IN ('idx_ranki_cards_queue_due', 'idx_ranki_cards_queue_ord', \
                           'idx_ranki_cards_new_gather')",
-            // The dedicated count index is gone; older collections keep their copy, harmless until the next vacuum.
-            [],
-            |row| row.get(0),
         )
+        .map_err(backend)?
+        .query_row([], |row| row.get(0))
         .map_err(backend)?;
     if existing == 3 {
+        return Ok(());
+    }
+    if !records::table_exists(conn, "cards")? {
         return Ok(());
     }
     let mut statement = conn
@@ -322,13 +322,17 @@ pub struct Stamps {
 }
 
 pub fn read_stamps(conn: &Connection) -> Result<Stamps, StoreError> {
-    conn.query_row("SELECT mod, scm FROM col WHERE id = 1", [], |row| {
-        Ok(Stamps {
-            modified: row.get(0)?,
-            scm: row.get(1)?,
+    let mut statement = conn
+        .prepare_cached("SELECT mod, scm FROM col WHERE id = 1")
+        .map_err(backend)?;
+    statement
+        .query_row([], |row| {
+            Ok(Stamps {
+                modified: row.get(0)?,
+                scm: row.get(1)?,
+            })
         })
-    })
-    .map_err(backend)
+        .map_err(backend)
 }
 
 pub fn parse_conf(conf: &str) -> Result<Json, StoreError> {

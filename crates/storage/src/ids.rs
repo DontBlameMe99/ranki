@@ -67,7 +67,9 @@ pub fn fresh_revlog_id(
     preferred: Id,
 ) -> Result<Id, StoreError> {
     let highest: Option<Id> = conn
-        .query_row("SELECT MAX(id) FROM revlog", [], |row| row.get(0))
+        .prepare_cached("SELECT MAX(id) FROM revlog")
+        .map_err(backend)?
+        .query_row([], |row| row.get(0))
         .map_err(backend)?;
     Ok(highest.map_or(preferred, |maximum| {
         preferred.max(maximum.saturating_add(1))

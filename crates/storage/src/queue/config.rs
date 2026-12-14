@@ -1,3 +1,4 @@
+use crate::records::table_exists;
 use rusqlite::Connection;
 use rusqlite::types::Value as SqlValue;
 use serde_json::Value as Json;
@@ -37,21 +38,19 @@ fn sql_number(value: SqlValue) -> Option<i64> {
 
 pub(super) fn queue_config(conn: &Connection) -> QueueConfig {
     let mut config = QueueConfig::default();
-    if let Ok(row) = conn.query_row(
+    if let Ok(mut statement) = conn.prepare_cached(
         "SELECT json_extract(conf, '$.collapseTime'), \
          json_extract(conf, '$.newCardsIgnoreReviewLimit'), \
          json_extract(conf, '$.applyAllParentLimits'), \
          json_extract(conf, '$.lastUnburied') FROM col WHERE id = 1",
-        [],
-        |row| {
-            Ok((
-                row.get::<_, SqlValue>(0)?,
-                row.get::<_, SqlValue>(1)?,
-                row.get::<_, SqlValue>(2)?,
-                row.get::<_, SqlValue>(3)?,
-            ))
-        },
-    ) {
+    ) && let Ok(row) = statement.query_row([], |row| {
+        Ok((
+            row.get::<_, SqlValue>(0)?,
+            row.get::<_, SqlValue>(1)?,
+            row.get::<_, SqlValue>(2)?,
+            row.get::<_, SqlValue>(3)?,
+        ))
+    }) {
         if let Some(value) = sql_number(row.0) {
             config.learn_ahead = value;
         }
@@ -61,10 +60,14 @@ pub(super) fn queue_config(conn: &Connection) -> QueueConfig {
             config.last_unburied = value;
         }
     }
-    if let Ok(mut statement) = conn.prepare(
-        "SELECT key, val FROM config WHERE key IN ('collapseTime', \
-         'newCardsIgnoreReviewLimit', 'applyAllParentLimits', 'lastUnburied')",
-    ) && let Ok(rows) = statement.query_map([], |row| {
+    // Legacy collections have no config table, so preparing against
+    // it fails on every due query for nothing.
+    if matches!(table_exists(conn, "config"), Ok(true))
+        && let Ok(mut statement) = conn.prepare_cached(
+            "SELECT key, val FROM config WHERE key IN ('collapseTime', \
+             'newCardsIgnoreReviewLimit', 'applyAllParentLimits', 'lastUnburied')",
+        )
+        && let Ok(rows) = statement.query_map([], |row| {
         let key: String = row.get(0)?;
         let value: Vec<u8> = row.get(1)?;
         Ok((key, value))

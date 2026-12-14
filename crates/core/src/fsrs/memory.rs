@@ -197,13 +197,10 @@ impl<'a> CardData<'a> {
         let rounded_decay =
             rounded(positive_factor(write.decay, DEFAULT_DECAY), 1_000.0);
         let replacements: [(KnownKey, String); 5] = [
-            (KnownKey::Stability, json_number(stability, 4).to_string()),
-            (KnownKey::Difficulty, json_number(difficulty, 3).to_string()),
-            (
-                KnownKey::DesiredRetention,
-                json_number(retention, 2).to_string(),
-            ),
-            (KnownKey::Decay, json_number(rounded_decay, 3).to_string()),
+            (KnownKey::Stability, json_number_text(stability, 4)),
+            (KnownKey::Difficulty, json_number_text(difficulty, 3)),
+            (KnownKey::DesiredRetention, json_number_text(retention, 2)),
+            (KnownKey::Decay, json_number_text(rounded_decay, 3)),
             (KnownKey::LastReview, write.now_secs.to_string()),
         ];
         if let Some(found) = &self.scanned {
@@ -325,12 +322,11 @@ fn raw_wrap_text(raw: &str) -> Option<String> {
     }
 }
 
-fn scanned_number(value: &ParsedValue<'_>) -> Option<f64> {
+const fn scanned_number(value: &ParsedValue<'_>) -> Option<f64> {
     match value {
-        ParsedValue::Number(token) => serde_json::from_str::<f64>(token)
-            .ok()
-            .filter(|number| number.is_finite()),
-        ParsedValue::Integer(text) => text.parse::<f64>().ok(),
+        ParsedValue::Number(number) | ParsedValue::Integer(_, number) => {
+            Some(*number)
+        }
         ParsedValue::Other => None,
     }
 }
@@ -362,7 +358,7 @@ impl Scanned {
             }
             KnownKey::LastReview => {
                 self.last_review = match value {
-                    ParsedValue::Integer(text) => text.parse::<i64>().ok(),
+                    ParsedValue::Integer(text, _) => text.parse::<i64>().ok(),
                     ParsedValue::Number(_) | ParsedValue::Other => None,
                 };
             }
@@ -440,8 +436,8 @@ fn scan_object(raw: &str) -> Option<Scanned> {
 }
 
 enum ParsedValue<'a> {
-    Number(&'a str),
-    Integer(&'a str),
+    Number(f64),
+    Integer(&'a str, f64),
     Other,
 }
 
@@ -720,15 +716,23 @@ impl<'a> Scanner<'a> {
         }
         let token_bytes = self.bytes.get(start..self.pos)?;
         let text = from_utf8(token_bytes).ok()?;
-        // Validate with serde_json: the two parsers disagree on overflow boundaries, and the scan must match the fallback parser.
+        // Validate with serde_json: the two parsers disagree on overflow
+        // boundaries, and the scan must match the fallback parser. Short
+        // integers (under 10^15) convert with std parse instead.
+        if integer
+            && text.len() <= 15
+            && let Ok(number) = text.parse::<f64>()
+        {
+            return Some(ParsedValue::Integer(text, number));
+        }
         let number = serde_json::from_str::<f64>(text).ok()?;
         if !number.is_finite() {
             return None;
         }
         Some(if integer {
-            ParsedValue::Integer(text)
+            ParsedValue::Integer(text, number)
         } else {
-            ParsedValue::Number(text)
+            ParsedValue::Number(number)
         })
     }
 }
@@ -1070,6 +1074,39 @@ fn json_number(value: f32, decimals: usize) -> Value {
         .map_or(Value::Null, Value::Number)
 }
 
+/// The text `json_number(value, decimals).to_string()` produces, built
+/// straight from the integer unit count instead of a `serde_json`
+/// Number round trip. The shortest decimal for a units/scale value is
+/// the exact decimal with trailing zeros trimmed, keeping one
+/// fractional digit. Anything outside the bounded range this is used
+/// for (negative, non-finite, huge) keeps the serde path.
+fn json_number_text(value: f32, decimals: usize) -> String {
+    let (scale_f, scale, digits): (f64, i64, usize) = match decimals {
+        2 => (100.0, 100, 2),
+        3 => (1_000.0, 1_000, 3),
+        _ => (10_000.0, 10_000, 4),
+    };
+    let units_f = (f64::from(value) * scale_f).round_ties_even();
+    if value.is_sign_negative()
+        || !value.is_finite()
+        || units_f > 900_000_000_000_000.0
+    {
+        return json_number(value, decimals).to_string();
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "guarded above to a non-negative integral value below 2^53"
+    )]
+    let units = units_f as i64;
+    let whole = units.div_euclid(scale);
+    let mut fraction =
+        format!("{:0width$}", units.rem_euclid(scale), width = digits);
+    while fraction.len() > 1 && fraction.ends_with('0') {
+        fraction.pop();
+    }
+    format!("{whole}.{fraction}")
+}
+
 fn rounded(value: f32, factor: f32) -> f32 {
     (value * factor).round() / factor
 }
@@ -1083,8 +1120,7 @@ pub(super) struct MemoryWrite {
 
 pub(super) fn write_decay(data: &str, decay: f32) -> String {
     let rounded_decay = rounded(positive_factor(decay, DEFAULT_DECAY), 1_000.0);
-    let replacements =
-        [(KnownKey::Decay, json_number(rounded_decay, 3).to_string())];
+    let replacements = [(KnownKey::Decay, json_number_text(rounded_decay, 3))];
     scan_object(data).map_or_else(
         || fresh_object(&replacements, raw_wrap_text(data)),
         |found| splice(data, &found, &replacements, None),

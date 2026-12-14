@@ -221,8 +221,11 @@ pub fn dispatch_command(
             media_purge(collection_path, media_dir, yes, json)
         }
         Command::Connect { port } => {
-            let collection = open_or_create(collection_path)?;
+            // Bind first: the listen backlog completes handshakes
+            // before the collection opens, and a taken port fails
+            // before any collection file is created.
             let server = connect::bind(port)?;
+            let collection = open_or_create(collection_path)?;
             connect::serve(
                 &server,
                 collection,

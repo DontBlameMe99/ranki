@@ -379,34 +379,38 @@ impl Gather<'_> {
         today: i64,
         kind: LimitKind,
     ) -> Result<HashSet<Id>, StoreError> {
-        let sql = format!(
-            "SELECT DISTINCT c.did FROM cards c WHERE c.queue = ? \
-             AND c.due <= ? AND {}",
-            self.filter
-        );
-        let mut parameters =
-            vec![SqlValue::Integer(queue), SqlValue::Integer(today)];
-        parameters.extend(self.params.iter().cloned());
-        let mut statement = self.conn.prepare_cached(&sql).map_err(backend)?;
-        let rows = statement
-            .query_map(params_from_iter(parameters), |row| row.get::<_, Id>(0))
-            .map_err(backend)?;
-        let mut with_cards = HashSet::new();
-        for row in rows {
-            let _ = with_cards.insert(row.map_err(backend)?);
+        // One indexed existence probe per candidate deck instead of a
+        // DISTINCT scan over every card in the queue: the scan visits
+        // each pending card to learn what a handful of B-tree probes
+        // answer directly.
+        // deck_order already holds only candidate decks, so the
+        // probe needs no candidate IN list: binding one per deck
+        // would make the loop quadratic in deck count.
+        let sql = "SELECT EXISTS(SELECT 1 FROM cards c WHERE c.did = ? \
+             AND c.queue = ? AND c.due <= ?)";
+        let mut statement = self.conn.prepare_cached(sql).map_err(backend)?;
+        let mut pending = HashSet::new();
+        for deck_id in &self.deck_order {
+            let reached = match kind {
+                LimitKind::New => self.limits.reached_new(*deck_id),
+                LimitKind::Review => self.limits.reached(*deck_id, kind),
+            };
+            if reached {
+                continue;
+            }
+            let parameters = vec![
+                SqlValue::Integer(*deck_id),
+                SqlValue::Integer(queue),
+                SqlValue::Integer(today),
+            ];
+            let has_cards: bool = statement
+                .query_row(params_from_iter(parameters), |row| row.get(0))
+                .map_err(backend)?;
+            if has_cards {
+                let _ = pending.insert(*deck_id);
+            }
         }
-        Ok(self
-            .deck_order
-            .iter()
-            .copied()
-            .filter(|id| {
-                with_cards.contains(id)
-                    && (match kind {
-                        LimitKind::New => !self.limits.reached_new(*id),
-                        LimitKind::Review => !self.limits.reached(*id, kind),
-                    })
-            })
-            .collect())
+        Ok(pending)
     }
 
     fn note_home_seen(&mut self, note_id: Id, home_deck: Id) {
@@ -654,19 +658,15 @@ impl Gather<'_> {
         {
             return Ok(());
         }
-        let filter = if deck_id == 0 {
-            self.filter.clone()
+        let (filter, parameters) = if deck_id == 0 {
+            (self.filter.clone(), self.params.clone())
         } else {
-            format!("c.did = {deck_id}")
+            ("c.did = ?".to_owned(), vec![SqlValue::Integer(deck_id)])
         };
         let sql = format!(
             "SELECT {CARD_COLUMNS_C} FROM cards c WHERE c.queue = 0 AND {filter} ORDER BY {order}"
         );
-        let mut parameters = Vec::new();
-        if deck_id == 0 {
-            parameters.extend(self.params.iter().cloned());
-        }
-        let mut statement = self.conn.prepare(&sql).map_err(backend)?;
+        let mut statement = self.conn.prepare_cached(&sql).map_err(backend)?;
         let rows = statement
             .query_map(params_from_iter(parameters), card_from_row)
             .map_err(backend)?;

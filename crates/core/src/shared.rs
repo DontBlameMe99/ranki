@@ -330,18 +330,27 @@ pub fn finish(
     ctx: &ReviewContext<'_>,
     outcome: ReviewOutcome,
 ) -> ReviewDecision {
-    let mut card = ctx.card.clone();
-    card.modified = ctx.timing.now;
-    card.usn = -1;
-    card.card_type = outcome.card_type;
-    card.queue = outcome.queue;
-    card.due = outcome.due;
-    card.interval = outcome.card_interval;
-    card.factor = outcome.card_factor;
-    card.reps = card.reps.saturating_add(1);
-    card.lapses = card.lapses.saturating_add(outcome.lapses);
-    card.left = outcome.left;
-    card.data = outcome.data;
+    let source = ctx.card;
+    let card = Card {
+        id: source.id,
+        note_id: source.note_id,
+        deck_id: source.deck_id,
+        ordinal: source.ordinal,
+        modified: ctx.timing.now,
+        usn: -1,
+        card_type: outcome.card_type,
+        queue: outcome.queue,
+        due: outcome.due,
+        interval: outcome.card_interval,
+        factor: outcome.card_factor,
+        reps: source.reps.saturating_add(1),
+        lapses: source.lapses.saturating_add(outcome.lapses),
+        left: outcome.left,
+        original_due: source.original_due,
+        original_deck_id: source.original_deck_id,
+        flags: source.flags,
+        data: outcome.data,
+    };
 
     let revlog = RevLog {
         id: next_id(ctx.timing.now.saturating_mul(1_000)),
@@ -456,6 +465,12 @@ pub fn fuzz_interval(input: FuzzInput) -> i32 {
             .unwrap_or(i32::MAX);
     }
     let (lower, upper) = fuzz_bounds(raw, minimum, maximum);
+    if lower == upper {
+        // One value in the window: the draw and the floor cannot move
+        // the pick, so skip seeding the RNG.
+        return i32::try_from(lower.clamp(minimum, maximum))
+            .unwrap_or(i32::MAX);
+    }
     let seed = fuzz_seed(input.card_id, input.reps);
     // A cache keyed by seed would grow by one entry per answered review forever.
     let factor = StdRng::seed_from_u64(seed).random_range(0.0..1.0);

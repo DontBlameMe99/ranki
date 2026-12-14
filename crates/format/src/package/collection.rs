@@ -108,13 +108,7 @@ pub fn snapshot_collection(
         .suffix(".anki2")
         .tempfile_in(parent)
         .map_err(io_error("cannot create collection snapshot"))?;
-    let mut snapshot_db = schema::open_collection(snapshot.path())?;
-    snapshot_db
-        .pragma_update(None, "journal_mode", "MEMORY")
-        .map_err(db_error("cannot configure collection snapshot"))?;
-    snapshot_db
-        .pragma_update(None, "synchronous", "OFF")
-        .map_err(db_error("cannot configure collection snapshot"))?;
+    let mut snapshot_db = schema::open_snapshot_collection(snapshot.path())?;
     {
         let backup = Backup::new(&source, &mut snapshot_db)
             .map_err(db_error("cannot snapshot collection"))?;

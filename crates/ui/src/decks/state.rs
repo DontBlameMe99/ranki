@@ -233,6 +233,16 @@ pub fn refresh(state: &mut AppState) {
 
 pub fn apply(state: &mut AppState, counts: Counts) {
     let ui = &mut state.decks_ui;
+    // A refresh that read the same numbers must not bust the row cache
+    // or rekey the virtual list: polls run this every second, and the
+    // rows on screen are already right.
+    let unchanged = ui.stats == counts.stats
+        && ui.forecast == counts.forecast
+        && ui.forecast_done_today == counts.forecast_done_today
+        && ui.totals == counts.totals
+        && counts.exam.as_ref().is_none_or(|exam| exam == &ui.exam)
+        && ui.today == counts.today
+        && ui.collection_start == counts.collection_start;
     ui.stats = counts.stats;
     ui.forecast = counts.forecast;
     ui.forecast_done_today = counts.forecast_done_today;
@@ -243,7 +253,9 @@ pub fn apply(state: &mut AppState, counts: Counts) {
     ui.today = counts.today;
     ui.collection_start = counts.collection_start;
     ui.stale = false;
-    ui.replace();
+    if !unchanged {
+        ui.replace();
+    }
 }
 pub fn needs_refresh(state: &AppState) -> bool {
     if state.startup_load.pending() {

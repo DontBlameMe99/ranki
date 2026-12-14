@@ -428,12 +428,12 @@ fn export_package(
         if subtree.is_empty() {
             return Err(FormatError::new(format!("deck does not exist: {id}")));
         }
-        let connection = schema::open_collection(snapshot.path())?;
+        let connection = schema::open_snapshot_collection(snapshot.path())?;
         filter_records(&connection, &subtree)?;
         filter_deck_metadata(&connection, &subtree)?;
         drop(connection);
     }
-    let connection = schema::open_collection(snapshot.path())?;
+    let connection = schema::open_snapshot_collection(snapshot.path())?;
     validate_collection_ids(&connection)?;
     package::apply_normalization(
         &connection,
@@ -567,7 +567,7 @@ pub fn export_colpkg_with_options(
     options: ExportOptions,
 ) -> Result<(), FormatError> {
     let snapshot = package::snapshot_collection(collection)?;
-    let connection = schema::open_collection(snapshot.path())?;
+    let connection = schema::open_snapshot_collection(snapshot.path())?;
     let version = choose_version(
         package::schema_version_of(&connection)?,
         options.legacy,
