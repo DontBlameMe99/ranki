@@ -44,6 +44,15 @@ const fn cache_fresh(state: &AppState, timing: &Timing) -> bool {
         && cache.next_day_at == timing.next_day_at
 }
 
+pub fn needs_refresh(state: &AppState) -> bool {
+    let cache = &state.statistics;
+    if cache.pending || cache.error.is_some() {
+        return false;
+    }
+    let timing = timing_for(state, now_secs());
+    cache.built_at != state.collection_modified
+        || cache.next_day_at != timing.next_day_at
+}
 fn read_snapshot(store: &dyn Store, timing: &Timing, now: i64) -> BuildResult {
     let modified = store.collection_modified().map_err(|e| e.to_string())?;
     let history = store.review_history().map_err(|e| e.to_string())?;

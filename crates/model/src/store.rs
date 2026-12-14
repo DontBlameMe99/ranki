@@ -643,7 +643,8 @@ pub trait Store {
     }
 
     /// First entry is today. Includes overdue cards and learning cards due before the
-    /// rollover; new cards have no scheduled day and are excluded.
+    /// rollover. New cards have no scheduled day, so today also counts the new
+    /// cards left in today's allowance.
     fn due_forecast(
         &self,
         _days: usize,

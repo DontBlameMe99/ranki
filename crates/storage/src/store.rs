@@ -133,6 +133,28 @@ impl Collection {
         transaction.commit().map_err(backend)?;
         Ok(value)
     }
+
+    fn capped_new_today(&self, now_secs: i64) -> Result<usize, StoreError> {
+        let totals: HashMap<Id, DeckStats> =
+            self.deck_stats(now_secs)?.into_iter().collect();
+        let decks = self.deck_list()?;
+        let names: HashSet<&str> =
+            decks.iter().map(|deck| deck.name.as_str()).collect();
+        let mut sum = 0_usize;
+        for deck in &decks {
+            let nested = deck.name.match_indices("::").any(|(index, _)| {
+                deck.name
+                    .get(..index)
+                    .is_some_and(|prefix| names.contains(&prefix))
+            });
+            if !nested {
+                sum = sum.saturating_add(
+                    totals.get(&deck.id).map_or(0, |stats| stats.new_cards),
+                );
+            }
+        }
+        Ok(sum)
+    }
 }
 
 impl Store for Collection {
@@ -1181,6 +1203,13 @@ impl Store for Collection {
             let offset = usize::try_from(day.saturating_sub(today))
                 .unwrap_or(usize::MAX);
             record_forecast_count(&mut counts, offset, count);
+        }
+        // New cards have no scheduled day, so today takes the new cards
+        // left in today's allowance, the same capped count the deck
+        // stats report as due.
+        let new_today = self.capped_new_today(now_secs)?;
+        if let Some(slot) = counts.first_mut() {
+            *slot = slot.saturating_add(new_today);
         }
         let day_start_ms = timing
             .next_day_at

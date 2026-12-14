@@ -27,7 +27,7 @@ use crate::theme::Pad;
 use crate::theme::Space;
 
 pub use self::aggregate::{Range, Statistics, trend};
-pub use self::refresh::{handle, poll_with_tx, refresh};
+pub use self::refresh::{handle, needs_refresh, poll_with_tx, refresh};
 pub use self::scene::seed_scene;
 
 const CARD_PADDING_X: Space = Space::units(7);
@@ -54,11 +54,12 @@ pub struct State {
 }
 
 impl State {
-    pub const fn mark_stale(&mut self) {
+    pub fn mark_stale(&mut self) {
         self.built_at = 0;
         self.next_day_at = 0;
         self.generation = self.generation.wrapping_add(1);
         self.pending = false;
+        self.error = None;
     }
 
     pub fn view(&self, state: &AppState, _cx: &mut Cx<AppState>) -> El {

@@ -1496,3 +1496,58 @@ fn forecast_counts_cards_done_today_once() {
     );
     assert_eq!(forecast.counts[0], 1, "later card is still due today");
 }
+
+#[test]
+fn forecast_counts_new_cards_due_today() {
+    let (_directory, path) = fixture();
+    let now = now_secs();
+    let mut store = Collection::open(&path).expect("open");
+    for index in 0..3 {
+        store
+            .add_note(&note(&[&format!("new {index}"), "answer"], &[]))
+            .expect("add");
+    }
+    let mut preset = store.presets().expect("presets")[0].clone();
+    preset.new_per_day = 2;
+    store.write_preset(&preset).expect("write preset");
+    let forecast = store.due_forecast(7, now).expect("forecast");
+    assert_eq!(
+        forecast.counts[0], 2,
+        "today counts the new cards left in today's allowance"
+    );
+    assert_eq!(
+        forecast.counts[1..].iter().sum::<usize>(),
+        0,
+        "new cards beyond today's allowance have no day in the forecast"
+    );
+}
+
+#[test]
+fn forecast_counts_new_cards_once_for_nested_decks() {
+    let (_directory, path) = fixture();
+    let now = now_secs();
+    let mut store = Collection::open(&path).expect("open");
+    let parent = store.create_deck("Parent").expect("parent");
+    let child = store.create_deck("Parent::Child").expect("child");
+    for deck_id in [parent.id, child.id] {
+        for index in 0..(if deck_id == parent.id { 2 } else { 3 }) {
+            store
+                .add_note(&NewNote {
+                    model_id: 1,
+                    deck_id,
+                    fields: vec![
+                        format!("nested {deck_id} {index}"),
+                        "answer".to_owned(),
+                    ],
+                    tags: Vec::new(),
+                })
+                .expect("add");
+        }
+    }
+    let forecast = store.due_forecast(7, now).expect("forecast");
+    assert_eq!(
+        forecast.counts[0], 5,
+        "the parent capped total includes the child new cards once"
+    );
+    assert_eq!(forecast.counts[1..].iter().sum::<usize>(), 0);
+}

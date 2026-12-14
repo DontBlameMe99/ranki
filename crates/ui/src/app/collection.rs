@@ -1,6 +1,7 @@
-use super::{State, ToastKind};
+use super::{State, ToastKind, View};
 use crate::add_card;
 use crate::exam;
+use crate::tags;
 
 impl State {
     pub fn reload_collection(&mut self) {
@@ -17,6 +18,15 @@ impl State {
         self.decks_ui.mark_stale();
         self.statistics.mark_stale();
         self.browse.mark_stale();
+        if self.view == View::Tags {
+            tags::refresh(self);
+        }
+        if self.view == View::NoteTypes
+            && let Ok(counts) = self.store.model_note_counts()
+        {
+            self.note_types.notes = counts;
+            self.note_types.revision = self.note_types.revision.wrapping_add(1);
+        }
         if self.exam.deck.is_some() {
             exam::refresh_preview(self);
         }
