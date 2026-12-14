@@ -11,8 +11,7 @@ use crate::{
 };
 
 use super::aggregate::{
-    DAYS, DayReviews, HEATMAP_DAYS, HEATMAP_WEEKS, WEEKDAYS, day_date,
-    heatmap_start, month_name,
+    DAYS, DayReviews, WEEKDAYS, day_date, heatmap_start, month_name,
 };
 use super::{
     CARD_PADDING_X, State, card, duration_label, grouped, label, strong,
@@ -20,21 +19,52 @@ use super::{
 
 const HEATMAP_CELL: f32 = 28.0;
 const HEATMAP_GAP: Space = Space::GROUP;
-const HEATMAP_GRID_WIDTH: f32 = 856.0;
 const HEATMAP_LABEL_WIDTH: f32 = 25.56;
 const KPI_MIN_WIDTH: f32 = 170.0;
 const HEATMAP_SIDE_GAP: Space = Space::units(12);
-const HEATMAP_VIEWPORT_MAX: f32 =
-    HEATMAP_LABEL_WIDTH + 10.0 + HEATMAP_GRID_WIDTH;
+const HEATMAP_MIN_WEEKS: usize = 24;
+const HEATMAP_MAX_WEEKS: usize = 52;
+
+fn heatmap_grid_width(weeks: usize) -> f32 {
+    let mut width = 0.0;
+    for week in 0..weeks {
+        if week > 0 {
+            width += HEATMAP_GAP.px();
+        }
+        width += HEATMAP_CELL;
+    }
+    width
+}
+
+fn weeks_fit(viewport: f32) -> usize {
+    let scroller = (viewport - HEATMAP_LABEL_WIDTH - HEATMAP_GAP.px()).max(0.0);
+    let mut weeks = 0_usize;
+    while weeks < HEATMAP_MAX_WEEKS
+        && heatmap_grid_width(weeks.saturating_add(1)) <= scroller
+    {
+        weeks = weeks.saturating_add(1);
+    }
+    weeks
+}
+
+fn weeks_for(viewport: f32) -> usize {
+    weeks_fit(viewport).clamp(HEATMAP_MIN_WEEKS, HEATMAP_MAX_WEEKS)
+}
 const ACTIVITY_HEADER_FIT: f32 = 440.0;
 
 impl State {
     pub(super) fn activity(&self, state: &AppState, width: f32) -> El {
         let colors = state.colors();
+        let inner = (width - 2.0 * CARD_PADDING_X.px()).max(0.0);
+        let beside_viewport = inner - HEATMAP_SIDE_GAP.px() - KPI_MIN_WIDTH;
+        let beside = weeks_fit(beside_viewport) >= HEATMAP_MIN_WEEKS;
+        let viewport = if beside { beside_viewport } else { inner };
+        let weeks = weeks_for(viewport);
+        let days = weeks.saturating_mul(DAYS);
         let window = self
             .stats
             .days
-            .get(self.stats.days.len().saturating_sub(HEATMAP_DAYS)..)
+            .get(self.stats.days.len().saturating_sub(days)..)
             .unwrap_or_default();
         let peak = window.iter().map(|day| day.reviews).max().unwrap_or(0);
         let total = window
@@ -44,8 +74,8 @@ impl State {
             colors,
             "stats-card-activity",
             "Review activity",
-            Some(activity_summary(HEATMAP_DAYS, total, peak)),
-            Some(if width - 2.0 * CARD_PADDING_X.px() < ACTIVITY_HEADER_FIT {
+            Some(activity_summary(days, total, peak)),
+            Some(if inner < ACTIVITY_HEADER_FIT {
                 activity_legend(colors)
             } else {
                 activity_legend(colors).margin_t(Space::INLINE)
@@ -54,15 +84,13 @@ impl State {
         if let Some(error) = &self.error {
             return panel.child(error_state(state, error));
         }
-        let inner = width - 2.0 * CARD_PADDING_X.px();
-        let viewport = inner.min(HEATMAP_VIEWPORT_MAX);
-        let beside = viewport + HEATMAP_SIDE_GAP.px() + KPI_MIN_WIDTH <= inner;
         panel.child(
             row()
                 .w_full()
                 .flex_wrap()
                 .items_start()
-                .child(self.heatmap(colors, peak, width, beside))
+                .justify_between()
+                .child(self.heatmap(colors, peak, viewport, weeks, beside))
                 .child(self.kpi(colors)),
         )
     }
@@ -75,9 +103,11 @@ impl State {
         &self,
         colors: Palette,
         peak: usize,
-        width: f32,
+        viewport: f32,
+        weeks: usize,
         beside: bool,
     ) -> El {
+        let grid_width = heatmap_grid_width(weeks);
         let mut weekdays = col()
             .gap_by(HEATMAP_GAP)
             .w(HEATMAP_LABEL_WIDTH)
@@ -95,15 +125,16 @@ impl State {
         let today = self.stats.days.last().map_or(0, |day| day.day);
         let this_sunday = heatmap_start(today, self.collection_start);
         let start = this_sunday.saturating_sub(
-            i64::try_from((HEATMAP_WEEKS - 1) * DAYS).unwrap_or(0),
+            i64::try_from(weeks.saturating_sub(1).saturating_mul(DAYS))
+                .unwrap_or(0),
         );
         let mut months = row()
-            .w(HEATMAP_GRID_WIDTH)
+            .w(grid_width)
             .h(16.0)
             .gap_by(HEATMAP_GAP)
             .margin_b(HEATMAP_GAP)
-            .equal_columns(HEATMAP_WEEKS);
-        for week in 0..HEATMAP_WEEKS {
+            .equal_columns(weeks);
+        for week in 0..weeks {
             let week_start = start.saturating_add(
                 i64::try_from(week.saturating_mul(DAYS)).unwrap_or(0),
             );
@@ -117,21 +148,22 @@ impl State {
                 months.child(label(name, 12.0, colors.subtext).grid_cell(week));
         }
         let mut grid = row()
-            .w(HEATMAP_GRID_WIDTH)
+            .w(grid_width)
             .gap_by(HEATMAP_GAP)
-            .equal_columns(HEATMAP_WEEKS)
+            .equal_columns(weeks)
             .key("statistics-heatmap-grid");
-        for week in 0..HEATMAP_WEEKS {
+        for week in 0..weeks {
             grid = grid.child(
                 self.heatmap_column(colors, start, oldest, today, peak, week),
             );
         }
-        let inner = width - 2.0 * CARD_PADDING_X.px();
-        let viewport = inner.min(HEATMAP_VIEWPORT_MAX);
+        let block_width = (HEATMAP_LABEL_WIDTH + HEATMAP_GAP.px() + grid_width)
+            .min(viewport)
+            .max(0.0);
         let scroller =
-            (viewport - HEATMAP_LABEL_WIDTH - HEATMAP_GAP.px()).max(0.0);
+            (block_width - HEATMAP_LABEL_WIDTH - HEATMAP_GAP.px()).max(0.0);
         let mut block = row()
-            .w(viewport)
+            .w(block_width)
             .min_w(0.0)
             .items_start()
             .gap_by(HEATMAP_GAP)
@@ -146,15 +178,24 @@ impl State {
                 .min_w(0.0)
                 .scroll_x()
                 .scroll_edge_fade(8.0)
-                .on_layout_tx(|s, [_, _, scroller_width, _], tx| {
-                    Self::align_heatmap(s, scroller_width, tx);
+                .on_layout_tx(move |s, [_, _, scroller_width, _], tx| {
+                    Self::align_heatmap(s, scroller_width, tx, weeks);
                 })
-                .child(col().w(HEATMAP_GRID_WIDTH).child(months).child(grid)),
+                .child(col().w(grid_width).child(months).child(grid)),
         )
     }
 
-    fn align_heatmap(state: &mut AppState, scroller_width: f32, tx: &mut Tx) {
-        if scroller_width >= HEATMAP_GRID_WIDTH {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "alignment needs the scroller width and the week count"
+    )]
+    fn align_heatmap(
+        state: &mut AppState,
+        scroller_width: f32,
+        tx: &mut Tx,
+        weeks: usize,
+    ) {
+        if scroller_width >= heatmap_grid_width(weeks) {
             state.statistics.heatmap_aligned_width = 0.0;
             return;
         }
@@ -167,7 +208,7 @@ impl State {
         state.statistics.heatmap_aligned_width = scroller_width;
         tx.scroll_into_view(format!(
             "statistics-heatmap-{}",
-            HEATMAP_DAYS.saturating_sub(1)
+            weeks.saturating_mul(DAYS).saturating_sub(1)
         ));
     }
 
@@ -506,4 +547,35 @@ fn month_cell(
         cell,
         collection_start,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        HEATMAP_GAP, HEATMAP_LABEL_WIDTH, heatmap_grid_width, weeks_fit,
+        weeks_for,
+    };
+
+    #[test]
+    fn grid_width_matches_cells_and_gaps() {
+        assert!((heatmap_grid_width(24) - 856.0).abs() < 0.01);
+        assert!((heatmap_grid_width(1) - 28.0).abs() < 0.01);
+        assert!((heatmap_grid_width(0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn weeks_fit_counts_whole_cells_in_the_viewport() {
+        let exact =
+            HEATMAP_LABEL_WIDTH + HEATMAP_GAP.px() + heatmap_grid_width(24);
+        assert_eq!(weeks_fit(exact), 24);
+        assert_eq!(weeks_fit(exact - 1.0), 23);
+        assert_eq!(weeks_fit(0.0), 0);
+    }
+
+    #[test]
+    fn weeks_for_clamps_to_the_rendered_range() {
+        assert_eq!(weeks_for(286.0), 24);
+        assert_eq!(weeks_for(1_350.0), 36);
+        assert_eq!(weeks_for(10_000.0), 52);
+    }
 }
