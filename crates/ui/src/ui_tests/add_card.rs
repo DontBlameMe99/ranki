@@ -161,6 +161,68 @@ fn ctrl_enter_saves_the_add_card_form() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn reloading_models_during_an_edit_keeps_the_edited_model_selected()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let reversed = f
+        .rt
+        .state
+        .models
+        .iter()
+        .position(|model| {
+            StockModelKind::of(model) == Some(StockModelKind::BasicAndReversed)
+        })
+        .ok_or("the form lists no reversed type")?;
+    let model_id = f.rt.state.models[reversed].id;
+    let field_count = f.rt.state.models[reversed].fields.len();
+    let ids =
+        f.rt.state
+            .store
+            .add_note(&ranki_model::NewNote {
+                model_id,
+                deck_id: f.deck,
+                fields: vec!["front".to_owned(); field_count],
+                tags: Vec::new(),
+            })
+            .map_err(|error| error.to_string())?;
+    let card_id = ids[0];
+    let note_id =
+        f.rt.state
+            .store
+            .card(card_id)
+            .map_err(|error| error.to_string())?
+            .ok_or("no card for the new note")?
+            .note_id;
+    f.rt.update(|state, tx| {
+        add_card::edit_note(state, card_id, note_id, tx);
+    });
+    f.rt.frame(STEP);
+    let recorded_index = f.rt.state.add.model_index;
+    assert_eq!(f.rt.state.models[recorded_index].id, model_id);
+
+    // A reload replaces the model list. Drop an earlier model from the
+    // cached list, as a deletion during the edit would, then resync.
+    let earlier =
+        f.rt.state
+            .models
+            .iter()
+            .position(|model| model.id != model_id)
+            .ok_or("no earlier model to drop")?;
+    assert!(earlier < recorded_index, "the dropped model sits before it");
+    f.rt.update(|state, _tx| {
+        state.models.remove(earlier);
+        add_card::sync_model_index(state);
+    });
+    let index = f.rt.state.add.model_index;
+    assert_eq!(
+        f.rt.state.models[index].id, model_id,
+        "the index still names the edited model"
+    );
+    Ok(())
+}
+
 fn math_fixture(count: usize, syntax: MathSyntax) -> Result<Fixture, String> {
     let mut f = seed(count, no_save())?;
     f.rt.update(|state, _| state.options.math_syntax = syntax);

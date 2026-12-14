@@ -1181,7 +1181,7 @@ impl<T: SyncTransport> SyncClient<T> {
         uploaded_scm: i64,
     ) -> Result<()> {
         let status = self.read_status(false)?;
-        // Re-read once when the USN matches; a stamp that moves between reads belongs to another upload, so leave last_mod stale for the echo guard.
+        // Re-read once when the USN matches; a stamp that moves between reads belongs to another upload, so leave last_mod stale for the echo guard. A failed confirm read counts as moved.
         let adopt =
             status.usn == usn && self.stamp_stable(usn, status.mod_time);
         if adopt {
@@ -1200,7 +1200,7 @@ impl<T: SyncTransport> SyncClient<T> {
     fn stamp_stable(&mut self, usn: i32, mod_time: i64) -> bool {
         match self.read_status(false) {
             Ok(confirm) => confirm.usn == usn && confirm.mod_time == mod_time,
-            Err(_) => true,
+            Err(_) => false,
         }
     }
     const fn adopt_download_stamps(&mut self, info: LocalInfo) {

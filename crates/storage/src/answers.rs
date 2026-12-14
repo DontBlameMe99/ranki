@@ -185,6 +185,9 @@ pub fn bury_card(
     card: &Card,
     now_secs: i64,
 ) -> Result<(), StoreError> {
+    if !card.queue.is_due() {
+        return Err(invalid("only a due card can be buried"));
+    }
     let mut buried = card.clone();
     buried.queue = CardQueue::ManuallyBuried;
     write_card(conn, &buried, now_secs)
@@ -667,21 +670,25 @@ pub fn set_due_cards(
     Ok(cards.len())
 }
 
-/// The queue and deck a graded card had before this write, taken
+/// The queue, deck, and stamp a graded card had before this write, taken
 /// from the caller's revision read when it has one.
 fn previous_card_row(
     transaction: &Transaction<'_>,
     card_id: Id,
-    known_previous: Option<(i64, i64, i64)>,
+    known_previous: Option<(i64, i64, i64, i64)>,
 ) -> Result<Option<PreviousCardRow>, StoreError> {
     if let Some(previous) = known_previous {
         return Ok(Some(previous));
     }
     let mut statement = transaction
-        .prepare_cached("SELECT queue, did, odid FROM cards WHERE id = ?1")
+        .prepare_cached(
+            "SELECT queue, did, odid, mod FROM cards WHERE id = ?1",
+        )
         .map_err(backend)?;
     statement
-        .query_row([card_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .query_row([card_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
         .optional()
         .map_err(backend)
 }
@@ -703,13 +710,16 @@ pub fn write_review(
 ) -> Result<AppliedReview, StoreError> {
     let card = &decision.card;
     let previous = previous_card_row(transaction, card.id, known_previous)?;
-    let (from_queue, home) = previous.map_or(
-        (CardQueue::New, card.deck_id),
-        |(queue, did, odid)| {
-            (CardQueue::from_code(queue), home_deck(did, odid))
+    let (from_queue, home, previous_modified) = previous.map_or(
+        (CardQueue::New, card.deck_id, card.modified),
+        |(queue, did, odid, modified)| {
+            (CardQueue::from_code(queue), home_deck(did, odid), modified)
         },
     );
-    write_card_row(transaction, card, card.modified, usn)?;
+    // Advance strictly past the stored stamp, as `write_card` does, so a
+    // replayed decision cannot pass the revision check on the next write.
+    let modified = card.modified.max(previous_modified.saturating_add(1));
+    write_card_row(transaction, card, modified, usn)?;
     let log = &decision.revlog;
     let log_id = fresh_revlog_id(transaction, log.id)?;
     insert_revlog_row(transaction, log_id, card.id, usn, log)?;
@@ -755,8 +765,8 @@ pub fn write_review(
     })
 }
 
-/// Queue, deck, and original deck of a card before a graded write.
-type PreviousCardRow = (i64, i64, i64);
+/// Queue, deck, original deck, and stamp of a card before a graded write.
+type PreviousCardRow = (i64, i64, i64, i64);
 #[expect(
     clippy::too_many_arguments,
     reason = "leech marking needs the review and deck context"

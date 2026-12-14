@@ -151,6 +151,7 @@ pub fn remove_deck(state: &mut AppState, id: Id, _tx: &mut Tx) {
     }
     queue_write(state, move |store| match store.remove_deck(id) {
         Ok(()) => Outcome {
+            reshaped: true,
             after: AfterWrite::Decks,
             ..Outcome::toast(ToastKind::Success, String::from("Deck removed"))
         },

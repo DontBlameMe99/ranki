@@ -23,6 +23,7 @@ use crate::scheduling::set_next_position;
 use crate::tags;
 use ranki_model::AddNoteOptions;
 use ranki_model::Card;
+use ranki_model::DeckKind;
 use ranki_model::DuplicateScope;
 use ranki_model::Id;
 use ranki_model::NewNote;
@@ -328,6 +329,11 @@ impl Collection {
             return Ok(false);
         }
         if !self.deck_subtree(note.deck_id)?.contains(&note.deck_id) {
+            return Ok(false);
+        }
+        if self.effective_decks()?.iter().any(|deck| {
+            deck.id == note.deck_id && deck.kind == DeckKind::Filtered
+        }) {
             return Ok(false);
         }
         let normalize_text = normalize_note_text(&self.conn)?;

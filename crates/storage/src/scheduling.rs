@@ -560,6 +560,12 @@ impl Collection {
         };
         let usn = update_col(&transaction, false)?;
         for decision in decisions {
+            let current = card_revision(&transaction, decision.card.id)?;
+            if current
+                != Some((decision.expected_modified, decision.expected_usn))
+            {
+                return Err(invalid("card changed since it was loaded"));
+            }
             write_review(
                 &transaction,
                 usn,
@@ -613,7 +619,9 @@ impl Collection {
             return Err(invalid("card changed since it was loaded"));
         }
         let known_previous =
-            current.map(|(_, _, queue, did, odid)| (queue, did, odid));
+            current.map(|(modified, _, queue, did, odid)| {
+                (queue, did, odid, modified)
+            });
         let usn = update_col(&transaction, false)?;
         let applied = write_review(
             &transaction,

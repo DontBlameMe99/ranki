@@ -525,6 +525,35 @@ fn login_success_stores_only_host_key() -> TestResult {
 }
 
 #[test]
+fn a_failed_confirm_read_does_not_adopt_the_server_stamp() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 2))?;
+    let seeded_key = fixture.key();
+    write_state(&fixture.state_path, &seeded_state(&seeded_key))?;
+    // No fourth response is queued, so the confirm read in
+    // `adopt_server_stamps` fails. Adoption must be refused: the stamp
+    // could belong to a competing upload at the same USN.
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((100, 100, false, now_secs()?))?,
+        )
+        .with_response(SyncMethod::Upload, upload_ok()?)
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((400, 100, false, now_secs()?))?,
+        );
+    let mut client = fixture.client(transport)?;
+
+    client.full_upload()?;
+
+    assert_eq!(client.state().last_mod, None);
+    assert_eq!(client.state().last_usn, 8);
+    Ok(())
+}
+
+#[test]
+
 fn sync_refuses_conflict_without_writing() -> TestResult {
     let fixture = Fixture::new()?;
     fixture.make_collection((200, 300, 1))?;
