@@ -110,7 +110,7 @@ pub(super) fn preview_panel(
             .child(preview_body(
                 state,
                 &preview.answer,
-                colors.text,
+                colors.mauve,
                 0.0,
                 max_width,
             ));
