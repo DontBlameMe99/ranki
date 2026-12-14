@@ -309,6 +309,47 @@ fn browse_card_menu_deletes_the_selection_after_a_confirmation()
     Ok(())
 }
 
+#[test]
+fn removing_a_deck_clears_a_browse_undo_that_restores_into_it()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let id =
+        f.rt.state
+            .browse
+            .hits
+            .first()
+            .map(|hit| hit.card_id)
+            .ok_or("no card row")?;
+    click_key(&mut f.rt, &format!("browse-row-{id}"))?;
+    click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
+    click_key(&mut f.rt, "browse-remove")?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::Confirm, tx));
+    f.rt.frame(STEP);
+    assert!(
+        f.rt.state.store.card(id).unwrap().is_none(),
+        "the card is deleted before the undo"
+    );
+    let deck_id = f.deck;
+    f.rt.update(|state, tx| state.goto(View::Decks, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, &format!("decks-menu-{deck_id}-trigger"))?;
+    click_label(&mut f.rt, "Remove")?;
+    click_key(&mut f.rt, "confirm-primary")?;
+    f.rt.frame(STEP);
+
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    press(&mut f.rt, Key::Command('z'), Mods::default());
+    assert!(
+        f.rt.state.store.card(id).unwrap().is_none(),
+        "undo must not restore cards into a deleted deck"
+    );
+    Ok(())
+}
+
 fn note_type_choice(
     rt: &Rt,
     kind: StockModelKind,

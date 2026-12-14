@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
+use std::slice::from_ref;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
@@ -204,6 +205,77 @@ fn stale_review_writes_are_rejected() {
         store.review_history().expect("history"),
         [] as [ranki_model::RevLog; 0]
     );
+}
+
+#[test]
+fn replayed_review_is_rejected_when_the_stamp_does_not_advance() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    store
+        .add_note(&note(&["twice", "answer"], &[]))
+        .expect("add");
+    let card = store
+        .due_cards(None, 1, now_secs())
+        .expect("due")
+        .pop()
+        .expect("card");
+    // Answer in the same second the card was written, so the decision
+    // carries the card's current stamp verbatim.
+    let decision = FsrsScheduler::default().schedule(
+        &card,
+        Rating::Good,
+        card.modified,
+        store.collection_created().expect("created"),
+    );
+    store.apply_review(&decision).expect("first apply");
+    let saved = store.card(card.id).expect("card").expect("exists");
+    assert!(saved.modified > card.modified, "the stamp must advance");
+    assert!(store.apply_review(&decision).is_err(), "a replay must fail");
+    assert_eq!(store.review_history().expect("history").len(), 1);
+}
+
+#[test]
+fn apply_reviews_rejects_a_replayed_decision() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    store
+        .add_note(&note(&["batch twice", "answer"], &[]))
+        .expect("add");
+    let card = store
+        .due_cards(None, 1, now_secs())
+        .expect("due")
+        .pop()
+        .expect("card");
+    let decision = FsrsScheduler::default().schedule(
+        &card,
+        Rating::Good,
+        now_secs(),
+        store.collection_created().expect("created"),
+    );
+    store
+        .apply_reviews(from_ref(&decision))
+        .expect("first batch");
+    assert!(
+        store.apply_reviews(&[decision]).is_err(),
+        "a replay must fail"
+    );
+    assert_eq!(store.review_history().expect("history").len(), 1);
+}
+
+#[test]
+fn bury_card_refuses_a_suspended_card() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let ids = store
+        .add_note(&note(&["bury", "answer"], &[]))
+        .expect("add");
+    let card = store.card(ids[0]).expect("card").expect("exists");
+    store.suspend_card(&card).expect("suspend");
+    let suspended = store.card(ids[0]).expect("card").expect("exists");
+    assert_eq!(suspended.queue, CardQueue::Suspended);
+    assert!(store.bury_card(&suspended).is_err());
+    let saved = store.card(ids[0]).expect("card").expect("exists");
+    assert_eq!(saved.queue, CardQueue::Suspended);
 }
 
 #[test]
@@ -542,7 +614,16 @@ fn apply_reviews_writes_a_batch_atomically() {
         assert_eq!(log.card_id, decision.card.id);
     }
 
-    let mut failing = decisions[0].clone();
+    let refreshed = store
+        .card(decisions[0].card.id)
+        .expect("card")
+        .expect("exists");
+    let mut failing = ReviewDecision {
+        card: refreshed.clone(),
+        expected_modified: refreshed.modified,
+        expected_usn: refreshed.usn,
+        revlog: decisions[0].revlog.clone(),
+    };
     failing.revlog.id = 90_000;
     failing.card.interval = 9;
     let mut missing = failing.clone();

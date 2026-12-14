@@ -615,7 +615,8 @@ impl FsrsScheduler {
             self.params.decay(),
         );
         let previous = u32::try_from(card.interval.max(0)).unwrap_or(u32::MAX);
-        let minimum = minimum_review_fuzz_interval(raw, previous, maximum);
+        let minimum =
+            minimum_review_fuzz_interval(raw, previous, maximum).max(1);
         let ctx = self.context(card, Rating::Good, timing, Some(last_secs), 0);
         let interval = self.review_interval(&ctx, raw, minimum, maximum, false);
         let due = last_day.saturating_add(i64::from(interval));

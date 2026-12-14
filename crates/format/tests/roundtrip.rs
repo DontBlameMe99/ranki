@@ -538,3 +538,34 @@ fn subdeck_merge_keeps_hierarchy() {
         child_id
     );
 }
+
+#[test]
+fn import_rejects_a_note_whose_model_is_not_in_the_package() {
+    let fixture = Fixture::new();
+    write_collection_with(
+        &fixture.source,
+        &Seed {
+            notes: vec![TestNote {
+                id: 1,
+                guid: "orphan-model".to_owned(),
+                mid: 999,
+                fields: "front\u{001f}back".to_owned(),
+            }],
+            cards: vec![TestCard {
+                id: 100,
+                note_id: 1,
+                deck_id: 1,
+                ordinal: 0,
+            }],
+            revlog: false,
+        },
+        &SourceMeta::fixture(),
+    );
+    let package = fixture.package();
+    let collection = fixture.dir.path().join("target.anki2");
+    let media = fixture.dir.path().join("target-media");
+    assert!(
+        import_apkg(&package, &collection, &media).is_err(),
+        "a note must not land on a model the package does not carry"
+    );
+}

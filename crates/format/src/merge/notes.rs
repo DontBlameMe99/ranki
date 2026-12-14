@@ -173,8 +173,12 @@ pub(super) fn merge_notes(
             let _ =
                 ImportCounts::increment(&mut state.report.note_outcomes.empty);
         }
-        let model_id =
-            state.model_map.get(&note.mid).copied().unwrap_or(note.mid);
+        let Some(model_id) = state.model_map.get(&note.mid).copied() else {
+            return Err(FormatError::new(format!(
+                "a note in the package uses model {} the package does not carry",
+                note.mid
+            )));
+        };
         let sort_index = state
             .sort_fields
             .get(&note.mid)

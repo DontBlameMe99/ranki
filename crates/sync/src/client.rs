@@ -1157,6 +1157,18 @@ impl<T: SyncTransport> SyncClient<T> {
             self.record_success()?;
             return Ok(SyncOutcome::NoChanges);
         }
+        // Our own upload whose stamp confirmation failed left no recorded
+        // server stamp, but the local copy has not moved since that upload
+        // and both sides report the uploaded USN. Merge the copies back
+        // instead of asking for a manual choice.
+        if self.state.last_usn > 0
+            && self.state.last_usn == status.usn
+            && self.state.last_local_mod == Some(local.mod_time)
+            && local.schema_mod_time == status.schema_mod_time
+        {
+            let since_usn = status.usn.saturating_sub(1);
+            return self.both_changed(status, local, since_usn);
+        }
         Ok(conflict(
             "choose whether to keep the local or AnkiWeb collection",
         ))
@@ -1181,7 +1193,7 @@ impl<T: SyncTransport> SyncClient<T> {
         uploaded_scm: i64,
     ) -> Result<()> {
         let status = self.read_status(false)?;
-        // Re-read once when the USN matches; a stamp that moves between reads belongs to another upload, so leave last_mod stale for the echo guard.
+        // Re-read once when the USN matches; a stamp that moves between reads belongs to another upload, so leave last_mod stale for the echo guard. A failed confirm read counts as moved.
         let adopt =
             status.usn == usn && self.stamp_stable(usn, status.mod_time);
         if adopt {
@@ -1200,7 +1212,7 @@ impl<T: SyncTransport> SyncClient<T> {
     fn stamp_stable(&mut self, usn: i32, mod_time: i64) -> bool {
         match self.read_status(false) {
             Ok(confirm) => confirm.usn == usn && confirm.mod_time == mod_time,
-            Err(_) => true,
+            Err(_) => false,
         }
     }
     const fn adopt_download_stamps(&mut self, info: LocalInfo) {

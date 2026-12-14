@@ -5,7 +5,8 @@ use crate::fsrs::params::DEFAULT_DECAY;
 
 use crate::fsrs::RATINGS;
 use crate::fsrs::{
-    interval_days_for_stability, raw_interval_days_for_stability,
+    card_relative_retrievability, interval_days_for_stability,
+    raw_interval_days_for_stability,
 };
 use crate::shared::INITIAL_CARD_FACTOR;
 
@@ -450,6 +451,32 @@ fn reschedule_recomputes_due_from_the_last_review() {
                 .reschedule_timed(&stamped, &timing, None)
                 .is_none()
         );
+    }
+}
+
+#[test]
+fn reschedule_never_produces_a_zero_interval() {
+    let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+    let mut card = reviewed_fsrs_card();
+    card.data = String::from(r#"{"s":5.0,"d":5.0,"lrt":1698272000}"#);
+    let decision = FsrsScheduler::new(fsrs_preset(false, 0.99))
+        .reschedule_timed(&card, &timing, None)
+        .expect("rescheduled decision");
+    assert!(decision.card.interval >= 1, "{}", decision.card.interval);
+    assert!(decision.revlog.interval >= 1);
+}
+
+#[test]
+fn relative_retrievability_stays_finite_for_out_of_range_stamps() {
+    for data in [
+        r#"{"s":10.0,"d":5.0,"lrt":1698272000,"dr":1.0,"decay":0.154}"#,
+        r#"{"s":10.0,"d":5.0,"lrt":1698272000,"dr":2.0,"decay":0.154}"#,
+        r#"{"s":10.0,"d":5.0,"lrt":1698272000,"dr":0.9,"decay":1e-30}"#,
+        r#"{"s":10.0,"d":5.0,"lrt":1698272000,"dr":1e40,"decay":0.154}"#,
+    ] {
+        let value = card_relative_retrievability(data, 0, 10, 20_000, NOW);
+        assert!(value.is_finite(), "{data}: {value}");
+        assert!(value <= 0.0, "{data}: {value}");
     }
 }
 

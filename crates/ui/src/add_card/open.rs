@@ -84,17 +84,22 @@ fn stock_tab_index(
 }
 
 pub fn sync_model_index(state: &mut AppState) {
+    let tabs = note_tabs(&state.models);
+    if let Some(id) = state.add.model_id
+        && let Some((_, index)) = tabs.iter().find(|(_, index)| {
+            state.models.get(*index).is_some_and(|model| model.id == id)
+        })
+    {
+        state.add.model_index = *index;
+        return;
+    }
+    // An edit keeps the field texts it loaded, which belong to the model
+    // they came from, so a miss leaves the index where it is instead of
+    // falling back to another model.
     if state.add.edit.is_some() {
         return;
     }
-    let tabs = note_tabs(&state.models);
-    if let Some(id) = state.add.model_id {
-        if let Some((_, index)) = tabs.iter().find(|(_, index)| {
-            state.models.get(*index).is_some_and(|model| model.id == id)
-        }) {
-            state.add.model_index = *index;
-            return;
-        }
+    if state.add.model_id.is_some() {
         let adopted = state
             .models
             .get(state.add.model_index)

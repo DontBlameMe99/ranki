@@ -215,3 +215,53 @@ fn retrievability_orders_use_memory_state() {
         [2, 1, 0, 3]
     );
 }
+
+#[test]
+fn removing_a_home_deck_removes_its_filtered_guests() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let home = store.create_deck("Home").expect("home");
+    let cards = note(&mut store, home.id, "guest");
+    let card_id = cards[0];
+    let (filtered_id, count) = store
+        .create_filtered_deck(
+            "Cram",
+            &definition(vec![term("", 10, FilteredOrder::Added)]),
+            false,
+        )
+        .expect("create");
+    assert_eq!(count, 1);
+    assert_eq!(card_state(&path, card_id).deck, filtered_id);
+
+    store.remove_deck(home.id).expect("remove home");
+    assert!(
+        store.card(card_id).expect("card").is_none(),
+        "the guest must not be stranded in the filtered deck"
+    );
+}
+
+#[test]
+fn adding_a_note_to_a_filtered_deck_is_rejected() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let (filtered_id, _) = store
+        .create_filtered_deck(
+            "Cram",
+            &definition(vec![term("", 10, FilteredOrder::Added)]),
+            true,
+        )
+        .expect("create");
+    let note = NewNote {
+        model_id: 1,
+        deck_id: filtered_id,
+        fields: vec!["x".to_owned(), "y".to_owned()],
+        tags: Vec::new(),
+    };
+    assert!(
+        !store
+            .can_add_note(&note, &ranki_model::AddNoteOptions::default())
+            .expect("can add"),
+        "canAddNotes must agree with addNote"
+    );
+    assert!(store.add_note(&note).is_err());
+}

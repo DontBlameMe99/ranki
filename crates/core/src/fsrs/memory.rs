@@ -21,6 +21,8 @@ use super::params::D_MIN;
 use super::params::DEFAULT_DECAY;
 use super::params::DEFAULT_DESIRED_RETENTION;
 use super::params::FsrsParams;
+use super::params::MAX_DECAY;
+use super::params::MIN_DECAY;
 use super::params::S_MAX;
 use super::params::S_MIN;
 
@@ -140,6 +142,7 @@ impl<'a> CardData<'a> {
             .as_ref()
             .and_then(|found| found.retention)
             .and_then(finite_f32)
+            .map(clamp_desired_retention)
     }
 
     pub(super) fn decay_stamp(&self) -> Option<f32> {
@@ -147,6 +150,7 @@ impl<'a> CardData<'a> {
             .as_ref()
             .and_then(|found| found.decay)
             .and_then(finite_f32)
+            .map(|decay| decay.clamp(MIN_DECAY, MAX_DECAY))
     }
 
     pub(super) fn matches_preset(&self, retention: f32, decay: f32) -> bool {
@@ -1055,7 +1059,7 @@ pub(super) fn retention_with_decay(
 }
 
 const fn finite_f32(value: f64) -> Option<f32> {
-    if value.is_finite() {
+    if value.is_finite() && f32_from_f64(value).is_finite() {
         Some(f32_from_f64(value))
     } else {
         None

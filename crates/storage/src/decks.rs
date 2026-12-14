@@ -204,6 +204,8 @@ pub fn sql_params(ids: &[Id]) -> Vec<SqlValue> {
     ids.iter().copied().map(SqlValue::Integer).collect()
 }
 
+/// Ids of cards in `deck_ids`, plus filtered-deck guests whose home deck
+/// is in `deck_ids` while they sit in another deck.
 pub fn cards_in_decks(
     conn: &Connection,
     deck_ids: &[Id],
@@ -214,7 +216,9 @@ pub fn cards_in_decks(
     let list = placeholders(1, deck_ids.len());
     let rows = query_all(
         conn,
-        &format!("SELECT id, nid FROM cards WHERE did IN ({list})"),
+        &format!(
+            "SELECT id, nid FROM cards WHERE did IN ({list}) OR odid IN ({list})"
+        ),
         params_from_iter(sql_params(deck_ids)),
         |row| Ok((row.get::<_, Id>(0)?, row.get::<_, Id>(1)?)),
     )?;
@@ -248,22 +252,6 @@ pub fn delete_cards(
     )
     .map_err(backend)?;
     Ok(())
-}
-
-pub fn reset_original_decks(
-    conn: &Connection,
-    deck_ids: &[Id],
-) -> Result<(), StoreError> {
-    if deck_ids.is_empty() {
-        return Ok(());
-    }
-    let list = placeholders(1, deck_ids.len());
-    conn.execute(
-        &format!("UPDATE cards SET odid = 0 WHERE odid IN ({list})"),
-        params_from_iter(sql_params(deck_ids)),
-    )
-    .map(|_| ())
-    .map_err(backend)
 }
 
 pub fn delete_from_deck_table(

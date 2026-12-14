@@ -43,7 +43,6 @@ use crate::decks::record_forecast_count;
 use crate::decks::rename_in_deck_table;
 use crate::decks::rename_plan;
 use crate::decks::renamed_decks_json;
-use crate::decks::reset_original_decks;
 use crate::decks::sql_params;
 use crate::decks::stats_from_counts;
 use crate::decks::validate_deck_name;
@@ -387,7 +386,6 @@ impl Store for Collection {
         let (card_ids, note_ids) = cards_in_decks(&transaction, &subtree)?;
         delete_cards(&transaction, &card_ids)?;
         let deleted_notes = delete_orphan_notes(&transaction, &note_ids)?;
-        reset_original_decks(&transaction, &subtree)?;
 
         let col = records::read_col(&transaction)?;
         let stamp = col_stamp(&col)?;
@@ -762,6 +760,11 @@ impl Store for Collection {
         }
         if !self.deck_subtree(note.deck_id)?.contains(&note.deck_id) {
             return Err(StoreError::NotFound(format!("deck {}", note.deck_id)));
+        }
+        if self.effective_decks()?.iter().any(|deck| {
+            deck.id == note.deck_id && deck.kind == DeckKind::Filtered
+        }) {
+            return Err(invalid("cannot add a note to a filtered deck"));
         }
         let normalize_text = normalize_note_text(&self.conn)?;
         let mut fields = note.fields.clone();
