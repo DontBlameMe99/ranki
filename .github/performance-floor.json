@@ -102,14 +102,14 @@
     },
     "gui/frame/reveal": {
       "budget_ms": 100.0,
-      "median_ms": 0.964457,
+      "median_ms": 0.796427,
       "method": 1,
       "repeat": 1,
       "samples": 10,
-      "sha": "5843563de6c502bb8ff1482f8ca3d7b02f510a88",
-      "updated_at": "2026-12-14T03:19:01.185992+00:00",
+      "sha": "cd9630ed3d901f46135ebda986a6a0e36c0e96d8",
+      "updated_at": "2026-12-14T04:06:51.264475+00:00",
       "warmup": 2,
-      "worst_median_ms": 0.991006
+      "worst_median_ms": 0.813595
     },
     "mcp/roundtrip/list-decks": {
       "budget_ms": 100.0,
@@ -179,25 +179,25 @@
     },
     "storage/due/50": {
       "budget_ms": 50.0,
-      "median_ms": 0.18426700000000001,
+      "median_ms": 0.14532799999999998,
       "method": 1,
       "repeat": 2,
       "samples": 10,
-      "sha": "5843563de6c502bb8ff1482f8ca3d7b02f510a88",
-      "updated_at": "2026-12-14T03:19:01.185992+00:00",
+      "sha": "cd9630ed3d901f46135ebda986a6a0e36c0e96d8",
+      "updated_at": "2026-12-14T04:06:51.264475+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.189776
+      "worst_median_ms": 0.158259
     },
     "storage/review/write": {
       "budget_ms": 100.0,
-      "median_ms": 0.065328,
+      "median_ms": 0.062324,
       "method": 1,
       "repeat": 20,
       "samples": 10,
-      "sha": "5843563de6c502bb8ff1482f8ca3d7b02f510a88",
-      "updated_at": "2026-12-14T03:19:01.185992+00:00",
+      "sha": "cd9630ed3d901f46135ebda986a6a0e36c0e96d8",
+      "updated_at": "2026-12-14T04:06:51.264475+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.066219
+      "worst_median_ms": 0.064138
     },
     "storage/search/common": {
       "budget_ms": 50.0,
@@ -233,7 +233,7 @@
       "worst_median_ms": 0.034202
     }
   },
-  "sha": "5843563de6c502bb8ff1482f8ca3d7b02f510a88",
+  "sha": "cd9630ed3d901f46135ebda986a6a0e36c0e96d8",
   "version": 1,
   "workload_hash": "f87ac51ef5eb9aad"
 }
