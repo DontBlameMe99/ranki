@@ -359,7 +359,7 @@ impl RankiMcp {
 
     #[tool(
         title = "Deck stats",
-        description = "Return card counts for a deck",
+        description = "Return due card counts for a deck, capped by daily limits. Total counts every card.",
         annotations(
             title = "Deck stats",
             read_only_hint = true,

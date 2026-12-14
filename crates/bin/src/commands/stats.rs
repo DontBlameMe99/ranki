@@ -1,4 +1,3 @@
-use ranki_model::Store;
 use ranki_storage::Collection;
 use serde_json::json;
 
@@ -17,7 +16,7 @@ pub fn print_stats(
     let deck_id = deck
         .map(|selected| resolve_deck_ref(collection, selected))
         .transpose()?;
-    let stats = collection.stats(deck_id, now_secs()?)?;
+    let stats = collection.capped_stats(deck_id, now_secs()?)?;
     if json {
         return write_json(&json!({
             "new": stats.new_cards,

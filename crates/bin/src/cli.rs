@@ -291,6 +291,11 @@ pub enum Command {
         set: Option<u8>,
     },
     /// Show cards that are due.
+    ///
+    /// Text lines are `card_id`, `deck_id`, and due, tab separated. Due is
+    /// the new-card queue position for new cards, Unix seconds for
+    /// learning and preview cards, and the day number for review and
+    /// day-learning cards. JSON output also carries the card queue.
     Due {
         /// Deck id or name; omit to show all decks.
         #[arg(long, value_name = "ID_OR_NAME")]
@@ -481,7 +486,10 @@ pub enum Command {
         #[arg(value_parser = parse_rating)]
         rating: Rating,
     },
-    /// Show card counts for a deck.
+    /// Show due card counts for a deck.
+    ///
+    /// New, learning, and review are capped by today's remaining daily
+    /// limits, so they match the due queue. Total counts every card.
     Stats {
         /// Deck id or name; omit to count all decks.
         #[arg(long, value_name = "ID_OR_NAME")]

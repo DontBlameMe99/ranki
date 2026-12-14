@@ -1,4 +1,3 @@
-use ranki_model::Store;
 use rmcp::Json;
 
 use crate::mcp::RankiMcp;
@@ -17,7 +16,7 @@ pub(super) fn stats(
     if let Some(id) = input.deck_id {
         validate_deck_id(&store, id)?;
     }
-    let stats = store.stats(input.deck_id, now)?;
+    let stats = store.capped_stats(input.deck_id, now)?;
     Ok(Json(StatsResult {
         stats: stats.into(),
     }))

@@ -73,14 +73,15 @@ pub fn field_details(
 
 pub fn card_json(
     card_id: Id,
-    schedule: Option<(Id, i64)>,
+    schedule: Option<(Id, i64, ranki_model::CardQueue)>,
     details: Option<&FieldDetails>,
 ) -> Value {
     let mut object = serde_json::Map::new();
     object.insert("card_id".to_owned(), json!(card_id));
-    if let Some((deck_id, due)) = schedule {
+    if let Some((deck_id, due, queue)) = schedule {
         object.insert("deck_id".to_owned(), json!(deck_id));
         object.insert("due".to_owned(), json!(due));
+        object.insert("queue".to_owned(), json!(queue_name(queue)));
     }
     if let Some(loaded) = details {
         let fields = loaded
@@ -92,6 +93,19 @@ pub fn card_json(
         object.insert("question".to_owned(), json!(loaded.question));
     }
     Value::Object(object)
+}
+
+const fn queue_name(queue: ranki_model::CardQueue) -> &'static str {
+    match queue {
+        ranki_model::CardQueue::New => "new",
+        ranki_model::CardQueue::Learning => "learning",
+        ranki_model::CardQueue::Review => "review",
+        ranki_model::CardQueue::DayLearning => "day_learning",
+        ranki_model::CardQueue::Suspended => "suspended",
+        ranki_model::CardQueue::Buried => "buried",
+        ranki_model::CardQueue::ManuallyBuried => "manually_buried",
+        ranki_model::CardQueue::Preview => "preview",
+    }
 }
 
 pub fn print_fields(details: Option<&FieldDetails>) -> CliResult<()> {

@@ -31,6 +31,7 @@ use crate::conn::configure_connection;
 use crate::conn::invalid;
 use crate::conn::register_collations;
 use crate::conn::register_functions;
+use crate::decks::add_deck_stats;
 use crate::decks::cards_in_decks;
 use crate::decks::deck_card_counts;
 use crate::decks::deck_creation_plan;
@@ -134,13 +135,26 @@ impl Collection {
         Ok(value)
     }
 
-    fn capped_new_today(&self, now_secs: i64) -> Result<usize, StoreError> {
+    pub fn capped_stats(
+        &self,
+        deck_id: Option<Id>,
+        now_secs: i64,
+    ) -> Result<DeckStats, StoreError> {
         let totals: HashMap<Id, DeckStats> =
             self.deck_stats(now_secs)?.into_iter().collect();
+        if let Some(id) = deck_id {
+            return totals.get(&id).map_or_else(
+                || self.stats(Some(id), now_secs),
+                |stats| Ok(*stats),
+            );
+        }
         let decks = self.deck_list()?;
+        if decks.is_empty() {
+            return self.stats(None, now_secs);
+        }
         let names: HashSet<&str> =
             decks.iter().map(|deck| deck.name.as_str()).collect();
-        let mut sum = 0_usize;
+        let mut sum = DeckStats::default();
         for deck in &decks {
             let nested = deck.name.match_indices("::").any(|(index, _)| {
                 deck.name
@@ -148,8 +162,9 @@ impl Collection {
                     .is_some_and(|prefix| names.contains(&prefix))
             });
             if !nested {
-                sum = sum.saturating_add(
-                    totals.get(&deck.id).map_or(0, |stats| stats.new_cards),
+                add_deck_stats(
+                    &mut sum,
+                    totals.get(&deck.id).copied().unwrap_or_default(),
                 );
             }
         }
@@ -1207,7 +1222,7 @@ impl Store for Collection {
         // New cards have no scheduled day, so today takes the new cards
         // left in today's allowance, the same capped count the deck
         // stats report as due.
-        let new_today = self.capped_new_today(now_secs)?;
+        let new_today = self.capped_stats(None, now_secs)?.new_cards;
         if let Some(slot) = counts.first_mut() {
             *slot = slot.saturating_add(new_today);
         }

@@ -349,6 +349,7 @@ fn json_flag_positions_cover_read_commands_and_escape_user_text() {
     let due_card = json_card(&due, card_id);
     assert!(due_card["deck_id"].is_i64(), "{due:?}");
     assert!(due_card["due"].is_i64(), "{due:?}");
+    assert_eq!(due_card["queue"].as_str(), Some("new"));
 
     let search = json_output(&app.run(&["--json", "search", "escapefix"]));
     json_card(&search, card_id);
