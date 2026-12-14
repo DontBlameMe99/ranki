@@ -5,8 +5,8 @@ use std::{
 };
 
 use latex_rust::{
-    Color, Dim, MathFont, MathStyle, PngBackground, PngOptions,
-    layout_with_em_size_pt, parse, render_png,
+    Color, Dim, MathFont, MathStyle, SvgOptions, layout_with_em_size_pt, parse,
+    render_svg_with_metrics,
 };
 use ranki_math::NEW_COMPUTER_MODERN_MATH_OTF;
 use rune::{Color as RuneColor, El, ImageCache, TextStyle, text};
@@ -16,9 +16,10 @@ use crate::theme::Pad;
 use crate::theme::Space;
 
 const CACHE_LIMIT: usize = 96;
-const RASTER_DPI: i64 = 288;
 const PT_PER_PX: f64 = 72.0 / 96.0;
 const RASTER_SIZE: f32 = 32.0;
+// KaTeX sets math at 1.21em so its x-height meets the surrounding text.
+const MATH_EM: f32 = 1.21;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct MathKey {
@@ -28,7 +29,7 @@ struct MathKey {
 
 #[derive(Clone, Debug)]
 pub(super) struct CachedMath {
-    png: Arc<[u8]>,
+    svg: Arc<[u8]>,
     width: f32,
     height: f32,
     baseline: f32,
@@ -141,20 +142,22 @@ pub(super) fn prepare(source: &str, kind: MathKind) -> Option<CachedMath> {
         MathStyle::Text
     };
     let boxed = layout_with_em_size_pt(&ast, font, style, &em_size).ok()?;
-    let options = PngOptions {
-        font_size_pt: em_size,
-        dpi: Dim::from_i64(RASTER_DPI),
-        color: Color::rgb(u8::MAX, u8::MAX, u8::MAX),
-        background: PngBackground::Transparent,
-        display: kind == MathKind::Block,
-    };
-    let png = render_png(&boxed, font, &options).ok()?;
-    let size_f = f32::from(u16::try_from(size).unwrap_or(u16::MAX));
+    let svg_pt = Dim::parse(&format!("{:.3}", f64::from(RASTER_SIZE)));
+    let rendered = render_svg_with_metrics(
+        &boxed,
+        font,
+        &SvgOptions {
+            font_size_pt: svg_pt,
+            color: Color::rgb(u8::MAX, u8::MAX, u8::MAX),
+            ..SvgOptions::default()
+        },
+    )
+    .ok()?;
     let cached = CachedMath {
-        png: Arc::from(png),
-        width: dim_value(&boxed.width) * size_f,
-        height: (dim_value(&boxed.height) + dim_value(&boxed.depth)) * size_f,
-        baseline: dim_value(&boxed.height) * size_f,
+        svg: Arc::from(rendered.svg.into_bytes()),
+        width: dim_value(&rendered.width_pt),
+        height: dim_value(&rendered.height_pt),
+        baseline: dim_value(&rendered.baseline_pt),
     };
 
     CACHE.with(|cache| {
@@ -184,6 +187,7 @@ pub(super) fn fitted_element(
     color: RuneColor,
     style: TextStyle,
     max_width: f32,
+    scale: f32,
 ) -> El {
     let cached = prepared.get(source, kind).or_else(|| {
         CACHE
@@ -191,7 +195,7 @@ pub(super) fn fitted_element(
     });
     cached
         .and_then(|cached| {
-            image_element(images, &cached, color, style, max_width)
+            image_element(images, &cached, color, style, max_width, scale)
         })
         .unwrap_or_else(|| fallback_text(source, color, style, max_width))
 }
@@ -209,7 +213,7 @@ fn fitted_box(
     style: TextStyle,
     max_width: f32,
 ) -> (f32, f32, f32) {
-    let scale = style.size / RASTER_SIZE;
+    let scale = style.size * MATH_EM / RASTER_SIZE;
     let natural = cached.width * scale;
     let scale =
         if max_width.is_finite() && max_width > 0.0 && natural > max_width {
@@ -232,10 +236,14 @@ fn image_element(
     color: RuneColor,
     style: TextStyle,
     max_width: f32,
+    scale: f32,
 ) -> Option<El> {
     let images = images?;
     let (width, height, offset) = fitted_box(cached, style, max_width);
-    let pixels = images.load(Arc::clone(&cached.png)).pixels().clone();
+    let pixels = images
+        .load_scaled(Arc::clone(&cached.svg), width.max(height), scale)
+        .pixels()
+        .clone();
     Some(
         rune::el()
             .size(width, height)
