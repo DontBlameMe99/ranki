@@ -3,8 +3,6 @@ use ranki_model::{RevLog, RevLogKind, Timing};
 
 pub(super) const SECONDS_PER_DAY: i64 = 86_400;
 pub(super) const DAYS: usize = 7;
-pub(super) const HEATMAP_WEEKS: usize = 24;
-pub(super) const HEATMAP_DAYS: usize = HEATMAP_WEEKS * DAYS;
 pub(super) const MONTH_DAYS: usize = 30;
 pub(super) const QUARTER_DAYS: usize = 91;
 pub(super) const HISTORY_DAYS: usize = 365;
