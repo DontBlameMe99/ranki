@@ -80,14 +80,14 @@
     },
     "format/import-apkg": {
       "budget_ms": 1000.0,
-      "median_ms": 13.633783,
+      "median_ms": 13.183988000000001,
       "method": 1,
       "repeat": 1,
       "samples": 5,
-      "sha": "397da57bb3c4472a1bb61605c4942a8c7d6d9cd9",
-      "updated_at": "2026-12-10T10:58:27.043559+00:00",
+      "sha": "5843563de6c502bb8ff1482f8ca3d7b02f510a88",
+      "updated_at": "2026-12-14T03:19:01.185992+00:00",
       "warmup": 2,
-      "worst_median_ms": 13.782058
+      "worst_median_ms": 13.271559
     },
     "gui/frame/idle": {
       "budget_ms": 100.0,
@@ -102,14 +102,14 @@
     },
     "gui/frame/reveal": {
       "budget_ms": 100.0,
-      "median_ms": 1.251128,
+      "median_ms": 0.964457,
       "method": 1,
       "repeat": 1,
       "samples": 10,
-      "sha": "d3bffa1a220c8e55d540d31caa1a5c8c6d7d8df3",
-      "updated_at": "2026-12-10T09:51:47.732196+00:00",
+      "sha": "5843563de6c502bb8ff1482f8ca3d7b02f510a88",
+      "updated_at": "2026-12-14T03:19:01.185992+00:00",
       "warmup": 2,
-      "worst_median_ms": 1.255034
+      "worst_median_ms": 0.991006
     },
     "mcp/roundtrip/list-decks": {
       "budget_ms": 100.0,
@@ -146,14 +146,14 @@
     },
     "process/cli/decks": {
       "budget_ms": 500.0,
-      "median_ms": 3.019509,
+      "median_ms": 2.87819,
       "method": 1,
       "repeat": 1,
       "samples": 7,
-      "sha": "397da57bb3c4472a1bb61605c4942a8c7d6d9cd9",
-      "updated_at": "2026-12-10T10:58:27.043559+00:00",
+      "sha": "5843563de6c502bb8ff1482f8ca3d7b02f510a88",
+      "updated_at": "2026-12-14T03:19:01.185992+00:00",
       "warmup": 2,
-      "worst_median_ms": 3.05238
+      "worst_median_ms": 2.919921
     },
     "process/cli/search": {
       "budget_ms": 500.0,
@@ -179,25 +179,25 @@
     },
     "storage/due/50": {
       "budget_ms": 50.0,
-      "median_ms": 0.20426799999999998,
+      "median_ms": 0.18426700000000001,
       "method": 1,
       "repeat": 2,
       "samples": 10,
-      "sha": "2741529bfc76b71464db264c31c5feee61b8d8cb",
-      "updated_at": "2026-12-12T11:25:51.796833+00:00",
+      "sha": "5843563de6c502bb8ff1482f8ca3d7b02f510a88",
+      "updated_at": "2026-12-14T03:19:01.185992+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.204929
+      "worst_median_ms": 0.189776
     },
     "storage/review/write": {
       "budget_ms": 100.0,
-      "median_ms": 0.07175,
+      "median_ms": 0.065328,
       "method": 1,
       "repeat": 20,
       "samples": 10,
-      "sha": "465ba228ee2daa2513267146ce88a42d099bd392",
-      "updated_at": "2026-12-11T15:09:05.537688+00:00",
+      "sha": "5843563de6c502bb8ff1482f8ca3d7b02f510a88",
+      "updated_at": "2026-12-14T03:19:01.185992+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.074855
+      "worst_median_ms": 0.066219
     },
     "storage/search/common": {
       "budget_ms": 50.0,
@@ -233,7 +233,7 @@
       "worst_median_ms": 0.034202
     }
   },
-  "sha": "b3742e53045dcad9ebc62e6fe10887ba2282c09a",
+  "sha": "5843563de6c502bb8ff1482f8ca3d7b02f510a88",
   "version": 1,
   "workload_hash": "f87ac51ef5eb9aad"
 }
