@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use ranki_model::{
-    BrowseCard, Card, CardQueue, CardType, Deck, Id, Note, NoteModel, RevLog,
+    BrowseCard, Card, CardQueue, CardType, Deck, Id, Note, NoteModel,
 };
 
 use crate::{
@@ -43,7 +43,6 @@ pub struct BrowserRow {
     pub due_raw: i64,
     pub card_type: CardType,
     pub last_review_secs: Option<i64>,
-    pub history: Vec<RevLog>,
 }
 
 #[expect(
@@ -87,9 +86,6 @@ pub(super) fn load_rows(state: &mut AppState, needed: &[Id]) -> bool {
         .map(|model| (model.id, model))
         .collect::<HashMap<_, _>>();
     let needed_ids: Vec<Id> = loaded.iter().map(|(card, _)| card.id).collect();
-    let Ok(mut histories) = state.store.card_histories(&needed_ids, 5) else {
-        return false;
-    };
     let Ok(last_reviews) = state.store.last_reviews(&needed_ids) else {
         return false;
     };
@@ -102,7 +98,6 @@ pub(super) fn load_rows(state: &mut AppState, needed: &[Id]) -> bool {
         if let Some(mut row) =
             browser_row(&card, &note, &deck_names, &models, today)
         {
-            row.history = histories.remove(&card.id).unwrap_or_default();
             row.last_review_secs = last_reviews.get(&card.id).copied();
             let _ = rows.insert(card.id, row);
         }
@@ -358,7 +353,6 @@ pub(super) fn browser_row(
         due_raw: card.due,
         card_type: card.card_type,
         last_review_secs: None,
-        history: Vec::new(),
     })
 }
 
