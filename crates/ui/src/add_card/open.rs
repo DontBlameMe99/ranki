@@ -136,7 +136,9 @@ pub(super) fn refresh_with(state: &mut AppState, select_first: bool) {
     if select_first {
         sync_model_index(state);
     }
-    if state.add.deck_id.is_none() {
+    if state.add.deck_id.is_none_or(|deck_id| {
+        !state.decks.iter().any(|deck| deck.id == deck_id)
+    }) {
         state.add.deck_id = state
             .options
             .ui_state

@@ -149,6 +149,9 @@ pub fn remove_deck(state: &mut AppState, id: Id, _tx: &mut Tx) {
     {
         state.decks_ui.cursor = None;
     }
+    // Refresh now so the row and the summary drop the deck without
+    // waiting for the write thread. A failed write reloads and restores.
+    super::refresh(state);
     queue_write(state, move |store| match store.remove_deck(id) {
         Ok(()) => Outcome {
             reshaped: true,

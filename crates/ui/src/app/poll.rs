@@ -154,6 +154,10 @@ fn poll_subsystems(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= browse::tick(state, now, tx);
     changed |= sync::poll(state, now, tx);
     changed |= decks::poll(state);
+    if state.view == View::Statistics && statistics::needs_refresh(state) {
+        statistics::refresh(state, tx);
+        changed = true;
+    }
     changed |= statistics::poll_with_tx(state, tx);
     changed
 }

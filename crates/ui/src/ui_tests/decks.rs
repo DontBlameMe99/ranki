@@ -245,3 +245,72 @@ fn folding_an_ancestor_with_the_mouse_clears_a_hidden_cursor()
     );
     Ok(())
 }
+
+#[test]
+fn forecast_counts_new_cards_and_drops_a_removed_deck() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    assert_eq!(
+        f.rt.state.decks_ui.forecast.first(),
+        Some(&3),
+        "new cards due today show in the forecast"
+    );
+    click_key(&mut f.rt, &format!("decks-menu-{}-trigger", f.deck))?;
+    click_label(&mut f.rt, "Remove")?;
+    click_key(&mut f.rt, "confirm-primary")?;
+    f.rt.frame(0.5);
+    assert!(f.rt.find("deck-row-Seeded").is_none());
+    assert_eq!(
+        f.rt.state.decks_ui.forecast.first(),
+        Some(&0),
+        "removing the deck takes its new cards out of the forecast"
+    );
+    assert_eq!(f.rt.state.decks_ui.totals.new_cards, 0);
+    Ok(())
+}
+
+#[test]
+fn statistics_forecast_refreshes_when_the_collection_changes_under_it()
+-> Result<(), String> {
+    use ranki_model::{NewNote, Store};
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Statistics, tx));
+    for _ in 0..50 {
+        if !f.rt.state.statistics.pending {
+            break;
+        }
+        f.rt.frame(0.2);
+    }
+    assert_eq!(f.rt.state.statistics.forecast.first(), Some(&1));
+    {
+        let mut store = ranki_storage::Collection::open(
+            &f.dir.path().join("collection.anki2"),
+        )
+        .map_err(|error| error.to_string())?;
+        for index in 0..2 {
+            store
+                .add_note(&NewNote {
+                    model_id: 1,
+                    deck_id: f.deck,
+                    fields: vec![
+                        format!("Extra {index}?"),
+                        "Answer!".to_owned(),
+                    ],
+                    tags: Vec::new(),
+                })
+                .map_err(|error| error.to_string())?;
+        }
+    }
+    f.rt.update(|state, _tx| state.reload_collection());
+    for _ in 0..50 {
+        if f.rt.state.statistics.forecast.first() == Some(&3) {
+            break;
+        }
+        f.rt.frame(0.2);
+    }
+    assert_eq!(
+        f.rt.state.statistics.forecast.first(),
+        Some(&3),
+        "statistics visible during a collection change rebuilds its forecast"
+    );
+    Ok(())
+}
