@@ -65,6 +65,7 @@ pub(super) struct Limits {
     cap_new_to_review: bool,
     preset_of_deck: HashMap<Id, Id>,
     new_guarantees: HashMap<Id, u32>,
+    hard_new_caps: HashSet<Id>,
 }
 
 impl Limits {
@@ -92,6 +93,7 @@ impl Limits {
                 children.entry(*parent).or_default().push(deck.id);
             }
         }
+        let mut hard_new_caps = HashSet::new();
         let mut remaining = HashMap::with_capacity(active.len());
         for id in active {
             let Some(deck) = lookup.by_id.get(id) else {
@@ -131,6 +133,9 @@ impl Limits {
                 review = review.saturating_sub(new_done);
                 new = new.min(review);
             }
+            if new_day > 0 {
+                let _ = hard_new_caps.insert(deck.id);
+            }
             let _ = remaining.insert(deck.id, Remaining { new, review });
         }
         let (preset_of_deck, new_guarantees) =
@@ -142,6 +147,7 @@ impl Limits {
             cap_new_to_review: !new_cards_ignore_review_limit,
             preset_of_deck,
             new_guarantees,
+            hard_new_caps,
         }
     }
 
@@ -168,7 +174,26 @@ impl Limits {
     }
 
     fn reached_new(&self, deck_id: Id) -> bool {
-        self.reached(deck_id, LimitKind::New) && !self.new_guaranteed(deck_id)
+        if !self.reached(deck_id, LimitKind::New) {
+            return false;
+        }
+        if !self.new_guaranteed(deck_id) {
+            return true;
+        }
+        // The guarantee may spend its own deck budget and a zero budget
+        // above it. An ancestor with a positive new budget caps the whole
+        // subtree, so subdeck presets cannot each serve a private pool
+        // under a capped parent.
+        let mut current = self.parents.get(&deck_id).copied();
+        while let Some(id) = current {
+            if self.hard_new_caps.contains(&id)
+                && self.remaining.get(&id).is_some_and(|entry| entry.new == 0)
+            {
+                return true;
+            }
+            current = self.parents.get(&id).copied();
+        }
+        false
     }
 
     fn spend_new_guarantee(&mut self, deck_id: Id) {

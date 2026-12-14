@@ -1265,6 +1265,68 @@ fn guarantee_counts_each_introduction_once_in_nested_decks() {
     }
 }
 
+fn subdeck_minimum_totals(parent_reviews_per_day: u32) -> (usize, usize) {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let mut parent_preset =
+        store.preset(1).expect("preset").expect("default preset");
+    parent_preset.new_per_day = 20;
+    parent_preset.reviews_per_day = parent_reviews_per_day;
+    parent_preset.new_per_day_minimum = 0;
+    store
+        .write_preset(&parent_preset)
+        .expect("write parent preset");
+    let parent = store.create_deck("Parent").expect("parent");
+    let mut children = Vec::new();
+    for (index, name) in ["Parent::A", "Parent::B"].into_iter().enumerate() {
+        let mut child_preset = parent_preset.clone();
+        child_preset.id =
+            2_i64.saturating_add(i64::try_from(index).expect("index"));
+        child_preset.name = format!("Child preset {index}");
+        child_preset.reviews_per_day = 200;
+        child_preset.new_per_day_minimum = 20;
+        store
+            .write_preset(&child_preset)
+            .expect("write child preset");
+        let child = store.create_deck(name).expect("child");
+        let mut row = store
+            .effective_decks()
+            .expect("decks")
+            .into_iter()
+            .find(|deck| deck.id == child.id)
+            .expect("child row");
+        row.preset_id = child_preset.id;
+        store.write_deck(&row).expect("write child");
+        children.push(child);
+    }
+    let conn = Connection::open(&path).expect("connection");
+    for (index, child) in children.iter().enumerate() {
+        let base = 100_i64.saturating_add(
+            100_i64.saturating_mul(i64::try_from(index).expect("index")),
+        );
+        for offset in 0..30 {
+            let id = base.saturating_add(offset);
+            insert_queue_card(&conn, id, id, child.id, 0, 0, id);
+        }
+    }
+    drop(conn);
+    let new_total = |deck_id: Option<ranki_model::Id>| {
+        store
+            .due_cards(deck_id, 100, now_secs())
+            .expect("due cards")
+            .iter()
+            .filter(|card| card.queue == CardQueue::New)
+            .count()
+    };
+    (new_total(None), new_total(Some(parent.id)))
+}
+
+#[test]
+fn parent_new_limit_caps_subdeck_preset_minimums() {
+    assert_eq!(subdeck_minimum_totals(200), (20, 20));
+    assert_eq!(subdeck_minimum_totals(10), (10, 10));
+}
+
 #[test]
 #[expect(
     clippy::too_many_lines,
