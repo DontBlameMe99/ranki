@@ -383,12 +383,12 @@ impl Gather<'_> {
         // DISTINCT scan over every card in the queue: the scan visits
         // each pending card to learn what a handful of B-tree probes
         // answer directly.
-        let sql = format!(
-            "SELECT EXISTS(SELECT 1 FROM cards c WHERE c.did = ? \
-             AND c.queue = ? AND c.due <= ? AND {})",
-            self.filter
-        );
-        let mut statement = self.conn.prepare_cached(&sql).map_err(backend)?;
+        // deck_order already holds only candidate decks, so the
+        // probe needs no candidate IN list: binding one per deck
+        // would make the loop quadratic in deck count.
+        let sql = "SELECT EXISTS(SELECT 1 FROM cards c WHERE c.did = ? \
+             AND c.queue = ? AND c.due <= ?)";
+        let mut statement = self.conn.prepare_cached(sql).map_err(backend)?;
         let mut pending = HashSet::new();
         for deck_id in &self.deck_order {
             let reached = match kind {
@@ -398,12 +398,11 @@ impl Gather<'_> {
             if reached {
                 continue;
             }
-            let mut parameters = vec![
+            let parameters = vec![
                 SqlValue::Integer(*deck_id),
                 SqlValue::Integer(queue),
                 SqlValue::Integer(today),
             ];
-            parameters.extend(self.params.iter().cloned());
             let has_cards: bool = statement
                 .query_row(params_from_iter(parameters), |row| row.get(0))
                 .map_err(backend)?;

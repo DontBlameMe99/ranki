@@ -202,8 +202,14 @@ pub fn write_deck_with_layout(
     deck: &EffectiveDeck,
     normalized: bool,
 ) -> Result<(), StoreError> {
-    let stamp = crate::col::stamp_from(&crate::col::read_stamps(conn)?)?;
-    write_deck_stamped(conn, deck, normalized, &stamp, stamp.scm)
+    // The stamp is read inside the write transaction: reading it
+    // first would let two writers compute the same stamp and commit
+    // different deck changes under one col.mod cache key.
+    atomic_write(conn, |conn| {
+        let stamp = crate::col::stamp_from(&crate::col::read_stamps(conn)?)?;
+        let scm = stamp.scm;
+        write_deck_stamped(conn, deck, normalized, &stamp, scm)
+    })
 }
 
 /// Writes one deck with a caller-computed stamp, so a burst of counter

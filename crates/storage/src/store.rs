@@ -1648,9 +1648,16 @@ impl Collection {
     /// WAL content waits to be recovered and the scheduler needs no
     /// migration, because both of those the copy path handles instead.
     fn open_in_place_read_only(path: &Path) -> Result<Self, StoreError> {
-        let conn =
-            Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-                .map_err(backend)?;
+        // immutable=1: SQLite never creates -wal/-shm sidecars in the
+        // collection directory, which keeps the read-only guarantee
+        // that the original directory stays untouched. The caller
+        // only reaches here when no WAL content waits, so nothing is
+        // hidden behind the immutable flag.
+        let conn = Connection::open_with_flags(
+            format!("file:{}?immutable=1", sqlite_uri_path(path)),
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+        )
+        .map_err(backend)?;
         conn.set_prepared_statement_cache_capacity(64);
         conn.execute_batch("PRAGMA query_only = ON;")
             .map_err(backend)?;
@@ -1787,6 +1794,30 @@ params![stamp.modified, stamp.scm, json],
     }
 }
 
+/// Percent-encodes a path for use as a SQLite `file:` URI. Lossy
+/// non-UTF-8 paths decode with replacement characters and simply
+/// fail to open, which sends the caller down the copy path.
+fn sqlite_uri_path(path: &Path) -> String {
+    let mut encoded = String::with_capacity(path.as_os_str().len());
+    for byte in path.to_string_lossy().bytes() {
+        match byte {
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'/'
+            | b'.'
+            | b'_'
+            | b'-' => {
+                encoded.push(char::from(byte));
+            }
+            _ => {
+                use std::fmt::Write as _;
+                let _ = write!(encoded, "%{byte:02X}");
+            }
+        }
+    }
+    encoded
+}
 /// True when no WAL sidecar carries uncheckpointed content, so a
 /// read-only open sees the whole database.
 fn wal_absent_or_empty(path: &Path) -> bool {
