@@ -1,6 +1,3 @@
-//! Browse layout: the page shell, search header, table, and the menu and
-//! prompts that act on the selection.
-
 use std::borrow::Cow;
 use std::collections::HashSet;
 
@@ -44,7 +41,6 @@ use super::{
     table::{card_row, empty_state, group_row, header_row, row_offsets},
 };
 
-/// How far a control that cannot act right now fades.
 const DISABLED_ALPHA: f32 = 0.45;
 
 fn content_width(state: &AppState, pad_x: f32) -> f32 {
@@ -80,13 +76,8 @@ impl super::State {
             35.0 + HEADER_GAP.px() + theme::BUTTON_HEIGHT
         };
         let table_columns = columns(wide);
-        // The band the shell keeps visible, not the window: the status bar and
-        // the keyboard take their height out of it, and the table and the
-        // preview sit inside what is left.
         let height =
             (state.height - cx.keyboard_inset() - cx.safe_area()[0]).max(0.0);
-        // Height the table and the preview share. Only phone widths carry the
-        // bottom bar, so other windows keep that height.
         let nav_height = if mobile {
             theme::MOBILE_NAV_HEIGHT
         } else {
@@ -106,15 +97,11 @@ impl super::State {
                 - header_height
                 - PAGE_GAP.px()
         };
-        // The preview takes at most a share of a narrow window, so the table
-        // under it keeps most of the height and the list stays the focus.
         let preview_max = if wide {
             body_height
         } else {
             (height * MOBILE_PREVIEW_MAX_RATIO).max(MOBILE_PREVIEW_MIN_HEIGHT)
         };
-        // A window too short to leave the table its minimum under that preview
-        // scrolls as one page instead of squeezing both panels.
         let table_room = body_height - GRID_GAP.px() - preview_max;
         let page_scroll = !wide && table_room < TABLE_MIN_HEIGHT;
         let title = Self::title(colors);
@@ -132,15 +119,12 @@ impl super::State {
         };
         let table = self.table(state, &kit, table_columns, page_scroll);
         let panel_width = if wide { PREVIEW_WIDTH } else { content_width };
-        // The field border is painted inside the box, so the last term is a
-        // margin rather than layout room.
         let field_width = (panel_width
             - 2.0 * theme::PANEL_PADDING.px()
             - 2.0 * FIELD_PAD_X.px()
             - 2.0 * theme::BORDER_WIDTH)
             .max(0.0);
         let detail = self.detail(state, wide, preview_max, field_width);
-        // The stacked body fills the window and scrolls only when it cannot.
         let mut stack = col()
             .w_full()
             .grow(1.0)
@@ -192,11 +176,8 @@ impl super::State {
             .color(colors.text)
     }
 
-    /// The one search bar the app draws, sized to the header.
     fn search_field(&self, style: Style, mobile: bool) -> El {
         components::SearchBar::new(style, "browse-search", &self.search, mobile)
-            // The browser reads the whole query language, which nothing else
-            // on the screen explains.
             .hint("Search cards, e.g. tag:verbs")
             .on_edit(|state: &mut AppState| &mut state.browse.search)
             .on_change(schedule_refresh)
@@ -227,11 +208,6 @@ impl super::State {
             .min_h(TABLE_MIN_HEIGHT)
             .min_w(0.0)
             .on_any_press(move |state: &mut AppState, button, press, tx| {
-                // At a phone width a secondary press is a touch long-press,
-                // which the row itself handles by entering touch selection
-                // mode. Routing it here too would open the card menu over
-                // that and toggle the card a second time. Wider windows
-                // keep this right-click route.
                 if !theme::is_mobile_width(state.width) {
                     on_row(tx, "browse-table", button, press, open_card_menu);
                 }
@@ -358,9 +334,6 @@ impl super::State {
         kit: &kit::Kit,
     ) {
         self.card_menu(layer, kit);
-        // The deck rows open the menu the decks screen draws, and the
-        // dialogs its Rename and Export rows open draw with it, so the
-        // menu works the same from here.
         decks::menu_overlay(state, kit, layer);
         decks::dialogs_overlay(state, kit, layer);
         match &self.prompt {
@@ -416,7 +389,6 @@ impl super::State {
     }
 }
 
-/// Shuts whichever dropdown is open, after a choice or a press outside it.
 const fn close_dropdown(state: &mut AppState) {
     match &mut state.browse.prompt {
         Some(Prompt::Deck { open, .. } | Prompt::NoteType { open, .. }) => {
@@ -431,7 +403,6 @@ const fn close_dropdown(state: &mut AppState) {
     }
 }
 
-/// Opens or shuts the prompt's dropdown, as its trigger's press does.
 const fn toggle_dropdown(state: &mut AppState) {
     match &mut state.browse.prompt {
         Some(Prompt::Deck { open, .. } | Prompt::NoteType { open, .. }) => {
@@ -446,10 +417,6 @@ const fn toggle_dropdown(state: &mut AppState) {
     }
 }
 
-/// A prompt with one select field and a footer, mounted above the shell.
-///
-/// The listbox is mounted after the panel: before it, it would take the
-/// panel's place in the layer, and Rune would remount the dialog on each open.
 #[expect(
     clippy::too_many_arguments,
     reason = "a prompt is its dialog, select, choices, footer, and handler"
@@ -472,7 +439,6 @@ fn select_prompt(
 ) {
     let width = prompt_width(state);
     let mut popups = Vec::new();
-    // The listbox opens as wide as the field it hangs under.
     let select = kit::Select::new(select_key, names)
         .label(label)
         .appearance(kit::SelectAppearance::Field)
@@ -507,7 +473,6 @@ fn select_prompt(
     layer.append(&mut popups);
 }
 
-/// A prompt's footer: its confirm button, dimmed until the choice enables it.
 #[expect(
     clippy::too_many_arguments,
     reason = "a footer action is its style, glyph, key, label, and handler"
@@ -539,7 +504,6 @@ fn prompt_actions(
         .justify_end()
         .child(confirm)
 }
-/// The deck picker the move action opens.
 #[expect(
     clippy::too_many_arguments,
     reason = "an overlay needs its state, cards, choice, open state, layer,
@@ -589,7 +553,6 @@ fn deck_prompt(
     );
 }
 
-/// The prompt's footer: Move, once a deck is chosen.
 fn deck_actions(state: &AppState, ids: Vec<Id>, choice: Option<Id>) -> El {
     let style = Style::new(state.colors(), state.theme());
     prompt_actions(
@@ -607,10 +570,6 @@ fn deck_actions(state: &AppState, ids: Vec<Id>, choice: Option<Id>) -> El {
     )
 }
 
-/// The installed note types a selection can turn into, leaving out the image
-/// occlusion type, whose masks a plain field change cannot build. The add form
-/// lists uninstalled stock types with id 0 in the same cache, and those have no
-/// model to write.
 fn note_type_choices(state: &AppState) -> Vec<&NoteModel> {
     state
         .models
@@ -619,7 +578,6 @@ fn note_type_choices(state: &AppState) -> Vec<&NoteModel> {
         .collect()
 }
 
-/// The note-type picker the change action opens.
 #[expect(
     clippy::too_many_arguments,
     reason = "an overlay needs its state, cards, choice, open state, layer,
@@ -670,7 +628,6 @@ fn note_type_prompt(
     );
 }
 
-/// The note-type prompt's footer: Change, once a type is chosen.
 fn note_type_actions(state: &AppState, ids: Vec<Id>, choice: Option<Id>) -> El {
     let style = Style::new(state.colors(), state.theme());
     prompt_actions(
@@ -688,8 +645,6 @@ fn note_type_actions(state: &AppState, ids: Vec<Id>, choice: Option<Id>) -> El {
     )
 }
 
-/// The tag prompt the Edit tags action opens, with the selection's tags
-/// already entered as chips.
 fn tag_prompt(state: &AppState, layer: &mut Vec<El>, kit: &kit::Kit) {
     let colors = state.colors();
     let style = Style::new(colors, state.theme());
@@ -767,7 +722,6 @@ fn tag_prompt(state: &AppState, layer: &mut Vec<El>, kit: &kit::Kit) {
         .build(kit, layer);
 }
 
-/// A backspace past the first character drops the last chip.
 #[expect(clippy::wildcard_enum_match_arm, reason = "Key is non_exhaustive")]
 fn tag_key(state: &mut AppState, event: &KeyEvent) -> bool {
     match event.key {
@@ -789,8 +743,6 @@ fn close_tags(state: &mut AppState) {
     state.browse.tag_chips.clear();
 }
 
-/// Writes the tags in the prompt onto the selected cards' notes: the ones
-/// the user added go on, and the ones they removed come off.
 fn save_tags(state: &mut AppState) {
     let Some(Prompt::Tags { ids, original }) = state.browse.prompt.clone()
     else {
@@ -890,9 +842,6 @@ fn tags_item(ids: Vec<Id>) -> kit::MenuItem {
     )
 }
 
-/// Every tag any note behind `ids` carries, in first-seen order. Saving
-/// the prompt then removes a dropped chip only where a note carries it
-/// and adds a typed tag everywhere, leaving other tags untouched.
 fn selection_tags(state: &mut AppState, ids: &[Id]) -> Vec<String> {
     let missing = ids
         .iter()
@@ -1019,7 +968,6 @@ fn set_due_item(ids: Vec<Id>) -> kit::MenuItem {
         })
 }
 
-/// The interval the reschedule prompt holds, in days.
 fn schedule_days(state: &AppState) -> Option<i32> {
     let days = state
         .browse
@@ -1031,7 +979,6 @@ fn schedule_days(state: &AppState) -> Option<i32> {
     (days >= 1).then_some(days)
 }
 
-/// The date the set due date prompt names.
 fn due_date(state: &AppState) -> Option<chrono::NaiveDate> {
     chrono::NaiveDate::parse_from_str(
         state.browse.due_input.text.trim(),
@@ -1064,7 +1011,6 @@ fn save_set_due(state: &mut AppState) {
     set_due_cards(state, &ids, target);
 }
 
-/// The reschedule prompt: one interval in days for the whole selection.
 #[expect(
     clippy::too_many_arguments,
     reason = "a prompt needs state, cards, layer, and kit"
@@ -1137,7 +1083,6 @@ fn reschedule_prompt(
         .build(kit, layer);
 }
 
-/// The set due date prompt: one date for the whole selection.
 #[expect(
     clippy::too_many_arguments,
     reason = "a prompt needs state, cards, layer, and kit"

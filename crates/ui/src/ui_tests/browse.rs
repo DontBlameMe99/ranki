@@ -1,6 +1,3 @@
-//! Browse screen: search, the deck tree, virtualized rows and the
-//! asynchronous row cache.
-
 use super::{
     Rt, STEP, by_key, click_key, click_key_with, click_label,
     expand_browse_decks, fields_seed, no_save, press, row_count, seed, text,
@@ -15,8 +12,6 @@ use rune::{Key, Mods};
 use std::fs;
 use std::time::Instant;
 
-/// Runs the search debounce and the worker read until the table shows the
-/// results of `text`, and returns how many rows match.
 fn settle_hits(rt: &mut Rt, text: &str) -> usize {
     for _ in 0..40 {
         let now = rt.state.clock + 0.05;
@@ -80,7 +75,6 @@ fn typing_in_browse_search_filters_rows() -> Result<(), String> {
     expand_browse_decks(&mut f.rt)?;
     assert_eq!(row_count(&f.rt, "browse-row-"), 1);
     {
-        // A stale async generation is dropped; the current one applies.
         let mut f = seed(3, no_save())?;
         f.rt.update(|state, tx| state.goto(View::Browse, tx));
         f.rt.frame(STEP);
@@ -133,7 +127,6 @@ fn typing_in_browse_search_filters_rows() -> Result<(), String> {
         assert!(!f.rt.state.browse.loading);
     }
     {
-        // Plain browse terms match tags, deck names, and note types.
         let mut f = seed(2, no_save())?;
         f.rt.update(|state, tx| state.goto(View::Browse, tx));
         f.rt.frame(STEP);
@@ -227,7 +220,6 @@ fn removing_a_browse_card_deletes_media_no_note_names_any_more()
         "undo puts the image back"
     );
     {
-        // Ctrl-Z after a menu deletion restores id, due, tags, and the row.
         let mut f = seed(2, no_save())?;
         f.rt.update(|state, tx| state.goto(View::Browse, tx));
         f.rt.frame(STEP);
@@ -317,8 +309,6 @@ fn browse_card_menu_deletes_the_selection_after_a_confirmation()
     Ok(())
 }
 
-/// The picker's position of a stock type, which is the option key the listbox
-/// draws it under.
 fn note_type_choice(
     rt: &Rt,
     kind: StockModelKind,
@@ -401,7 +391,6 @@ fn browse_changes_the_note_type_of_every_selected_note() -> Result<(), String> {
         "the prompt closes after the change"
     );
     {
-        // A note the new type would leave without cards keeps its type.
         let mut f = seed(1, no_save())?;
         f.rt.update(|state, tx| state.goto(View::Browse, tx));
         f.rt.frame(STEP);
@@ -457,9 +446,6 @@ fn browse_card_menu_on_a_due_card_in_a_mixed_selection_offers_bury()
         },
     )?;
 
-    // The menu opens on the due card, but the selection rule decides: a
-    // mixed selection offers Bury, and burying leaves the already buried
-    // card buried.
     click_key(&mut f.rt, &format!("browse-menu-{due}"))?;
     assert!(
         f.rt.find("browse-bury").is_some(),
@@ -489,7 +475,6 @@ fn browse_card_menu_on_a_due_card_in_a_mixed_selection_offers_bury()
         "the buried card offers Unbury once the write lands"
     );
     {
-        // The suspend contrary action follows the same selection rule.
         let mut f = seed(2, no_save())?;
         let (first, id) = (f.cards[0], f.cards[1]);
         let card =
@@ -514,7 +499,6 @@ fn browse_card_menu_on_a_due_card_in_a_mixed_selection_offers_bury()
                 ..Mods::default()
             },
         )?;
-        // Mixed selections offer Suspend whichever card opened the menu.
         for opened in [first, id] {
             click_key(&mut f.rt, &format!("browse-menu-{opened}"))?;
             assert!(
@@ -570,8 +554,6 @@ fn browse_edit_tags_opens_with_existing_tags_and_saves_the_edited_list()
             .edit_note_tags(&[note], &tags, &[])
             .map_err(|error| error.to_string())?;
     }
-    // The third selected note carries no tags and its card is buried. Tag
-    // edits still reach it, and buried cards tag like any other note.
     f.rt.state
         .store
         .bury_cards(&[third])

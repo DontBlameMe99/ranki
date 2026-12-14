@@ -1,5 +1,3 @@
-//! The sync conflict modal: keyboard focus must not choose a copy by itself.
-
 use super::{STEP, by_key, no_save, press, seed};
 use rune::{Key, Mods};
 use std::sync::{

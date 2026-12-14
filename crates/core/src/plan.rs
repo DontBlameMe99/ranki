@@ -1,11 +1,3 @@
-//! Exam pacing: the per-day plan a deck's exam date produces.
-//!
-//! Pace is derived on every read and never stored, so a missed day, a new card
-//! or a moved exam corrects itself the next time the plan is read. The
-//! projection reuses the FSRS interval and retrievability formulas, so its
-//! review load and coverage match what the scheduler would do with a steady
-//! "Good" answer.
-
 use std::collections::HashMap;
 
 use ranki_model::AFTERMATH_NEW_LIMIT;
@@ -26,22 +18,14 @@ use crate::fsrs::memory;
 use crate::shared::as_f32;
 use fsrs::MemoryState;
 
-/// Days a projection draws a row for. Every planned introduction is modelled;
-/// only the drawn rows stop here.
 const MAX_ROWS: i64 = 366;
 
-/// The answer a planned card is assumed to get.
 const PLANNED_RATING: Rating = Rating::Good;
 
 fn weight(value: u32) -> f32 {
     as_f32(i32::try_from(value).unwrap_or(i32::MAX))
 }
 
-/// New cards a day this plan applies today, or `None` when the plan leaves
-/// the deck's own limits alone.
-///
-/// A deck override below the pace wins, so a manual lower limit is never
-/// raised. A plan may still raise the deck's preset limit: that is the pace.
 #[must_use]
 pub fn limit(today: i64, plan: &ExamPlan, state: ExamDeckState) -> Option<u32> {
     let pace = pace(
@@ -63,7 +47,6 @@ pub fn limit(today: i64, plan: &ExamPlan, state: ExamDeckState) -> Option<u32> {
     }
 }
 
-/// The pace the plan wants today, before the deck's own limit.
 fn pace(plan: &ExamPlan, unseen: u32, today: i64) -> u32 {
     let days = plan
         .date
@@ -76,12 +59,10 @@ fn pace(plan: &ExamPlan, unseen: u32, today: i64) -> u32 {
         .min(MAX_NEW_PER_DAY)
 }
 
-/// One group of cards introduced on the same day, sharing a schedule.
 struct Cohort {
     first_day: i64,
     size: u32,
     stability: f32,
-    /// Review day and the stability the card carries afterwards.
     reviews: Vec<(i64, f32)>,
 }
 
@@ -103,7 +84,6 @@ impl Plan {
         }
     }
 
-    /// Returns the cohort's reviews and the reviews each day carries.
     #[expect(
         clippy::too_many_arguments,
         reason = "a cohort walk needs the plan, the deck state and its phase"
@@ -139,8 +119,6 @@ impl Plan {
             };
             let size = today_room.min(remaining);
             if size == 0 {
-                // Today can be out of room while later days are not. Only an
-                // exhausted unseen pool ends the walk.
                 if offset == 0 && remaining > 0 {
                     continue;
                 }
@@ -195,12 +173,6 @@ impl Plan {
     }
 }
 
-/// Projects a plan day by day: introductions, reviews, peak and coverage.
-///
-/// `today` is a local day number, the same unit as `plan.date`. Rows cover the
-/// days from today through the exam, capped at a year so a distant date stays
-/// cheap to draw. `retention` is the deck effective retention, with any
-/// deck override ahead of the preset value, matching the scheduler.
 #[expect(
     clippy::too_many_arguments,
     reason = "the projection is today, the plan, the deck state and the preset"
@@ -289,7 +261,6 @@ pub fn project(
     }
 }
 
-/// Mean retrievability on `day` of every card introduced so far.
 fn coverage(planning: &Plan, cohorts: &[Cohort], day: i64) -> f32 {
     let mut weighted = 0.0_f32;
     let mut total = 0_u32;

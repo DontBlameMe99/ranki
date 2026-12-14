@@ -1,5 +1,3 @@
-//! Writing the merged collection metadata back into the target database.
-
 use rusqlite::OptionalExtension;
 use rusqlite::Transaction;
 use rusqlite::params;
@@ -36,10 +34,7 @@ pub(super) fn write_col_stamp(
         })
         .map_err(db_error("cannot read collection timestamps"))?;
     let modified = now_ms.max(previous_mod.saturating_add(1));
-    // The import writes decks, presets and note types, so the structure stamp
-    // moves with them and the other copy replaces its collection instead of
-    // waiting for changes that never arrive. It counts from its own previous
-    // value, which a collection can hold ahead of the clock.
+    // The structure stamp moves with the imported structure, so the other copy replaces its collection instead of waiting for changes that never arrive.
     let schema = now_ms.max(previous_scm.saturating_add(1));
     transaction
         .execute(
@@ -135,13 +130,6 @@ fn write_normalized_metadata(
     Ok(())
 }
 
-/// Copies the incoming tag registry into the target tags table. Rows from
-/// a normalized source keep their usn and collapsed flag when no target
-/// row stands in the way. A source row replaces an older target row. A
-/// row this import just registered from a note (stamped with the import
-/// usn) takes the source collapsed flag and keeps the import usn. Legacy
-/// sources
-/// carry only a usn per name in JSON, with no collapsed flag.
 fn import_tag_rows(
     transaction: &Transaction<'_>,
     state: &MergeState,
@@ -196,9 +184,7 @@ fn import_tag_rows(
             .optional()
             .map_err(db_error("cannot read target tag rows"))?;
         if current == Some(i64::from(state.usn)) {
-            // Canonify stamped this row during the import, after the
-            // source row was written. Take the source collapsed flag and
-            // keep the import usn.
+            // Canonify stamped this row after the source row was written: take its collapsed flag, keep the import usn.
             insert
                 .execute(params![tag, state.usn, collapsed])
                 .map_err(db_error("cannot write imported tag rows"))?;
@@ -429,8 +415,7 @@ fn write_preset_config(
     {
         return bytes.clone();
     }
-    // `preset_to_proto` emits the unknown fields the preset captured at
-    // read, so the generated blob carries them without double counting.
+    // preset_to_proto emits the unknown fields captured at read, so the blob carries them without double counting.
     ranki_storage::preset_to_proto(preset)
 }
 

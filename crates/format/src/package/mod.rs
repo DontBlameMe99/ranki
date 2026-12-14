@@ -1,9 +1,3 @@
-//! Reading and writing Anki `.apkg` and `.colpkg` packages.
-//!
-//! The archive entries, the media mapping, the version an export targets, the
-//! collection file behind a package, and the media references an incoming
-//! collection makes are each handled in their own submodule.
-
 mod collection;
 mod colpkg;
 mod compression;

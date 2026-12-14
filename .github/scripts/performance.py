@@ -322,7 +322,6 @@ def round_shift(after, reference, method):
             continue
         if result["median_ms"] < RESOLUTION_MS or current["median_ms"] < RESOLUTION_MS:
             continue
-        # A pair the timer cannot resolve says nothing about the round's shift.
         if timer_noise_dominates(current, result):
             continue
         changes.append(current["median_ms"] / result["median_ms"] - 1.0)

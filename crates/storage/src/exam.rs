@@ -2,11 +2,6 @@
     clippy::redundant_pub_crate,
     reason = "the plan helpers are crate visible for the facade and store"
 )]
-//! Exam plans in collection config, and the new-card limits they apply.
-//!
-//! Plans live under one namespaced config key, next to the rollover hour, and
-//! never in deck JSON: Anki decodes decks with a protobuf schema that drops
-//! unknown fields, so Anki's next save would erase a plan written there.
 
 use std::collections::HashMap;
 
@@ -39,7 +34,6 @@ use crate::decks::deck_list_from;
 use crate::records;
 use crate::scheduling::clamped_retention;
 
-/// Returns every stored plan.
 pub(crate) fn read_exam_plans(
     conn: &Connection,
 ) -> Result<Vec<ExamPlan>, StoreError> {
@@ -49,7 +43,6 @@ pub(crate) fn read_exam_plans(
     serde_json::from_value(stored).map_err(|error| invalid(error.to_string()))
 }
 
-/// Writes one plan, replacing the deck's plan and pruning finished ones.
 pub(crate) fn write_exam_plan(
     collection: &mut Collection,
     plan: &ExamPlan,
@@ -76,7 +69,6 @@ pub(crate) fn write_exam_plan(
     transaction.commit().map_err(backend)
 }
 
-/// Removes a deck's plan, reporting whether one was stored.
 pub(crate) fn delete_exam_plan(
     collection: &mut Collection,
     deck: Id,
@@ -97,7 +89,6 @@ pub(crate) fn delete_exam_plan(
     Ok(true)
 }
 
-/// Drops the plans of removed decks inside the deck removal's transaction.
 pub(crate) fn drop_plans(
     conn: &Connection,
     ids: &[Id],
@@ -111,7 +102,6 @@ pub(crate) fn drop_plans(
     write_plans(conn, &plans)
 }
 
-/// Projects every live plan as of `now_secs`.
 pub(crate) fn exam_status(
     collection: &Collection,
     now_secs: i64,
@@ -131,7 +121,6 @@ pub(crate) fn exam_status(
     Ok(statuses)
 }
 
-/// Projects one plan without storing it.
 pub(crate) fn exam_preview(
     collection: &Collection,
     plan: &ExamPlan,
@@ -165,10 +154,6 @@ pub(crate) fn exam_preview(
     })
 }
 
-/// Applies each plan's pace to the gathered decks, as a per-day override.
-///
-/// The override never touches the stored preset: Anki would sync that as a
-/// config change the user did not ask for. A deck limit below the pace wins.
 #[expect(
     clippy::too_many_arguments,
     reason = "a gather pass needs its decks, plans, counts and day"
@@ -230,10 +215,6 @@ fn exam_state(
     }
 }
 
-/// Cards this deck introduced today, which the queue subtracts from its limit.
-///
-/// `last_day_studied` counts collection days, so the comparison must use the
-/// collection day number and not the calendar day a plan date uses.
 fn introduced_today(deck: &EffectiveDeck, collection_day: i64) -> u32 {
     if i64::from(deck.common.last_day_studied) != collection_day {
         return 0;
@@ -241,7 +222,6 @@ fn introduced_today(deck: &EffectiveDeck, collection_day: i64) -> u32 {
     deck.common.new_studied.max(0).unsigned_abs()
 }
 
-/// The plan that governs a deck: its own, or the closest parent's.
 fn governing_plan(
     deck: &EffectiveDeck,
     plans: &HashMap<Id, ExamPlan>,
@@ -287,8 +267,6 @@ fn config_value(
             .map_err(backend)?;
         return stored.map(stored_json).transpose();
     }
-    // SQLite json_extract returns the first duplicate key while the parse
-    // path below keeps the last, matching write_plans. Duplicates parse.
     if conf_has_duplicate_key(conn, key) {
         let config = parse_conf(&conf_text(conn)?)?;
         return Ok(config.get(key).cloned());
@@ -336,8 +314,6 @@ fn config_value(
     Ok(config.get(key).cloned())
 }
 
-/// Decodes a stored config value. A value that cannot be read is an error:
-/// treating it as absent would let the next save overwrite it.
 fn stored_json(value: SqlValue) -> Result<Json, StoreError> {
     match value {
         SqlValue::Blob(bytes) => serde_json::from_slice(&bytes)

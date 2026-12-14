@@ -1,5 +1,3 @@
-//! Command handlers grouped by the feature each subcommand operates on.
-
 pub mod cards;
 pub mod check;
 pub mod decks;

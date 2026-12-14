@@ -69,7 +69,6 @@ impl Fixture {
         self.dir.path().join(format!("{name}.anki2"))
     }
 
-    /// Writes a one-deck, one-note source collection the tests package.
     fn source(&self, name: &str, text: &str, modified: i64) -> PathBuf {
         let path = self.path(name);
         let _ = fs::remove_file(&path);
@@ -189,7 +188,6 @@ fn number(connection: &Connection, sql: &str) -> i64 {
     connection.query_row(sql, [], |row| row.get(0)).unwrap()
 }
 
-/// Puts a card in a reviewed state, as if the user had studied it.
 fn study(collection: &Path) {
     let connection = Connection::open(collection).unwrap();
     connection
@@ -231,7 +229,6 @@ fn a_changed_package_updates_notes_and_keeps_review_state() {
     assert_eq!(recorded[0].path, fs::canonicalize(&package).unwrap());
     assert!(!shared::is_pending(&recorded[0]));
 
-    // The author published a newer copy of the same deck at the same path.
     let newer = fixture.source("source", "a longer new text", 900);
     let _package = fixture.package(&newer, "shared");
     let recorded = shared::load_links(&collection).unwrap();
@@ -245,8 +242,6 @@ fn a_changed_package_updates_notes_and_keeps_review_state() {
     assert_eq!(note_text(&collection), "a longer new text");
     assert_eq!(note_text(&collection).len(), "a longer new text".len());
 
-    // Text followed the package. The studied card kept its own schedule, and
-    // the update added no second card.
     assert_eq!(card(&collection, "reps"), 5);
     assert_eq!(card(&collection, "ivl"), 30);
     assert_eq!(card(&collection, "due"), 100);
@@ -259,11 +254,9 @@ fn a_changed_package_updates_notes_and_keeps_review_state() {
         1
     );
 
-    // One pass per file state: the second run has nothing left to do.
     let again = shared::update_linked(&collection, &fixture.media).unwrap();
     assert_eq!(again, UpdateSummary::default());
 
-    // A local edit newer than the package survives the next update.
     let connection = Connection::open(&collection).unwrap();
     connection
         .execute(

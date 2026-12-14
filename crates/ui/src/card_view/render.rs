@@ -1,5 +1,3 @@
-//! Card bodies: one prepared body per note side, cached across frames.
-
 #[cfg(test)]
 use crate::card_view::content::MathKind;
 use ranki_model::template::{
@@ -16,33 +14,22 @@ use crate::card_view::{
     typing::{Typing, strip_expected},
 };
 
-/// A card body prepared for drawing: text, code, media, and occlusion data.
 #[derive(Clone, Debug, Default)]
 pub struct Rendered {
     pub text: String,
     pub runs: Vec<TextRun>,
     pub blocks: Vec<CardBlock>,
-    /// Math prepared for this body, kept separately from the global cache.
     pub(super) math: math::PreparedMath,
     pub media: Vec<MediaRef>,
     pub masks: Vec<MaskOverlay>,
-    /// Image behind image-occlusion masks, if the note has one.
     pub occlusion: Option<MediaRef>,
-    /// The `{{type:Field}}` prompt this side asks for, if it has one.
     pub typing: Option<Typing>,
     pub side: Side,
-    /// Overrides the size chosen by [`view`](crate::card_view::view) when
-    /// nonzero.
     pub text_size: f32,
-    /// The note type CSS subset this body honors.
     pub css: crate::card_view::css::CardCss,
 }
 
 impl Rendered {
-    /// Whether the math in this body was rasterized.
-    ///
-    /// The view draws the picture and never asks again, so this only serves the
-    /// checks that hold every screen to the same math.
     #[cfg(test)]
     pub(crate) fn math_prepared(&self, source: &str, block: bool) -> bool {
         let kind = if block {
@@ -53,7 +40,6 @@ impl Rendered {
         self.math.holds(source, kind)
     }
 
-    /// Selects the size used to draw this body.
     #[must_use]
     pub fn with_size(mut self, size_px: f32) -> Self {
         self.text_size = size_px;
@@ -61,7 +47,6 @@ impl Rendered {
     }
 }
 
-/// Parsed and rasterized card bodies, reused across frames.
 #[derive(Default)]
 pub struct Cache {
     rendered: Vec<(i64, i64, u16, Side, Rendered)>,
@@ -76,7 +61,6 @@ impl Cache {
     }
 }
 
-/// Builds one side of a card for drawing.
 #[must_use]
 pub fn render(
     cache: &mut Cache,
@@ -106,10 +90,6 @@ pub fn render(
     rendered
 }
 
-/// Builds one side of a card, with its math rasterized and ready to draw.
-///
-/// [`render`] adds the frame cache on top of this. The add-card preview calls
-/// it directly so it draws the body a card draws.
 #[must_use]
 pub fn build(
     model: &NoteModel,
@@ -158,8 +138,7 @@ pub fn build(
         None
     };
     let css = crate::card_view::css::CardCss::parse(&model.css);
-    // Stock CSS sizes cards at 20px, so other sizes scale against the
-    // stage sizes the view would otherwise choose for this side.
+    // Stock CSS sizes cards at 20px, so other sizes scale against the stage size the view would otherwise choose.
     let text_size = css.font_size.map_or(0.0, |size| {
         let stage = if side == Side::Question { 48.0 } else { 32.0 };
         (stage * size / 20.0).clamp(10.0, 120.0)
@@ -178,26 +157,17 @@ pub fn build(
         css,
     }
 }
-/// True when a field holds a supported occlusion marker. A bare substring
-/// is not enough, so ordinary text mentioning the marker stays ordinary.
 fn occlusion_field(field: &str) -> bool {
     field.contains("image-occlusion:")
         && !ranki_model::parse_image_occlusion_field(field)
             .shapes
             .is_empty()
 }
-/// Image occlusion by stock kind or name, or by an occlusion marker in a
-/// field value. Imports can miss the stock kind, and those notes must draw
-/// masks instead of showing the mask JSON as text.
 fn is_occlusion(model: &NoteModel, note: &Note) -> bool {
     model.is_image_occlusion()
         || note.fields.iter().any(|field| occlusion_field(field))
 }
 
-/// The field a side asks for, compared the way Anki compares it.
-///
-/// Anki drops the filter when the field is empty, so an empty answer asks
-/// nothing.
 fn typing_answer(
     model: &NoteModel,
     note: &Note,

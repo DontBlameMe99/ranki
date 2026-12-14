@@ -1,5 +1,3 @@
-//! Request queue and the worker threads that answer it.
-
 use std::collections::VecDeque;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
@@ -42,8 +40,6 @@ pub struct Worker {
 impl Worker {
     pub fn run(self) {
         while let Some(request) = self.queue.pop() {
-            // A panic answering one request drops that request. The worker
-            // keeps serving the rest of the queue.
             self.respond_one(request);
         }
     }
@@ -66,9 +62,6 @@ impl TaskQueue {
     pub fn push(&self, request: Request) {
         let mut state =
             self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        // Accepted requests must not pile up without bound while workers
-        // stall on slow bodies. Past the cap the request is dropped,
-        // which closes its connection.
         if state.tasks.len() >= MAX_QUEUED_REQUESTS {
             return;
         }

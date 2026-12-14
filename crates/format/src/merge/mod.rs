@@ -1,4 +1,3 @@
-//! Merging an incoming Anki collection into the existing one.
 #![expect(
     clippy::excessive_nesting,
     clippy::indexing_slicing,
@@ -160,7 +159,6 @@ struct RevlogRow {
     kind: i32,
 }
 
-/// Merge an attached package collection into the main collection.
 pub fn merge_collection(
     connection: &mut Connection,
     renames: &[MediaRename],
@@ -170,10 +168,6 @@ pub fn merge_collection(
     let transaction = connection
         .transaction()
         .map_err(db_error("cannot start import transaction"))?;
-    // The merge resolves notes, cards, and revlog in memory, so these
-    // indexes only tax its inserts. They return before the commit below.
-    // A small import keeps them: rebuilding indexes over the whole
-    // destination costs more than the inserts they slow down.
     let incoming_notes: i64 = transaction
         .query_row("SELECT COUNT(*) FROM incoming.notes", [], |row| row.get(0))
         .map_err(db_error("cannot count package notes"))?;

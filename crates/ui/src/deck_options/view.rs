@@ -1,5 +1,3 @@
-//! Deck options dialog layout: the scroll body, its fields, and its footer.
-
 use rune::{El, TextStyle, Tx, col, row, text};
 use rune_kit as kit;
 

@@ -1,5 +1,3 @@
-//! Reading and writing deck options in the collection's active layout.
-
 use super::codec::parse_json;
 use super::deck::deck_from_json;
 use super::deck::deck_from_proto;
@@ -20,7 +18,6 @@ use rusqlite::params;
 use rusqlite::types::Value as SqlValue;
 use serde_json::json;
 
-/// Schema 18 moved decks, presets, and note types into normalized tables.
 pub fn normalized(conn: &Connection) -> Result<bool, StoreError> {
     let version = records::read_col_ver(conn)?;
     Ok(version >= 18
@@ -28,7 +25,6 @@ pub fn normalized(conn: &Connection) -> Result<bool, StoreError> {
         && records::table_exists(conn, "deck_config")?)
 }
 
-/// Reads all presets from the collection's active storage layout.
 pub fn presets(conn: &Connection) -> Result<Vec<DeckPreset>, StoreError> {
     if !normalized(conn)? {
         let json = conn
@@ -81,7 +77,6 @@ pub fn presets(conn: &Connection) -> Result<Vec<DeckPreset>, StoreError> {
     Ok(presets)
 }
 
-/// Reads all effective decks from the collection's active storage layout.
 pub fn effective_decks(
     conn: &Connection,
 ) -> Result<Vec<EffectiveDeck>, StoreError> {
@@ -142,7 +137,6 @@ fn atomic_write(
     }
 }
 
-/// Writes one preset back to whatever layout the collection uses.
 pub fn write_preset(
     conn: &Connection,
     preset: &DeckPreset,
@@ -196,7 +190,6 @@ pub fn write_preset(
     Ok(())
 }
 
-/// Writes one deck back to whatever layout the collection uses.
 pub fn write_deck(
     conn: &Connection,
     deck: &EffectiveDeck,
@@ -204,8 +197,6 @@ pub fn write_deck(
     write_deck_with_layout(conn, deck, normalized(conn)?)
 }
 
-/// Writes one deck back, taking the layout flag from the caller so a
-/// burst of writes in one transaction probes the schema once.
 pub fn write_deck_with_layout(
     conn: &Connection,
     deck: &EffectiveDeck,

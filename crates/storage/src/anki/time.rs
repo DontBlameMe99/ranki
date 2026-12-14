@@ -1,5 +1,3 @@
-//! Clock, id and guid generation in Anki's units.
-
 use ranki_model::Id;
 use ranki_model::StoreError;
 use std::process;
@@ -29,10 +27,6 @@ pub fn now_ms() -> Result<i64, StoreError> {
     })
 }
 
-/// Minutes west of UTC in the local timezone, including daylight saving time.
-///
-/// # Errors
-/// Returns an error when the timestamp cannot be represented.
 pub fn local_minutes_west(now_secs: i64) -> Result<i32, StoreError> {
     let stamp =
         chrono::DateTime::from_timestamp(now_secs, 0).ok_or_else(|| {
@@ -45,10 +39,6 @@ pub fn local_minutes_west(now_secs: i64) -> Result<i32, StoreError> {
         .div_euclid(60))
 }
 
-/// Local calendar day number: days since 1970-01-01 in the local time zone.
-///
-/// # Errors
-/// Returns an error when the timestamp cannot be represented.
 pub fn local_day(now_secs: i64) -> Result<i64, StoreError> {
     let stamp =
         chrono::DateTime::from_timestamp(now_secs, 0).ok_or_else(|| {

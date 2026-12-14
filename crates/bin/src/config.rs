@@ -1,5 +1,3 @@
-//! Loads the shared config schema from disk.
-
 use ranki_model::Store;
 #[cfg(feature = "desktop")]
 pub use ranki_model::UiState;
@@ -42,11 +40,6 @@ fn set_cli_sync_overrides(overrides: CliSyncOverrides) {
     CLI_SYNC_OVERRIDES.with(|slot| *slot.borrow_mut() = overrides);
 }
 
-/// Copies `[defaults]` into a collection Ranki just created.
-///
-/// An existing collection keeps what it stores, because that copy is the one
-/// `AnkiWeb` and packages carry. Stock values are already in a new collection,
-/// so they write nothing.
 pub fn apply_defaults(
     collection: &mut ranki_storage::Collection,
     defaults: &DefaultsConfig,
@@ -68,21 +61,15 @@ pub fn apply_defaults(
     Ok(())
 }
 
-/// Reads the config file from an explicit directory or desktop defaults.
 pub fn load() -> Config {
     config_file_path().map_or_else(Config::default, |path| read_config(&path))
 }
 
-/// Writes the shared config back after optimizer updates.
-///
-/// # Errors
-/// Returns an error when the config file cannot be written or no path is set.
 pub fn save(config: &Config) -> io::Result<()> {
     write_toml(&config_file_path_or_err()?, config)
 }
 
 #[cfg(feature = "desktop")]
-/// Copies resolved study settings into the config saved to `config.toml`.
 #[must_use]
 pub fn apply_study_settings(config: &mut Config, settings: &Settings) -> bool {
     let study = settings.study.clone();
@@ -91,17 +78,12 @@ pub fn apply_study_settings(config: &mut Config, settings: &Settings) -> bool {
     changed
 }
 
-/// Copies the optimizer's scheduler state into resolved settings.
-///
-/// The scheduler is built from these fields, so a session that runs a pass at
-/// startup schedules with the weights it just fitted.
 pub fn apply_scheduler_settings(settings: &mut Settings, config: &Config) {
     settings.fsrs_params.clone_from(&config.scheduler.params);
     settings.fsrs_decay = config.scheduler.decay;
 }
 
 #[cfg(feature = "desktop")]
-/// Copies the backup settings into the config saved to `config.toml`.
 #[must_use]
 pub fn apply_backup_settings(config: &mut Config, settings: &Settings) -> bool {
     let backup = settings.backup.clone();
@@ -111,20 +93,11 @@ pub fn apply_backup_settings(config: &mut Config, settings: &Settings) -> bool {
 }
 
 #[cfg(feature = "desktop")]
-/// Reads the GUI's layout state from `ui-state.json` in the cache directory.
 pub fn load_ui_state() -> UiState {
     cache_dir().map_or_else(UiState::default, |dir| read_ui_state(&dir))
 }
 
 #[cfg(feature = "desktop")]
-/// Writes GUI layout state without touching the declarative config file.
-///
-/// A cache directory that cannot be resolved skips the write rather than
-/// failing: the window keeps running and starts from default state next time,
-/// and a save that only touches `config.toml` still reports success.
-///
-/// # Errors
-/// Returns an error when the state file cannot be written.
 pub fn save_ui_state(state: &UiState) -> io::Result<()> {
     let Some(dir) = cache_dir() else {
         return Ok(());
@@ -168,7 +141,6 @@ fn ui_state_path(dir: &Path) -> PathBuf {
     dir.join("ui-state.json")
 }
 
-/// The desktop platform whose directory conventions Ranki follows.
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "each target constructs one variant")
@@ -191,10 +163,6 @@ const PLATFORM: Platform = Platform::MacOs;
 #[cfg(not(any(windows, target_os = "macos")))]
 const PLATFORM: Platform = Platform::Linux;
 
-/// The roots Ranki resolves its directories from, one per kind.
-///
-/// Each root is that kind's variable for the running platform: the XDG one on
-/// Linux and macOS, and `APPDATA` or `LOCALAPPDATA` on Windows.
 struct Dirs {
     platform: Platform,
     config_root: Option<OsString>,
@@ -217,18 +185,14 @@ impl Dirs {
     }
 }
 
-/// Reads a directory variable, treating an empty value as unset.
 fn env_dir(name: &str) -> Option<OsString> {
     env::var_os(name).filter(|value| !value.is_empty())
 }
 
-/// Reads the XDG variable on Linux and macOS and the Windows one on Windows, so
-/// a variable meant for another platform never redirects a directory.
 fn platform_var(xdg: &str, windows: &str) -> Option<OsString> {
     env_dir(if cfg!(windows) { windows } else { xdg })
 }
 
-/// Treats an empty variable as unset, as the XDG spec requires.
 fn non_empty(value: Option<&OsStr>) -> Option<&OsStr> {
     value.filter(|text| !text.is_empty())
 }
@@ -237,7 +201,6 @@ fn explicit_dir(value: Option<&OsStr>) -> Option<PathBuf> {
     non_empty(value).map(PathBuf::from)
 }
 
-/// Joins the platform suffix onto the first root that carries a value.
 fn first_root(roots: &[(Option<&OsStr>, &str)]) -> Option<PathBuf> {
     roots.iter().find_map(|(root, suffix)| {
         non_empty(*root).map(|value| PathBuf::from(value).join(suffix))
@@ -289,7 +252,6 @@ fn cache_base(dirs: &Dirs) -> Option<PathBuf> {
     }
 }
 
-/// Resolves the cache directory from an explicit value or platform defaults.
 #[cfg(feature = "desktop")]
 #[must_use]
 fn cache_dir_path(dirs: &Dirs, cache_dir: Option<&OsStr>) -> Option<PathBuf> {
@@ -301,7 +263,6 @@ fn cache_dir() -> Option<PathBuf> {
     cache_dir_path(&Dirs::from_env(), env::var_os("RANKI_CACHE_DIR").as_deref())
 }
 
-/// Reads a file that may be absent, reporting only real I/O failures.
 fn read_text(path: &Path, label: &str) -> Option<String> {
     match fs::read_to_string(path) {
         Ok(text) => Some(text),
@@ -325,7 +286,6 @@ fn write_toml<T: serde::Serialize>(path: &Path, value: &T) -> io::Result<()> {
     fs::write(path, text)
 }
 
-/// Resolves the config file from an explicit directory or platform defaults.
 #[must_use]
 fn config_path(dirs: &Dirs, config_dir: Option<&OsStr>) -> Option<PathBuf> {
     explicit_dir(config_dir)
@@ -349,14 +309,11 @@ fn config_file_path_or_err() -> io::Result<PathBuf> {
     })
 }
 
-/// Resolves Ranki's data directory from an explicit value or platform
-/// defaults.
 #[must_use]
 fn data_dir_path(dirs: &Dirs, data_dir: Option<&OsStr>) -> Option<PathBuf> {
     explicit_dir(data_dir).or_else(|| data_base(dirs))
 }
 
-/// Resolves Ranki's data directory from the environment.
 #[must_use]
 pub fn data_dir() -> Option<PathBuf> {
     data_dir_path(&Dirs::from_env(), env::var_os("RANKI_DATA_DIR").as_deref())
@@ -365,7 +322,6 @@ fn read_config(path: &Path) -> Config {
     read_text(path, "config").map_or_else(Config::default, |text| parse(&text))
 }
 
-/// Resolves CLI sync flags over the config file.
 #[must_use]
 pub fn resolve_settings(
     cli: &Cli,
@@ -452,7 +408,6 @@ mod tests {
         assert!(settings.sync.enabled);
         assert!(!settings.sync.auto);
         {
-            // A new collection takes the configured defaults.
             use ranki_model::Store;
 
             let dir = tempfile::tempdir().expect("temp dir");

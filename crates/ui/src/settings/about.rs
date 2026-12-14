@@ -1,6 +1,3 @@
-//! The About card: the release version, its commit, and where to find the
-//! source or report a problem.
-
 use crate::components::Tip;
 use rune::tok::TextStyle;
 use rune::{Color, El, Link, LinkPaint, Span, Tx, text};
@@ -13,10 +10,8 @@ use crate::{
 
 use super::widgets::{card, setting_row};
 
-/// The monospace face the commit is shown in.
 const COMMIT_FONT: TextStyle = TextStyle::new(13.0, 500.0).mono();
 
-/// The card under every other settings card.
 pub(super) fn about_card(colors: Palette, compact: bool) -> El {
     let version = link(
         format!("v{}", build_info::VERSION),
@@ -72,8 +67,6 @@ pub(super) fn about_card(colors: Palette, compact: bool) -> El {
     )
 }
 
-/// A link target as its row shows it: the path is what tells the two apart, and
-/// it stays one line wide on a phone.
 pub(super) fn address(url: &str) -> String {
     let path = url.split_once("://").map_or(url, |(_, rest)| rest);
     path.split_once('/')
@@ -81,8 +74,6 @@ pub(super) fn address(url: &str) -> String {
         .to_owned()
 }
 
-/// A settings value that opens `url` when pressed, underlined like a link and
-/// tinted mauve under the pointer.
 #[expect(
     clippy::too_many_arguments,
     reason = "a link is its words, target, face, ink, and palette"

@@ -1,8 +1,5 @@
-//! Compiles the vendored Anki schema into a descriptor set for `prost-reflect`.
-//!
-//! `proto/` is copied unchanged from `ankitects/anki`, path `proto/`, at commit
-//! `7ae6c3d6871b598f25e00054f02267aa7138c05a`. Diff against that tree when
-//! picking up a newer schema.
+//! proto/ is copied unchanged from ankitects/anki at commit
+//! 7ae6c3d6871b598f25e00054f02267aa7138c05a. Diff against that tree when updating.
 
 use std::env;
 use std::error::Error;
@@ -23,10 +20,8 @@ fn main() {
 }
 
 fn build() -> Result<(), Box<dyn Error>> {
-    // Read at run time so a build script binary reused from another checkout's
-    // target tree still resolves this checkout's `proto/`.
+    // Read at run time, so a build script binary reused from another checkout still resolves this checkout's proto/.
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?).join(PROTO_ROOT);
-    // `tests/build_script.rs` reruns this binary against other checkouts.
     println!(
         "cargo:rustc-env=RANKI_FORMAT_BUILD_SCRIPT={}",
         env::current_exe()?.display()

@@ -1,47 +1,23 @@
-//! Stored `MathJax` LaTeX rewritten for the in-app renderer.
-//!
-//! Anki's `MathJax` understands more TeX than the renderer Ranki typesets with.
-//! A command the renderer does not parse is replaced here with an equivalent it
-//! does, so a note that Anki draws also draws in Ranki instead of falling back
-//! to its source text.
-
 use crate::matrix::parenthesized;
 use crate::scan::balanced_group_end;
 use crate::scan::control_word;
 
-/// How one LaTeX command is rewritten.
 enum Rule {
-    /// Copy this TeX in place of the command.
     Text(&'static str),
-    /// Drop the command and keep its arguments.
     Unwrap,
-    /// Drop the command and the next `n` brace groups.
     DropGroups(usize),
-    /// Drop the command and an optional `[...]` label.
     DropLabel,
-    /// Emit a positive `\hspace` from the next measure, dropping it otherwise.
     Space,
-    /// Wrap one argument in parentheses, with `mod` when the command has it.
     Modulo(bool),
-    /// Wrap the next argument in a delimited pair.
     Braced(&'static str, &'static str),
-    /// Keep the command when the next token is a delimiter the renderer can
-    /// size, and drop it otherwise.
     Sizing(&'static str),
-    /// Keep an arrow and drop its optional label and its group.
     Arrow(&'static str),
-    /// A `\begin` or `\end` whose environment has another name.
     Environment(&'static str),
-    /// Copy the delimited argument of `\verb` as literal text.
     Verbatim,
-    /// Negate the relation that follows, as `MathJax` draws it.
     Negate,
 }
 
-/// Every command the renderer needs spelled differently.
 const RULES: &[(&str, Rule)] = &[
-    // Spacing. The renderer draws `\ `, `\,`, `\:` and `\;`, and cannot draw
-    // the negative spaces at all.
     ("space", Rule::Text("\\ ")),
     ("nobreakspace", Rule::Text("\\ ")),
     ("thinspace", Rule::Text("\\,")),
@@ -58,19 +34,14 @@ const RULES: &[(&str, Rule)] = &[
     ("kern", Rule::Space),
     ("mkern", Rule::Space),
     ("mspace", Rule::Space),
-    // Modular arithmetic.
     ("bmod", Rule::Text("\\operatorname{mod}")),
     ("mod", Rule::Text("\\operatorname{mod}")),
     ("pmod", Rule::Modulo(true)),
     ("pod", Rule::Modulo(false)),
-    // Relations and operators spelled differently.
     ("hom", Rule::Text("\\operatorname{hom}")),
     ("And", Rule::Text("\\&")),
     ("verb", Rule::Verbatim),
-    // `\middle` sizes a delimiter inside a pair the renderer already drew.
     ("middle", Rule::Unwrap),
-    // A delimiter the renderer only knows as a character cannot be sized, so
-    // the sizing command goes and the character stays.
     ("left", Rule::Sizing("left")),
     ("right", Rule::Sizing("right")),
     ("big", Rule::Sizing("big")),
@@ -86,8 +57,6 @@ const RULES: &[(&str, Rule)] = &[
     ("Biggl", Rule::Sizing("Biggl")),
     ("Biggr", Rule::Sizing("Biggr")),
     ("smallsetminus", Rule::Text("\\setminus")),
-    // `MathJax` negates a relation by drawing another character, and the
-    // renderer draws its own command for most of them.
     ("not", Rule::Negate),
     ("nin", Rule::Text("\\notin")),
     ("nequiv", Rule::Text("\u{2262}")),
@@ -102,8 +71,6 @@ const RULES: &[(&str, Rule)] = &[
     ("thickapprox", Rule::Text("\\approx")),
     ("varpropto", Rule::Text("\\propto")),
     ("supsetneq", Rule::Text("\u{228B}")),
-    // The stricter relations have no command in the renderer, and its font
-    // carries every one of their glyphs.
     ("lneq", Rule::Text("\u{2A87}")),
     ("gneq", Rule::Text("\u{2A88}")),
     ("lneqq", Rule::Text("\u{2268}")),
@@ -118,7 +85,6 @@ const RULES: &[(&str, Rule)] = &[
     ("succnsim", Rule::Text("\u{22E9}")),
     ("precnapprox", Rule::Text("\u{2AB9}")),
     ("succnapprox", Rule::Text("\u{2ABA}")),
-    // Delimiters.
     ("lbrace", Rule::Text("\\{")),
     ("textbraceleft", Rule::Text("\\{")),
     ("rbrace", Rule::Text("\\}")),
@@ -133,11 +99,8 @@ const RULES: &[(&str, Rule)] = &[
     ("urcorner", Rule::Text("\u{231D}")),
     ("llcorner", Rule::Text("\u{231E}")),
     ("lrcorner", Rule::Text("\u{231F}")),
-    // A set written as `\set{...}` is a macro over a braced argument, and the
-    // renderer only knows the delimiters.
     ("set", Rule::Braced("\\left\\{", "\\right\\}")),
     ("Set", Rule::Braced("\\left\\{", "\\right\\}")),
-    // Symbols and text-mode characters.
     ("copyright", Rule::Text("\u{00A9}")),
     ("circledR", Rule::Text("\u{00AE}")),
     ("yen", Rule::Text("\u{00A5}")),
@@ -156,7 +119,6 @@ const RULES: &[(&str, Rule)] = &[
     ("intop", Rule::Text("\\int")),
     ("TeX", Rule::Text("\\text{TeX}")),
     ("LaTeX", Rule::Text("\\text{LaTeX}")),
-    // Font styles with a near neighbor in the renderer.
     ("textnormal", Rule::Text("\\text")),
     ("textup", Rule::Text("\\text")),
     ("textsl", Rule::Text("\\text")),
@@ -167,15 +129,12 @@ const RULES: &[(&str, Rule)] = &[
     ("mathbold", Rule::Text("\\mathbf")),
     ("mathnormal", Rule::Text("")),
     ("operatornamewithlimits", Rule::Text("\\operatorname")),
-    // Accents.
     ("widecheck", Rule::Text("\\check")),
     ("utilde", Rule::Text("\\tilde")),
     ("overparen", Rule::Text("\\overbrace")),
     ("underparen", Rule::Text("\\underbrace")),
-    // Fractions and binomials.
     ("nicefrac", Rule::Text("\\frac")),
     ("sfrac", Rule::Text("\\frac")),
-    // Class and box wrappers around content the renderer draws itself.
     ("mathop", Rule::Unwrap),
     ("mathbin", Rule::Unwrap),
     ("mathrel", Rule::Unwrap),
@@ -193,7 +152,6 @@ const RULES: &[(&str, Rule)] = &[
     ("clap", Rule::Unwrap),
     ("smash", Rule::DropLabel),
     ("raisebox", Rule::DropGroups(1)),
-    // Extended arrows keep the arrow and lose their label.
     ("xleftrightarrow", Rule::Arrow("\\leftrightarrow")),
     ("xLeftarrow", Rule::Arrow("\\Leftarrow")),
     ("xLeftrightarrow", Rule::Arrow("\\Leftrightarrow")),
@@ -204,12 +162,10 @@ const RULES: &[(&str, Rule)] = &[
     ("xrightharpoondown", Rule::Arrow("\\rightharpoondown")),
     ("xleftharpoonup", Rule::Arrow("\\leftharpoonup")),
     ("xleftharpoondown", Rule::Arrow("\\leftharpoondown")),
-    // Environments the renderer draws under another name.
     ("begin", Rule::Environment("begin")),
     ("end", Rule::Environment("end")),
 ];
 
-/// Rewrites stored LaTeX into the subset the in-app renderer parses.
 #[must_use]
 pub fn for_renderer(latex: &str) -> String {
     let rewritten = parenthesized(latex);
@@ -223,13 +179,11 @@ pub fn for_renderer(latex: &str) -> String {
     output
 }
 
-/// Index of the next backslash at or after `cursor`.
 fn next_command(latex: &str, cursor: usize) -> Option<usize> {
     let offset = latex.get(cursor..)?.find('\\')?;
     Some(cursor.saturating_add(offset))
 }
 
-/// Rewrites the command starting at `start`, returning the index after it.
 fn command(latex: &str, start: usize, output: &mut String) -> usize {
     let Some(after) = latex.get(start.saturating_add(1)..) else {
         output.push('\\');
@@ -242,15 +196,12 @@ fn command(latex: &str, start: usize, output: &mut String) -> usize {
     let name = after.get(..letters).unwrap_or_default();
     let cursor = start.saturating_add(1).saturating_add(letters);
     let Some(rule) = rule(name) else {
-        // A command the renderer has no name for still has the character
-        // `MathJax` draws, and the font carries every one of them.
         if let Some(glyph) = glyph(name) {
             output.push(glyph);
             return cursor;
         }
         output.push('\\');
         output.push_str(name);
-        // `\operatorname*` draws upright like the plain form.
         return if name == "operatorname" {
             skip_star(latex, cursor)
         } else {
@@ -262,7 +213,6 @@ fn command(latex: &str, start: usize, output: &mut String) -> usize {
     next
 }
 
-/// Copies one control symbol, dropping the negative thin space.
 fn symbol(after: &str, start: usize, output: &mut String) -> usize {
     let Some(symbol) = after.chars().next() else {
         output.push('\\');
@@ -277,7 +227,6 @@ fn symbol(after: &str, start: usize, output: &mut String) -> usize {
     next
 }
 
-/// The rule for one control word.
 fn rule(name: &str) -> Option<&'static Rule> {
     RULES
         .iter()
@@ -285,11 +234,6 @@ fn rule(name: &str) -> Option<&'static Rule> {
         .map(|(_, rule)| rule)
 }
 
-/// The character to draw for a command the renderer has no rule for.
-///
-/// Every entry is a `MathJax` symbol the renderer's parser does not know, so
-/// the note would otherwise fall back to its source text. `tests/parity.rs`
-/// fails when a symbol `MathJax` draws cannot be drawn at all.
 fn glyph(name: &str) -> Option<char> {
     GLYPH_COMMANDS
         .contains(&name)
@@ -297,7 +241,6 @@ fn glyph(name: &str) -> Option<char> {
         .flatten()
 }
 
-/// Commands drawn as the character `MathJax` draws for them.
 const GLYPH_COMMANDS: &[&str] = &[
     "Arrowvert",
     "arrowvert",
@@ -391,12 +334,10 @@ const GLYPH_COMMANDS: &[&str] = &[
     "vdot",
 ];
 
-/// The text one rule stands for, and the index after its arguments.
 fn apply(rule: &Rule, latex: &str, cursor: usize) -> (String, usize) {
     match rule {
         Rule::Text(text) => {
-            // A control space already separates the next token, and the space
-            // that ended the command would add a second gap.
+            // A control space already separates the next token.
             let next = if text.ends_with(' ') {
                 skip_one_space(latex, cursor)
             } else {
@@ -418,8 +359,7 @@ fn apply(rule: &Rule, latex: &str, cursor: usize) -> (String, usize) {
         Rule::Space => spacing(latex, cursor),
         Rule::Modulo(named) => modulo(latex, cursor, *named),
         Rule::Arrow(arrow) => {
-            // The label also separated the arrow from the next token, and a
-            // control word would otherwise run into it.
+            // The label separated the arrow from the next token, so a control word would run into it.
             (
                 format!("{arrow} "),
                 skip_group(latex, skip_bracket(latex, cursor)),
@@ -438,7 +378,6 @@ fn apply(rule: &Rule, latex: &str, cursor: usize) -> (String, usize) {
     }
 }
 
-/// `\left` or `\right` in front of one delimiter.
 fn sizing(latex: &str, cursor: usize, name: &str) -> (String, usize) {
     if sizes_delimiter(latex, cursor) {
         return (format!("\\{name}"), cursor);
@@ -446,11 +385,6 @@ fn sizing(latex: &str, cursor: usize, name: &str) -> (String, usize) {
     (String::new(), cursor)
 }
 
-/// Whether the renderer can size the delimiter at `cursor`.
-///
-/// The delimiters it sizes are its own control sequences and the ASCII and
-/// control-symbol characters. Everything else it draws through the character
-/// `MathJax` uses, and a character cannot follow `\left`.
 fn sizes_delimiter(latex: &str, cursor: usize) -> bool {
     let start = skip_spaces(latex, cursor);
     let Some(rest) = latex.get(start..) else {
@@ -473,12 +407,6 @@ fn sizes_delimiter(latex: &str, cursor: usize) -> bool {
     }
 }
 
-/// `\not` in front of the relation at `cursor`, as the token that draws it.
-///
-/// `MathJax` replaces a relation with the negated character it names, and
-/// strikes through anything else. The renderer's own strike is centered on the
-/// relation's advance width rather than on its ink, so it lands left of the
-/// symbol and runs past its height.
 fn negation(latex: &str, cursor: usize) -> (String, usize) {
     let Some((relation, next)) = drawn_char_at(latex, cursor) else {
         return (String::from("\\not"), cursor);
@@ -486,16 +414,13 @@ fn negation(latex: &str, cursor: usize) -> (String, usize) {
     let Some(text) = negated(relation) else {
         return (String::from("\\not"), cursor);
     };
-    // A control word needs the space to end it: the relation it replaced ended
-    // the token, so `a\not=b` would otherwise become `a\neqb`, and a rewrite
-    // that drops a command, such as `\!`, would expose the letter just the same.
+    // A rewritten control word needs its ending space: a\not=b would otherwise become a\neqb.
     if text.starts_with('\\') {
         return (format!("{text} "), skip_one_space(latex, next));
     }
     (text.to_owned(), next)
 }
 
-/// The character the token at `cursor` draws, and the index after that token.
 fn drawn_char_at(latex: &str, cursor: usize) -> Option<(char, usize)> {
     let start = skip_spaces(latex, cursor);
     let rest = latex.get(start..)?;
@@ -514,13 +439,6 @@ fn drawn_char_at(latex: &str, cursor: usize) -> Option<(char, usize)> {
     Some((crate::mathjax_glyph(name)?, next))
 }
 
-/// The TeX that draws one relation once `\not` negates it.
-///
-/// A renderer command keeps the spacing a relation is drawn with, so a command
-/// is always preferred. Where the renderer has none, the character draws the
-/// right symbol but loses the thick spaces on either side of it: the card reads
-/// tighter than Anki's, which is the cost of drawing the symbol whole instead
-/// of striking through the relation.
 fn negated(relation: char) -> Option<&'static str> {
     NEGATED
         .iter()
@@ -528,7 +446,6 @@ fn negated(relation: char) -> Option<&'static str> {
         .map(|(_, text)| *text)
 }
 
-/// The relations `MathJax` swaps for a negated character.
 const NEGATED: &[(char, &str)] = &[
     ('\u{003C}', "\\nless"),
     ('\u{003D}', "\\neq"),
@@ -576,7 +493,6 @@ const NEGATED: &[(char, &str)] = &[
     ('\u{22B5}', "\\ntrianglerighteq"),
 ];
 
-/// The renderer name for one environment.
 fn environment_name(name: &str) -> &str {
     match name {
         "rcases" | "drcases" => "cases",
@@ -586,15 +502,11 @@ fn environment_name(name: &str) -> &str {
     }
 }
 
-/// How many arguments in front of an environment the renderer must not see.
-///
-/// `alignat` counts its columns and `subarray` names its one alignment, and
-/// neither count nor name belongs to the environment the renderer is given.
+/// Arguments the renderer must not see: alignat counts columns, subarray names its alignment.
 fn environment_arguments(name: &str) -> usize {
     usize::from(matches!(name, "alignat" | "subarray"))
 }
 
-/// `\begin{...}` or `\end{...}` with the environment the renderer knows.
 fn environment(latex: &str, cursor: usize, open: &str) -> (String, usize) {
     let start = skip_spaces(latex, cursor);
     let unreadable = (format!("\\{open}"), cursor);
@@ -616,7 +528,6 @@ fn environment(latex: &str, cursor: usize, open: &str) -> (String, usize) {
     (text, next)
 }
 
-/// `\verb|text|` as upright text, which is how `MathJax` draws it.
 fn verbatim(latex: &str, cursor: usize) -> (String, usize) {
     let start = skip_star(latex, cursor);
     let Some(source) = latex.get(start..) else {
@@ -656,10 +567,6 @@ fn verbatim(latex: &str, cursor: usize) -> (String, usize) {
     )
 }
 
-/// The next space command as `\hspace`, with `mu` folded into `em`.
-///
-/// A measure the renderer cannot express is dropped, and so is a rubber
-/// length's `plus`/`minus` tail: the space is lost, the formula still draws.
 fn spacing(latex: &str, cursor: usize) -> (String, usize) {
     let start = skip_spaces(latex, skip_star(latex, cursor));
     let Some((measure, next)) = measure(latex, start) else {
@@ -677,7 +584,6 @@ fn spacing(latex: &str, cursor: usize) -> (String, usize) {
     (space, end)
 }
 
-/// Index after a rubber length's `plus`/`minus` stretch, if it has one.
 fn skip_stretch(latex: &str, cursor: usize) -> usize {
     let start = skip_spaces(latex, cursor);
     let Some(rest) = latex.get(start..) else {
@@ -696,7 +602,6 @@ fn skip_stretch(latex: &str, cursor: usize) -> usize {
     end
 }
 
-/// The raw measure after `start`, braced or bare.
 fn measure(latex: &str, start: usize) -> Option<(String, usize)> {
     let rest = latex.get(start..)?;
     if let Some(braced) = rest.strip_prefix('{') {
@@ -721,7 +626,6 @@ fn measure(latex: &str, start: usize) -> Option<(String, usize)> {
     Some((measure.to_owned(), start.saturating_add(length)))
 }
 
-/// One measure split into its number and its unit.
 fn split_measure(measure: &str) -> Option<(f64, &str)> {
     let trimmed = measure.trim();
     let unit_at =
@@ -730,7 +634,6 @@ fn split_measure(measure: &str) -> Option<(f64, &str)> {
     Some((value, trimmed.get(unit_at..)?.trim()))
 }
 
-/// `\pmod{...}` and `\pod{...}` as a parenthesized argument.
 fn modulo(latex: &str, cursor: usize, named: bool) -> (String, usize) {
     let Some((argument, next)) = argument(latex, cursor) else {
         let name = if named { "\\pmod" } else { "\\pod" };
@@ -740,7 +643,6 @@ fn modulo(latex: &str, cursor: usize, named: bool) -> (String, usize) {
     (format!("\\ ({operator}{})", for_renderer(&argument)), next)
 }
 
-/// The braced group or the single token at `cursor`, as TeX reads one argument.
 fn argument(latex: &str, cursor: usize) -> Option<(String, usize)> {
     let start = skip_spaces(latex, cursor);
     let rest = latex.get(start..)?;
@@ -763,7 +665,6 @@ fn argument(latex: &str, cursor: usize) -> Option<(String, usize)> {
     ))
 }
 
-/// Byte length of the control word or single character at the start of `rest`.
 fn token_length(rest: &str) -> usize {
     if rest.starts_with('\\') {
         return control_word(rest, 0).1;
@@ -771,7 +672,6 @@ fn token_length(rest: &str) -> usize {
     rest.chars().next().map_or(0, char::len_utf8)
 }
 
-/// Index after any optional `[...]` measures that follow a dropped group.
 fn skip_measures(latex: &str, cursor: usize) -> usize {
     let mut next = cursor;
     loop {
@@ -783,7 +683,6 @@ fn skip_measures(latex: &str, cursor: usize) -> usize {
     }
 }
 
-/// Index after an optional `*`, which some commands carry.
 fn skip_star(latex: &str, cursor: usize) -> usize {
     if latex
         .get(cursor..)
@@ -794,7 +693,6 @@ fn skip_star(latex: &str, cursor: usize) -> usize {
     cursor
 }
 
-/// Index after one optional `[...]` argument.
 fn skip_bracket(latex: &str, cursor: usize) -> usize {
     let start = skip_spaces(latex, cursor);
     let Some(source) = latex.get(start..) else {
@@ -821,7 +719,6 @@ fn skip_group(latex: &str, cursor: usize) -> usize {
         .unwrap_or(latex.len())
 }
 
-/// Index after one space, when the input has one at `cursor`.
 fn skip_one_space(latex: &str, cursor: usize) -> usize {
     match latex.get(cursor..).and_then(|rest| rest.chars().next()) {
         Some(' ') => cursor.saturating_add(1),
@@ -829,8 +726,6 @@ fn skip_one_space(latex: &str, cursor: usize) -> usize {
     }
 }
 
-/// Index of the first character that is not whitespace. This keeps the wider
-/// Unicode whitespace set `trim_start` would leave behind.
 fn skip_spaces(latex: &str, cursor: usize) -> usize {
     let Some(rest) = latex.get(cursor..) else {
         return cursor;
@@ -848,7 +743,6 @@ mod tests {
 
     use super::for_renderer;
 
-    /// Anki `MathJax` source and the TeX the renderer is given for it.
     const REWRITTEN: &[(&str, &str)] = &[
         (r"a\space b", r"a\ b"),
         (r"a\nobreakspace b", r"a\ b"),

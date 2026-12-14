@@ -1,12 +1,9 @@
-//! The `[study]` table: leech handling.
-
 use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;
 
 use super::checked;
 use super::checked_field;
-/// Local study preferences stored in `[study]`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct StudyConfig {

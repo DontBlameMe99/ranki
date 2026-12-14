@@ -1,5 +1,3 @@
-//! Settings cards: appearance, study, easy days, backup, and sync.
-
 use crate::components::Tip;
 use crate::theme::Pad;
 use crate::theme::Space;
@@ -23,7 +21,6 @@ use super::study::{
 };
 use super::widgets::{STEPPER_WIDTH, card, card_kit, setting_row, subsection};
 
-/// The appearance card.
 #[expect(
     clippy::too_many_lines,
     reason = "the appearance card lists its four rows in one sequence"
@@ -471,7 +468,6 @@ fn radio(
     }
 }
 
-/// What one easy-day level does to the days on it.
 const fn easy_day_help(choice: usize) -> &'static str {
     match choice {
         0 => "Almost no cards will be due on these days.",

@@ -1,5 +1,3 @@
-//! Study screen: top bar, card stage, controls, and the session summary.
-
 use ranki_motion::animations as motion;
 use ranki_motion::land_whole;
 use rune::{Cx, El, ScrollSpec, TextStyle, col, el, row, text};
@@ -38,7 +36,6 @@ pub(super) fn balanced_progress_width(width: f32) -> f32 {
     theme::PROGRESS_WIDTH.min(width - 480.0).max(80.0)
 }
 
-/// The panel's padding shrinks on short stages so the card text gets the room.
 fn stage_padding(stage_height: f32) -> Space {
     if stage_height < 200.0 {
         Space::BLOCK
@@ -51,10 +48,6 @@ fn stage_content_height(stage_height: f32) -> f32 {
     (stage_height - stage_padding(stage_height).times(2).px() - 56.0).max(0.0)
 }
 
-/// The stage yields to short viewports; the scroll area holds the overflow.
-///
-/// Roomier windows keep the extra breathing room the desktop layout had
-/// before; short ones spend it on the card instead of the empty margins.
 fn fitted_stage_height(viewport_height: f32, width: f32) -> f32 {
     let reserve = if viewport_height >= 700.0 {
         48.0 + 18.0 + Space::GUTTER.px()
@@ -84,12 +77,6 @@ fn reading_label(state: &AppState) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
-/// The card body on the stage, kept across the commits that only change the
-/// rest of the screen.
-///
-/// A stage commit would otherwise re-split the body into lines and rebuild
-/// every line and image element, on the phone too, for a card that did not
-/// change. The version covers everything the body draws from.
 #[expect(
     clippy::too_many_arguments,
     reason = "a stage body needs the card, its size, the room, and the frame"
@@ -197,8 +184,6 @@ impl State {
                 .current
                 .as_ref()
                 .map_or(0, |card| u64::try_from(card.id).unwrap_or(0));
-            // An occlusion card keeps one picture on the stage: the answer
-            // body draws it, with the masks revealed.
             let question = review
                 .question
                 .as_ref()
@@ -278,9 +263,6 @@ impl State {
                             )
                         }))
                 });
-                // An occlusion card's picture and its revealed masks land with
-                // the panel. Every other answer fades in instead: the stage
-                // lands what changes inside it, so the answer opts back in.
                 let mut answer_group = col().key("review-answer");
                 if !occlusion {
                     answer_group = answer_group
@@ -327,10 +309,6 @@ impl State {
             .w_full()
             .grow(1.0)
             .min_h(0.0);
-            // The next card takes the last one's place whole. Its key carries
-            // the card and the sequence, so a grade, a suspend, or an undo
-            // mounts a new panel, and a panel fading in over the one leaving
-            // draws two cards at once.
             let panel = land_whole(
                 col()
                     .key(format!(

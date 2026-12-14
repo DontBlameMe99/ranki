@@ -1,8 +1,3 @@
-//! Authoring helpers for built-in image-occlusion notes.
-//!
-//! Masks live in image-relative coordinates, so the same numbers are written to
-//! Anki's `Occlusion` field and drawn by the add-card editor.
-
 use std::fmt::Write as _;
 use std::io;
 use std::path::Path;
@@ -10,13 +5,10 @@ use std::path::Path;
 use crate::image_occlusion::ShapeKind;
 use crate::media::import;
 
-/// Smallest normalized side a drawn mask may have.
 pub const MIN_MASK_SIZE: f32 = 0.01;
 
-/// Pattern offset so repeated masks do not stack on the same spot.
 const DEFAULT_STEP: f32 = 0.04;
 
-/// Mask geometry, relative to the image: all values are `0..=1`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NormalizedRect {
     pub left: f32,
@@ -26,7 +18,6 @@ pub struct NormalizedRect {
 }
 
 impl NormalizedRect {
-    /// Clamps the corners into the image and rejects accidental clicks.
     #[must_use]
     pub fn from_points(start: (f32, f32), end: (f32, f32)) -> Option<Self> {
         let left = start.0.min(end.0).clamp(0.0, 1.0);
@@ -43,7 +34,6 @@ impl NormalizedRect {
             .then_some(rect)
     }
 
-    /// True when an image-relative point falls inside the mask.
     #[must_use]
     pub fn contains(&self, point: (f32, f32)) -> bool {
         point.0 >= self.left
@@ -53,7 +43,6 @@ impl NormalizedRect {
     }
 }
 
-/// Rectangle an image occupies when contained inside a larger box.
 #[must_use]
 pub fn contain_rect(
     image: (f32, f32),
@@ -82,28 +71,21 @@ pub fn contain_rect(
     }
 }
 
-/// One drawn occlusion shape.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OcclusionMask {
     pub shape: ShapeKind,
-    /// Bounding box in image-relative coordinates. For a label it holds the
-    /// corner it is drawn from and the box its text covers.
     pub rect: NormalizedRect,
-    /// Closed outline in image-relative coordinates; polygon masks only.
     pub points: Vec<(f32, f32)>,
-    /// Text drawn on the image; text masks only.
     pub text: String,
-    /// Height of a text mask's glyphs as a fraction of the image height.
+    /// A text mask's glyph height as a fraction of the image height.
     pub font_size: f32,
-    /// One-based cloze ordinal. A label carries `0` and makes no card.
+    /// One-based cloze ordinal; a label carries 0 and makes no card.
     pub ordinal: u32,
-    /// Properties this editor does not read, kept in marker order so a
-    /// save writes them back instead of dropping them.
+    /// Properties this editor does not read, kept in marker order for the next save.
     pub extra_properties: Vec<(String, String)>,
 }
 
 impl OcclusionMask {
-    /// A rectangle mask hiding `ordinal`.
     #[must_use]
     pub fn rect(rect: NormalizedRect, ordinal: u32) -> Self {
         Self {
@@ -114,7 +96,6 @@ impl OcclusionMask {
         }
     }
 
-    /// Anki's marker for this shape.
     #[must_use]
     #[expect(
         clippy::excessive_nesting,
@@ -181,7 +162,6 @@ impl OcclusionMask {
         marker
     }
 
-    /// Mask center, for placing the cloze label.
     #[must_use]
     pub fn center(&self) -> (f32, f32) {
         (
@@ -191,7 +171,6 @@ impl OcclusionMask {
     }
 }
 
-/// A staggered rectangle mask for occlusion fixtures.
 #[must_use]
 pub fn default_mask(count: usize) -> OcclusionMask {
     let index = count % 8;
@@ -213,7 +192,6 @@ pub fn default_mask(count: usize) -> OcclusionMask {
     }
 }
 
-/// Anki's `Occlusion` field: one marker per mask, joined by `<br>`.
 #[must_use]
 pub fn occlusion_field(
     masks: &[OcclusionMask],
@@ -226,14 +204,12 @@ pub fn occlusion_field(
     markers.join("<br>")
 }
 
-/// Anki's `Image` field value.
 #[must_use]
 pub fn image_field(name: &str) -> String {
     let escaped = name.replace('&', "&amp;").replace('"', "&quot;");
     format!("<img src=\"{escaped}\">")
 }
 
-/// Field values in the stock Image Occlusion model order.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,
@@ -256,11 +232,9 @@ pub fn image_occlusion_fields(
     ]
 }
 
-/// Extensions accepted for uploaded occlusion images.
 pub const IMAGE_EXTENSIONS: [&str; 8] =
     ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif"];
 
-/// True for file names the editor treats as images.
 #[must_use]
 pub fn is_image_name(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, extension)| {
@@ -270,18 +244,10 @@ pub fn is_image_name(name: &str) -> bool {
     })
 }
 
-/// Copies `source` into the collection media directory and returns its file
-/// name. An existing name gets a numeric suffix so uploads never overwrite media.
-///
-/// # Errors
-///
-/// Returns an error for a missing, unsupported, or unsafe file name, or when
-/// the copy into `media_dir` fails.
 pub fn import_image(source: &Path, media_dir: &Path) -> io::Result<String> {
     import(source, media_dir, &IMAGE_EXTENSIONS, "choose an image file")
 }
 
-/// Formats a normalized coordinate the way Anki writes it in markers.
 #[must_use]
 pub fn ratio(value: f32) -> String {
     let rounded = (value.clamp(0.0, 1.0) * 10_000.0).round() / 10_000.0;
@@ -294,10 +260,6 @@ pub fn ratio(value: f32) -> String {
     }
 }
 
-/// Reads a normalized coordinate the way markers store it.
-///
-/// Old notes hold percentages instead of fractions, so a number above one is
-/// divided by a hundred, as Anki's own reader does.
 #[must_use]
 pub fn parse_ratio(text: &str) -> Option<f32> {
     let trimmed = text.trim();
@@ -316,24 +278,18 @@ pub fn parse_ratio(text: &str) -> Option<f32> {
     Some(ratio.clamp(0.0, 1.0))
 }
 
-/// Reads a text label's resize factor. It is a multiplier, not a coordinate.
 #[must_use]
 pub fn parse_scale(text: &str) -> Option<f32> {
     let value: f32 = text.trim().parse().ok()?;
     (value.is_finite() && value > 0.0).then_some(value)
 }
 
-/// Escapes a property value the way Anki writes it in a marker.
 fn escape_property(text: &str) -> String {
     text.replace('\\', "\\\\")
         .replace(':', "\\:")
         .replace('=', "\\=")
 }
 
-/// Box a text label covers, from the corner it is drawn at.
-///
-/// Anki keeps only a label's corner and font size, so its box is estimated
-/// from the default font's average glyph width.
 #[must_use]
 pub fn label_rect(
     corner: (f32, f32),
@@ -353,7 +309,6 @@ pub fn label_rect(
     }
 }
 
-/// Box around an outline, or `None` when it has no points.
 #[must_use]
 pub fn outline_bounds(points: &[(f32, f32)]) -> Option<NormalizedRect> {
     let first = points.first()?;

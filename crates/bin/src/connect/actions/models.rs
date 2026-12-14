@@ -1,5 +1,3 @@
-//! Note model actions: listing models and their fields.
-
 use ranki_model::Store;
 use ranki_storage::Collection;
 use serde_json::Value;

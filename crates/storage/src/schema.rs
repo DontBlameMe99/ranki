@@ -1,5 +1,3 @@
-//! Anki's legacy `collection.anki2` schema and its default collection data.
-
 use ranki_model::DEFAULT_DECK_ID;
 use ranki_model::DEFAULT_MODEL_ID;
 use ranki_model::stock::ORIGINAL_STOCK_KIND_BASIC;
@@ -80,16 +78,12 @@ pub const CREATE_STATEMENTS: &[&str] = &[
     "CREATE INDEX ix_revlog_usn ON revlog (usn)",
 ];
 
-/// Anki's default FSRS-6 weights as 64-bit floats, matching collection JSON.
 pub const ANKI_DEFAULT_FSRS6_PARAMS_F64: [f64; 21] = [
     0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722,
     0.1666, 0.796, 1.4835, 0.0614, 0.2629, 1.6483, 0.6014, 1.8729, 0.5425,
     0.0912, 0.0658, 0.1542,
 ];
 
-/// Anki's full schema-11 collection config, including the keys added by the
-/// 2021 scheduler. `creation_offset` is passed through as `null` when a source
-/// collection does not record one.
 #[must_use]
 pub fn schema11_default_conf(creation_offset: Option<i32>) -> Value {
     json!({
@@ -115,7 +109,6 @@ pub fn schema11_default_conf(creation_offset: Option<i32>) -> Value {
     })
 }
 
-/// Anki's default deck preset in schema-11 JSON form.
 #[must_use]
 pub fn schema11_default_deck_config(mtime: i64) -> Value {
     json!({

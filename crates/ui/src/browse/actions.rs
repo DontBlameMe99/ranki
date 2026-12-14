@@ -1,9 +1,3 @@
-//! Browse actions: deck folding, row selection, and the card writes the
-//! shortcuts and the card menu share.
-//!
-//! A write that covers many cards runs on the worker: the screen shows the
-//! change at once, and a failure is reported when it arrives.
-
 use std::collections::HashSet;
 use std::mem::take;
 use std::path::Path;
@@ -28,7 +22,6 @@ use super::{
     writes::{AfterWrite, FailedGrade, Outcome, UndoBack},
 };
 
-/// Keeps Up and Down selecting cards on the Browse page.
 pub fn navigation_keys(
     state: &mut AppState,
     event: &KeyEvent,
@@ -48,7 +41,6 @@ pub fn navigation_keys(
     true
 }
 
-/// Suspends or buries the focused card while the page holds the keyboard.
 pub(super) fn shortcut_keys(
     state: &mut AppState,
     event: &KeyEvent,
@@ -90,8 +82,6 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
     }
 }
 
-/// Suspends or buries the selected cards, so the shortcut and the menu share
-/// one write.
 fn set_aside(state: &mut AppState, action: SetAside) {
     let ids = state.browse.selection.items().to_vec();
     if ids.is_empty() {
@@ -103,11 +93,8 @@ fn set_aside(state: &mut AppState, action: SetAside) {
     }
 }
 
-/// Reverses the last write this screen made.
 fn undo(state: &mut AppState) {
     if state.browse.queue.pending() > 0 {
-        // The entry on record describes the write before the one still owed,
-        // so there is nothing safe to reverse until that one reports.
         return;
     }
     let Some(entry) = state.browse.undo.take() else {
@@ -135,7 +122,6 @@ fn undo(state: &mut AppState) {
     }
 }
 
-/// Moves the table selection by `step` card rows, skipping group rows.
 fn move_selection(state: &mut AppState, step: isize, tx: &mut Tx) {
     let cards = visible_cards(state);
     if cards.is_empty() {
@@ -156,7 +142,6 @@ fn move_selection(state: &mut AppState, step: isize, tx: &mut Tx) {
         None => 0,
     };
     if let Some(id) = cards.get(next) {
-        // The sound belonged to the preview the table leaves behind.
         if state.browse.selection.primary() != Some(id) {
             state.sound.stop();
         }
@@ -167,7 +152,6 @@ fn move_selection(state: &mut AppState, step: isize, tx: &mut Tx) {
     }
 }
 
-/// The card ids of the table lines, in the order they appear on screen.
 pub(super) fn visible_cards(state: &AppState) -> Vec<Id> {
     state
         .browse
@@ -202,9 +186,6 @@ fn nearest_visible(
     earlier.or(later).or_else(|| now_visible.first().copied())
 }
 
-/// Moves the selection off a card a collapse just hid, onto the nearest
-/// still-visible card. The detail panel and the write shortcuts act on
-/// the selected card, and arrow keys would jump to the table ends.
 fn rescue_hidden_selection(state: &mut AppState, before: &[Id], selected: Id) {
     let now_visible = visible_cards(state);
     if now_visible.contains(&selected) {
@@ -233,7 +214,6 @@ pub(super) fn toggle_group(state: &mut AppState, path: &str, tx: &mut Tx) {
 }
 
 pub(super) fn select_card(state: &mut AppState, id: Id, tx: &Tx) {
-    // The sound belonged to the preview that is being replaced.
     state.sound.stop();
     let order = visible_cards(state);
     state.browse.selection.click(id, &order, tx.mods());
@@ -243,12 +223,6 @@ pub(super) fn select_card(state: &mut AppState, id: Id, tx: &Tx) {
     }
 }
 
-/// A primary press on a card row. At a phone width a plain tap opens the
-/// card's actions, with Edit first, instead of only filling the preview the
-/// way a desktop click does. In touch selection mode a plain tap toggles the
-/// card, so more cards can join the selection. A press with Shift, Ctrl, or
-/// Cmd keeps the desktop click rules at any width, and any press outside
-/// phone widths leaves touch selection mode.
 pub(super) fn tap_card(state: &mut AppState, id: Id, tx: &Tx) {
     let mods = tx.mods();
     let modified = mods.shift || mods.cmd || mods.ctrl;
@@ -268,13 +242,7 @@ pub(super) fn tap_card(state: &mut AppState, id: Id, tx: &Tx) {
     open_card_menu(state, id, at);
 }
 
-/// A long press on a card row, which Rune turns into a secondary press after
-/// holding a finger still for 0.5 seconds within its 8 point slop. At a phone
-/// width it enters touch selection mode with this card in the selection:
-/// long-pressing an already selected card keeps it and enters the mode, and
-/// long-pressing while the mode holds toggles the card like a tap does.
 pub(super) fn long_press_card(state: &mut AppState, id: Id) {
-    // The sound belonged to the preview that is being replaced.
     state.sound.stop();
     if !state.browse.selecting && state.browse.selection.contains(&id) {
         state.browse.selecting = true;
@@ -284,8 +252,6 @@ pub(super) fn long_press_card(state: &mut AppState, id: Id) {
     toggle_card(state, id);
 }
 
-/// Toggles one card in the selection and keeps touch selection mode in step
-/// with it: the mode holds exactly while the selection does.
 fn toggle_card(state: &mut AppState, id: Id) {
     state.browse.selection.toggle(id);
     state.browse.selecting = !state.browse.selection.is_empty();
@@ -295,8 +261,6 @@ fn toggle_card(state: &mut AppState, id: Id) {
     }
 }
 
-/// Opens the card's note in the edit form, as a double click and the card
-/// menu's Edit item do.
 #[expect(
     clippy::too_many_arguments,
     reason = "a card and its note are both named by the row and the menu"
@@ -311,7 +275,6 @@ pub(super) fn edit_card(
     add_card::edit_note(state, id, note_id, tx);
 }
 
-/// Where a menu opened from `tx` should sit.
 pub(super) fn press_point(state: &AppState, tx: &Tx) -> PointerPress {
     tx.press_point().map_or(
         PointerPress {
@@ -332,10 +295,6 @@ pub(super) fn open_card_menu(state: &mut AppState, id: Id, at: PointerPress) {
     }
     open_selection_menu(state, id, at);
 }
-/// Opens the deck menu the decks screen draws, for the deck at `id`. The
-/// card menu closes first, so the two never draw together. A right click
-/// anchors at the press. The three-dot button passes the press point it
-/// got, or nothing, with `lit` true.
 #[expect(
     clippy::too_many_arguments,
     reason = "a menu open is its deck, anchor, and button shade"
@@ -350,9 +309,6 @@ pub(super) fn open_deck_menu(
     decks::open_menu(state, id, at, lit);
 }
 
-/// Opens the action menu for the current selection, anchored at `at`. The
-/// menu describes card `id`, the one it opened on, while its actions act
-/// on the whole selection.
 pub(super) fn open_selection_menu(
     state: &mut AppState,
     id: Id,
@@ -385,9 +341,6 @@ pub(super) fn open_selection_menu(
     });
 }
 
-/// Which queue kinds the selection holds, for the bury and suspend
-/// items. The clicked card never decides these, the way a bulk action
-/// bar never takes the first row's value for a disagreeing selection.
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each flag is an independent queue kind the selection holds"
@@ -408,16 +361,11 @@ impl SelectionQueues {
         self.other |= queue != CardQueue::Suspended;
     }
 
-    /// Whether both items are settled on the forward verbs. A due card
-    /// settles bury, and as a non-suspended card it settles suspend too.
     const fn settled(self) -> bool {
         self.due
     }
 }
 
-/// The queue kinds across `ids`, from cached rows first and then chunked
-/// store reads for the rest, without loading full rows. Nothing when a
-/// queue cannot be read, so both items fail safe to the forward action.
 #[expect(
     clippy::excessive_nesting,
     reason = "the scan settles inside the cached loop and the chunk loop"
@@ -449,13 +397,6 @@ fn selection_queues(state: &AppState, ids: &[Id]) -> Option<SelectionQueues> {
     Some(queues)
 }
 
-/// Changes the note type of every note behind `ids`, carrying fields over by
-/// position the way the edit form does.
-///
-/// A note the new type would leave without cards is skipped instead of losing
-/// its cards, and the conversion reshapes the cards it keeps, so Ctrl Z has
-/// nothing to put back. The study stage renders again when it draws one of
-/// these notes.
 pub(super) fn change_note_types(
     state: &mut AppState,
     ids: &[Id],
@@ -476,7 +417,6 @@ pub(super) fn change_note_types(
     });
 }
 
-/// Carries the notes behind `ids` to `model`, which is what the worker writes.
 fn change_note_types_in(
     store: &mut dyn Store,
     ids: &[Id],
@@ -514,8 +454,6 @@ fn change_note_types_in(
         }
     }
     if changed > 0 {
-        // The type change reshaped the cards, so an older entry no longer
-        // describes what is on screen.
         outcome.reshaped = true;
     }
     if outcome.error.is_none() {
@@ -524,7 +462,6 @@ fn change_note_types_in(
     outcome
 }
 
-/// What a type change tells the user once it lands.
 fn changed_message(
     changed: usize,
     skipped: usize,
@@ -554,7 +491,6 @@ fn changed_message(
     )
 }
 
-/// Shows the selection as `model` before the write lands.
 fn show_note_type(state: &mut AppState, ids: &[Id], model: &NoteModel) {
     let picked = picked(ids);
     for (id, row) in &mut state.browse.rows {
@@ -568,16 +504,12 @@ fn show_note_type(state: &mut AppState, ids: &[Id], model: &NoteModel) {
     }
 }
 
-/// Carries fields over by position, so a type with fewer fields drops the
-/// text past the last one and a type with more leaves the new ones empty.
 fn carry_fields(fields: &[String], count: usize) -> Vec<String> {
     (0..count)
         .map(|index| fields.get(index).cloned().unwrap_or_default())
         .collect()
 }
 
-/// Moves the cards to `deck_id`, restoring a filtered card's home first the
-/// way the CLI's `card move` does.
 pub(super) fn move_cards(state: &mut AppState, ids: &[Id], deck_id: Id) {
     let Some(name) = state
         .decks
@@ -592,7 +524,6 @@ pub(super) fn move_cards(state: &mut AppState, ids: &[Id], deck_id: Id) {
     queue_write(state, move |store| move_cards_in(store, &targets, deck_id));
 }
 
-/// Moves the cards behind `ids` to `deck_id`, which is what the worker writes.
 fn move_cards_in(store: &mut dyn Store, ids: &[Id], deck_id: Id) -> Outcome {
     let mut outcome = Outcome::default();
     let loaded = match load_cards(store, ids) {
@@ -620,7 +551,6 @@ fn move_cards_in(store: &mut dyn Store, ids: &[Id], deck_id: Id) -> Outcome {
     outcome
 }
 
-/// Shows the selection in `deck` before the write lands.
 fn show_deck(state: &mut AppState, ids: &[Id], deck: &str) {
     let picked = picked(ids);
     for hit in &mut state.browse.hits {
@@ -636,7 +566,6 @@ fn show_deck(state: &mut AppState, ids: &[Id], deck: &str) {
     rebuild_browse_entries(state);
 }
 
-/// Suspends the cards, or restores them when they are suspended.
 pub(super) fn suspend_cards(state: &mut AppState, ids: &[Id], suspend: bool) {
     show_suspended(state, ids, suspend);
     let targets = ids.to_vec();
@@ -645,9 +574,6 @@ pub(super) fn suspend_cards(state: &mut AppState, ids: &[Id], suspend: bool) {
     });
 }
 
-/// Shows the suspend or unsuspend on the rows already on screen, so a
-/// menu reopened before the write lands offers the new contrary action,
-/// as `show_buried` does for bury.
 fn show_suspended(state: &mut AppState, ids: &[Id], suspend: bool) {
     let picked = picked(ids);
     for (id, row) in &mut state.browse.rows {
@@ -664,7 +590,6 @@ fn show_suspended(state: &mut AppState, ids: &[Id], suspend: bool) {
     }
 }
 
-/// Suspends or restores the cards behind `ids`, as the worker writes them.
 fn suspend_cards_in(
     store: &mut dyn Store,
     ids: &[Id],
@@ -708,15 +633,12 @@ fn suspend_cards_in(
     outcome
 }
 
-/// Buries the cards for the rest of the day, or brings them back.
 pub(super) fn bury_cards(state: &mut AppState, ids: &[Id], bury: bool) {
     show_buried(state, ids, bury);
     let targets = ids.to_vec();
     queue_write(state, move |store| bury_cards_in(store, &targets, bury));
 }
 
-/// Shows the bury or unbury on the rows already on screen, so a menu
-/// reopened before the write lands offers the new contrary action.
 fn show_buried(state: &mut AppState, ids: &[Id], bury: bool) {
     let picked = picked(ids);
     for (id, row) in &mut state.browse.rows {
@@ -733,7 +655,6 @@ fn show_buried(state: &mut AppState, ids: &[Id], bury: bool) {
     }
 }
 
-/// Buries or brings back the cards behind `ids`, as the worker writes them.
 fn bury_cards_in(store: &mut dyn Store, ids: &[Id], bury: bool) -> Outcome {
     let mut outcome = Outcome::default();
     let mut candidates = Vec::new();
@@ -772,7 +693,6 @@ fn bury_cards_in(store: &mut dyn Store, ids: &[Id], bury: bool) -> Outcome {
             outcome.toast = Some(count_message(changed, done, verb));
         }
         Err(error) => {
-            // A failed call leaves nothing to put back.
             outcome.before.clear();
             outcome.error = Some(error);
         }
@@ -780,15 +700,10 @@ fn bury_cards_in(store: &mut dyn Store, ids: &[Id], bury: bool) -> Outcome {
     outcome
 }
 
-/// True for the two queues a manual bury moves a card out of.
 const fn is_buried(queue: CardQueue) -> bool {
     matches!(queue, CardQueue::Buried | CardQueue::ManuallyBuried)
 }
 
-/// Forgets the cards: back to the new queue with scheduling cleared.
-/// `reset_counts` also clears reps and lapses, which is the Reset Progress
-/// the menu offers next to it. Undo restores the cards but keeps the manual
-/// revlog rows the forget wrote, as history Anki also keeps.
 pub(super) fn forget_cards(
     state: &mut AppState,
     ids: &[Id],
@@ -828,7 +743,6 @@ fn forget_cards_in(
     outcome
 }
 
-/// Reschedules the cards to come due in `interval_days` days.
 pub(super) fn reschedule_cards(
     state: &mut AppState,
     ids: &[Id],
@@ -864,9 +778,6 @@ fn reschedule_cards_in(
     outcome
 }
 
-/// Sets the cards due on `target`, turning them into review cards. The
-/// day number is worked out on the worker from its own timing, so the
-/// prompt only carries the calendar date.
 pub(super) fn set_due_cards(
     state: &mut AppState,
     ids: &[Id],
@@ -915,9 +826,6 @@ fn set_due_cards_in(
     outcome
 }
 
-/// Sorts the table by `sort`, reversing the order when that column is
-/// already the sort. Hits on screen carry every sort key, so no new search
-/// runs.
 pub(super) fn set_sort(state: &mut AppState, sort: super::BrowseSort) {
     if state.browse.sort == sort {
         state.browse.sort_descending = !state.browse.sort_descending;
@@ -932,7 +840,6 @@ pub(super) fn set_sort(state: &mut AppState, sort: super::BrowseSort) {
     );
     rebuild_browse_entries(state);
 }
-/// Adds and removes tags on the notes behind the cards, like Anki.
 #[expect(
     clippy::too_many_arguments,
     reason = "a tag write names the selection and both tag lists"
@@ -952,7 +859,6 @@ pub(super) fn edit_tags(
     });
 }
 
-/// Writes the tag change onto the notes behind `ids`.
 #[expect(
     clippy::too_many_arguments,
     reason = "a tag write names the selection and both tag lists"
@@ -990,7 +896,6 @@ fn edit_tags_in(
             ));
         }
         Err(error) => {
-            // A failed write leaves nothing to put back.
             outcome.tags.clear();
             outcome.error = Some(error);
         }
@@ -998,7 +903,6 @@ fn edit_tags_in(
     outcome
 }
 
-/// Adds the tags `tags` does not carry yet.
 fn add_missing(tags: &mut Vec<String>, wanted: &[String]) {
     for tag in wanted {
         if !has_tag(tags, tag) {
@@ -1007,7 +911,6 @@ fn add_missing(tags: &mut Vec<String>, wanted: &[String]) {
     }
 }
 
-/// Shows the tag write on the rows already on screen.
 #[expect(
     clippy::too_many_arguments,
     reason = "a tag write names the selection and both tag lists"
@@ -1040,11 +943,6 @@ fn show_tags(
     }
 }
 
-/// Removes cards, and drops them from the table at once.
-///
-/// The images and sounds the removed notes named go with them once nothing
-/// else names them, so a removal here also takes the media off the device and,
-/// on the next sync, off `AnkiWeb`.
 pub fn remove_cards(state: &mut AppState, ids: &[Id], _tx: &mut Tx) {
     if ids.is_empty() {
         return;
@@ -1054,8 +952,6 @@ pub fn remove_cards(state: &mut AppState, ids: &[Id], _tx: &mut Tx) {
     show_removed(state, ids);
     let targets = ids.to_vec();
     queue_write(state, move |store| {
-        // The rows in the table are virtualized, so the store is the only
-        // complete record of what the removed notes said.
         let fields = removed_note_fields(store, &targets);
         let mut outcome = remove_cards_in(store, &targets);
         outcome.pruned = prune_media(&collection, &media_dir, &fields);
@@ -1063,7 +959,6 @@ pub fn remove_cards(state: &mut AppState, ids: &[Id], _tx: &mut Tx) {
     });
 }
 
-/// The fields of the notes behind `ids`, read before their rows go.
 fn removed_note_fields(store: &dyn Store, ids: &[Id]) -> Vec<String> {
     let mut fields = Vec::new();
     let mut notes = HashSet::new();
@@ -1081,11 +976,6 @@ fn removed_note_fields(store: &dyn Store, ids: &[Id]) -> Vec<String> {
     fields
 }
 
-/// Removes the media the deleted notes named and nothing names any more.
-///
-/// The files wait in `media.trash`, so an undone removal puts them back. The
-/// delete already landed, so a cleanup failure is reported on stderr rather
-/// than as a failed removal.
 fn prune_media(
     collection: &Path,
     media_dir: &Path,
@@ -1112,7 +1002,6 @@ fn prune_media(
     }
 }
 
-/// Removes the cards behind `ids`, which is what the worker writes.
 fn remove_cards_in(store: &mut dyn Store, ids: &[Id]) -> Outcome {
     let mut outcome = Outcome::default();
     match store.remove_cards(ids) {
@@ -1132,7 +1021,6 @@ fn remove_cards_in(store: &mut dyn Store, ids: &[Id]) -> Outcome {
     outcome
 }
 
-/// Drops the removed cards from the table before the write lands.
 fn show_removed(state: &mut AppState, ids: &[Id]) {
     let picked = picked(ids);
     state
@@ -1146,10 +1034,6 @@ fn show_removed(state: &mut AppState, ids: &[Id]) {
     rebuild_browse_entries(state);
 }
 
-/// Hands a write to the worker, or runs it here when the window keeps writes
-/// on its own thread. Every screen queues through here, so writes stay in
-/// the order the user asked for them on one connection. Returns the deck a
-/// finished inline write gathered for study, if it gathered one.
 pub fn queue_write<F>(state: &mut AppState, job: F) -> Option<(Id, u64)>
 where
     F: FnOnce(&mut dyn Store) -> Outcome + Send + 'static,
@@ -1165,8 +1049,6 @@ where
     study
 }
 
-/// Applies what a finished write reports: the rows it leaves in the session,
-/// the undo entry, and the message it owes the user.
 pub(super) fn finish_write(state: &mut AppState, outcome: Outcome) {
     let Outcome {
         cards,
@@ -1216,11 +1098,7 @@ pub(super) fn finish_write(state: &mut AppState, outcome: Outcome) {
             session: failed_session,
         });
     }
-    // A grade shows its card as graded before its log exists. The undo entry
-    // it pushed carries no log yet, so the first one waiting takes this log.
     finish_grade_log(state, log);
-    // The fixups run while the outcome still says how the write ended. A
-    // failure stands alone in its toast below.
     let save_failed =
         failure.is_some() || matches!(toast, Some((ToastKind::Error, _)));
     apply_report(
@@ -1237,7 +1115,6 @@ pub(super) fn finish_write(state: &mut AppState, outcome: Outcome) {
         save_failed,
     );
     if let Some(error) = failure {
-        // The error toast stands alone instead of hiding behind a result.
         state.toast(
             ToastKind::Error,
             format!(
@@ -1252,10 +1129,6 @@ pub(super) fn finish_write(state: &mut AppState, outcome: Outcome) {
     }
 }
 
-/// Reads back what a reported write changed. A session write already shows
-/// its result on stage, so only the stamp and the stale marks move. The
-/// rest reload the cached decks and models, then the screen the write
-/// belongs to, so the window shows what landed instead of what it expected.
 pub(super) fn refresh_writes(state: &mut AppState, kind: AfterWrite) {
     if kind == AfterWrite::Session {
         note_collection_change(state);
@@ -1263,14 +1136,9 @@ pub(super) fn refresh_writes(state: &mut AppState, kind: AfterWrite) {
         state.decks_ui.mark_stale();
         return;
     }
-    // A prompt the user opened for the next action stays open through the
-    // reload, so a landing write never closes it mid-typing.
     let prompt = state.browse.prompt.take();
     state.reload_collection();
     state.browse.prompt = prompt;
-    // A write still owed keeps its change on screen until it reports, so
-    // this refresh is owed too. It drains when the queue empties, instead
-    // of being lost because a later poll only sees the newest write.
     if state.browse.queue.pending() > 0 {
         if !state.browse.refresh_owed.contains(&kind) {
             state.browse.refresh_owed.push(kind);
@@ -1284,7 +1152,6 @@ pub(super) fn refresh_writes(state: &mut AppState, kind: AfterWrite) {
     }
 }
 
-/// Re-reads the screen one kind of write belongs to.
 fn refresh_kind(state: &mut AppState, kind: AfterWrite) {
     match kind {
         AfterWrite::Collection => {
@@ -1299,7 +1166,6 @@ fn refresh_kind(state: &mut AppState, kind: AfterWrite) {
     }
 }
 
-/// What a worker reports when it could not read the cards it was asked about.
 fn failed(error: StoreError) -> Outcome {
     Outcome {
         error: Some(error),
@@ -1307,16 +1173,12 @@ fn failed(error: StoreError) -> Outcome {
     }
 }
 
-/// The cards behind `ids`, read in one call so the worker never opens the
-/// collection per card.
 fn load_cards(store: &dyn Store, ids: &[Id]) -> Result<Vec<Card>, StoreError> {
     store
         .cards_with_notes(ids)
         .map(|loaded| loaded.into_iter().map(|(card, _)| card).collect())
 }
 
-/// The cards behind `ids` with their notes, which is what a tag or type write
-/// reads.
 type LoadedNotes = Vec<(Card, Note)>;
 
 fn load_notes(
@@ -1326,12 +1188,10 @@ fn load_notes(
     store.cards_with_notes(ids)
 }
 
-/// `ids` as a membership test for the rows on screen.
 fn picked(ids: &[Id]) -> HashSet<Id> {
     ids.iter().copied().collect()
 }
 
-/// Puts every card back, and returns the ones that landed to the session.
 fn restore_cards(
     store: &mut dyn Store,
     before: &[Card],
@@ -1363,7 +1223,6 @@ fn restore_cards(
     outcome
 }
 
-/// Puts a card back the way `before` describes, keeping the stamps it has now.
 fn restore_card(
     store: &mut dyn Store,
     before: &Card,
@@ -1386,8 +1245,6 @@ fn restore_card(
     store.update_card(&card, now_secs())
 }
 
-/// Puts back every card, note, and log a removal deleted, and returns the
-/// restored cards to the session.
 #[expect(
     clippy::too_many_arguments,
     reason = "an undo needs the rows, the session, and the trashed media"
@@ -1409,7 +1266,6 @@ fn restore_removed(
     outcome
 }
 
-/// Puts each note's tags back, one write per distinct change.
 fn restore_tags(
     store: &mut dyn Store,
     before: &[(Id, Vec<String>)],
@@ -1460,7 +1316,6 @@ fn restore_tags(
     outcome
 }
 
-/// The tags one undo adds back and takes away, with the notes it does it to.
 struct TagChange {
     add: Vec<String>,
     remove: Vec<String>,
@@ -1473,13 +1328,11 @@ impl TagChange {
     }
 }
 
-/// Whether `tags` holds `wanted`, matching the store's case-blind comparison.
 fn has_tag(tags: &[String], wanted: &str) -> bool {
     let key = wanted.to_lowercase();
     tags.iter().any(|tag| tag.to_lowercase() == key)
 }
 
-/// The message one bulk write reports, from the count it changed.
 fn count_message(
     changed: usize,
     done: &str,
@@ -1496,7 +1349,6 @@ fn count_message(
     (ToastKind::Success, message)
 }
 
-/// Gives the first grade of `card_id` still waiting for its log that log.
 fn patch_log(undo: &mut [review::UndoEntry], card_id: Id, log_id: Id) {
     for entry in undo {
         let review::UndoEntry::Grade {
@@ -1512,8 +1364,6 @@ fn patch_log(undo: &mut [review::UndoEntry], card_id: Id, log_id: Id) {
     }
 }
 
-/// Gives a landed grade's log to its undo entry and releases the card's
-/// in-flight guard.
 fn finish_grade_log(state: &mut AppState, log: Option<(Id, Id)>) {
     let Some((card_id, log_id)) = log else {
         return;
@@ -1524,9 +1374,6 @@ fn finish_grade_log(state: &mut AppState, log: Option<(Id, Id)>) {
     }
 }
 
-/// Runs the fixups a reported write owes the window beyond its toast: a
-/// reschedule prompt, the add form's reset or reopening, and a failed
-/// review undo given back.
 #[expect(
     clippy::too_many_arguments,
     clippy::fn_params_excessive_bools,
@@ -1545,15 +1392,12 @@ fn apply_report(
     undo_landed: bool,
     save_failed: bool,
 ) {
-    // A deck created before a study session started must not become that
-    // session's deck when its report lands.
     if state.view != View::Review
         && let Some(id) = select_deck
     {
         state.selected = Some(id);
         state.add.deck_id = Some(id);
     }
-    // A type created before the editor moved on must not become its draft.
     if let Some(id) = select_model
         && model_from
             == state
@@ -1568,8 +1412,6 @@ fn apply_report(
     if !save_failed && let Some(deck) = reschedule {
         state.confirmation = Some(Confirmation::RescheduleDeck { deck });
     }
-    // The form clears only when it still holds what was saved: text typed
-    // or a note opened while the write was in flight keeps its place.
     if let Some(note_id) = saved {
         let untouched = match saved_draft {
             Some(snapshot) => state.add.matches_snapshot(snapshot),
@@ -1594,8 +1436,6 @@ fn apply_report(
     }
 }
 
-/// Takes back a review undo whose write failed: the card it staged leaves
-/// the stage again, its counters count once more, and its entry returns.
 fn give_back_undo(state: &mut AppState, back: UndoBack) {
     let generation = match &back {
         UndoBack::Grade { generation, .. }

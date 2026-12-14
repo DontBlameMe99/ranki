@@ -1,12 +1,6 @@
-//! Collection access that releases the SQLite file between calls.
-//!
-//! Anki opens its collection with an exclusive lock and WAL journaling. A
-//! connection held open by another process keeps a WAL read lock and makes
-//! Anki fail with `DBError: Anki already open, or media currently syncing`.
-//! [`ReopeningCollection`] opens the file for one store call at a time by
-//! default, so Anki can take the file while the store is idle. A session keeps
-//! one connection for a burst of related calls and releases it in the
-//! background afterwards.
+//! Anki opens its collection with an exclusive lock and WAL; a held connection makes it
+//! fail with `DBError`: Anki already open. Release the file between calls
+//! so Anki can open it while Ranki is idle.
 
 use crate::Collection;
 use ranki_model::AddNoteOptions;
@@ -49,11 +43,8 @@ use std::thread;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-/// Store backed by a collection file, with no connection held between calls
-/// unless a session is active.
 pub struct ReopeningCollection {
     path: PathBuf,
-    /// Whether the first call creates the collection a fresh install lacks.
     create: bool,
     session: RefCell<Option<Collection>>,
     closing: RefCell<Vec<JoinHandle<()>>>,
@@ -72,17 +63,11 @@ impl fmt::Debug for ReopeningCollection {
 }
 
 impl ReopeningCollection {
-    /// Binds the store to an existing collection file.
     #[must_use]
     pub fn new(path: &Path) -> Self {
         Self::binding(path, false)
     }
 
-    /// Binds the store to a collection file, creating it when the first call
-    /// finds nothing there.
-    ///
-    /// The launch read uses it, so a fresh install creates its collection on
-    /// the thread that reads it instead of before the window opens.
     #[must_use]
     pub fn creating(path: &Path) -> Self {
         Self::binding(path, true)
@@ -137,8 +122,6 @@ impl ReopeningCollection {
         }
     }
 
-    // Dropping the connection releases the WAL read lock. An explicit
-    // checkpoint can fail while another client holds the collection.
     fn read<T>(
         &self,
         call: impl FnOnce(&Collection) -> Result<T, StoreError>,
@@ -312,20 +295,11 @@ impl Store for ReopeningCollection {
         }
     }
 
-    /// Reads the stamp through the session connection when one is active.
-    /// Without a session, a fail-fast read keeps the one-second UI poll from
-    /// waiting on Anki's exclusive lock.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the collection cannot be read.
     fn collection_modified(&self) -> Result<i64, StoreError> {
         if let Some(collection) = self.session.borrow_mut().as_mut() {
             return collection.collection_modified();
         }
         if self.create && !self.path.exists() {
-            // A fresh install has no collection until something creates it, and
-            // the launch read asks for the stamp before anything else.
             self.open().map(drop)?;
         }
         let connection = Connection::open_with_flags(

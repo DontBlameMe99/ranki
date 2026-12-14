@@ -1,12 +1,3 @@
-//! Creating, editing and deleting note types.
-//!
-//! Note fields are positional, so an edit follows Anki's rule: with the same
-//! field count, field `i` keeps the text of field `i`, which makes a rename
-//! keep every note. A count change matches fields by name, and a field that
-//! does not match starts empty. Cards follow the card template ordinals, so
-//! removing a template removes its cards and adding one fills in the cards it
-//! makes.
-
 use std::collections::HashSet;
 
 use ranki_model::CardTemplate;
@@ -46,7 +37,6 @@ use crate::scheduling::next_position;
 use crate::scheduling::set_next_position;
 
 impl Collection {
-    /// Creates a note type under a fresh id.
     pub(crate) fn add_model(
         &mut self,
         model: &NoteModel,
@@ -89,7 +79,6 @@ impl Collection {
         Ok(stored)
     }
 
-    /// Replaces a note type and rewrites the notes and cards it changes.
     #[expect(
         clippy::too_many_lines,
         reason = "the field, card and row writes share one transaction"
@@ -182,7 +171,6 @@ impl Collection {
         transaction.commit().map_err(backend)
     }
 
-    /// Deletes a note type with every note and card of it.
     pub(crate) fn drop_model(&mut self, id: Id) -> Result<(), StoreError> {
         let existing = self.model_list()?;
         if !existing.iter().any(|model| model.id == id) {
@@ -240,7 +228,6 @@ impl Collection {
     }
 }
 
-/// The note type ids at least one card belongs to.
 pub fn models_with_cards(conn: &Connection) -> Result<Vec<Id>, StoreError> {
     query_all(
         conn,
@@ -250,7 +237,6 @@ pub fn models_with_cards(conn: &Connection) -> Result<Vec<Id>, StoreError> {
     )
 }
 
-/// One note type row write, in either collection layout.
 struct ModelRow<'a> {
     model: &'a NoteModel,
     stamp: &'a ColStamp,
@@ -283,19 +269,14 @@ fn write_model_row(
     update_model_tables(conn, row.model, row.stamp)
 }
 
-/// How a saved field list maps onto the stored one.
 #[derive(Debug, Default)]
 struct FieldPlan {
-    /// Stored position each new field takes its text from.
     slots: Vec<Option<usize>>,
-    /// Stored name and the name the save gives it.
     renames: Vec<(String, String)>,
-    /// Stored names the save drops.
     removed: Vec<String>,
 }
 
 impl FieldPlan {
-    /// True when note field strings or their order change.
     fn needs_write(&self) -> bool {
         !self.removed.is_empty()
             || self
@@ -349,7 +330,6 @@ fn field_plan(old: &[String], new: &[String]) -> FieldPlan {
     }
 }
 
-/// Card template ordinals the save adds and removes.
 #[derive(Debug, Default)]
 struct TemplatePlan {
     added: Vec<u16>,
@@ -388,7 +368,6 @@ fn template_ordinals(model: &NoteModel) -> Vec<u16> {
         .collect()
 }
 
-/// Rewrites the note text of every note the field plan changes.
 #[expect(
     clippy::too_many_arguments,
     reason = "the plan, the model and their stamps travel together"
@@ -444,7 +423,6 @@ fn rewrite_note_fields(
     Ok(())
 }
 
-/// Deletes the cards of the templates the save removes.
 fn remove_model_cards(
     conn: &Connection,
     model_id: Id,
@@ -475,8 +453,6 @@ fn remove_model_cards(
     Ok(removed)
 }
 
-/// Adds the cards the new templates make, and one card to a note the edit
-/// would otherwise leave without any.
 #[expect(
     clippy::too_many_arguments,
     reason = "the plan, the model and their stamps travel together"
@@ -556,7 +532,6 @@ fn card_deck(conn: &Connection, note_id: Id) -> Result<Id, StoreError> {
     Ok(deck.unwrap_or(1))
 }
 
-/// Ordinal a note keeps when the edit would leave it without a card.
 fn fallback_ordinal(model: &NoteModel) -> u16 {
     if model.is_cloze() {
         return 0;
@@ -567,9 +542,6 @@ fn fallback_ordinal(model: &NoteModel) -> u16 {
         .unwrap_or_default()
 }
 
-/// Rewrites `{{Field}}` references for a field plan: a rename follows the
-/// field, and a removed field drops its reference while keeping the text its
-/// conditional wrapped.
 fn rewrite_template(text: &str, plan: &FieldPlan) -> String {
     if plan.renames.is_empty() && plan.removed.is_empty() {
         return text.to_owned();
@@ -638,20 +610,17 @@ struct Reference {
     raw: String,
     key: String,
     kind: RefKind,
-    /// The marker and filters that stay in front of the field name.
     prefix: String,
     start: usize,
     end: usize,
 }
 
 impl Reference {
-    /// The same reference with another field name.
     fn renamed(&self, name: &str) -> String {
         format!("{{{{{}{name}}}}}", self.prefix)
     }
 }
 
-/// Splits a tag body into its kind, its marker and its field reference.
 fn marker_of(inner: &str) -> (RefKind, &str, &str) {
     inner.strip_prefix('#').map_or_else(
         || {
@@ -709,7 +678,6 @@ fn references(text: &str) -> Vec<Reference> {
     found
 }
 
-/// Trims and de-duplicates the names a stored note type holds.
 fn normalize_model(model: &mut NoteModel) -> Result<(), StoreError> {
     let mut fields = Vec::with_capacity(model.fields.len());
     let mut field_names: HashSet<String> = HashSet::new();
@@ -798,8 +766,6 @@ fn validate_model(model: &NoteModel) -> Result<(), StoreError> {
     Ok(())
 }
 
-/// The name a saved note type is stored under. A `+` marks a duplicate, as in
-/// Anki, so a rename onto a taken name still saves.
 fn unique_model_name(
     models: &[NoteModel],
     name: &str,

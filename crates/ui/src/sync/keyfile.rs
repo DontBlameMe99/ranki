@@ -1,6 +1,3 @@
-//! The sync key: the configured key file, the stored host key, and a key that
-//! `AnkiWeb` rejected.
-
 use std::env;
 
 use ranki_model::{read_sync_key, valid_sync_key};

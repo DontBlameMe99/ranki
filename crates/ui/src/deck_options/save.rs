@@ -1,5 +1,3 @@
-//! Deck options form: parsing, validation, and the store writes.
-
 use ranki_model::{DeckSettings, Id, parse_steps};
 
 use crate::app::State as AppState;
@@ -87,7 +85,6 @@ pub(super) fn save(state: &mut AppState) {
     });
 }
 
-/// Reschedules a deck subtree and reports how many cards changed due.
 pub(super) fn reschedule(state: &mut AppState, deck: Id) {
     let options = state.options.clone();
     queue_write(state, move |store| {

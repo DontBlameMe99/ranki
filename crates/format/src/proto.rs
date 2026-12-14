@@ -1,7 +1,4 @@
-//! Anki's protobuf schema, built from the vendored files in `proto/`.
-//!
-//! Messages are read and written as `DynamicMessage` values so that fields this
-//! build does not know about survive a decode and re-encode untouched.
+//! Unknown fields survive decode and re-encode: messages are `DynamicMessage` values.
 
 use std::sync::LazyLock;
 

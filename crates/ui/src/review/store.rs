@@ -1,5 +1,3 @@
-//! Store session lifetime and the collection writes a study session makes.
-
 use ranki_model::{StoreError, Timing};
 use rune::Tx;
 
@@ -9,9 +7,6 @@ use crate::{
 };
 
 pub fn sync_after_session(state: &mut AppState, tx: &mut Tx) {
-    // A sync reads the collection stamp first, so one started while the
-    // final grade is still owed would report no changes and miss it. The
-    // poll runs it once the queue drains.
     if state.browse.queue.pending() > 0 {
         state.review.sync_owed = true;
         return;
@@ -50,7 +45,6 @@ pub(super) fn reopen_store_session(state: &mut AppState) -> bool {
     }
 }
 
-/// Releases the store session once, when one is open.
 pub fn end_store_session(state: &mut AppState) {
     if !state.review.session_open {
         return;

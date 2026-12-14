@@ -280,7 +280,6 @@ internal class RuneUserPresence(
                     }
                     return
                 }
-                // Android API 29 forbids setNegativeButton when setDeviceCredentialAllowed(true).
                 val prompt = BiometricPrompt.Builder(owner.activity)
                     .setTitle(reason)
                     .setDeviceCredentialAllowed(true)
@@ -357,7 +356,6 @@ internal class RuneUserPresence(
                     }
 
                     override fun onAuthenticationFailed() {
-                        // Recoverable mismatch (e.g. unrecognized fingerprint); prompt stays open.
                     }
                 },
             )

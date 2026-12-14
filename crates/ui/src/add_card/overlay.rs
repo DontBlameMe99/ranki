@@ -1,11 +1,5 @@
-//! Where the markup pickers open, anchored to the toolbar button that asks.
-
-/// Width every markup picker opens at.
 pub(super) const WIDTH: f32 = 300.0;
 
-/// The left and top of a picker `height` tall under `anchor`, or above it when
-/// the space below `bottom` cannot hold it. The bar sits low on a phone, so
-/// the second case is the common one there.
 #[expect(
     clippy::too_many_arguments,
     reason = "a picker's anchor, size, and the window it must fit"

@@ -3,7 +3,6 @@
     clippy::too_many_lines,
     reason = "fixtures mirror the stored Anki shapes"
 )]
-//! Storage tests for Anki deck presets, effective decks, and parent creation.
 
 use std::fs;
 use std::path::Path;
@@ -348,8 +347,6 @@ fn schema18_ignores_nonempty_json_and_decodes_proto_defaults() {
         "Dead"
     );
     {
-        // Future fields in preset, deck common, kind, and filtered configs
-        // survive edits, and large values read back unclamped.
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("collection.anki2");
         let conn = schema18(&path);

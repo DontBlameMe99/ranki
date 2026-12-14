@@ -1,13 +1,5 @@
-//! Anki's filtered deck definition: saved searches, limits and preview delays.
-//!
-//! The values mirror `anki.decks.Deck.Filtered` one to one, including the
-//! numeric order codes, so a definition survives a sync round trip.
-
 use serde::{Deserialize, Serialize};
 
-/// How Anki orders the cards it gathers into a filtered deck.
-///
-/// The numeric codes match the `Deck.Filtered.SearchTerm.Order` enum.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
 )]
@@ -27,7 +19,6 @@ pub enum FilteredOrder {
 }
 
 impl FilteredOrder {
-    /// Every order Anki offers, in its UI order.
     pub const ALL: [Self; 11] = [
         Self::OldestReviewedFirst,
         Self::Random,
@@ -61,13 +52,11 @@ impl FilteredOrder {
         crate::code_of(Self::TABLE, self, 1)
     }
 
-    /// Unknown codes fall back to Anki's default order.
     #[must_use]
     pub fn from_code(code: i32) -> Self {
         crate::enum_of(Self::TABLE, code, Self::Random)
     }
 
-    /// The name Anki's filtered deck dialog shows.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
@@ -85,7 +74,6 @@ impl FilteredOrder {
         }
     }
 
-    /// The command line spelling.
     #[must_use]
     pub const fn slug(self) -> &'static str {
         match self {
@@ -103,7 +91,6 @@ impl FilteredOrder {
         }
     }
 
-    /// Parses a command line spelling or a numeric code.
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         let wanted = value.trim();
@@ -116,8 +103,6 @@ impl FilteredOrder {
     }
 }
 
-/// One saved search in a filtered deck: what to gather, how much and in what
-/// order.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilteredSearchTerm {
     pub search: String,
@@ -125,11 +110,6 @@ pub struct FilteredSearchTerm {
     pub order: FilteredOrder,
 }
 
-/// A filtered deck definition.
-///
-/// `reschedule` decides whether answers change the card's real scheduling.
-/// When it is off, answers are previews and the three delays decide when a
-/// card comes back within the session; a zero delay means it returns home.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilteredDeck {
     pub reschedule: bool,
@@ -137,8 +117,6 @@ pub struct FilteredDeck {
     pub preview_again_secs: u32,
     pub preview_hard_secs: u32,
     pub preview_good_secs: u32,
-    /// Unknown protobuf fields kept verbatim, including the legacy delay
-    /// fields (3 and 4) this build does not read.
     #[serde(default)]
     pub unknown_fields: Vec<u8>,
 }
@@ -157,8 +135,6 @@ impl Default for FilteredDeck {
 }
 
 impl FilteredDeck {
-    /// Anki's defaults for a new filtered deck: rescheduling on, a 60 second
-    /// and a 10 minute preview delay, and a Good that returns cards home.
     #[must_use]
     pub fn new(terms: Vec<FilteredSearchTerm>) -> Self {
         let mut deck = Self::default();

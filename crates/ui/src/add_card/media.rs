@@ -1,5 +1,3 @@
-//! The add form's media control: one picker for images and sounds.
-
 use ranki_model::media::{import_media, media_extensions, media_field};
 use rune::{FileDialogOptions, Tx};
 
@@ -8,10 +6,6 @@ use crate::app::{State as AppState, ToastKind};
 use super::fields::field_at;
 use super::preview::update_preview;
 
-/// Opens the picker and inserts the chosen file at the caret.
-///
-/// The file is copied into the collection media directory first, so the field
-/// names media the way an imported card does.
 pub(super) fn upload_media(index: usize, tx: &mut Tx) {
     let extensions = media_extensions();
     let options = FileDialogOptions {

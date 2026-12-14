@@ -27,10 +27,6 @@ type TestResult<T = ()> = crate::Result<T>;
 type CollectionValues = (i64, i64, u32);
 type MetaValues = (i64, i64, bool, i64);
 
-/// Derives a throwaway login value from the test's random temp directory.
-///
-/// Nothing is hard-coded: the value comes from the per-run directory name, so
-/// it also proves the state file never stores the login.
 fn fixture_login(directory: &TempDir) -> String {
     directory
         .path()
@@ -40,7 +36,6 @@ fn fixture_login(directory: &TempDir) -> String {
         .into_owned()
 }
 
-/// Derives a throwaway session key that is not a substring of [`fixture_login`].
 fn fixture_key(directory: &TempDir) -> String {
     fixture_login(directory).chars().rev().collect()
 }
@@ -169,7 +164,6 @@ fn make_collection(
     Ok(())
 }
 
-/// Marks every row as something the last sync already covered.
 fn mark_synced(path: &Path) -> TestResult {
     let connection = Connection::open(path)?;
     connection.execute("UPDATE notes SET usn = 1 WHERE usn = -1", [])?;
@@ -179,7 +173,6 @@ fn mark_synced(path: &Path) -> TestResult {
     Ok(())
 }
 
-/// Writes one note as the local change a merge has to carry over.
 fn write_note(
     path: &Path,
     (id, modified, usn): (i64, i64, i64),
@@ -243,7 +236,6 @@ fn meta_response(values: MetaValues) -> crate::Result<MockResponse> {
     meta_stamps(values, 0, 7)
 }
 
-/// Metadata the server reports after an upload stamped with USN 8.
 fn meta_upload(values: MetaValues) -> crate::Result<MockResponse> {
     meta_stamps(values, 0, 8)
 }
@@ -314,9 +306,6 @@ fn media_download_response(
     MockResponse::ok_bytes(media_zip(name, bytes)?)
 }
 
-/// A stand-in `AnkiWeb` media server shared by two clients, with the
-/// server side of the zip rules: downloads stop once the running total
-/// passes 2.5 MiB, so a batch of 25 often comes back short.
 #[derive(Default)]
 struct FakeMediaServer {
     files: BTreeMap<String, Vec<u8>>,
@@ -485,9 +474,7 @@ impl SyncTransport for FakeMediaTransport {
         Ok(())
     }
 
-    fn set_host_key(&mut self, _key: &str) {
-        // The fake server accepts any host key.
-    }
+    fn set_host_key(&mut self, _key: &str) {}
 
     fn retry_policy(&self) -> RetryPolicy {
         RetryPolicy {
@@ -540,8 +527,6 @@ fn login_success_stores_only_host_key() -> TestResult {
 #[test]
 fn sync_refuses_conflict_without_writing() -> TestResult {
     let fixture = Fixture::new()?;
-    // The deck or note type structure changed on both sides, so no row-level
-    // merge can reconcile them and the caller has to choose.
     fixture.make_collection((200, 300, 1))?;
     let before = fs::read(&fixture.collection)?;
     let state = SyncState {
@@ -567,8 +552,6 @@ fn sync_refuses_conflict_without_writing() -> TestResult {
     assert_eq!(request.method, SyncMethod::Meta);
     assert_eq!(fs::read(&fixture.collection)?, before);
     {
-        // A structure race between the meta read and the download retries
-        // later instead of asking, and writes nothing.
         let fixture = Fixture::new()?;
         fixture.make_collection((200, 100, 1))?;
         mark_synced(&fixture.collection)?;
@@ -644,7 +627,6 @@ fn local_changes_upload_when_remote_is_unchanged() -> TestResult {
     assert_eq!(client.state().last_mod, Some(250));
     assert_eq!(client.state().last_local_mod, Some(200));
     {
-        // An empty server takes the local collection on first sync.
         let fixture = Fixture::new()?;
         fixture.make_collection((200, 100, 1))?;
         fixture.seed(&seeded_state(&fixture.key()))?;
@@ -666,7 +648,6 @@ fn local_changes_upload_when_remote_is_unchanged() -> TestResult {
         assert_eq!(client.sync(None)?, SyncOutcome::Uploaded);
     }
     {
-        // Identical collections without a stamp need no choice.
         let fixture = Fixture::new()?;
         fixture.make_collection((200, 100, 1))?;
         fixture.seed(&seeded_state(&fixture.key()))?;
@@ -682,8 +663,6 @@ fn local_changes_upload_when_remote_is_unchanged() -> TestResult {
     Ok(())
 }
 
-/// Both copies changed, so the rows this copy changed are replayed onto the
-/// download and uploaded, and what only the other side changed is kept.
 #[test]
 #[expect(
     clippy::too_many_lines,
@@ -737,8 +716,6 @@ fn both_changed_merges_the_local_change_into_the_download() -> TestResult {
         note_fields(&fixture.collection, 7)?.as_deref(),
         Some("phone")
     );
-    // The replayed row is labelled one past the server's USN, so a client that
-    // only pulls changes sees it. The row the other side wrote keeps its own.
     assert_eq!(note_usn(&fixture.collection, 0)?, Some(8));
     assert_eq!(note_usn(&fixture.collection, 7)?, Some(5));
     assert_eq!(client.state().last_mod, Some(600));
@@ -762,8 +739,6 @@ fn both_changed_merges_the_local_change_into_the_download() -> TestResult {
         .ok_or_else(|| SyncError::State("missing upload".to_owned()))?;
     assert_eq!(decode_request(sent)?, fs::read(&fixture.collection)?);
     {
-        // Local structure changed: the local copy is the base and the
-        // downloaded rows replay onto it.
         let fixture = Fixture::new()?;
         fixture.make_collection((200, 300, 1))?;
         mark_synced(&fixture.collection)?;
@@ -824,8 +799,6 @@ fn both_changed_merges_the_local_change_into_the_download() -> TestResult {
     Ok(())
 }
 
-/// A deletion made through the store keeps the structure stamp, so the merge
-/// runs and the deletion beats the other copy's copy of the note.
 #[test]
 fn merge_applies_a_local_deletion() -> TestResult {
     let fixture = Fixture::new()?;
@@ -853,7 +826,6 @@ fn merge_applies_a_local_deletion() -> TestResult {
             Ok((row.get(0)?, row.get(1)?))
         })?;
     mark_synced(&fixture.collection)?;
-    // What the other device still holds: the collection before the deletion.
     let remote = fixture.directory.path().join("remote.anki2");
     fs::copy(&fixture.collection, &remote)?;
     {
@@ -910,10 +882,6 @@ fn merge_applies_a_local_deletion() -> TestResult {
     Ok(())
 }
 
-/// The other side changed the field layout (Front and Back became Back
-/// and Example) while this side edited a note under the old layout. The
-/// replayed text lands by field name, so Back keeps its text, Front goes
-/// with the dropped field, and Example starts empty.
 #[test]
 fn replayed_note_text_maps_onto_the_base_field_layout() -> TestResult {
     let fixture = Fixture::new()?;
@@ -976,7 +944,6 @@ fn replayed_note_text_maps_onto_the_base_field_layout() -> TestResult {
     Ok(())
 }
 
-/// Two devices that read the same server USN both upload as the next one, so
 #[test]
 fn empty_local_collection_downloads_a_populated_remote() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1005,8 +972,6 @@ fn empty_local_collection_downloads_a_populated_remote() -> TestResult {
             .query_row("SELECT count(*) FROM cards", [], |row| row.get(0))?;
     assert_eq!(cards, 1);
     {
-        // A full download replaces the collection, keeps a backup and the
-        // existing media, adopts the stamps, and then syncs clean.
         let fixture = Fixture::new()?;
         let source = fixture.directory.path().join("source.anki2");
         make_collection(&source, (900, 200, 1))?;

@@ -1,5 +1,3 @@
-//! Form lifecycle: the collection session, loading a note, and clearing.
-
 use ranki_model::{Id, NoteModel, StockModelKind};
 use rune::Tx;
 
@@ -9,7 +7,6 @@ use super::fields::reset_fields;
 use super::note_types::note_tabs;
 use super::preview::update_preview;
 
-/// Holds the collection connection open for one visit to the form.
 fn begin_session(state: &mut AppState) {
     if state.add.session_active {
         return;
@@ -23,7 +20,6 @@ fn begin_session(state: &mut AppState) {
     }
 }
 
-/// Releases the form's session so later store calls open per call.
 pub fn end_session(state: &mut AppState) {
     if !state.add.session_active {
         return;
@@ -32,7 +28,6 @@ pub fn end_session(state: &mut AppState) {
     state.store.end_session();
 }
 
-/// Focuses the first field shown by the form.
 fn focus_first_field(state: &mut AppState) {
     let fields = &mut state.add.fields;
     for field in fields.iter_mut() {
@@ -52,7 +47,6 @@ fn focus_first_field(state: &mut AppState) {
         field.focused = true;
     }
 }
-/// Lists every stock type, so the form offers each one before it is installed.
 pub(super) fn list_stock_models(state: &mut AppState) {
     for kind in StockModelKind::ALL {
         if !state
@@ -65,14 +59,12 @@ pub(super) fn list_stock_models(state: &mut AppState) {
     }
 }
 
-/// Caches every tag in the collection, so the tag field can suggest them.
 fn load_known_tags(state: &mut AppState) {
     if let Ok(tags) = state.store.tags() {
         state.add.known_tags = tags;
     }
 }
 
-/// Refreshes the cached options for the form and seeds its fields.
 pub fn refresh(state: &mut AppState) {
     begin_session(state);
     refresh_with(state, true);
@@ -91,13 +83,6 @@ fn stock_tab_index(
         .map(|(_, index)| *index)
 }
 
-/// Re-resolves `model_index` from the recorded model id.
-///
-/// A collection reload replaces `models` wholesale. Without this the
-/// stored index can name a different note type after a deletion, and
-/// typed text would save under that type. A deleted model falls back to
-/// the first tab with its carried text dropped. A stock placeholder
-/// whose real model was just installed is adopted by kind instead.
 pub fn sync_model_index(state: &mut AppState) {
     if state.add.edit.is_some() {
         return;
@@ -143,13 +128,9 @@ pub fn sync_model_index(state: &mut AppState) {
 
 pub(super) fn refresh_with(state: &mut AppState, select_first: bool) {
     list_stock_models(state);
-    // Keep a restored model tab; otherwise open on the first tab.
     if select_first {
         sync_model_index(state);
     }
-    // The deck the last card went to wins, then the deck picked on the decks
-    // screen, then the first one. A remembered deck that was deleted, or one
-    // this collection does not have, is skipped.
     if state.add.deck_id.is_none() {
         state.add.deck_id = state
             .options
@@ -168,7 +149,6 @@ pub(super) fn refresh_with(state: &mut AppState, select_first: bool) {
     update_preview(state);
 }
 
-/// Loads an existing note into the add/edit form.
 #[expect(
     clippy::too_many_arguments,
     reason = "module contract fixed by app.rs"
@@ -179,9 +159,6 @@ pub fn edit_note(state: &mut AppState, card_id: Id, note_id: Id, tx: &mut Tx) {
     }
 }
 
-/// Loads an existing note into the form without asking for a frame.
-///
-/// Returns whether the note reached the form.
 pub fn load_note(state: &mut AppState, card_id: Id, note_id: Id) -> bool {
     let Ok(Some(card)) = state.store.card(card_id) else {
         state.toast(ToastKind::Error, "Could not load card");
@@ -210,8 +187,6 @@ pub fn load_note(state: &mut AppState, card_id: Id, note_id: Id) -> bool {
     state.add.deck_id = Some(card.deck_id);
     state.add.tag_chips.clone_from(&note.tags);
     state.add.tags.replace_text(String::new());
-    // The form returns to the screen the edit came from: the study session
-    // when the card is edited while studying, otherwise Browse.
     let origin = if state.view == View::Review {
         View::Review
     } else {
@@ -246,7 +221,6 @@ pub fn load_note(state: &mut AppState, card_id: Id, note_id: Id) -> bool {
     true
 }
 
-/// Clears the form and its edit target.
 pub(super) fn discard(state: &mut AppState) {
     state.add.edit = None;
     state.add.edit_return = None;
@@ -269,7 +243,6 @@ pub(super) fn discard(state: &mut AppState) {
     end_session(state);
 }
 
-/// Clears the draft after a write, so the next card starts on an empty form.
 pub fn reset_draft(state: &mut AppState) {
     discard(state);
     focus_first_field(state);

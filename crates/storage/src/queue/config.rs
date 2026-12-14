@@ -1,5 +1,3 @@
-//! Reading and writing the scheduler settings kept in `col.conf`.
-
 use rusqlite::Connection;
 use rusqlite::types::Value as SqlValue;
 use serde_json::Value as Json;
@@ -83,12 +81,11 @@ pub(super) fn queue_config(conn: &Connection) -> QueueConfig {
                     config.new_ignores_review =
                         value.as_bool().unwrap_or(false);
                 }
+                // A present row is authoritative even when it does not parse as an integer, matching config_number.
                 ("applyAllParentLimits", Some(value)) => {
                     config.all_parents = value.as_bool().unwrap_or(false);
                 }
                 ("lastUnburied", Some(value)) => {
-                    // A present row is authoritative even when it does
-                    // not parse as an integer, matching config_number.
                     config.last_unburied = value.as_i64().unwrap_or(0);
                 }
                 _ => {}

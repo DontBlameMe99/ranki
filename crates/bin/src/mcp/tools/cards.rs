@@ -1,5 +1,3 @@
-//! Card tools: reading cards by id and paging the due queue.
-
 use ranki_model::Store;
 use rmcp::Json;
 

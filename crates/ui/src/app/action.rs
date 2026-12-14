@@ -1,20 +1,13 @@
-//! The actions screens raise, and the destructive ones they confirm.
-
 use ranki_model::{Id, Rating};
 
 use crate::statistics::Range;
 
-/// Takes the focused card out of today's queue until the user undoes it or
-/// lets it come back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SetAside {
-    /// Leaves the card out of every future session until it is unsuspended.
     Suspend,
-    /// Hides the card until the next day, as Anki's manual bury does.
     Bury,
 }
 
-/// One user action, routed through [`dispatch`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UiAction {
     Reveal,
@@ -57,7 +50,6 @@ pub enum UiAction {
     ToggleAutoSync,
 }
 
-/// Pending destructive action.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Confirmation {
     RemoveDeck {

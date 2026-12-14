@@ -1,5 +1,3 @@
-//! Tag actions: the collection's tag list, the store writes, and the dialog.
-
 use ranki_model::{StoreError, TagUsage};
 use rune::{PointerPress, TextEdit, Tx};
 
@@ -7,7 +5,6 @@ use crate::app::{Confirmation, State as AppState, ToastKind, View};
 use crate::browse::{AfterWrite, Outcome, queue_write};
 
 use super::state::{Dialog, DialogKind, is_child_of};
-/// Loads the screen: reads every tag with the notes that carry it.
 pub fn refresh(state: &mut AppState) {
     state.tags.error = None;
     match state.store.tag_counts() {
@@ -17,7 +14,6 @@ pub fn refresh(state: &mut AppState) {
             state.tags.error = Some(format!("Could not read tags: {error}"));
         }
     }
-    // A tag that left the collection leaves the selection with it.
     state
         .tags
         .selection
@@ -25,22 +21,17 @@ pub fn refresh(state: &mut AppState) {
     state.tags.changed();
 }
 
-/// Opens Browse on every card that carries `tag`.
 pub fn browse_tag(state: &mut AppState, tag: &str, tx: &mut Tx) {
     state.browse.search = TextEdit::new(tag_query(tag));
     state.goto(View::Browse, tx);
 }
 
-/// The Browse search that finds the cards carrying exactly one tag.
 fn tag_query(tag: &str) -> String {
     format!("tag:{}", tag.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// Applies a click on one tag: a plain click selects it alone, and a Ctrl or
-/// Shift click grows the selection the row menu acts on.
 pub fn click_tag(state: &mut AppState, tag: &str, tx: &Tx) {
     let mods = tx.mods();
-    // A toggle takes no range, so it needs none of the list.
     let order = if mods.shift {
         state.tags.visible_names()
     } else {
@@ -49,8 +40,6 @@ pub fn click_tag(state: &mut AppState, tag: &str, tx: &Tx) {
     state.tags.selection.click(tag.to_owned(), &order, mods);
 }
 
-/// Opens the menu a right click asked for, picking the tag first when the
-/// selection did not already hold it.
 pub fn open_menu(state: &mut AppState, tag: &str, at: PointerPress) {
     if !state.tags.selection.contains(&tag.to_owned()) {
         state.tags.selection.select(tag.to_owned());
@@ -58,7 +47,6 @@ pub fn open_menu(state: &mut AppState, tag: &str, at: PointerPress) {
     state.tags.menu = Some(at);
 }
 
-/// Opens the tag dialog on an empty name, with the name ready to type.
 pub fn open_add(state: &mut AppState, tx: &mut Tx) {
     state.tags.dialog = Some(Dialog {
         kind: DialogKind::Add,
@@ -68,7 +56,6 @@ pub fn open_add(state: &mut AppState, tx: &mut Tx) {
     tx.focus("tags-add-name", true);
 }
 
-/// Opens the same dialog on a stored tag, so the rename starts from its name.
 pub fn open_rename(state: &mut AppState, from: &str, tx: &mut Tx) {
     state.tags.dialog = Some(Dialog {
         kind: DialogKind::Rename {
@@ -80,13 +67,10 @@ pub fn open_rename(state: &mut AppState, from: &str, tx: &mut Tx) {
     tx.focus("tags-rename-name", true);
 }
 
-/// Closes the dialog and drops what was typed into it.
 pub fn close_dialog(state: &mut AppState) {
     state.tags.dialog = None;
 }
 
-/// Writes the tag the dialog names: a new one registers, a stored one renames
-/// every note that carries it.
 pub fn submit(state: &mut AppState) {
     let Some(dialog) = state.tags.dialog.as_ref() else {
         return;
@@ -121,7 +105,6 @@ pub fn submit(state: &mut AppState) {
                 after: AfterWrite::Tags,
                 ..Outcome::toast(ToastKind::Success, saved(&kind, notes))
             },
-            // A name the store refuses reads as its own message.
             Err(StoreError::InvalidData(message)) => Outcome {
                 after: AfterWrite::Tags,
                 ..Outcome::toast(ToastKind::Error, message)
@@ -134,7 +117,6 @@ pub fn submit(state: &mut AppState) {
     });
 }
 
-/// Renames one tag and the tags under it in the cached list.
 fn rename_in_list(tags: &mut [TagUsage], from: &str, name: &str) {
     let prefix = format!("{from}::");
     for tag in tags {
@@ -146,10 +128,6 @@ fn rename_in_list(tags: &mut [TagUsage], from: &str, name: &str) {
     }
 }
 
-/// Asks first, then removes `names` from every note that carries them.
-///
-/// The counts the dialog reads are sums, so only a single name takes its own
-/// note and child counts.
 pub fn ask_remove(state: &mut AppState, names: Vec<String>) {
     if names.is_empty() {
         return;
@@ -178,8 +156,6 @@ pub fn ask_remove(state: &mut AppState, names: Vec<String>) {
     });
 }
 
-/// Removes the tags from every note that carries them, once the screen asked
-/// first. A tag takes the tags under it with it.
 pub fn remove_tags(state: &mut AppState, names: &[String], _tx: &mut Tx) {
     state.confirmation = None;
     let owned = names.to_vec();
@@ -206,7 +182,6 @@ pub fn remove_tags(state: &mut AppState, names: &[String], _tx: &mut Tx) {
     });
 }
 
-/// Asks first, then deletes every tag that no note carries.
 pub fn ask_remove_unused(state: &mut AppState) {
     let tags = match state.store.unused_tags() {
         Ok(tags) => tags.len(),
@@ -225,7 +200,6 @@ pub fn ask_remove_unused(state: &mut AppState) {
     state.confirmation = Some(Confirmation::RemoveUnusedTags { tags });
 }
 
-/// Deletes every tag that no note carries, once the screen asked first.
 pub fn remove_unused(state: &mut AppState) {
     state.confirmation = None;
     state.tags.tags.retain(|tag| tag.notes > 0);
@@ -242,7 +216,6 @@ pub fn remove_unused(state: &mut AppState) {
     });
 }
 
-/// What a delete of unused tags says, whichever count it took.
 fn removing_unused(tags: usize) -> String {
     match tags {
         1 => String::from("1 unused tag deleted"),
@@ -250,7 +223,6 @@ fn removing_unused(tags: usize) -> String {
     }
 }
 
-/// What a write says when it succeeded.
 fn saved(kind: &DialogKind, notes: usize) -> String {
     match kind {
         DialogKind::Add => String::from("Tag added"),
@@ -261,7 +233,6 @@ fn saved(kind: &DialogKind, notes: usize) -> String {
     }
 }
 
-/// What one removal says, whichever count of tags it took.
 fn removing(tags: usize, notes: usize) -> String {
     if tags == 1 {
         return removed(notes);
@@ -277,7 +248,6 @@ fn removed(notes: usize) -> String {
     }
 }
 
-/// A count with its noun, as a toast reads it.
 fn notes_count(notes: usize) -> String {
     if notes == 1 {
         format!("{notes} note")
@@ -286,7 +256,6 @@ fn notes_count(notes: usize) -> String {
     }
 }
 
-/// Keeps the dialog open and shows why the write did not happen.
 fn fail(state: &mut AppState, message: String) {
     if let Some(dialog) = state.tags.dialog.as_mut() {
         dialog.error = Some(message);

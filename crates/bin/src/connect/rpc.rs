@@ -1,5 +1,3 @@
-//! JSON-RPC envelopes, error mapping, and request parsing.
-
 use ranki_math::FieldError;
 use serde::Deserialize;
 use serde::Serialize;

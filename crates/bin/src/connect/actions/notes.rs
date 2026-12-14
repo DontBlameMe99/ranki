@@ -1,5 +1,3 @@
-//! Note actions: adding notes and editing their fields.
-
 use std::path::Path;
 
 use ranki_model::AddNoteOptions;

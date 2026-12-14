@@ -1,6 +1,3 @@
-//! Note helpers for duplicate checks, text normalization, orphan
-//! cleanup and note edits.
-
 use crate::Collection;
 use crate::anki;
 use crate::answers::write_card;
@@ -133,11 +130,6 @@ pub fn note_has_card_in(
     Ok(false)
 }
 
-/// Every note type with the number of notes it has, leaving out types with
-/// no notes.
-///
-/// # Errors
-/// Returns an error when the notes cannot be read.
 pub fn model_counts(
     conn: &Connection,
 ) -> Result<HashMap<Id, usize>, StoreError> {
@@ -193,9 +185,6 @@ fn select_card_ids(
     )
 }
 
-/// Deck of a note's first card, used when a write does not name one. A card
-/// in a filtered deck names its home deck, so new cards do not land in the
-/// filtered deck.
 pub fn first_card_deck(
     conn: &Connection,
     note_id: Id,
@@ -210,11 +199,6 @@ pub fn first_card_deck(
     .map_err(backend)
 }
 
-/// Gives a note the cards its new note type asks for.
-///
-/// Cards keep their scheduling while their ordinal survives. Ordinals the new
-/// type drops take their card and review log with them, and ordinals it adds
-/// arrive at the end of the new-card queue.
 #[expect(
     clippy::too_many_arguments,
     reason = "one call rewrites a note's cards under its new type"
@@ -281,7 +265,6 @@ fn reshape_cards(
     Ok(removed)
 }
 
-/// Anki's `normalize_note_text` preference, enabled by default.
 pub fn normalize_note_text(conn: &Connection) -> Result<bool, StoreError> {
     if records::table_exists(conn, "config")? {
         return Ok(config_table_value(conn, "normalize_note_text")?
@@ -297,17 +280,8 @@ pub fn normalize_note_text(conn: &Connection) -> Result<bool, StoreError> {
 }
 
 impl Collection {
-    /// Removes a note, every card that belongs to it, and their review logs.
-    ///
-    /// One immediate transaction covers the selection, the cards, the note
-    /// row, the collection stamp, and the sync graves. A failure leaves the
-    /// note and all of its cards in place.
-    ///
-    /// # Errors
-    /// Returns an error when the collection cannot be read or written.
+    // Take the write lock before selecting, so no writer adds a card between selection and delete.
     pub fn remove_note(&mut self, note_id: Id) -> Result<Vec<Id>, StoreError> {
-        // Take the write lock before selecting, so another writer cannot add
-        // a card between the selection and the delete.
         let transaction = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -331,10 +305,6 @@ impl Collection {
         Ok(card_ids)
     }
 
-    /// Returns the ids of a note's cards, ordered by id.
-    ///
-    /// # Errors
-    /// Returns an error when the database cannot be read.
     pub fn card_ids_for_note(
         &self,
         note_id: Id,
@@ -342,14 +312,6 @@ impl Collection {
         select_card_ids(&self.conn, note_id)
     }
 
-    /// Reports whether a note could be added, without writing it.
-    ///
-    /// Mirrors the checks `add_note` runs before its write: the model and
-    /// deck exist, the field count matches, the first field is not empty,
-    /// and no duplicate sits in scope.
-    ///
-    /// # Errors
-    /// Returns an error when the collection cannot be read.
     pub fn can_add_note(
         &self,
         note: &NewNote,
@@ -400,15 +362,6 @@ impl Collection {
         )?)
     }
 
-    /// Replaces a note's fields, tags, and note type.
-    ///
-    /// Cards move only when `deck_id` is set. `expected_modified` rejects the
-    /// write inside the transaction when another writer changed the note.
-    ///
-    /// # Errors
-    /// Returns an error when the note or model is missing, the field count does
-    /// not match the model, an edit under the same note type would change the
-    /// card set, a supplied revision is stale, or the write fails.
     #[expect(
         clippy::too_many_arguments,
         reason = "the revision and deck move are independent write guards"
@@ -497,7 +450,6 @@ impl Collection {
         let model_changed = stored_model != note.model_id;
         let stored_ordinals: Vec<u16> =
             stored.iter().map(|(_, ordinal)| *ordinal).collect();
-        // Legacy rows for guarded templates stay valid during edits.
         let keeps_stored_cards = !model.is_cloze()
             && expected
                 .iter()
@@ -588,13 +540,7 @@ impl Collection {
         Ok(removed)
     }
 
-    /// Updates every card in one transaction. Each card uses a savepoint, so a
-    /// failed stale or modification check keeps writes made for earlier cards
-    /// and returns that error.
-    ///
-    /// # Errors
-    ///
-    /// Returns the first card error. Cards before it stay committed.
+    /// One transaction, a savepoint per card: a stale card keeps earlier writes and returns its error.
     pub fn update_cards(
         &mut self,
         cards: &[Card],

@@ -326,8 +326,6 @@ fn colpkg_roundtrip_preserves_notes_cards_and_media() {
         b"image".to_vec()
     );
     {
-        // A media name collision on plain import keeps the existing file
-        // and rewrites the note to the hashed name.
         let fixture = Fixture::new();
         fs::write(fixture.media.join("photo.png"), b"new").unwrap();
         let package = fixture.package();

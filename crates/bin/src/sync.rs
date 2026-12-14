@@ -2,10 +2,6 @@
     clippy::redundant_pub_crate,
     reason = "helpers are shared only with the crate root"
 )]
-//! `AnkiWeb` sync wiring for the command line binary.
-//!
-//! Credentials come from the environment or a private host-key file. They are
-//! never stored in config, printed, or included in a `Debug` implementation.
 
 mod automatic;
 mod command;

@@ -1,5 +1,3 @@
-//! The media filenames an incoming package collection refers to.
-
 use std::collections::HashSet;
 
 use rusqlite::Connection;
@@ -46,8 +44,6 @@ pub struct ReferenceIndex {
     sanitized: HashSet<String>,
 }
 
-/// The name a percent-encoded, unnormalized reference matches on disk:
-/// decoded, then sanitized the way file names are.
 fn decoded_name(reference: &str) -> String {
     sanitize_filename(
         &percent_encoding::percent_decode_str(reference).decode_utf8_lossy(),
@@ -56,9 +52,6 @@ fn decoded_name(reference: &str) -> String {
 
 impl ReferenceIndex {
     fn new(references: &[String]) -> Self {
-        // Folded holds both spellings a reference can take on disk, the raw
-        // one lowercased and the decoded sanitized one, so a probe in either
-        // form matches.
         let folded = references
             .iter()
             .flat_map(|reference| {
@@ -97,11 +90,8 @@ impl ReferenceIndex {
         .any(|variant| self.folded.contains(&variant.to_lowercase()))
     }
 
-    /// The referenced file names, sanitized the way files on disk are named.
     #[must_use]
     pub fn names(&self) -> Vec<String> {
-        // A reference can appear raw and percent-encoded. Both name the same
-        // file on disk, so the encoded form decodes back to the raw name.
         let mut names: HashSet<String> = self
             .sanitized
             .iter()

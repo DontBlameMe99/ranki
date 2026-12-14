@@ -13,49 +13,33 @@ use std::sync::{
 use std::time::Duration;
 use ureq::Agent;
 
-/// Default `AnkiWeb` endpoint.
 pub const DEFAULT_ENDPOINT: &str = "https://sync.ankiweb.net/";
 
-/// Platform token used in `AnkiWeb` client identifiers.
 pub const SYNC_PLATFORM: &str = consts::OS;
 
-/// Client identifier sent in the `anki-sync` header.
 #[must_use]
 pub fn client_version() -> String {
     format!("ranki,0.1.0,1,{SYNC_PLATFORM}")
 }
 
-/// Client version reported in `sync/meta`. `AnkiWeb` rejects a `cv` value that
-/// does not follow Anki's `anki,<version>,<platform>` shape.
 #[must_use]
 pub fn meta_client_version() -> String {
     format!("anki,ranki-0.1.0,{SYNC_PLATFORM}")
 }
 
-/// Header that carries the uncompressed response length.
 pub const ORIGINAL_SIZE_HEADER: &str = "anki-original-size";
 
-/// Length of the random session key sent in the `anki-sync` header.
 const SESSION_KEY_LEN: usize = 11;
 
-/// The collection and media endpoints used by this crate.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum SyncMethod {
-    /// Exchange username and password for a host key.
     HostKey,
-    /// Read remote collection metadata.
     Meta,
-    /// Replace the remote collection with the local one.
     Upload,
-    /// Replace the local collection with the remote one.
     Download,
-    /// Begin a media download session.
     MediaBegin,
-    /// Read the remote media manifest changes.
     MediaChanges,
-    /// Upload a batch of media files and deletions.
     MediaUpload,
-    /// Download a batch of media files.
     MediaDownload,
 }
 
@@ -75,31 +59,24 @@ impl fmt::Display for SyncMethod {
     }
 }
 
-/// Raw response returned by a transport.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SyncResponse {
-    /// HTTP status code.
     pub status: u16,
-    /// Response headers, looked up case-insensitively.
     pub headers: HeaderMap,
-    /// Raw response bytes, normally a zstd frame.
+    /// Raw bytes, normally a zstd frame.
     pub body: Vec<u8>,
 }
 
 impl SyncResponse {
-    /// Return a header value by name, case-insensitively.
     #[must_use]
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.get(name).and_then(|value| value.to_str().ok())
     }
 }
 
-/// Bounded retry settings used by [`SyncClient`](crate::SyncClient).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RetryPolicy {
-    /// Number of retries after the first attempt.
     pub retries: u8,
-    /// Delay before the first retry, increased linearly for later retries.
     pub backoff: Duration,
 }
 
@@ -112,18 +89,12 @@ impl Default for RetryPolicy {
     }
 }
 
-/// Timeouts and size limits used by [`HttpTransport`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TransportConfig {
-    /// TCP and TLS connection timeout.
     pub connect_timeout: Duration,
-    /// Per-read and per-write timeout.
     pub io_timeout: Duration,
-    /// Total budget for one request.
     pub total_timeout: Duration,
-    /// Retry settings reported to the client.
     pub retry_policy: RetryPolicy,
-    /// Maximum compressed response body.
     pub max_response_bytes: u64,
 }
 
@@ -139,34 +110,15 @@ impl Default for TransportConfig {
     }
 }
 
-/// Object-safe boundary between the sync state machine and HTTP.
-///
-/// Every call accepts an already framed zstd body. Responses keep their raw
-/// bytes and status headers so the client can decompress and validate them.
 pub trait SyncTransport: Send {
-    /// Call one sync endpoint with an already framed body.
-    ///
-    /// # Errors
-    ///
-    /// Returns a transport error on a network or HTTP failure.
     fn call(&mut self, method: SyncMethod, body: &[u8])
     -> Result<SyncResponse>;
-    /// Create an independent transport for a parallel media download worker.
-    ///
-    /// Returning `None` keeps media downloads sequential.
     fn media_download_worker(&self) -> Option<Box<dyn SyncTransport>> {
         None
     }
 
-    /// Replace the endpoint after a server redirect.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the endpoint is not a usable HTTPS URL.
     fn set_endpoint(&mut self, endpoint: &str) -> Result<()>;
-    /// Replace the host key used in the `anki-sync` header.
     fn set_host_key(&mut self, key: &str);
-    /// Retry settings for this transport.
     fn retry_policy(&self) -> RetryPolicy {
         RetryPolicy::default()
     }
@@ -197,7 +149,6 @@ impl<T: SyncTransport + ?Sized> SyncTransport for Box<T> {
     }
 }
 
-/// Blocking `AnkiWeb` v11 transport.
 #[derive(Clone)]
 pub struct HttpTransport {
     agent: Agent,
@@ -230,13 +181,11 @@ impl Default for HttpTransport {
 }
 
 impl HttpTransport {
-    /// Build a transport for the default `AnkiWeb` endpoint.
     #[must_use]
     pub fn new() -> Self {
         Self::with_config(DEFAULT_ENDPOINT, TransportConfig::default())
     }
 
-    /// Build a transport with custom timeouts and retry settings.
     #[must_use]
     pub fn with_config(
         endpoint: impl Into<String>,
@@ -268,7 +217,6 @@ impl HttpTransport {
         }
     }
 
-    /// Shares a token that stops the next request once set, for a user cancel.
     pub fn set_cancel_token(&mut self, cancel: Arc<AtomicBool>) {
         self.cancel = Some(cancel);
     }
@@ -352,26 +300,15 @@ impl SyncTransport for HttpTransport {
     }
 }
 
-/// Normalize and validate an endpoint. HTTPS works for any host, and plain
-/// HTTP works only for a loopback host.
-///
-/// # Errors
-///
-/// Returns an error when the endpoint is not a usable URL under that rule.
 pub fn normalize_endpoint(raw: &str) -> Result<String> {
     normalize_endpoint_policy(raw, false)
 }
 
-/// Normalize and validate an explicitly configured endpoint, which may use
-/// plain HTTP on any host because the user chose that server themselves.
-///
-/// # Errors
-///
-/// Returns an error when the endpoint is not a usable HTTP or HTTPS URL.
 pub fn normalize_endpoint_explicit(raw: &str) -> Result<String> {
     normalize_endpoint_policy(raw, true)
 }
 
+// Normalizing twice must not keep changing the stored string, because redirects feed the result straight back in.
 fn normalize_endpoint_policy(
     raw: &str,
     allow_plain_http: bool,
@@ -431,11 +368,6 @@ fn invalid_endpoint() -> SyncError {
     SyncError::Network("invalid sync endpoint".to_owned())
 }
 
-/// Maps a failure that happened before the server answered.
-///
-/// The device could not reach `AnkiWeb`: no name resolved, no route was
-/// available, or no connection was established in time. Callers treat this as
-/// the expected offline case rather than as an error to report.
 #[expect(
     clippy::wildcard_enum_match_arm,
     reason = "ureq::Error is non-exhaustive and most variants mean the same thing"
@@ -453,7 +385,6 @@ fn map_connect_error(error: &ureq::Error) -> SyncError {
     }
 }
 
-/// Maps a failure after the server answered, such as a dropped response body.
 #[expect(
     clippy::wildcard_enum_match_arm,
     reason = "ureq::Error is non-exhaustive and most variants mean the same thing"
@@ -475,8 +406,6 @@ mod tests {
 
     use super::*;
 
-    /// URLs pinned against the wire bytes this transport sent before the
-    /// endpoint was a URI type.
     #[test]
     fn requests_keep_their_wire_urls() -> Result<()> {
         let transport = HttpTransport::new();
@@ -568,7 +497,4 @@ mod tests {
         assert!(plain.set_endpoint("http://sync.example.com/").is_err());
         Ok(())
     }
-    // eedc23ee kept every wire byte when the endpoint became a URI type.
-    // Normalizing twice must not keep changing the stored string, because
-    // redirects feed the result straight back in.
 }

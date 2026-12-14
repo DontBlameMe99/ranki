@@ -101,18 +101,10 @@ pub fn ensure_parent(path: &Path) -> Result<(), FormatError> {
     )))
 }
 
-/// Opens a collection or package file with Anki's collations registered.
-///
-/// Anki stores note type, field and template names with `COLLATE unicase` and
-/// a unique index on those columns. SQLite needs the collation before it can
-/// plan any statement against those tables, so every connection to a
-/// collection or package file registers it first.
 pub fn open_collection(path: &Path) -> Result<Connection, FormatError> {
     open_with_collations(path, rusqlite::OpenFlags::default())
 }
 
-/// Opens a collection or package file read-only with Anki's collations
-/// registered.
 pub fn open_collection_read_only(
     path: &Path,
 ) -> Result<Connection, FormatError> {
@@ -132,9 +124,6 @@ fn open_with_collations(
     Ok(connection)
 }
 
-/// Opens a collection, creating its schema and `col` row when needed.
-/// Import callers pass the source collection's creation time. A standalone
-/// collection gets the current Unix time.
 #[cfg(test)]
 pub fn open_or_create(
     path: &Path,
@@ -183,11 +172,6 @@ fn open_or_create_inner(
     Ok(connection)
 }
 
-/// Adds indexes after bulk imports so row inserts do not maintain them.
-///
-/// # Errors
-///
-/// Returns an error when SQLite cannot create an index.
 pub fn ensure_standard_indexes(
     connection: &Connection,
 ) -> Result<(), FormatError> {

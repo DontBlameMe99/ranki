@@ -1,5 +1,3 @@
-//! Routes a parsed request to the action handler that answers it.
-
 use std::path::Path;
 
 use ranki_core::FsrsScheduler;

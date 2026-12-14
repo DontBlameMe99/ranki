@@ -1,5 +1,3 @@
-//! Deck names and the deck `kind` blob that carries the preset id.
-
 use super::proto::append_varint;
 use super::proto::protobuf_bytes;
 use super::proto::protobuf_varint;
@@ -24,7 +22,6 @@ pub fn normal_deck_kind(config_id: i64) -> Vec<u8> {
     bytes
 }
 
-/// Reads the preset id from a schema-18 deck's `kind` blob.
 #[must_use]
 pub fn deck_kind_config_id(kind: &[u8]) -> Option<i64> {
     let normal = protobuf_bytes(kind, 1)?;

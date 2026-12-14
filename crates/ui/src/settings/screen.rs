@@ -1,5 +1,3 @@
-//! Settings page: the scroll column that stacks every settings card.
-
 use rune::{Cx, El, col};
 use rune_kit as kit;
 

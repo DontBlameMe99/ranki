@@ -1,5 +1,3 @@
-//! Answering due cards with the scheduler.
-
 use ranki_core::FsrsScheduler;
 use ranki_model::Id;
 use ranki_model::Rating;

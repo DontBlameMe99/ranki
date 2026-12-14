@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Renders the app icons every platform needs from assets/rai.svg.
-#
 # Needs ImageMagick (`magick`) and Comfortaa, the wordmark's font. The dev shell
 # points fontconfig at Comfortaa; without it ImageMagick substitutes silently and
 # the wordmark comes out in another face. The results are committed, so this
@@ -14,7 +12,6 @@ if ! grep -qi 'Font: Comfortaa' <<<"$(magick -list font)"; then
   exit 1
 fi
 
-# Timestamps and text chunks would make identical pixels a different file.
 png_chunks=(-define 'png:exclude-chunk=date,time')
 
 svg=assets/rai.svg
@@ -35,7 +32,6 @@ magick -background none -density 384 "$svg" -resize 1024x1024 \
   -depth 8 "${png_chunks[@]}" "PNG32:$master"
 magick "$master" -trim +repage "${png_chunks[@]}" "PNG32:$trimmed"
 
-# Centered on a square canvas: `share` of the width, at `size` pixels a side.
 compose() {
   local size=$1 share=$2 target=$3
   local width

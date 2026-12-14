@@ -1,5 +1,3 @@
-//! Study top bar: deck name, session progress, queue counters, and end action.
-
 use crate::components::Tip;
 use ranki_model::CardType;
 use ranki_motion::{animations, land};
@@ -33,7 +31,6 @@ fn queue_counter(
         .items_center()
         .gap_by(Space::INLINE)
         .pad_b(Space::INLINE);
-    // Only a counter whose meaning is not in its name explains itself.
     if let Some(words) = help {
         counter = counter.tip(words);
     }
@@ -57,7 +54,6 @@ fn queue_counter(
         )
 }
 
-/// The New, Learning, and Review counters, sized by the active card's queue.
 fn queue_counters(state: &AppState) -> El {
     let colors = state.colors();
     let theme_kind = state.theme();
@@ -99,7 +95,6 @@ fn queue_counters(state: &AppState) -> El {
         ))
 }
 
-/// The deck name and the session's progress bar.
 fn progress_header(state: &AppState, progress_width: f32) -> El {
     let colors = state.colors();
     col()

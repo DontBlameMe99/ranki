@@ -9,7 +9,6 @@
     clippy::wildcard_enum_match_arm,
     reason = "Anki codecs mirror the stored JSON and protobuf shapes"
 )]
-//! Codec between Anki deck options and their stored JSON/protobuf forms.
 
 pub mod codec;
 mod deck;

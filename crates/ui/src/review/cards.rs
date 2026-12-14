@@ -1,5 +1,3 @@
-//! Loading a card's note and its rendered question and answer.
-
 use ranki_model::{Card, Note};
 
 use crate::{
@@ -23,7 +21,6 @@ pub(super) fn load_card(state: &mut AppState, card: &Card) -> bool {
     true
 }
 
-/// Reads one card's note and renders both sides, reporting what is missing.
 pub(super) fn render_state(
     state: &mut AppState,
     card: &Card,
@@ -80,8 +77,6 @@ fn refresh_previews(state: &mut AppState) {
         scheduler.preview_all_timed(&card, &timing, last_review);
 }
 
-/// Plays a shown side's sounds, unless its deck preset turns autoplay
-/// off. Clicking a sound row keeps working either way.
 pub(super) fn autoplay(
     state: &AppState,
     rendered: &card_view::Rendered,
@@ -121,9 +116,7 @@ pub(super) fn apply_loaded(
     refresh_previews(state);
 }
 
-/// Drops the rendered sides so nothing stale shows on an empty stage.
 pub(super) fn clear_stage(state: &mut AppState) {
-    // The sound was the card's, and the card just left the stage.
     state.sound.stop();
     state.review.question = None;
     state.review.answer = None;

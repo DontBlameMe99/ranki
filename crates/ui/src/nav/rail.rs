@@ -1,5 +1,3 @@
-//! The desktop navigation rail: its resizable width and its destinations.
-
 use crate::components::Tip;
 use crate::theme::Pad;
 use crate::theme::Space;
@@ -26,19 +24,12 @@ type ProgressCache = RefCell<HashMap<u64, Tween<[f32; 4]>>>;
 
 const RAIL_ICON_SIZE: f32 = 18.0;
 
-/// The glyph column's left edge in the full rail: the rail's own padding and
-/// the row's.
 const RAIL_ICON_LEFT: f32 = Space::RELATED.px() * 2.0;
-/// Where the glyph column sits while the rail is full.
 const RAIL_ICON_CENTER: f32 = RAIL_ICON_LEFT + RAIL_ICON_SIZE * 0.5;
-/// Where the wordmark sits while the rail is full: the rail's padding, the
-/// header's, and half the mark.
 const RAIL_MARK_CENTER: f32 = Space::RELATED.px()
     + Space::GROUP.px()
     + f32::midpoint(theme::BUTTON_HEIGHT, Space::INLINE.px());
 
-/// A rail width or content progress on its way to a target. The rail steps it
-/// each frame, so the page beside it reads the same number.
 #[derive(Clone, Copy)]
 struct Moving {
     from: f32,
@@ -61,7 +52,6 @@ impl Moving {
         }
     }
 
-    /// Where this move draws at `now`.
     fn sample(&self, now: f64) -> f32 {
         let duration = f64::from(self.curve.logical_duration());
         #[expect(
@@ -85,7 +75,6 @@ impl Moving {
     }
 }
 
-/// Interaction colors for a rail destination.
 pub(super) fn nav_shades(
     colors: theme::Palette,
     selected: bool,
@@ -108,7 +97,6 @@ pub(super) fn nav_shades(
     }
 }
 
-/// Interaction colors for the Add entry, whose active state fills the row.
 fn add_shades(
     colors: theme::Palette,
     theme_kind: theme::Theme,
@@ -139,8 +127,6 @@ fn add_shades(
         focus: colors.mauve,
     }
 }
-/// One step of the rail's content. A rail with no room for its words shows
-/// the glyph column centred; a full rail shows it beside the words.
 #[derive(Clone, Copy)]
 struct Fold {
     words: f32,
@@ -150,18 +136,13 @@ struct Fold {
     mark: f32,
 }
 
-/// How far the words fade before the glyph column takes the middle: it moves
-/// only once they no longer read, so it never crosses them.
 const GLYPHS_LEAD: f32 = 0.25;
 
 impl Fold {
-    /// `words` is 0 while the rail is icon-only and 1 while it shows its labels.
     fn new(width: f32, words: f32) -> Self {
         let iconless = ((GLYPHS_LEAD - words) / GLYPHS_LEAD).clamp(0.0, 1.0);
         Self {
             words,
-            // Keycaps leave before the glyphs move, so the middle never cuts
-            // one off at the rail's edge.
             keys: ((words - GLYPHS_LEAD) / (1.0 - GLYPHS_LEAD)).clamp(0.0, 1.0),
             compact: words <= 0.0,
             glyphs: iconless * (width * 0.5 - RAIL_ICON_CENTER),
@@ -170,8 +151,6 @@ impl Fold {
     }
 }
 
-/// Words fade only while the rail has room for them, so they never cross their
-/// icons or run into the closing edge.
 #[expect(
     clippy::too_many_arguments,
     reason = "a word needs its element, key, the rail's fold, and its own opacity"
@@ -189,31 +168,21 @@ fn rail_icon(icon: El, key: impl Into<String>) -> El {
     icon.key(key)
 }
 
-/// The rail's own state: its collapse, the phone sheet, and the shortcut row.
 #[expect(
     clippy::struct_excessive_bools,
     reason = "the drag flag and the More sheet are independent"
 )]
 pub struct State {
-    /// The width the rail draws at, remembered between runs.
     pub width: Option<f32>,
     pub dragging: bool,
     expanded_width: Option<f32>,
-    /// The width on its way to a target.
     glide: Option<Moving>,
-    /// The words on their way in or out.
     fade: Option<Moving>,
-    /// The content progress a phase holds. `None` reads it from the width.
     held: Option<f32>,
-    /// The width the rail takes once its words are gone.
     pending_width: Option<f32>,
-    /// Whether the phone's More sheet is up.
     pub more_open: bool,
-    /// The shortcut row listening for its new key.
     pub help_capture: Option<Capture>,
-    /// The sequence a touch device types into a listening row.
     pub help_draft: TextEdit,
-    /// One countdown handle per visible toast, keyed by its sequence number.
     pub(super) progress: ProgressCache,
 }
 
@@ -236,8 +205,6 @@ impl Default for State {
 }
 
 impl State {
-    /// The width the rail draws at now: its saved width, or where a collapse
-    /// has reached. Phone widths show no rail.
     #[must_use]
     pub(crate) fn width(&self, state: &AppState) -> f32 {
         let width = theme::nav_width(
@@ -248,9 +215,6 @@ impl State {
         theme::visible_nav_width(state.width, width)
     }
 
-    /// How much of the words the rail shows. A fade owns it while one runs,
-    /// a phase holds it while the rail moves, and a rail at rest reads it from
-    /// its width: full width means words, anything narrower centres the glyphs.
     fn words_at(&self, width: f32, now: f64) -> f32 {
         if let Some(fade) = &self.fade {
             return fade.sample(now);
@@ -264,13 +228,11 @@ impl State {
         self.words_at(self.width(state), state.clock) <= 0.0
     }
 
-    /// Whether a collapse or expand is still moving.
     #[must_use]
     pub(crate) const fn moving(&self) -> bool {
         self.glide.is_some()
     }
 
-    /// Steps a running width move or word fade, landing it on its last frame.
     pub(crate) fn poll(&mut self, now: f64, animations: bool) -> bool {
         if !animations {
             return self.land();
@@ -280,7 +242,6 @@ impl State {
         changed
     }
 
-    /// Lands every move at once, for a window with animations off.
     const fn land(&mut self) -> bool {
         let changed = self.glide.is_some() || self.fade.is_some();
         let _ = self.fade.take();
@@ -337,7 +298,6 @@ impl State {
             glide.sample(now)
         };
         self.width = Some(width);
-        // The words come back once the opening rail has room for them.
         if self.fade.is_none()
             && self.held == Some(0.0)
             && glide.target >= theme::NAV_WIDTH
@@ -377,8 +337,6 @@ impl State {
             rows = rows.child(rail_item(state, item, fold));
         }
 
-        // A short window scrolls the destinations instead of clipping the two
-        // rows pinned under them.
         let rail = col()
             .key("nav-rail")
             .w(width)
@@ -427,7 +385,6 @@ impl State {
     }
 }
 
-/// Pointer travel that turns a press on the divider into a resize instead of a click.
 const NAV_CLICK_SLOP: f32 = 4.0;
 
 fn drag_nav(state: &mut AppState, drag: &mut Drag, _tx: &mut Tx) {
@@ -458,8 +415,6 @@ fn set_nav_width(state: &mut AppState, requested: f32) {
         .nav
         .fade
         .map_or_else(|| f32::from(words >= 0.5), |fade| fade.target);
-    // Crossing the full width starts the words once: a slow drag through it
-    // keeps one fade running instead of restarting it on every pointer event.
     if state.animations() && (heading - want).abs() > f32::EPSILON {
         state.nav.fade = Some(Moving::new(
             words,
@@ -499,8 +454,6 @@ fn toggle_nav(state: &mut AppState) {
     state.nav.fade = None;
     state.nav.pending_width = None;
     if animations && target < current && words > 0.0 {
-        // Put the words away while the rail still has room for them, then
-        // close around the glyphs it leaves behind.
         state.nav.held = Some(words);
         state.nav.pending_width = Some(target);
         state.nav.fade = Some(Moving::new(
@@ -528,8 +481,6 @@ struct RailItem {
     label: &'static str,
     glyph: &'static Icon,
     shortcut: Action,
-    /// The screen the row reads as the current one, for rows that open a
-    /// screen rather than a dialog.
     view: Option<View>,
     action: UiAction,
 }
@@ -587,7 +538,6 @@ const NAV_ITEMS: [RailItem; 5] = [
         action: UiAction::OpenStatistics,
     },
 ];
-/// The Ranki wordmark, drawn from the bundled SVG.
 fn brand_mark(state: &AppState, size: f32) -> El {
     let Some(images) = state.images.as_ref() else {
         return row().w(size).h(size);
@@ -686,8 +636,6 @@ fn add_entry(state: &AppState, fold: Fold) -> El {
     entry
 }
 
-/// The badge a row shows for its shortcut, filled in when it opens the shown
-/// screen, and empty when the shortcut is turned off.
 #[expect(
     clippy::too_many_arguments,
     reason = "a badge needs the state, palette, active flag, and action"

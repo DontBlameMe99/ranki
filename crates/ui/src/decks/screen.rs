@@ -1,5 +1,3 @@
-//! Deck screen skeleton: page layout, summary, forecast, and deck dialogs.
-
 use crate::components::Tip;
 use crate::theme::Pad;
 use crate::theme::Space;
@@ -54,9 +52,6 @@ impl State {
     }
 }
 
-/// The deck menu, drawn here and on the browse screen, whose deck rows open
-/// the same menu. Its rows act on the app state, and the dialogs they open
-/// draw through `dialogs_overlay`, so every row works from either screen.
 pub fn menu_overlay(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
     let Some(menu) = state.decks_ui.menu else {
         return;
@@ -159,10 +154,6 @@ pub fn menu_overlay(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
     let _ = builder.build(kit, layer);
 }
 
-/// The dialogs the deck menu and the deck header open: create, rename, the
-/// CSV and package imports, and the export choices. Drawn on the browse
-/// screen too, because its deck rows open the same menu and its Rename and
-/// Export rows land here.
 pub fn dialogs_overlay(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
     if state.decks_ui.create_open {
         dialog(

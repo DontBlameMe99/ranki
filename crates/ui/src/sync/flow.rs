@@ -1,6 +1,3 @@
-//! The window's sync lifecycle: the startup sync, the progress poll, and the
-//! frame that ends a run.
-
 use std::cell::Cell;
 use std::sync::PoisonError;
 
@@ -14,56 +11,27 @@ use super::keyfile::{initialize, reject_key};
 use super::outcome::{apply_outcome, media_sync_error, sync_error};
 use super::{read_state, should_auto_sync};
 
-/// Media retries after a failed refresh before it is reported.
-///
-/// A refresh resumes from its checkpoint, so a retry costs one manifest
-/// request rather than the whole library.
 const MEDIA_RETRIES: u8 = 3;
 
-/// Delay before the next media attempt.
-///
-/// Frames stop while the window is in the background, so a retry that falls due
-/// meanwhile runs once the window is back.
 const MEDIA_RETRY_SECONDS: f64 = 30.0;
 
-/// Shortest gap between two syncs a return to the app starts.
-///
-/// A return within this of the last sync finds what that sync brought, so it
-/// is not worth a second request to `AnkiWeb`.
 const RETURN_SYNC_SECONDS: f64 = 10.0;
 
 thread_local! {
-    /// Set when a host says the window came back to the front, and taken by
-    /// the frame that follows.
-    ///
-    /// A host reports this on the frame's own thread, right before the frame
-    /// that resumes.
     static RETURNED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Records that the window came back to the foreground.
-///
-/// A phone has no window focus to report, so its activity says so itself
-/// before it hands the resume to Rune. The frame that follows syncs.
 pub fn foreground() {
     RETURNED.set(true);
 }
 
-/// Syncs when the window comes to the front.
-///
-/// The desktop reports this on every focus change, and it is the window
-/// coming back from another app.
 pub fn focus(state: &mut AppState, focused: bool, tx: &mut Tx) {
     if focused {
-        // The frame's own time. The window's clock is the last poll's, which a
-        // window that stopped drawing left a frame or more behind.
         let returned = state.clock.max(tx.clock());
         return_to_app(state, returned, tx);
     }
 }
 
-/// Starts the sync a host's return owes, on the frame that follows it. Says
-/// whether that return started a run.
 fn reached_foreground(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     if !RETURNED.replace(false) {
         return false;
@@ -71,9 +39,6 @@ fn reached_foreground(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     return_to_app(state, now, tx)
 }
 
-/// Starts the sync a return to the app runs at `returned`, unless the last one
-/// is too recent for another, so switching away and straight back does not ask
-/// `AnkiWeb` each time. Says whether it started a run.
 fn return_to_app(state: &mut AppState, returned: f64, tx: &mut Tx) -> bool {
     if state
         .sync
@@ -82,8 +47,6 @@ fn return_to_app(state: &mut AppState, returned: f64, tx: &mut Tx) -> bool {
     {
         return false;
     }
-    // A run in flight already asks `AnkiWeb` what changed, and an import is
-    // writing the collection, so the return syncs once either ends.
     if state.sync.busy() || state.import_running {
         state.sync.owed = true;
         return false;
@@ -91,8 +54,6 @@ fn return_to_app(state: &mut AppState, returned: f64, tx: &mut Tx) -> bool {
     start(state, tx)
 }
 
-/// Runs the sync a return to the app owed while a run or an import held the
-/// collection.
 fn owed_sync(state: &mut AppState, tx: &mut Tx) -> bool {
     if !state.sync.owed || state.sync.busy() || state.import_running {
         return false;
@@ -101,8 +62,6 @@ fn owed_sync(state: &mut AppState, tx: &mut Tx) -> bool {
     start(state, tx)
 }
 
-/// Starts the automatic sync the window performs when it opens, and the one a
-/// return to the app runs again. Says whether it started a run.
 pub fn start(state: &mut AppState, tx: &mut Tx) -> bool {
     initialize(state);
     if state.sync.auto_disabled
@@ -128,7 +87,6 @@ pub fn start(state: &mut AppState, tx: &mut Tx) -> bool {
     true
 }
 
-/// Adopts the result of the sync the command line started before the window.
 pub fn adopt_startup(state: &mut AppState) {
     initialize(state);
     if state.sync_at_startup {
@@ -169,14 +127,10 @@ pub fn adopt_startup(state: &mut AppState) {
     }
 }
 
-/// Reports background progress and wakes the frame that ends it.
 pub fn poll(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     let mut changed = retry_media(state, tx);
     changed |= reached_foreground(state, now, tx);
     changed |= owed_sync(state, tx);
-    // A bulk write runs the collection on its own thread, so a replacement a
-    // run finished with waits until that queue is idle: the check and the
-    // rename below then have no writer between them.
     let writes_idle = state.browse.queue.pending() == 0;
     let (activity, media, result, staged, parked) = {
         let mut guard = shared(&state.sync.shared);
@@ -189,8 +143,6 @@ pub fn poll(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         };
         (guard.activity, guard.media, result, staged, parked)
     };
-    // A parked replacement keeps the run's claim on the window, so no other run
-    // starts on top of it and the panel keeps showing it.
     if activity != state.sync.running && !parked {
         state.sync.running = activity;
         changed = true;
@@ -202,17 +154,11 @@ pub fn poll(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     if let Some(job) = result {
         state.sync.completed_at = Some(now);
         state.sync.deadline = None;
-        // The replacement is installed here, on the thread that writes the
-        // collection, so its check and its rename have no writer between them.
         if state.sync.cancelling {
             finish_cancelled(state, &job);
         } else {
-            // The replacement is installed here, on the thread that writes the
-            // collection, so its check and its rename have no writer between them.
             let result = install(job, staged);
             finish(state, result, tx);
-            // The run that just ended asked `AnkiWeb` before the return waiting
-            // behind it, so only a run started after that return answers it.
             owed_sync(state, tx);
         }
         tx.request_poll();
@@ -226,8 +172,6 @@ pub fn poll(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     changed
 }
 
-/// Runs the media retry that fell due while the window was idle or in the
-/// background.
 fn retry_media(state: &mut AppState, tx: &mut Tx) -> bool {
     let Some(due) = state.sync.media_retry else {
         return false;
@@ -244,17 +188,12 @@ fn retry_media(state: &mut AppState, tx: &mut Tx) -> bool {
     true
 }
 
-/// Installs the replacement the run staged, and reports a refusal in place of
-/// the run's own result.
 fn install(result: JobResult, staged: Option<StagedCollection>) -> JobResult {
     let Some(replacement) = staged else {
         return result;
     };
     match replacement.install() {
         Ok(()) => result,
-        // A write landed while the sync ran. Nothing was replaced, and the next
-        // sync reads both copies again, so this is news rather than a failure
-        // to report as one.
         Err(SyncError::Conflict(_)) => JobResult::Failure {
             error: String::from(
                 "The collection changed while the sync finished, so the \
@@ -268,8 +207,6 @@ fn install(result: JobResult, staged: Option<StagedCollection>) -> JobResult {
     }
 }
 
-/// Ends a run the user cancelled: nothing it staged is installed, and a
-/// conflict it was resolving stays open for the next choice.
 fn finish_cancelled(state: &mut AppState, result: &JobResult) {
     state.sync.running = None;
     state.sync.media = None;
@@ -282,15 +219,11 @@ fn finish_cancelled(state: &mut AppState, result: &JobResult) {
         ..
     } = result
     {
-        // A plain sync that landed on a conflict keeps it, and so does a
-        // cancelled resolution, through the fallback it carried.
         state.sync.conflict = match result {
             Ok(SyncOutcome::Conflict { reason }) => Some(reason.clone()),
             _ => fallback_conflict.clone(),
         };
     }
-    // A sign-in whose login already saved its key stays signed in even
-    // though its sync result is discarded.
     if let JobResult::SignIn {
         username,
         result: Ok(_),
@@ -355,16 +288,8 @@ fn finish(state: &mut AppState, result: JobResult, tx: &mut Tx) {
     }
 }
 
-/// Queues another media attempt, or reports the failure once the attempts are
-/// spent.
-///
-/// Mobile loses network access while the window is in the background. The
-/// refresh resumes from its checkpoint, so retrying is cheap and the failure
-/// only needs reporting when it keeps failing in the foreground.
 fn retry_or_report_media(state: &mut AppState, error: &SyncError, tx: &mut Tx) {
     if *error == SyncError::Offline {
-        // The checkpoint resumes the refresh after the next collection sync,
-        // which cannot happen before the network is back.
         clear_media_retry(state);
         return;
     }
@@ -418,8 +343,6 @@ mod tests {
         *calls.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A window signed in with a stored key, whose collection and media
-    /// runners count calls instead of reaching the network.
     fn window_with_idle_runs(root: &Path) -> (AppState, Arc<Mutex<u32>>) {
         let mut state = window(root);
         ranki_sync::set_host_key(
@@ -444,7 +367,6 @@ mod tests {
         (state, calls)
     }
 
-    /// Waits up to two seconds for the spawned sync to reach its runner.
     fn await_sync_calls(calls: &Arc<Mutex<u32>>) -> u32 {
         let timeout = Duration::from_secs(2);
         let started = Instant::now();
@@ -459,7 +381,6 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
     }
-    /// Polls until the running job lands or two seconds pass.
     fn settle(state: &mut AppState, tx: &mut Tx) {
         let deadline = Instant::now()
             .checked_add(Duration::from_secs(2))
@@ -522,7 +443,6 @@ mod tests {
                 "the runner receives the choice the user made"
             );
         }
-        // Cancelling a resolution keeps the conflict open.
         let directory = tempfile::tempdir().expect("temp dir");
         let (mut state, _calls) = window_with_idle_runs(directory.path());
         state.sync.signed_in = true;
@@ -551,7 +471,6 @@ mod tests {
                 .iter()
                 .any(|toast| toast.text == "Sync cancelled")
         );
-        // Dispatch does nothing while a conflict waits.
         let directory = tempfile::tempdir().expect("temp dir");
         let (mut state, _calls) = window_with_idle_runs(directory.path());
         state.sync.signed_in = true;

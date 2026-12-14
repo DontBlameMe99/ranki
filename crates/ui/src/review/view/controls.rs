@@ -1,5 +1,3 @@
-//! Study controls: the reveal button, the rating row, and the footer actions.
-
 use ranki_model::Rating;
 use ranki_motion::{animations, land};
 use rune::{Color, Cursor, El, Icon, Tx, col, row, text};
@@ -16,8 +14,6 @@ use super::COMPACT_RATING_CELL_HEIGHT;
 use crate::theme::Pad;
 use crate::theme::Space;
 
-/// Window width where the footer's long labels and keycaps fit side by side,
-/// including Undo's Ctrl Z keycap once a grade can be undone.
 const FULL_FOOTER_WIDTH: f32 = 600.0;
 
 pub(super) fn reveal_button(state: &AppState, card_width: f32) -> El {
@@ -61,7 +57,6 @@ pub(super) fn reveal_button(state: &AppState, card_width: f32) -> El {
     )
 }
 
-/// One grade's name, with its keycap when the window has room for hints.
 fn grade_children(name: &'static str, ink: Color, keycap: Option<El>) -> El {
     row()
         .items_center()
@@ -114,8 +109,6 @@ pub(super) fn rating_row(
                 .key(format!("review-rating-{code}"))
                 .role("button")
                 .label(rating_name(rating))
-                // The small number over the name is the wait this answer
-                // schedules, which no other words on the screen say.
                 .tip(next_interval_help(interval))
                 .h(cell_height)
                 .items_center()
@@ -156,8 +149,6 @@ pub(super) fn rating_row(
     row_el
 }
 
-/// What the small interval over a grade means: when that answer brings the
-/// card back, or that learning ends for it.
 fn next_interval_help(interval: i32) -> String {
     if interval == 0 {
         String::from(

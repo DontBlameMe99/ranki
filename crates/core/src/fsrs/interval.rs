@@ -1,5 +1,3 @@
-//! The retention-to-interval formula Anki uses for FSRS reviews.
-
 use crate::shared::as_i32;
 
 use super::params::DEFAULT_DECAY;
@@ -11,7 +9,6 @@ use super::params::MIN_DESIRED_RETENTION;
 use super::params::S_MAX;
 use super::params::S_MIN;
 
-/// Keeps desired retention inside Anki's preset range, falling back to 0.9.
 #[must_use]
 pub const fn clamp_desired_retention(value: f32) -> f32 {
     if value.is_finite() {
@@ -21,10 +18,6 @@ pub const fn clamp_desired_retention(value: f32) -> f32 {
     }
 }
 
-/// Raw Anki interval in days: `S / F * (DR^(-1/d) - 1)`.
-///
-/// A non-finite or non-positive `decay` falls back to `DEFAULT_DECAY`, and
-/// anything outside Anki's range is clamped to it.
 #[must_use]
 pub fn raw_interval_days_for_stability(
     stability: f32,
@@ -42,14 +35,12 @@ pub fn raw_interval_days_for_stability(
         DEFAULT_DECAY
     };
     let retention = clamp_desired_retention(desired_retention);
-    // The crate formula with the positive decay negated, operands in the
-    // same order, so the result is bit-identical without building models.
+    // Same operands, same order as the crate formula, for a bit-identical result.
     let neg_decay = -bounded_decay;
     let factor = (0.9_f32.ln() / neg_decay).exp() - 1.0;
     bounded_stability / factor * (retention.powf(1.0 / neg_decay) - 1.0)
 }
 
-/// Rounded and bounded Anki interval without fuzz.
 #[expect(
     clippy::too_many_arguments,
     reason = "the interval formula takes four scalar inputs"

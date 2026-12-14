@@ -1,5 +1,3 @@
-//! Note, model, and card fixtures for the card rendering tests.
-
 use ranki_model::{Card, CardTemplate, Note, NoteKind};
 
 pub(super) fn model(

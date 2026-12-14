@@ -1,5 +1,3 @@
-//! Deck actions: create, rename, remove, fold, study, and action routing.
-
 use std::collections::HashSet;
 
 use ranki_model::Id;
@@ -17,9 +15,6 @@ pub(super) fn open_create(state: &mut AppState) {
     state.decks_ui.create_error = None;
 }
 
-/// Opens the deck menu for `id`. A pointer press anchors it at that point
-/// (`lit` false). The three-dot button passes the press point it got, or
-/// nothing, and `lit` true, so the button holds its open shade.
 pub fn open_menu(
     state: &mut AppState,
     id: Id,
@@ -77,7 +72,6 @@ pub(super) fn submit_rename(state: &mut AppState, id: Id, _tx: &mut Tx) {
         .iter()
         .find(|deck| deck.id == id)
         .map(|deck| deck.name.clone());
-    // The store renames the whole subtree, so the cached rows follow it.
     if let Some(old_name) = &old {
         let prefix = format!("{old_name}::");
         for deck in &mut state.decks {
@@ -118,9 +112,6 @@ fn rename_expanded_paths(state: &mut AppState, old: &str, new: &str) {
         return;
     }
     let prefix = format!("{old}::");
-    // The deck table and the browse table fold on separate sets. A rename
-    // from either screen carries both, so neither collapses the deck it
-    // just renamed.
     for expanded in [&mut state.expanded, &mut state.browse.expanded] {
         let mut renamed = HashSet::with_capacity(expanded.len());
         for path in expanded.drain() {
@@ -136,10 +127,8 @@ fn rename_expanded_paths(state: &mut AppState, old: &str, new: &str) {
     }
 }
 
-/// Removes a deck after its confirmation and refreshes the screen.
 pub fn remove_deck(state: &mut AppState, id: Id, _tx: &mut Tx) {
     state.confirmation = None;
-    // The store removes the whole subtree, so its rows leave together.
     let removed = state
         .decks
         .iter()
@@ -178,7 +167,6 @@ pub(super) fn toggle_deck(state: &mut AppState, path: String, tx: &mut Tx) {
     set_fold(state, path, opening, tx);
 }
 
-/// Folds one deck path open or shut.
 fn set_fold(state: &mut AppState, path: String, opening: bool, tx: &mut Tx) {
     if opening {
         let _ = state.expanded.insert(path);
@@ -192,8 +180,6 @@ fn set_fold(state: &mut AppState, path: String, opening: bool, tx: &mut Tx) {
     tx.motion(animations().fold.layout);
 }
 
-/// Whether a dialog, menu, or the search field owns the keyboard, so the
-/// arrow keys and Enter keep their meaning there instead of moving decks.
 pub fn navigation_blocked(state: &AppState) -> bool {
     state.confirmation.is_some()
         || state.help_open
@@ -211,13 +197,10 @@ pub fn navigation_blocked(state: &AppState) -> bool {
         || state.decks_ui.search.focused
 }
 
-/// Rebuilds the cached rows after a search or fold change.
 fn sync_rows(state: &AppState) {
     state.decks_ui.sync_rows(state);
 }
 
-/// Drops the cursor when its row has left the visible rows, as a search
-/// filter or a fold can take it out.
 fn clamp_cursor(state: &mut AppState) {
     sync_rows(state);
     let present = {
@@ -252,8 +235,6 @@ fn set_cursor(state: &mut AppState, path: String, tx: &mut Tx) {
     state.decks_ui.cursor = Some(path);
 }
 
-/// Moves the cursor one visible row, clamped at both ends. With no
-/// cursor, Down takes the first row and Up the last, as Browse does.
 fn move_cursor(state: &mut AppState, down: bool, tx: &mut Tx) {
     clamp_cursor(state);
     let path = {
@@ -272,16 +253,11 @@ fn move_cursor(state: &mut AppState, down: bool, tx: &mut Tx) {
     }
 }
 
-/// What a Left or Right press does to the cursor deck.
 enum FoldPlan {
     Fold(bool),
     Cursor(String),
 }
 
-/// Right expands the cursor deck, or steps into its first subdeck when it
-/// is already open. Left folds it shut, or steps to its parent when it is
-/// already shut. A search owns the folds while it filters, so the keys
-/// stay put then.
 fn fold_cursor(state: &mut AppState, opening: bool, tx: &mut Tx) {
     if !state.decks_ui.search.text.trim().is_empty() {
         return;
@@ -329,10 +305,6 @@ fn fold_cursor(state: &mut AppState, opening: bool, tx: &mut Tx) {
     }
 }
 
-/// Keeps the arrow keys on the Decks page and out of the search field.
-/// Returns whether the key was consumed. A handled arrow blurs whatever
-/// control held focus, so a later Space reaches the decks handler
-/// instead of pressing that control again.
 pub fn navigation_keys(
     state: &mut AppState,
     event: &KeyEvent,
@@ -357,9 +329,6 @@ pub fn navigation_keys(
     true
 }
 
-/// Studies the cursor deck. Returns whether a cursor row is on screen.
-/// A row with no deck record of its own, a virtual parent, has nothing
-/// to study, like a click on it.
 fn study_cursor(state: &mut AppState, tx: &mut Tx) -> bool {
     clamp_cursor(state);
     let found = {
@@ -379,13 +348,10 @@ fn study_cursor(state: &mut AppState, tx: &mut Tx) -> bool {
 
 pub(super) fn study(state: &mut AppState, id: Option<Id>, tx: &mut Tx) {
     state.decks_ui.menu = None;
-    // The store holds one session slot. Release the Add Card form's session
-    // first, or the goto into Review releases it under the new study session.
     crate::add_card::end_session(state);
     crate::review::start(state, id, tx);
 }
 
-/// Routes a deck action.
 pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
     match action {
         UiAction::CreateDeck => {

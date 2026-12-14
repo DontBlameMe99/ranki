@@ -1,6 +1,3 @@
-//! A small, parameterized subset of Anki's search syntax, plus card
-//! paging.
-
 use crate::Collection;
 use crate::anki;
 use crate::conn::backend;
@@ -15,13 +12,9 @@ use ranki_model::StoreError;
 use rusqlite::params_from_iter;
 use rusqlite::types::Value as SqlValue;
 use std::mem;
-/// The tables a search clause needs to read.
 pub enum SearchSource {
-    /// The clause reads note fields, tags, or note types.
     Notes,
-    /// The clause only filters cards by deck.
     Deck,
-    /// The clause only filters cards by state or matches everything.
     Cards,
 }
 
@@ -31,20 +24,14 @@ pub struct SearchQuery {
     pub source: SearchSource,
 }
 
-/// What a plain-text token matches.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PlainMatch {
-    /// Note fields only, as `ranki search` and `AnkiConnect` searches do.
     Fields,
-    /// Note fields, tags, deck names, and note-type names, so the browser's
-    /// search box finds a card by anything it can show about the note.
     Everywhere,
 }
 
-/// A parsed search expression. Adjacent terms join with an implicit AND.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Expr {
-    /// An empty query, which matches everything.
     All,
     Term(String, bool),
     Not(Box<Self>),
@@ -207,9 +194,6 @@ impl Builder<'_> {
         )))
     }
 
-    /// Field scoped search such as `Front:dog`. The key resolves against
-    /// field names on every note type. The value must match inside that
-    /// one field, never across the separator between fields.
     fn field_condition(&mut self, key: &str, value: &str) -> Option<String> {
         let pattern = like_pattern(value, false);
         let mut branches = Vec::new();
@@ -247,11 +231,6 @@ fn is_operand(token: &str, name: &str) -> bool {
         .is_some_and(|(key, _)| key.eq_ignore_ascii_case(name))
 }
 
-/// Whether a token set needs a deck or note-type lookup to build its clause.
-///
-/// Deck and note-type filters resolve names against the collection, and that
-/// lookup reads and parses the whole collection row. Plain text needs it only
-/// when it matches everywhere, and `is:`/`tag:` filters never do.
 pub fn needs_decks(tokens: &[(String, bool)], plain: PlainMatch) -> bool {
     plain_needs_names(plain, tokens) || has_operand(tokens, "deck")
 }
@@ -262,8 +241,6 @@ pub fn needs_models(tokens: &[(String, bool)], plain: PlainMatch) -> bool {
         || has_field_term(tokens)
 }
 
-/// Whether a term names a field, so models must load to resolve it. A bare
-/// colon term whose key is no known operand is a field candidate.
 fn has_field_term(tokens: &[(String, bool)]) -> bool {
     tokens.iter().any(|(token, bare)| {
         let Some((key, _)) = token.split_once(':') else {
@@ -284,8 +261,6 @@ const KNOWN_OPERANDS: [&str; 10] = [
     "nid",
 ];
 
-/// A plain token matches deck and note-type names when it matches everywhere,
-/// so the name lookup runs only when one of those tokens is present.
 fn plain_needs_names(plain: PlainMatch, tokens: &[(String, bool)]) -> bool {
     plain == PlainMatch::Everywhere
         && tokens.iter().any(|(token, bare)| is_plain(token, *bare))
@@ -296,12 +271,9 @@ fn has_operand(tokens: &[(String, bool)], name: &str) -> bool {
         .iter()
         .any(|(token, bare)| *bare && is_operand(token, name))
 }
-/// Whether a token carries no operand, so it is matched as text. A quoted
-/// or escaped first colon is plain text, not an operand.
 const fn is_plain(_token: &str, bare_colon: bool) -> bool {
     !bare_colon
 }
-/// Whether a query needs the current day and learn-ahead cutoff.
 pub fn needs_timing(tokens: &[(String, bool)]) -> bool {
     tokens.iter().any(|(token, bare)| {
         if !*bare {
@@ -330,9 +302,6 @@ pub enum Token {
 
 const MAX_DEPTH: usize = 64;
 
-/// Splits a query into terms and grammar tokens. Quotes group words and a
-/// backslash escapes the next character, so an escaped or quoted `or`, `-`,
-/// or parenthesis stays part of a term.
 #[expect(clippy::too_many_lines, reason = "one pass over the query characters")]
 pub fn lex(query: &str) -> Result<Vec<Token>, StoreError> {
     let chars: Vec<char> = query.chars().collect();
@@ -457,8 +426,6 @@ fn flush_token(
     *colon_seen = false;
 }
 
-/// Parses lexed tokens into an expression. Adjacent terms join with AND, OR
-/// binds loosest, and a leading minus negates the next term or group.
 pub fn parse(tokens: &[Token]) -> Result<Expr, StoreError> {
     if tokens.is_empty() {
         return Ok(Expr::All);
@@ -543,8 +510,6 @@ fn unwrap_single(nodes: Vec<Expr>, join: fn(Vec<Expr>) -> Expr) -> Expr {
     }
 }
 
-/// The terms in an expression, in order. Loading decisions read these
-/// before the expression builds its clause.
 pub fn expr_terms(expr: &Expr) -> Vec<(String, bool)> {
     let mut terms = Vec::new();
     collect_terms(expr, &mut terms);
@@ -564,8 +529,6 @@ fn collect_terms(expr: &Expr, terms: &mut Vec<(String, bool)>) {
     }
 }
 
-/// The condition a token without an operand contributes. Everywhere also
-/// matches tags, deck names, and note-type names.
 #[expect(
     clippy::too_many_arguments,
     reason = "the condition needs the token, the match mode, the names, and the parameter list"
@@ -613,7 +576,6 @@ fn matching_model_ids(token: &str, models: &[NoteModel]) -> Vec<Id> {
         .collect()
 }
 
-/// Whether a deck or note-type name holds the token, ignoring case.
 fn name_matches(name: &str, token: &str) -> bool {
     wildcard_match(name, token)
         || name.to_lowercase().contains(&token.to_lowercase())
@@ -684,9 +646,6 @@ const fn day_cutoff_secs(next_day_at: i64, days: i64) -> i64 {
     next_day_at.saturating_sub(days.saturating_mul(86_400))
 }
 
-/// `added:N` matches cards whose note id time is in the last N days. Note
-/// ids are millisecond timestamps, and `c.nid` carries the note id, so the
-/// cards table answers without a notes join.
 fn added_condition(
     value: &str,
     next_day_at: i64,
@@ -698,7 +657,6 @@ fn added_condition(
     Ok("c.nid > ?".into())
 }
 
-/// `edited:N` matches notes modified in the last N days, by `n.mod`.
 fn edited_condition(
     value: &str,
     next_day_at: i64,
@@ -709,9 +667,6 @@ fn edited_condition(
     Ok("n.mod > ?".into())
 }
 
-/// `rated:N` and `rated:N:E` match cards answered in the last N days,
-/// optionally with button E (1 to 4), from the review log. Review log ids
-/// are millisecond timestamps.
 fn rated_condition(
     value: &str,
     next_day_at: i64,
@@ -746,7 +701,6 @@ fn rated_condition(
     ))
 }
 
-/// `cid:` and `nid:` take one id or a comma list of ids.
 #[expect(
     clippy::too_many_arguments,
     reason = "the column, value, operand name, and parameters belong together"
@@ -810,13 +764,6 @@ fn state_condition(
     Ok(condition)
 }
 
-/// Anki's `prop:due`, `prop:ivl`, `prop:reps`, and `prop:lapses` comparisons,
-/// plus `prop:secs` and its alias `prop:time` for total review seconds.
-///
-/// `prop:due` counts days away from today, so 0 is today, 1 is tomorrow, and -1
-/// was yesterday. Suspended, buried, and new cards never match. Review and day learning cards
-/// store a day number. Learning and preview cards store a timestamp that Anki
-/// divides into days against the next day boundary, truncating toward zero.
 fn prop_condition(
     value: &str,
     today: i64,
@@ -907,7 +854,6 @@ fn wildcard_match(text: &str, pattern: &str) -> bool {
 }
 
 impl Collection {
-    /// Builds a search query with the current day and learn-ahead cutoff.
     pub(crate) fn search_query_timed(
         &self,
         query: &str,
@@ -915,7 +861,6 @@ impl Collection {
         self.search_query_timed_with(query, search::PlainMatch::Fields)
     }
 
-    /// Builds a search query, choosing what a plain token matches.
     pub(crate) fn search_query_timed_with(
         &self,
         query: &str,
@@ -957,7 +902,6 @@ impl Collection {
         )
     }
 
-    /// Chooses the smallest source that satisfies a card-id search.
     pub(crate) fn card_source(
         &self,
         search: &search::SearchQuery,
@@ -975,8 +919,6 @@ impl Collection {
         }
     }
 
-    /// A broad deck filter is cheaper as a rowid scan than as an index lookup
-    /// followed by a sort. Counts are exact and use the deck index.
     fn deck_is_broad(
         &self,
         search: &search::SearchQuery,
@@ -1001,11 +943,6 @@ impl Collection {
         Ok(matched.saturating_mul(2) >= total)
     }
 
-    /// Returns up to `limit` matching card ids starting at `offset`.
-    ///
-    /// # Errors
-    /// Returns an error when the query is invalid, a page bound is too large,
-    /// or the database cannot be read.
     #[expect(
         clippy::too_many_arguments,
         reason = "page bounds stay explicit at the call site"

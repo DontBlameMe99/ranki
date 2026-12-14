@@ -1,13 +1,9 @@
-//! Shared visual language: kit theme, tooltip look, and interaction shades.
-
 use rune::{Anim, HelpLook, Spring, TextStyle};
 use rune_kit as kit;
 
 use crate::theme::Space;
 use crate::theme::{BORDER_WIDTH, Palette, Rounding, Theme, alpha, blend};
 
-/// How a switch track paints over its fill: one flat color in either theme,
-/// since the kit's sheen would draw it two-tone.
 #[must_use]
 pub fn switch_look(kit: &kit::Kit) -> kit::SwitchLook {
     kit::SwitchLook {
@@ -16,7 +12,6 @@ pub fn switch_look(kit: &kit::Kit) -> kit::SwitchLook {
     }
 }
 
-/// The Rune component theme for one appearance.
 #[must_use]
 pub fn kit(colors: Palette, theme: Theme, animations: bool) -> kit::Kit {
     let mut kit = kit::Kit::from_palette(kit::PaletteSeed {
@@ -47,16 +42,12 @@ pub fn kit(colors: Palette, theme: Theme, animations: bool) -> kit::Kit {
     kit.c.text_accent = colors.mauve;
     kit.c.icon_accent = colors.mauve;
     kit.c.scrim = alpha(colors.crust, 0.7);
-    // A switch knob keeps the light end of the palette: its white top would
-    // read as a dent on a dark fill rather than a raised pill.
     kit.c.knob = if theme.is_dark() {
         colors.text
     } else {
         colors.base
     };
     kit.c.knob_on = kit.c.knob;
-    // Kit widgets (fields, menus, switches) round on the app's scale, so a
-    // field looks the same whichever side of the kit drew it.
     kit.radius = kit::Radius {
         xs: Rounding::Mark.px(),
         sm: Rounding::Chip.px(),
@@ -64,13 +55,11 @@ pub fn kit(colors: Palette, theme: Theme, animations: bool) -> kit::Kit {
         lg: Rounding::Panel.px(),
         xl: Rounding::Sheet.px(),
     };
-    // Every dialog in the app shares one shape, title and scrim.
     kit.metrics.dialog = Some(kit::DialogMetrics {
         radius: Rounding::Sheet.px(),
         padding: Space::SECTION.px(),
         title: Some(TextStyle::new(20.0, 700.0)),
     });
-    // Switches keep the 52 by 32 track the app draws everywhere.
     kit.metrics.switch = Some(kit::BySize {
         mini: kit::SwitchMetrics {
             track_width: 52.0,
@@ -82,8 +71,6 @@ pub fn kit(colors: Palette, theme: Theme, animations: bool) -> kit::Kit {
         ..kit::SwitchMetrics::NS_SWITCH
     });
     kit.metrics.switch_look = Some(switch_look(&kit));
-    // With animations off the kit keeps no springs of its own: switches, fields,
-    // menus, and dialogs land where they are put instead of settling there.
     if !animations {
         kit.motion.control = Spring::NONE;
         kit.motion.overlay = Spring::NONE;
@@ -94,18 +81,10 @@ pub fn kit(colors: Palette, theme: Theme, animations: bool) -> kit::Kit {
     kit
 }
 
-/// How far a page scroll bar keeps its thumb from the viewport's end edge, and
-/// from its top and bottom.
 pub(crate) const SCROLL_BAR_GAP: f32 = 8.0;
 
-/// How wide a panel bar's strip is, then its thumb at rest and under the
-/// pointer. `ScrollBarStyle` exposes no getter for the kit's own, so these
-/// restate them: 14, 6, and 10 points.
 const PANEL_SCROLL_BAR: (f32, f32, f32) = (14.0, 6.0, 10.0);
 
-/// The bar an overflowing viewport scrolls behind: up rather than an overlay
-/// that fades out after the last scroll, its thumb reading 3:1 against the fill
-/// it scrolls over in either appearance.
 fn scroll_bar(kit: &kit::Kit, colors: Palette) -> kit::ScrollBarStyle {
     kit::ScrollBarStyle::from_kit(kit)
         .always_visible()
@@ -113,7 +92,6 @@ fn scroll_bar(kit: &kit::Kit, colors: Palette) -> kit::ScrollBarStyle {
         .thumb_hover(colors.mauve)
 }
 
-/// The bar a page scrolls behind, clear of the window's end edge.
 #[must_use]
 pub(crate) fn page_scroll_bar(
     kit: &kit::Kit,
@@ -124,30 +102,21 @@ pub(crate) fn page_scroll_bar(
         .track_offset(0.0, SCROLL_BAR_GAP)
 }
 
-/// The bar a rounded panel scrolls behind: flush against the panel's rim, which
-/// keeps its one point to itself, and shaped at both ends by the panel's own
-/// rounding.
 pub(crate) fn panel_scroll_bar(
     kit: &kit::Kit,
     colors: Palette,
 ) -> kit::ScrollBarStyle {
     let (strip, thumb, hover) = PANEL_SCROLL_BAR;
     scroll_bar(kit, colors)
-        // `webkit_parts` is the only builder that clears the thumb's gap from
-        // the strip's edge, which is what holds it off the rim.
         .webkit_parts(strip, 0.0, 0.0)
         .width(thumb)
         .hover_width(hover)
         .track_offset(0.0, BORDER_WIDTH)
 }
 
-/// Seconds the pointer rests before the first tooltip appears.
 pub(crate) const TOOLTIP_DELAY: f64 = 0.25;
-/// Seconds after a tooltip closes during which moving to another shows it at once.
 pub(crate) const TOOLTIP_SWITCH_DELAY: f64 = 0.5;
 
-/// Shared tooltip look. The first hover waits, moving between help targets does
-/// not, and tooltips appear and disappear without a fade.
 #[must_use]
 pub fn tooltip_look(colors: Palette, theme: Theme) -> HelpLook {
     HelpLook::system(theme.is_dark())

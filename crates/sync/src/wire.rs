@@ -4,11 +4,8 @@ use serde::Serialize;
 use std::io::Read;
 use zstd::stream;
 
-/// `AnkiWeb` rejects uploads at or above 300 MiB.
 pub const MAX_COLLECTION_BYTES: u64 = 300 * 1024 * 1024;
 pub const SYNC_VERSION: u8 = 11;
-/// Bytes reserved up front for a decoded payload, so a lying size header
-/// cannot force a large allocation.
 const DECODE_RESERVE_BYTES: u64 = 8 * 1024 * 1024;
 
 pub fn frame(bytes: &[u8]) -> Result<Vec<u8>> {

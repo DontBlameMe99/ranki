@@ -1,5 +1,3 @@
-//! Reading and merging the cards and review log of an incoming collection.
-
 use std::collections::BTreeSet;
 use std::collections::HashSet;
 
@@ -236,8 +234,6 @@ type CardInsert = (
     String,
 );
 
-/// Inserts collected cards with one cached statement. Measured
-/// slower as multi-row VALUES on CI runners, so rows stay single.
 fn flush_card_inserts(
     transaction: &Transaction<'_>,
     pending: &mut Vec<CardInsert>,

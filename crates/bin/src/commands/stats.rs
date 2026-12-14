@@ -1,5 +1,3 @@
-//! Per-deck card counts.
-
 use ranki_model::Store;
 use ranki_storage::Collection;
 use serde_json::json;

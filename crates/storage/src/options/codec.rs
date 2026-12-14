@@ -1,5 +1,3 @@
-//! Reading and writing the scalar values stored in deck options.
-
 use crate::anki;
 use crate::conn::invalid;
 use ranki_model::StoreError;

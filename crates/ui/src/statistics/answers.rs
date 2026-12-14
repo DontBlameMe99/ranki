@@ -1,6 +1,3 @@
-//! Answers card: how the window's reviews were graded, overall and by the state
-//! the card was in.
-
 use crate::components::Tip;
 use rune::{El, col, el, row, text};
 
@@ -15,9 +12,7 @@ use super::{State, card, grouped, label};
 use crate::theme::Pad;
 use crate::theme::Space;
 
-/// Rating labels in log order: `Again`, `Hard`, `Good`, `Easy`.
 const RATINGS: [&str; 4] = ["Again", "Hard", "Good", "Easy"];
-/// What each rating asks the scheduler for, for the legend's tooltips.
 const RATING_HELP: [&str; 4] = [
     "Forgot the card. It comes back in its relearning step.",
     "Recalled it with effort. The next interval grows a little.",
@@ -26,8 +21,6 @@ const RATING_HELP: [&str; 4] = [
 ];
 const ANSWER_BAR_HEIGHT: f32 = 22.0;
 const STATE_BAR_HEIGHT: f32 = 12.0;
-/// Room the count beside a state row keeps, enough for one up to the millions,
-/// so every row's bar ends on the same edge.
 const COUNT_COLUMN: f32 = 56.0;
 
 impl State {
@@ -80,7 +73,6 @@ impl State {
     }
 }
 
-/// A stacked bar of the four ratings, sharing `total` answers.
 #[expect(
     clippy::too_many_arguments,
     reason = "a mix bar is its key, counts, total, and height"
@@ -160,7 +152,6 @@ fn legend(state: &AppState, percents: &[usize; 4], total: usize) -> El {
     items
 }
 
-/// One card state's own mix, named and counted beside its bar.
 #[expect(
     clippy::too_many_arguments,
     reason = "a state row needs its state, name, counts, and ink"
@@ -201,10 +192,6 @@ fn state_row(
         )
 }
 
-/// The four ratings as whole percents, adding up to 100.
-///
-/// Rounding each share down on its own leaves the legend a point or two short,
-/// so the leftover points go to the largest remainders.
 fn shares(ratings: &[usize; 4], total: usize) -> [usize; 4] {
     let mut percents = [0_usize; 4];
     if total == 0 {
@@ -239,7 +226,6 @@ fn shares(ratings: &[usize; 4], total: usize) -> [usize; 4] {
     percents
 }
 
-/// The share that was not `Again`, as the card header reads it.
 fn correct(percents: &[usize; 4], total: usize) -> String {
     if total == 0 {
         return String::from("\u{2013}");
@@ -247,12 +233,4 @@ fn correct(percents: &[usize; 4], total: usize) -> String {
     let again = percents.first().copied().unwrap_or_default();
     let percent = 100_usize.saturating_sub(again);
     format!("{percent}%")
-}
-
-#[cfg(test)]
-mod tests {
-
-    // 9313397a: rounding each share down left the legend at 98 or 99, so
-    // the leftover points go to the largest remainders and the whole
-    // always adds up to 100.
 }

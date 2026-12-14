@@ -1,5 +1,3 @@
-//! Image occlusion note creation and the mask geometry behind it.
-
 use ranki_model::Id;
 use ranki_model::MathSyntax;
 use ranki_model::NewNote;
@@ -27,7 +25,6 @@ use crate::store::find_model_by_id;
 use crate::store::resolve_deck_ref;
 use crate::store::resolve_model_name;
 
-/// `--rect`/`--ellipse` coordinates: normalized, comma separated.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MaskRect {
     pub left: f32,
@@ -67,7 +64,6 @@ pub fn parse_rect(value: &str) -> Result<MaskRect, String> {
     })
 }
 
-/// Rectangles first, then ellipses, in the order the flags were given.
 pub fn shapes(rects: &[MaskRect], ellipses: &[MaskRect]) -> Vec<OcclusionMask> {
     let build = |rect: &MaskRect, shape: ShapeKind| OcclusionMask {
         shape,
@@ -149,9 +145,6 @@ fn stage_image_temp(
     let mut source = fs::File::open(image)?;
     let mut builder = tempfile::Builder::new();
     builder.prefix(".ranki-media-").suffix(".tmp");
-    // The copy that publishes the image gives it the staged file's mode, so
-    // the staged file is created with the mode a plain create would have, less
-    // the umask.
     #[cfg(unix)]
     builder.permissions(fs::Permissions::from_mode(0o666));
     let mut staged = builder.tempfile_in(media_dir)?;
@@ -231,7 +224,6 @@ pub fn add_image_occlusion(
         let ids = collection.add_note(&note)?;
         Ok(ids)
     })();
-    // The staged copy is deleted here whether or not the note was added.
     drop(staged);
     let ids = match result {
         Ok(ids) => ids,

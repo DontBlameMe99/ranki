@@ -1,5 +1,3 @@
-//! Forecast card: the cards coming due over the chosen range.
-
 use rune::El;
 
 use crate::{
@@ -86,7 +84,6 @@ impl State {
             )
         }
     }
-    /// The days one bar covers, for its accessible name.
     fn bar_span(&self, due: &DueBar) -> String {
         if due.is_day() {
             return short_date(due.first_day, self.collection_start);
@@ -111,7 +108,6 @@ fn forecast_label(state: &State, due: &DueBar, done: usize) -> String {
     }
 }
 
-/// The bar's colour: today stands out from the rest of the horizon.
 const fn due_hue(due: &DueBar, index: usize, colors: Palette) -> rune::Color {
     if due.is_day() && index == 0 {
         colors.peach
@@ -120,12 +116,10 @@ const fn due_hue(due: &DueBar, index: usize, colors: Palette) -> rune::Color {
     }
 }
 
-/// The done count one bar carries: only today's bar carries it.
 const fn done_for(index: usize, done_today: usize) -> usize {
     if index == 0 { done_today } else { 0 }
 }
 
-/// The count today's bar shows: what is still due plus what is already done.
 const fn shown(due: &DueBar, index: usize, done_today: usize) -> usize {
     due.due.saturating_add(done_for(index, done_today))
 }

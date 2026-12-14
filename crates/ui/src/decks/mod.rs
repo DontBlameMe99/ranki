@@ -1,4 +1,3 @@
-//! Decks screen: due summary, forecast, and the deck table.
 #![expect(
     clippy::absolute_paths,
     clippy::excessive_nesting,

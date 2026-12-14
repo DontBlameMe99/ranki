@@ -1,10 +1,7 @@
-//! Deck tree: folds stored deck paths into rows with rolled-up totals.
-
 use std::collections::{HashMap, HashSet};
 
 use ranki_model::{Deck, DeckStats, Id};
 
-/// One explicit deck-table row, including virtual `A::B` parents.
 #[derive(Clone, Debug)]
 pub(super) struct DeckRow {
     pub(super) id: Option<Id>,
@@ -191,8 +188,6 @@ pub(super) const fn due_total(stats: DeckStats) -> usize {
         .saturating_add(stats.review_cards)
 }
 
-/// Shortest a forecast bar gets, so a day with nothing due keeps its stub.
-/// Tracks `statistics::chart::MIN_BAR`, the stub the statistics charts use.
 const FORECAST_STUB: f32 = 5.0;
 
 #[expect(
@@ -203,8 +198,6 @@ pub(super) fn forecast_height(count: usize) -> f32 {
     (count.saturating_mul(6).min(126) as f32).max(FORECAST_STUB)
 }
 
-/// Splits one bar into the height still due and the height already done today,
-/// keeping the pair summing to the bar for their total.
 #[expect(
     clippy::cast_precision_loss,
     reason = "forecast bar heights fit in f32"

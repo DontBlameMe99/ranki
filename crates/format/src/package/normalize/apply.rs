@@ -1,5 +1,3 @@
-//! Rewriting an export snapshot into Anki's canonical form.
-
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
@@ -152,8 +150,6 @@ fn remove_system_tags(connection: &Connection) -> Result<(), FormatError> {
     Ok(())
 }
 
-/// The parsed decks document from normalization and the text now in
-/// `col`, threaded into pruning so the document parses once per export.
 type DecksState = Option<(Value, String)>;
 
 #[expect(
@@ -335,8 +331,6 @@ fn add_parent_decks(
     }
 }
 
-/// Prunes the threaded decks document to `decks`, writes it back when
-/// it changed, and returns the deck-config ids the retained decks use.
 fn prune_decks_value(
     connection: &Connection,
     decks_state: &mut DecksState,

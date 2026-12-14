@@ -1,5 +1,3 @@
-//! Shared fixtures for the connect server tests.
-
 use std::path::Path;
 
 use ranki_core::FsrsScheduler;

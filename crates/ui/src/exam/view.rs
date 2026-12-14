@@ -1,5 +1,3 @@
-//! Exam date dialog layout: fields, the preview block, and the footer.
-
 use crate::components::Tip;
 use ranki_model::ExamPlan;
 use ranki_model::ExamStatus;
@@ -266,9 +264,6 @@ fn stat_row(
         )
 }
 
-/// Why Save stays blocked for a projection that cannot fit, in plain words.
-/// A feasible plan, or a preview with no usable projection yet, blocks
-/// nothing and the footer keeps its enabled Save.
 pub(super) fn blocked_reason(preview: Option<&ExamStatus>) -> Option<String> {
     let status = preview?;
     if status.projection.feasible() {

@@ -127,7 +127,6 @@ fn new_card_good_uses_the_next_learning_step() {
     assert_eq!(second.card.card_type, CardType::Review);
     assert_eq!(second.revlog.last_interval, -600);
     {
-        // Again on a review card lapses into relearning.
         let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
         let decision = scheduler.schedule(
             &reviewed_fsrs_card(),
@@ -205,7 +204,6 @@ fn schedule_keeps_persisted_card_data_bytes() {
         assert_eq!(decision.card.data, expected);
     }
     {
-        // Non-object payloads survive a grade too, wrapped once.
         let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
         for (raw, kept) in [
             ("not json", serde_json::json!("not json")),
@@ -303,8 +301,6 @@ fn timing_matches_anki_vectors() {
             .timestamp()
     );
     {
-        // Packed learning steps decode: two steps left stay learning on
-        // Good, one step graduates to review.
         let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
         let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
         let card = |left| Card {
@@ -375,7 +371,6 @@ fn fsrs_parameters_are_clipped_like_fsrs_rs() {
     assert_eq!(weights[19], 0.0);
     assert_eq!(weights[20], 0.1542);
     assert_eq!(params.clone().with_decay(5.0).decay(), 0.1542);
-    // Initial stabilities clip at the crate's 100, not the interval ceiling.
     let mut high = ANKI_DEFAULT_PARAMS;
     high[0] = 1_000.0;
     let clipped = FsrsParams::from_slice(&high).unwrap_or_default();
@@ -389,8 +384,6 @@ fn stored_difficulty(data: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Memory states Anki 26.9.4 writes for a review card with `s=10, d=5`,
-/// for a same-day answer and for one eight days later.
 #[test]
 fn fsrs_answers_match_anki_memory_states() {
     let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
@@ -430,13 +423,10 @@ fn reschedule_recomputes_due_from_the_last_review() {
     assert_eq!(decision.revlog.interval, 1);
     assert_eq!(decision.revlog.last_interval, 10);
     assert_ne!(at_preset.map_or(0, |item| item.card.due), decision.card.due);
-    // The last review day is twenty days before the timing day count.
     let last_day = i64::from(timing.days_elapsed).saturating_sub(20);
     assert_eq!(decision.card.due, last_day.saturating_add(1));
     assert_eq!(stored_stability(&decision.card.data), 10.0);
     {
-        // Cards without memory state, and cards already stamped with this
-        // retention and decay, are skipped.
         let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
         let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.99));
         assert!(
@@ -462,10 +452,6 @@ fn reschedule_recomputes_due_from_the_last_review() {
         );
     }
 }
-
-// Property tests over the scheduling rules the fix history pinned by
-// example: button order and fuzz (88ab6bd8), relearning graduation
-// (d2bdd4e0), preview delay fuzz (d5349b4e), interval bounds (e21a5f94).
 
 use proptest::prelude::*;
 

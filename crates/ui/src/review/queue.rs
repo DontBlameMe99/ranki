@@ -1,5 +1,3 @@
-//! Session queue: pending learning steps and the next card to put on stage.
-
 use std::collections::{HashMap, VecDeque};
 
 use ranki_model::{Card, CardQueue, DeckSteps, Id};
@@ -15,7 +13,6 @@ use super::{
     progress::{card_weight, progress_fraction},
 };
 
-/// Splits the due cards into the queue and the pending learning steps.
 pub(super) fn seed_session(state: &mut AppState, cards: Vec<Card>) {
     let mut per_deck: HashMap<Id, DeckSteps> = HashMap::new();
     for card in &cards {
@@ -35,13 +32,10 @@ pub(super) fn seed_session(state: &mut AppState, cards: Vec<Card>) {
     }
 }
 
-/// The learning and relearning steps a deck walks its cards through.
 fn deck_steps(state: &AppState, deck_id: Id) -> DeckSteps {
     state.store.deck_steps(deck_id).unwrap_or_default()
 }
 
-/// Learning steps and preview repeats both wait for their delay, then come
-/// back inside the same session.
 pub const fn waits_in_session(queue: CardQueue) -> bool {
     matches!(queue, CardQueue::Learning | CardQueue::Preview)
 }
@@ -56,7 +50,6 @@ pub(super) fn insert_pending(pending: &mut VecDeque<Card>, card: Card) {
     pending.insert(index, card);
 }
 
-/// Puts a graded learning card back into this session's pending steps.
 pub(super) fn requeue_learning(state: &mut AppState, mut card: Card) {
     let cutoff = now_secs().saturating_add(
         state.review.learn_ahead_secs.unwrap_or(LEARN_AHEAD_SECS),
@@ -98,7 +91,6 @@ fn take_learning_card(state: &mut AppState, cutoff: i64) -> bool {
     true
 }
 
-/// Puts the next due card on the stage, or reports that the session is empty.
 #[expect(
     clippy::excessive_nesting,
     reason = "queue selection mirrors the old Anki dispatcher"

@@ -1,5 +1,3 @@
-//! Sync transports: the lazily built HTTP client and the adapters over it.
-
 use std::time::Duration;
 
 use ranki_sync::HttpTransport;
@@ -8,7 +6,6 @@ use ranki_sync::SyncResponse;
 use ranki_sync::SyncTransport;
 use ranki_sync::TransportConfig;
 
-/// Transport that builds its HTTP client on the first sync request.
 pub(crate) struct LazyTransport<T> {
     factory: Box<dyn FnMut() -> T + Send>,
     transport: Option<T>,
@@ -33,7 +30,6 @@ impl<T> LazyTransport<T> {
     }
 }
 
-/// HTTP transport with the configured retry settings, built lazily.
 #[must_use]
 pub(crate) fn lazy_http_transport(
     settings: &ranki_model::Settings,
@@ -87,7 +83,6 @@ impl<T: SyncTransport> SyncTransport for LazyTransport<T> {
     }
 }
 
-/// Adapts an injected transport to the generic sync client.
 pub(crate) struct TransportRef<'a>(pub &'a mut dyn SyncTransport);
 
 impl SyncTransport for TransportRef<'_> {

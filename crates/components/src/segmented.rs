@@ -1,10 +1,3 @@
-//! A row of mutually exclusive options whose selected pill slides to the pick.
-//!
-//! The kit's segmented control sets its pill inside a groove and rims the pill
-//! itself, so a selected segment reads as a second border inside the track's.
-//! Here the pill fills the box inside the track's one rim, so the selected
-//! segment and the track share an edge.
-
 use std::sync::Arc;
 
 use ranki_motion::{animations, land};
@@ -17,14 +10,11 @@ use crate::theme::{
     Bordered, Palette, Rounding, TEXT_CAPTION, blend, control_border, muted_ink,
 };
 
-/// The track's height, on the same 50 point line as the kit's controls.
 const HEIGHT: f32 = 50.0;
-/// Room left and right of a segment's label.
 const PADDING_X: Space = Space::units(5);
 
 type Pick<S> = dyn Fn(&mut S, usize, &mut Tx) + 'static;
 
-/// A radio group with one focusable segment per label.
 pub struct Segmented<S: 'static> {
     key: &'static str,
     name: &'static str,
@@ -34,8 +24,6 @@ pub struct Segmented<S: 'static> {
 }
 
 impl<S: 'static> Segmented<S> {
-    /// A group keyed `key` and named `name` for assistive technology, with the
-    /// label at `selected` picked.
     #[expect(
         clippy::too_many_arguments,
         reason = "a group is its key, name, labels, and pick"
@@ -59,7 +47,6 @@ impl<S: 'static> Segmented<S> {
         }
     }
 
-    /// Runs when a segment is picked, with the label's index.
     #[must_use]
     pub fn on_pick(
         mut self,
@@ -69,9 +56,6 @@ impl<S: 'static> Segmented<S> {
         self
     }
 
-    /// The track, its pill, and its segments. The pill carries from one
-    /// segment to the next on the app's settle animation, or at once when
-    /// animations are off.
     #[expect(
         clippy::excessive_nesting,
         reason = "a segment is its row, its ink, and its states in one chain"
@@ -134,8 +118,6 @@ impl<S: 'static> Segmented<S> {
                         .help_when_truncated(label.clone())
                         .a11y_hidden(),
                 );
-            // A pointer light stays under the pill's surface0, so a hovered
-            // label never reads as the picked one.
             if !picked {
                 let hover = blend(colors.mantle, colors.surface0, 0.5);
                 segment = pointer::land_press(

@@ -1,6 +1,3 @@
-//! Card media: the markup that places a file, and the import into the
-//! collection media directory those files live in.
-
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -8,10 +5,8 @@ use std::path::Path;
 
 use crate::occlusion::{IMAGE_EXTENSIONS, image_field, is_image_name};
 
-/// Extensions the player decodes, so these are the ones the picker offers.
 pub const SOUND_EXTENSIONS: [&str; 5] = ["mp3", "wav", "flac", "ogg", "oga"];
 
-/// True for file names the player reads as sound.
 #[must_use]
 pub fn is_sound_name(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, extension)| {
@@ -21,13 +16,11 @@ pub fn is_sound_name(name: &str) -> bool {
     })
 }
 
-/// Anki's sound markup for a stored file name.
 #[must_use]
 pub fn sound_field(name: &str) -> String {
     format!("[sound:{name}]")
 }
 
-/// The markup that places a stored file in a field.
 #[must_use]
 pub fn media_field(name: &str) -> String {
     if is_image_name(name) {
@@ -37,12 +30,6 @@ pub fn media_field(name: &str) -> String {
     }
 }
 
-/// Copies any card media file into the collection media directory.
-///
-/// # Errors
-///
-/// Returns an error for a missing, unsupported, or unsafe file name, or when
-/// the copy into `media_dir` fails.
 pub fn import_media(source: &Path, media_dir: &Path) -> io::Result<String> {
     import(
         source,
@@ -52,7 +39,6 @@ pub fn import_media(source: &Path, media_dir: &Path) -> io::Result<String> {
     )
 }
 
-/// The extensions card media may use, images first.
 #[must_use]
 pub fn media_extensions() -> Vec<&'static str> {
     IMAGE_EXTENSIONS
@@ -62,12 +48,6 @@ pub fn media_extensions() -> Vec<&'static str> {
         .collect()
 }
 
-/// Copies `source` into `media_dir` when its extension is one of `extensions`,
-/// and returns the stored name.
-///
-/// An existing name gets a numeric suffix so uploads never overwrite media.
-/// A sound name may not hold brackets, because `[sound:...]` ends at the first
-/// one, so only sounds are refused for them.
 #[expect(
     clippy::too_many_arguments,
     reason = "a copy needs its source, its target, what it takes, and how to say no"

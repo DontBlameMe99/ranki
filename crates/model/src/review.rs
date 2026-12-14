@@ -1,5 +1,3 @@
-//! Review history: the records one answer writes, and the streak they feed.
-
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
@@ -79,34 +77,24 @@ pub struct RevLog {
     pub interval: i32,
     pub last_interval: i32,
     pub factor: u32,
-    /// Milliseconds spent on the review.
     pub time_ms: u32,
     pub kind: RevLogKind,
 }
 
-/// A card after scheduling, ready to be persisted together with its log entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReviewDecision {
     pub card: Card,
     pub revlog: RevLog,
-    /// Card modification stamp the decision was computed from.
     pub expected_modified: i64,
-    /// Card sync revision the decision was computed from.
     pub expected_usn: i32,
 }
 
-/// Result of persisting one review.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AppliedReview {
     pub log_id: Id,
     pub leech_tag_added: bool,
 }
 
-/// Counts the current review streak using the same due-day rules on every UI.
-///
-/// A day with nothing due does not add to the streak or end it. An unanswered
-/// day with a due card ends it. Today is not counted against the streak because
-/// it may still be in progress.
 #[must_use]
 pub fn review_streak(
     history: &[RevLog],
@@ -126,10 +114,6 @@ pub fn review_streak(
     streak_days(&reviewed, &due_ranges(history, &day_of, today), today)
 }
 
-/// Spans where at least one card was due, rebuilt from the review log. An
-/// answer makes its card due `interval` days later, and the card stays due until
-/// the next answer. Learning intervals are seconds, so those cards only fall due
-/// again on the day they were answered.
 fn due_ranges(
     history: &[RevLog],
     day_of: &impl Fn(i64) -> i64,

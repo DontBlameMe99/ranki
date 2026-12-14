@@ -1,17 +1,13 @@
-//! Shared test helper for the command line parser.
-
 use std::path::Path;
 
 use clap::Parser;
 
 use crate::cli::Cli;
 
-/// Parses an argument list the way `main` does, panicking on a parse error.
 pub fn parse(args: &[&str]) -> Cli {
     Cli::try_parse_from(args).unwrap_or_else(|error| panic!("{error}"))
 }
 
-/// Creates a one-note collection at `path` for package restore tests.
 pub fn seeded_package_source(path: &Path) {
     use ranki_model::Store as _;
 

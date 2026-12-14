@@ -1,5 +1,3 @@
-//! Review trends card: reviews per day, week, or month over the chosen range.
-
 use rune::El;
 
 use crate::app::State as AppState;
@@ -53,7 +51,6 @@ impl State {
         .child(bars)
     }
 
-    /// The days one bar covers, for its accessible name.
     fn bucket_span(&self, bucket: &TrendBucket) -> String {
         if bucket.first_day == bucket.last_day {
             return short_date(bucket.first_day, self.collection_start);

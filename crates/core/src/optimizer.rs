@@ -1,19 +1,6 @@
-//! FSRS optimizer and auto-optimization trigger policy.
-//!
-//! Anki only optimizes when the user opens deck options and clicks Optimize.
-//! Ranki deliberately simplifies this: auto optimization runs on session
-//! start, import and sync once 30 days and 1000 reviews have passed since the
-//! last run, with at least 64 usable items and no run already in progress.
-//!
-//! The fitter follows fsrs-rs 6.6.2 training defaults: 8 epochs, batch 512,
-//! seed 2023, learning rate 4e-2 with cosine annealing, gamma 1.0, maximum
-//! sequence length 256, a 64-item floor and a 300-item health check. It fits
-//! `w0..w3` from review outcomes and keeps `w4..w20` unchanged.
-//!
-//! This is not Anki equivalent. There is no full 21-weight fit, short-term
-//! weight fit, recency weighting, time-series split or parameter clipper, and
-//! the health check uses in-sample metrics. Callers can replace [`optimize`]
-//! with `fsrs::compute_parameters` later without changing its interface.
+//! Unlike Anki's manual Optimize, Ranki auto-optimizes at session start, import, and sync
+//! when the trigger here allows. This is not an Anki-equivalent fit: w0..w3 only, with no
+//! short-term fit, recency weighting, split, or parameter clipper.
 
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
@@ -26,8 +13,6 @@ use ranki_model::{Rating, RevLogKind};
 use crate::fsrs::{ANKI_DEFAULT_PARAMS, FsrsParams};
 use crate::shared::f32_from_f64;
 
-/// Anki training epochs used by the pinned fsrs-rs version.
-/// Anki training epochs used by the pinned fsrs-rs version.
 const EPOCHS: u32 = 8;
 const BATCH_SIZE: usize = 512;
 const RANDOM_SEED: u64 = 2023;
@@ -42,26 +27,22 @@ const STABILITY_MIN: f64 = 0.001;
 const STABILITY_MAX: f64 = 100.0;
 const PROBABILITY_EPS: f64 = 1e-6;
 
-/// One review in a card history, in the order it was recorded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReviewRecord {
     pub card_id: i64,
     pub rating: Rating,
-    /// Whole days since the previous review of this card.
     pub elapsed_days: u32,
     pub kind: RevLogKind,
-    /// Review time in Unix milliseconds, from the log entry id.
+    /// Unix milliseconds, from the log entry id.
     pub review_ms: i64,
 }
 
-/// Input to [`optimize`]. Records need not be sorted by card.
 #[derive(Clone, Copy, Debug)]
 pub struct OptimizationInput<'records> {
     pub records: &'records [ReviewRecord],
     pub current_params: &'records FsrsParams,
 }
 
-/// Result of an optimization attempt. `params` stays unchanged on a no-op.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OptimizationReport {
     pub params: FsrsParams,
@@ -71,7 +52,6 @@ pub struct OptimizationReport {
     pub log_loss_after: f64,
 }
 
-/// State checked at session start, import and sync boundaries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OptimizationTrigger {
     pub days_since_last_optimization: u32,
@@ -80,15 +60,10 @@ pub struct OptimizationTrigger {
     pub optimization_running: bool,
 }
 
-/// Cheap day-gate precheck that needs no review log.
-///
-/// Callers use it to skip loading review history while the policy cannot fire
-/// yet. It is the day conjunct of [`should_auto_optimize`].
 #[must_use]
 pub const fn day_gate(today: u64, last_optimized: u64) -> bool {
     today.saturating_sub(last_optimized) >= AUTO_OPTIMIZE_MIN_DAYS as u64
 }
-/// Always-on auto-optimize policy, a deliberate simplification of Anki.
 #[must_use]
 pub const fn should_auto_optimize(trigger: OptimizationTrigger) -> bool {
     !trigger.optimization_running
@@ -97,7 +72,6 @@ pub const fn should_auto_optimize(trigger: OptimizationTrigger) -> bool {
         && trigger.usable_items >= MIN_TRAINING_ITEMS
 }
 
-/// Fits initial stabilities from review records without changing other weights.
 #[must_use]
 pub fn optimize(input: &OptimizationInput<'_>) -> OptimizationReport {
     let items = training_items(input.records);
@@ -260,7 +234,6 @@ fn batch_gradient(
         let ratio = factor * f64::from(item.elapsed_days) / stability;
         let loss_slope =
             -(actual / predicted - (1.0 - actual) / (1.0 - predicted));
-        // The slope is dR/d(ln S), the space the weights are fit in.
         let curve_slope = decay * predicted * ratio / (1.0 + ratio);
         if let Some(slot) = gradient.get_mut(index) {
             *slot += loss_slope * curve_slope;

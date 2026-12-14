@@ -1,5 +1,3 @@
-//! The bottom-right toast stack and its countdown bars.
-
 use crate::components::Tip;
 use crate::theme::Pad;
 use crate::theme::Space;
@@ -42,9 +40,6 @@ pub fn toasts(state: &AppState, _cx: &mut Cx<AppState>) -> El {
         .w(layout.width)
         .h(layout.height)
         .motion(spring);
-    // The shell lands an overlay's contents at once. A toast is the one overlay
-    // whose arrival is the point, so with animations on its cards keep their
-    // rise and fade. With them off the stack lands whole like every other.
     if animations {
         stack = stack.animated_changes();
     }
@@ -55,7 +50,6 @@ pub fn toasts(state: &AppState, _cx: &mut Cx<AppState>) -> El {
         .children(cards)
 }
 
-/// Measured positions of the collapsed or expanded cards.
 struct ToastLayout {
     width: f32,
     bottom: f32,
@@ -126,8 +120,6 @@ impl ToastLayout {
     }
 }
 
-/// Draws one card, with its tone icon, message, and countdown. The pointer on
-/// the card holds its countdown, and a press anywhere on it dismisses it.
 #[expect(
     clippy::too_many_arguments,
     reason = "a card needs state, its toast, its index, the stack layout, and motion, drawn in one chain"
@@ -158,8 +150,6 @@ fn toast_card(
     )]
     let fraction = left as f32;
     let bar_width = width * fraction;
-    // A held card shows its frozen remainder; releasing it starts the bar over
-    // from that remainder, so the countdown resumes where the hover stopped it.
     let counting = animations && index >= held;
     let tween = counting.then(|| progress_tween(state, seq, bar_width, left));
     let body = pointer::land_press(
@@ -222,8 +212,6 @@ fn toast_card(
         .child(hold_on_hover(body, seq))
 }
 
-/// The card wrapped so resting the pointer on it holds its countdown. The
-/// card's tip takes its hover callback for itself, so the hold sits here.
 fn hold_on_hover(body: El, seq: u64) -> El {
     el().on_hover_change(move |state: &mut AppState, inside, tx: &mut Tx| {
         if inside {
@@ -235,8 +223,6 @@ fn hold_on_hover(body: El, seq: u64) -> El {
     .child(body)
 }
 
-/// The dim track and the tone-colored countdown that drains along the card's
-/// bottom edge. The card rounds and clips both, so the ends stay inside it.
 #[expect(
     clippy::too_many_arguments,
     reason = "the bar needs its identity, track, fill, tone, and countdown"
@@ -263,8 +249,6 @@ fn toast_progress(
         .child(presented_fill)
 }
 
-/// Drops the countdown of every card that is gone or held, so a released card
-/// starts its bar over from the remainder it kept.
 fn prune_countdowns(state: &AppState, held: usize) {
     state.nav.progress.borrow_mut().retain(|seq, _| {
         state
@@ -275,8 +259,6 @@ fn prune_countdowns(state: &AppState, held: usize) {
     });
 }
 
-/// Keeps one countdown per counting message so the bar does not restart when
-/// the stack expands or another message arrives.
 #[expect(
     clippy::too_many_arguments,
     reason = "the bar needs the cache, its message, and the remainder it starts from"
@@ -302,8 +284,6 @@ fn progress_tween(
         .clone()
 }
 
-/// Estimated card height from wrapped message text. The icon, its gap, and the
-/// padding leave about 260 points for text at the default width.
 fn toast_height(text: &str, width: f32) -> f32 {
     let text_width = (width - 58.0).max(1.0);
     let per_line = if text_width >= 220.0 {

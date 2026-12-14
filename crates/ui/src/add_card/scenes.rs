@@ -1,5 +1,3 @@
-//! Headless scenes that seed the form for the reference artboards.
-
 use std::fs;
 
 use ranki_model::{
@@ -18,7 +16,6 @@ const SCENE_IMAGE_BYTES: &[u8] =
 
 const SCENE_IMAGE: &str = "memory-hierarchy.png";
 
-/// Seeds the cloze example used by the reference artboard and headless scene.
 pub fn seed_cloze_scene(state: &mut AppState) {
     if let Some((index, _)) =
         state.models.iter().enumerate().find(|(_, model)| {
@@ -44,7 +41,6 @@ pub fn seed_cloze_scene(state: &mut AppState) {
     update_preview(state);
 }
 
-/// Seeds an edited card whose question is long enough to overrun the header.
 pub fn seed_long_edit_scene(state: &mut AppState) {
     reset_draft(state);
     seed_cloze_scene(state);
@@ -60,7 +56,6 @@ pub fn seed_long_edit_scene(state: &mut AppState) {
     update_preview(state);
 }
 
-/// Seeds a Typst math draft for the reference artboard and headless scene.
 pub fn seed_typst_scene(state: &mut AppState) {
     if let Some((index, _)) =
         state.models.iter().enumerate().find(|(_, model)| {
@@ -89,7 +84,6 @@ pub fn seed_typst_scene(state: &mut AppState) {
     update_preview(state);
 }
 
-/// Seeds a Typst draft whose math never closes, to show the field error.
 pub fn seed_typst_error_scene(state: &mut AppState) {
     seed_typst_scene(state);
     if let Some(field) = state.add.fields.first_mut() {
@@ -100,8 +94,6 @@ pub fn seed_typst_error_scene(state: &mut AppState) {
     update_preview(state);
 }
 
-/// Opens a stored image-occlusion note and selects its label, so the scene
-/// shows the mask controls an edit offers.
 pub fn seed_edit_occlusion_scene(
     state: &mut AppState,
     card_id: Id,
@@ -117,7 +109,6 @@ pub fn seed_edit_occlusion_scene(
     occlusion.sync_label();
 }
 
-/// Seeds the image-occlusion example used by the reference artboard.
 pub fn seed_occlusion_scene(state: &mut AppState) {
     if let Some((index, _)) =
         state.models.iter().enumerate().find(|(_, model)| {
@@ -161,7 +152,6 @@ pub fn seed_occlusion_scene(state: &mut AppState) {
     update_preview(state);
 }
 
-/// Masks the occlusion scene draws: one per shape the editor supports.
 fn scene_masks() -> Vec<OcclusionMask> {
     let mut masks: Vec<OcclusionMask> = [223.0, 393.0, 563.0]
         .into_iter()

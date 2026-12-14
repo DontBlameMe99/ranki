@@ -1,5 +1,3 @@
-//! Deck packages: the `.apkg` import and export jobs run off the UI thread.
-
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, PoisonError},
@@ -115,12 +113,10 @@ pub(super) fn spawn_archive(state: &mut AppState, job: ArchiveJob) {
     }
 }
 
-/// Opens the export dialog for a deck, with Anki's two choices.
 pub(super) fn open_export(state: &mut AppState, id: Id) {
     state.decks_ui.export = Some(Export::new(id));
 }
 
-/// The export dialog: what the package carries, then where it goes.
 pub(super) fn export_dialog(
     state: &AppState,
     kit: &kit::Kit,
@@ -189,11 +185,8 @@ pub(super) fn export_dialog(
         .build(kit, layer);
 }
 
-/// Asks where the package goes and starts writing it.
 fn choose_destination(state: &mut AppState, tx: &mut Tx) {
     if state.import_running {
-        // Both jobs report through one slot, so a finished export would
-        // replace the import result the screen still has to adopt.
         state.toast(
             ToastKind::Error,
             "An import is running. Wait for it to finish.",
@@ -231,8 +224,6 @@ fn choose_destination(state: &mut AppState, tx: &mut Tx) {
                 return;
             }
         };
-        // A cancelled picker leaves the dialog open with the choices as they
-        // were.
         state.decks_ui.export = None;
         state.toast(ToastKind::Success, format!("Exporting {name}..."));
         spawn_archive(
@@ -249,7 +240,6 @@ fn choose_destination(state: &mut AppState, tx: &mut Tx) {
     });
 }
 
-/// The package choices the dialog asked for, on Anki's other defaults.
 fn package_options(export: Export) -> ranki_format::ExportOptions {
     ranki_format::ExportOptions {
         with_scheduling: export.with_scheduling,
@@ -258,7 +248,6 @@ fn package_options(export: Export) -> ranki_format::ExportOptions {
     }
 }
 
-/// Seeds the export dialog for the headless renderer.
 pub fn seed_scene(state: &mut AppState) {
     let deck = state
         .decks
@@ -352,7 +341,6 @@ pub(super) fn import_deck(state: &mut AppState, tx: &mut Tx) {
     });
 }
 
-/// The import dialog: what comes along, then the package starts merging.
 pub(super) fn import_dialog(
     state: &AppState,
     kit: &kit::Kit,
@@ -433,7 +421,6 @@ pub(super) fn import_dialog(
         .build(kit, layer);
 }
 
-/// Starts the merge with the choices the dialog asked for.
 fn start_import(state: &mut AppState) {
     let Some(import) = state.decks_ui.import.take() else {
         return;
@@ -458,7 +445,6 @@ fn start_import(state: &mut AppState) {
     );
 }
 
-/// The package choices the dialog asked for, on Anki's other defaults.
 fn import_options(import: &Import) -> ranki_format::ImportOptions {
     ranki_format::ImportOptions {
         with_scheduling: import.with_scheduling,
@@ -467,15 +453,10 @@ fn import_options(import: &Import) -> ranki_format::ImportOptions {
     }
 }
 
-/// Seeds the import dialog for the headless renderer.
 pub fn seed_import(state: &mut AppState) {
     state.decks_ui.import = Some(Import::new(PathBuf::from("shared.apkg")));
 }
 
-/// Whether the package merges instead of replacing the collection.
-///
-/// An unmarked package cannot be told apart from an Anki colpkg by its
-/// contents, so its extension decides, as it does for the command line.
 fn merges(kind: Option<ranki_format::PackageKind>, path: &Path) -> bool {
     match kind {
         Some(ranki_format::PackageKind::Apkg) => true,

@@ -11,7 +11,6 @@ use crate::FormatError;
 use crate::error::db_error;
 use crate::schema::ensure_parent;
 
-/// Anki's media database lives beside the media folder.
 pub fn media_db_path(media_dir: &Path) -> PathBuf {
     let name = media_dir
         .file_name()
@@ -64,10 +63,6 @@ pub fn record_media(
     Ok(())
 }
 
-/// Marks a file as deleted from `AnkiWeb`'s copy: a tombstone row has no
-/// checksum, mtime zero, and the dirty flag set, so the next media sync
-/// uploads the deletion. Written before the file moves, so a failed move
-/// leaves a tombstone the next scan repairs by rehashing the file.
 pub fn tombstone_media(path: &Path, name: &str) -> Result<(), FormatError> {
     let connection = open_with_schema(path)?;
     connection
@@ -83,8 +78,6 @@ pub fn tombstone_media(path: &Path, name: &str) -> Result<(), FormatError> {
     Ok(())
 }
 
-/// One media row as it stood before a file was trashed, so undoing the
-/// trash can put the row back instead of leaving the tombstone behind.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MediaRowBackup {
     pub csum: Option<String>,
@@ -92,8 +85,6 @@ pub struct MediaRowBackup {
     pub dirty: bool,
 }
 
-/// The recorded row for a file, or `None` when the database or the row is
-/// missing.
 pub fn media_row_backup(
     path: &Path,
     name: &str,
@@ -124,8 +115,6 @@ pub fn media_row_backup(
         .map_err(db_error("cannot read media row"))
 }
 
-/// Writes a backed up row back, or deletes the row when there was none
-/// before the file was trashed.
 pub fn restore_media_row(
     path: &Path,
     name: &str,
@@ -193,7 +182,6 @@ fn open_with_schema(path: &Path) -> Result<Connection, FormatError> {
     Ok(connection)
 }
 
-/// The recorded checksums, keyed by file name. A missing database reads as empty.
 pub fn media_checksums(
     path: &Path,
 ) -> Result<HashMap<String, String>, FormatError> {

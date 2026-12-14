@@ -1,6 +1,3 @@
-//! Background sync jobs: the worker thread, its runners, and the shared slot
-//! the thread publishes into.
-
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicBool};
 use std::thread;
@@ -18,8 +15,6 @@ use crate::app::State as AppState;
 
 use super::SyncActivity;
 
-/// Injectable collection sync runner, matching the old window's test seam.
-/// Injectable collection sync runner, matching the old window's test seam.
 pub type SyncRun = dyn Fn(
         &Path,
         &Path,
@@ -31,7 +26,6 @@ pub type SyncRun = dyn Fn(
     + Send
     + Sync;
 
-/// Injectable conflict resolution runner: replace one whole copy with the other.
 pub type ConflictRun = dyn Fn(
         &Path,
         &Path,
@@ -44,7 +38,6 @@ pub type ConflictRun = dyn Fn(
     + Send
     + Sync;
 
-/// Injectable media refresh runner. `None` keeps the full refresh behavior.
 pub type MediaRun = dyn Fn(
         &Path,
         &Path,
@@ -112,7 +105,6 @@ pub(super) enum JobResult {
     },
 }
 
-/// What a running job publishes for the window to read.
 #[derive(Default)]
 pub(super) struct Shared {
     pub(super) activity: Option<SyncActivity>,
@@ -122,7 +114,6 @@ pub(super) struct Shared {
     pub(super) cancel: Arc<AtomicBool>,
 }
 
-/// Poll interval while a background job runs.
 pub(super) const POLL_SECONDS: f64 = 0.1;
 
 pub(super) fn shared(lock: &Arc<Mutex<Shared>>) -> MutexGuard<'_, Shared> {
@@ -158,9 +149,7 @@ fn build_client(
     let mut client =
         SyncClient::new(transport, collection, media_dir, state_path)
             .map_err(|error| error.to_string())?;
-    // The window writes the collection on its own thread, so a download or
-    // merge is installed there: the modification check and the replacement run
-    // with no writer between them.
+    // Installed on the writer thread, so the modification check and the rename have no writer between them.
     client.stage_install();
     Ok(client)
 }
@@ -363,15 +352,12 @@ fn run_job(
     }
 }
 
-/// What a sync result gives the job and the frame.
 struct Split {
     result: Result<SyncOutcome, String>,
     media_usn: Option<i32>,
     staged: Option<StagedCollection>,
 }
 
-/// Splits a sync result into its outcome, the media USN, and the replacement
-/// the frame installs.
 fn split_sync(synced: Result<SyncedCollection, String>) -> Split {
     match synced {
         Ok(SyncedCollection {

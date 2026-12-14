@@ -9,10 +9,6 @@ use ranki_model::{
 };
 const I32_MAX_F32: f32 = 2_147_483_647.0;
 const I32_MIN_F32: f32 = -2_147_483_648.0;
-/// Anki's initial ease, in thousandths, for a card that graduates into review.
-///
-/// A deck preset's `initial_ease` defaults to this, and a store without a
-/// preset keeps it.
 pub const INITIAL_CARD_FACTOR: u32 = 2_500;
 
 pub struct ReviewContext<'card> {
@@ -27,15 +23,15 @@ pub struct ReviewOutcome {
     pub card_type: CardType,
     pub queue: CardQueue,
     pub due: i64,
-    /// Interval written to the card: days, or zero while learning.
+    /// Days, or zero while learning.
     pub card_interval: i32,
-    /// Interval written to the review log: days or negative seconds.
+    /// Days, or negative seconds while learning.
     pub interval: i32,
     pub lapses: u32,
     pub left: u32,
-    /// Ease factor written to the card, in thousandths.
+    /// Ease factor, in thousandths.
     pub card_factor: u32,
-    /// Difficulty factor written to the review log, in thousandths.
+    /// Difficulty factor, in thousandths.
     pub revlog_factor: u32,
     pub data: String,
     pub kind: RevLogKind,
@@ -46,7 +42,7 @@ pub struct StepConfig<'steps> {
     pub steps: &'steps [u32],
     pub relearning: bool,
     pub graduation_interval: i32,
-    /// Ease a graduating card takes, in thousandths.
+    /// In thousandths.
     pub initial_ease: u32,
     pub card_factor: u32,
     pub revlog_factor: u32,
@@ -55,7 +51,6 @@ pub struct StepConfig<'steps> {
 
 #[derive(Clone, Copy)]
 pub struct FuzzInput {
-    /// Raw, unrounded interval in days.
     pub interval: f32,
     pub minimum: u32,
     pub maximum: u32,
@@ -64,12 +59,10 @@ pub struct FuzzInput {
     pub enabled: bool,
 }
 
-/// Suspended, buried and preview cards cannot be answered.
 pub const fn is_schedulable(card: &Card) -> bool {
     card.queue.is_due()
 }
 
-/// Converts Anki's packed `left` value into a step count.
 pub fn remaining_steps(left: u32, total: usize) -> usize {
     let cap = u32::try_from(total).unwrap_or(u32::MAX);
     usize::try_from((left % 1_000).min(cap)).unwrap_or(total)
@@ -111,8 +104,7 @@ fn first_step_hard_delay(steps: &[u32]) -> Option<u32> {
     let seconds = if let Some(second) = steps.get(1) {
         half_sum(u64::from(first), u64::from(*second))?
     } else {
-        // Cap in u64 before casting back. Casting the 1.5x average to u32
-        // first fails above u32::MAX / 1.5 and would graduate the card.
+        // Cap in u64 before casting back: a u32 cast first would fail above u32::MAX / 1.5 and graduate the card.
         let half = u64::from(first).saturating_mul(3) / 2;
         let capped = half.min(u64::from(first).saturating_add(86_400));
         u32::try_from(capped).unwrap_or(u32::MAX)
@@ -120,7 +112,6 @@ fn first_step_hard_delay(steps: &[u32]) -> Option<u32> {
     Some(maybe_round_in_days(seconds))
 }
 
-/// `None` graduates the card; `Some` keeps it in a learning step.
 pub fn step_delay_seconds(
     steps: &[u32],
     remaining: usize,
@@ -155,7 +146,6 @@ fn current_step_seconds(steps: &[u32], remaining: usize) -> u32 {
     steps.get(index).copied().unwrap_or(0)
 }
 
-/// Adds Anki's intraday learning fuzz to a step delay.
 #[must_use]
 pub fn learning_delay_with_fuzz(card_id: i64, reps: u32, seconds: u32) -> u32 {
     if cfg!(test) {
@@ -164,9 +154,6 @@ pub fn learning_delay_with_fuzz(card_id: i64, reps: u32, seconds: u32) -> u32 {
     fuzzed_learning_delay(fuzz_seed(card_id, reps), seconds)
 }
 
-/// Anki's intraday learning fuzz for one seed.
-///
-/// Adds up to 25% to the delay, but no more than five minutes.
 #[must_use]
 pub fn fuzzed_learning_delay(seed: u64, seconds: u32) -> u32 {
     let extra = as_u32(
@@ -186,9 +173,7 @@ pub fn review_kind(ctx: &ReviewContext<'_>) -> RevLogKind {
     match ctx.card.card_type {
         CardType::New | CardType::Learning => RevLogKind::Learn,
         CardType::Relearning => RevLogKind::Relearn,
-        // Anki measures lateness against the due the card carries, and a
-        // gathered card carries its home due in `original_due`. Answering it
-        // ahead of that due is a cram answer, not a review.
+        // Lateness is measured against original_due for gathered cards; answering ahead of it is a cram answer, not a review.
         CardType::Review
             if ctx.card.original_deck_id != 0
                 && ctx.card.original_due
@@ -216,7 +201,6 @@ fn current_last_interval(
     }
 }
 
-/// Converts a seconds-based learning interval into Anki's queue and due value.
 #[expect(
     clippy::integer_division,
     reason = "Anki converts learning seconds to whole day numbers"
@@ -306,8 +290,6 @@ pub fn step_outcome(
             interval: config.graduation_interval,
             lapses: 0,
             left: 0,
-            // A card that graduates into review takes the preset's starting
-            // ease, while a relearning card keeps the ease it already had.
             card_factor: if config.relearning {
                 config.card_factor
             } else {
@@ -321,7 +303,6 @@ pub fn step_outcome(
     }
 }
 
-/// Legacy decision for a card that cannot be answered.
 #[must_use]
 pub fn unchanged(ctx: &ReviewContext<'_>) -> ReviewDecision {
     let mut card = ctx.card.clone();
@@ -413,7 +394,6 @@ pub const fn f32_from_f64(value: f64) -> f32 {
     value as f32
 }
 
-/// Anki's fuzz seed for one card at one number of reps.
 pub fn fuzz_seed(card_id: i64, reps: u32) -> u64 {
     u64::from_be_bytes(card_id.to_be_bytes()).wrapping_add(u64::from(reps))
 }
@@ -426,7 +406,6 @@ pub fn as_f32_u32(value: u32) -> f32 {
     as_f32(i32::try_from(value).unwrap_or(i32::MAX))
 }
 
-/// Anki's lower bound for a review interval, derived from its previous due day.
 #[must_use]
 pub fn minimum_review_fuzz_interval(
     interval: f32,
@@ -465,7 +444,6 @@ fn fuzz_bounds(interval: f32, minimum: u32, maximum: u32) -> (u32, u32) {
     (lower, upper)
 }
 
-/// Applies Anki's review fuzz to a raw interval, using a deterministic factor.
 #[must_use]
 pub fn fuzz_interval(input: FuzzInput) -> i32 {
     let maximum = input.maximum.max(1);
@@ -479,15 +457,13 @@ pub fn fuzz_interval(input: FuzzInput) -> i32 {
     }
     let (lower, upper) = fuzz_bounds(raw, minimum, maximum);
     let seed = fuzz_seed(input.card_id, input.reps);
-    // The factor is a pure function of the seed, so draw it per call. A
-    // cache keyed by seed grows by one entry per answered review forever.
+    // A cache keyed by seed would grow by one entry per answered review forever.
     let factor = StdRng::seed_from_u64(seed).random_range(0.0..1.0);
     let span = as_f32_u32(upper.saturating_sub(lower).saturating_add(1));
     let picked = (as_f32_u32(lower) + factor * span).floor();
     i32::try_from(as_u32(picked).clamp(minimum, maximum)).unwrap_or(i32::MAX)
 }
 
-/// The day range Anki's fuzz picks from, clamped to `minimum` and `maximum`.
 #[must_use]
 pub fn fuzz_window(interval: f32, minimum: u32, maximum: u32) -> (u32, u32) {
     let top = maximum.max(1);

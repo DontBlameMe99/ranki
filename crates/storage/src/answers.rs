@@ -1,5 +1,3 @@
-//! Card row, review log, leech and counter writes for a graded answer.
-
 use crate::anki;
 use crate::col::next_stamp;
 use crate::col::read_stamps;
@@ -50,10 +48,6 @@ pub fn card_revision(
         .map_err(backend)
 }
 
-/// Whether a deck id names a deck in the collection's active layout.
-///
-/// Reading the id sets here keeps a card whose deck was deleted since it
-/// was loaded from being written back into a deck that no longer exists.
 fn deck_exists(conn: &Connection, deck_id: Id) -> Result<bool, StoreError> {
     let version: i64 = conn
         .query_row("SELECT ver FROM col WHERE id = 1", [], |row| row.get(0))
@@ -66,9 +60,6 @@ fn deck_exists(conn: &Connection, deck_id: Id) -> Result<bool, StoreError> {
             .query_row([deck_id], |row| row.get(0))
             .map_err(backend);
     }
-    // One JSON probe instead of moving and parsing the whole decks
-    // document to test one key. Presence matches either way: a key
-    // stored with a null value still reports a type.
     let path = format!("$.\"{deck_id}\"");
     let mut statement = conn
         .prepare_cached(
@@ -145,14 +136,12 @@ pub fn write_card(
         return Err(invalid("card changed since it was loaded"));
     }
     let usn = update_col(conn, false)?;
-    // Stamp strictly past the loaded revision. Two writes in one second
-    // would otherwise share the (mod, usn) pair the check above compares.
+    // Stamp strictly past the loaded revision: two writes in one second would otherwise share the (mod, usn) pair.
     let modified = now_secs.max(card.modified.saturating_add(1));
     write_card_row(conn, card, modified, usn)?;
     Ok(())
 }
 
-/// Marks one card suspended (`queue = -1`) without a review log.
 pub fn suspend_card(
     conn: &Connection,
     card: &Card,
@@ -163,8 +152,6 @@ pub fn suspend_card(
     write_card(conn, &suspended, now_secs)
 }
 
-/// Marks one card manually buried (`queue = -3`) without a review log, so it
-/// leaves today's queues and comes back after the day rolls over.
 pub fn bury_card(
     conn: &Connection,
     card: &Card,
@@ -179,7 +166,6 @@ pub fn bury_card(
     clippy::too_many_arguments,
     reason = "counter updates need the deck, day and both signed deltas"
 )]
-/// Adds a signed delta to a deck's today counters, and to each parent deck.
 pub fn adjust_deck_counts(
     conn: &Connection,
     decks: &mut [EffectiveDeck],
@@ -306,16 +292,7 @@ pub fn bury_siblings_after_answer(
     Ok(())
 }
 
-/// Buries cards for the rest of the day, Anki's manual bury.
-///
-/// Cards that are not in a live queue keep their row untouched: a suspended
-/// card stays suspended and an already buried card keeps its row. So the count
-/// is the number of cards the caller parked and the collection stamp is only
-/// bumped for a card that changed. Anki draws the same line with `queue >= 0`,
-/// so a bury never stands in for an unsuspend.
-///
-/// # Errors
-/// Returns [`StoreError`] if the cards cannot be read or written.
+/// Cards outside a live queue keep their row: suspended stays suspended, buried stays buried.
 pub fn bury_cards(conn: &Connection, ids: &[Id]) -> Result<usize, StoreError> {
     let modified = anki::now_secs()?;
     let mut usn = None;
@@ -351,14 +328,6 @@ pub fn bury_cards(conn: &Connection, ids: &[Id]) -> Result<usize, StoreError> {
     Ok(buried)
 }
 
-/// Restores buried cards to the queue their type and due date imply.
-///
-/// The mapping is Anki's day-rollover restore, the same one the queue module
-/// applies when the day changes. A card that is not buried is left alone, and
-/// the collection stamp is only bumped for a card that changed.
-///
-/// # Errors
-/// Returns [`StoreError`] if the cards cannot be read or written.
 pub fn unbury_cards(
     conn: &Connection,
     ids: &[Id],
@@ -407,16 +376,12 @@ pub fn unbury_cards(
     Ok(restored)
 }
 
-/// The default ease a card with none starts from, as the stock presets set it.
 const DEFAULT_FACTOR: u32 = 2500;
 
 fn initial_ease(eases: &HashMap<Id, u32>, deck_id: Id) -> u32 {
     eases.get(&deck_id).copied().unwrap_or(DEFAULT_FACTOR)
 }
 
-/// The card data a forgotten card keeps: scheduling keys Anki resets are
-/// removed and the new position is recorded, while keys the scheduler does
-/// not own (imported custom data) survive. Data that does not parse starts fresh.
 fn forgotten_data(data: &str, position: i64) -> String {
     let parsed = serde_json::from_str::<serde_json::Value>(data)
         .ok()
@@ -431,9 +396,6 @@ fn forgotten_data(data: &str, position: i64) -> String {
     serde_json::Value::Object(object).to_string()
 }
 
-/// The preset initial ease of each card's home deck, read from the same
-/// connection the caller writes through, so the snapshot cannot drift
-/// between the preset read and the card reload.
 fn preset_eases(
     conn: &Connection,
     cards: &[Card],
@@ -460,8 +422,6 @@ fn preset_eases(
     Ok(eases)
 }
 
-/// The revision stamp one manual write advances a card to, so a writer
-/// holding the previous revision is rejected instead of overwriting.
 fn advanced_stamp(now: i64, card: &Card) -> i64 {
     now.max(card.modified.saturating_add(1))
 }
@@ -523,9 +483,6 @@ fn insert_manual_revlog(
     insert_revlog_row(conn, log_id, card_id, usn, &log)
 }
 
-/// Returns cards to the new queue at fresh positions, writing a manual
-/// revlog row for each. Runs inside the caller's transaction scope through
-/// `conn`, which may be that transaction.
 pub fn forget_cards(
     transaction: &Transaction<'_>,
     ids: &[Id],
@@ -575,8 +532,6 @@ pub fn forget_cards(
     Ok(cards.len())
 }
 
-/// Reschedules cards to an interval in days, writing a rescheduled revlog
-/// row for each. `due_day` is the Anki day number the cards come due on.
 #[expect(
     clippy::too_many_arguments,
     reason = "a reschedule needs its connection, cards, interval, and due day"
@@ -629,8 +584,6 @@ pub fn reschedule_cards(
     Ok(cards.len())
 }
 
-/// Turns cards into review cards due on `due_day`, writing a manual revlog
-/// row for each. Cards that were already review cards keep their interval.
 #[expect(
     clippy::too_many_arguments,
     reason = "a due date write needs its connection, cards, due day, and today"
@@ -690,7 +643,6 @@ pub fn set_due_cards(
     clippy::fn_params_excessive_bools,
     reason = "a review write needs the transaction, stamp, decision, day and note effects"
 )]
-/// Writes one scheduled card and its review log entry inside `transaction`.
 pub fn write_review(
     transaction: &Transaction<'_>,
     usn: i32,

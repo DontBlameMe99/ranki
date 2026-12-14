@@ -1,5 +1,3 @@
-//! Image occlusion: mask geometry from a field, drawn over the note image.
-
 use ranki_model::{
     cloze_ordinal,
     image_occlusion::{ImageOcclusionField, ShapeKind},
@@ -16,7 +14,6 @@ use crate::card_view::media::{MediaRef, media_path, picture_size};
 use crate::card_view::render::Rendered;
 use crate::theme::{Bordered, OVERLAY_BORDER_WIDTH, Palette, Rounding, alpha};
 
-/// Occlusion overlay with image-relative coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MaskOverlay {
     pub shape: ShapeKind,
@@ -27,13 +24,11 @@ pub struct MaskOverlay {
     pub height: f32,
     pub points: Vec<(f32, f32)>,
     pub text: Option<String>,
-    /// Label height as a fraction of the image height.
     pub font_size: f32,
     pub occlude_inactive: bool,
     pub active: bool,
 }
 
-/// Parses image-occlusion shapes for a card side.
 #[must_use]
 pub fn occlusion_overlays(
     occlusion: &str,
@@ -54,7 +49,6 @@ pub fn occlusion_overlays(
             };
             let left = property("left").unwrap_or(0.0);
             let top = property("top").unwrap_or(0.0);
-            // An ellipse is stored as its radii, without a box.
             let width = property("width").unwrap_or_else(|| {
                 property("rx").map_or(0.2, |radius| radius * 2.0)
             });
@@ -90,7 +84,6 @@ pub fn occlusion_overlays(
             }
         })
         .filter(|mask| match side {
-            // A label is part of the picture, so every side shows it.
             Side::Question => true,
             Side::Answer => {
                 mask.active
@@ -116,9 +109,6 @@ fn pixels_of((width, height): (u32, u32)) -> (f32, f32) {
     (length(width), length(height))
 }
 
-/// The occlusion image with its masks, fitted inside `max_width` and `height`.
-///
-/// Guessing fills the hidden shapes, `reveal` outlines every shape instead.
 pub fn occlusion_media(
     state: &AppState,
     rendered: &Rendered,
@@ -141,16 +131,11 @@ pub fn occlusion_media(
                     state.options.paths.media_dir.clone(),
                 )
             });
-    // The masks are fractions of the picture, so its shape has to be known
-    // before they draw. The decoder applies EXIF orientation, and the header
-    // answers the first frames, when the decoder has nothing yet.
     let natural = loaded
         .as_ref()
         .and_then(|(image, _)| image.size())
         .map(|[w, h]| pixels_of((w, h)))
         .or_else(|| path.as_deref().and_then(picture_size).map(pixels_of));
-    // Without a size the box is the widest the stage allows, and the picture is
-    // letterboxed inside it.
     let (width, fitted) =
         natural.map_or((max_width, height), |(natural_w, natural_h)| {
             let natural_w = natural_w.max(1.0);
@@ -168,7 +153,6 @@ pub fn occlusion_media(
         .unwrap_or_else(|| el().w(width).h(fitted).fill(colors.surface0));
     el().w(width)
         .h(fitted)
-        // The box changes shape when the decoder size replaces the header size.
         .instant_changes()
         .child(picture)
         .child(occlusion_layer(
@@ -180,14 +164,6 @@ pub fn occlusion_media(
         ))
 }
 
-/// Fill and border for one mask, or `None` when the mask stays hidden on this
-/// side.
-///
-/// Guessing covers the mask the card asks for in red and every other mask
-/// drawn with it in the quiet surface ink, so the guessed one reads as the
-/// target. The revealed side drops the cover and leaves the same shapes as
-/// outlines: the guessed one keeps its red, the others keep the dark rim they
-/// were covered in.
 fn mask_paint(
     mask: &MaskOverlay,
     colors: Palette,
@@ -209,7 +185,6 @@ fn mask_paint(
     }
 }
 
-/// Occlusion shapes over an image, in image-relative coordinates.
 #[must_use]
 pub fn occlusion_layer(
     masks: &[MaskOverlay],
@@ -221,8 +196,7 @@ pub fn occlusion_layer(
     let mut layer = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
     for mask in masks {
         if mask.shape == ShapeKind::Text {
-            // Anki draws a label as dark text on a white box, whatever the
-            // card and the picture look like.
+            // Anki draws a label as dark text on a white box, whatever the card looks like.
             let label = mask.text.clone().unwrap_or_default();
             let size = (mask.font_size * height).max(4.0);
             layer = layer.child(

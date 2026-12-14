@@ -3,8 +3,6 @@
     clippy::excessive_nesting,
     reason = "the row dump walks queries, rows and columns"
 )]
-//! Exam plan storage: the config round trip, deck removal, the gather
-//! override, and the proof that a plan leaves scheduling rows untouched.
 
 use std::path::Path;
 use std::time::SystemTime;
@@ -137,7 +135,5 @@ fn introduced_today_uses_the_collection_day_number() {
     let plan = plan(deck, 14);
     collection.write_exam_plan(&plan).expect("write plan");
     let status = collection.exam_preview(&plan, now).expect("preview");
-    // Four unseen cards plus ten introduced today over eleven learning days
-    // pace at two per day. Reading zero introduced cards paces at one.
     assert_eq!(status.projection.applied, 2);
 }

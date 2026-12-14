@@ -1,5 +1,3 @@
-//! zstd framing for the latest package format.
-
 use std::io::Read as _;
 
 use zstd::stream::Decoder;
@@ -8,8 +6,6 @@ use zstd::stream::encode_all;
 use crate::FormatError;
 use crate::error::io_error;
 
-/// Largest decompressed entry a package may carry. A small frame expanding
-/// past this is rejected instead of filling memory.
 pub(super) const MAX_ENTRY_BYTES: u64 = 1 << 30;
 
 const ZSTD_MAGIC: &[u8] = &[0x28, 0xB5, 0x2F, 0xFD];

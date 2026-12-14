@@ -231,7 +231,6 @@ class RuneClipboard private constructor(private val appContext: Context) {
         try {
             nativeOnRevisionChanged(revision)
         } catch (_: UnsatisfiedLinkError) {
-            // Native library not bound yet or custom host without JNI registration.
         }
     }
 

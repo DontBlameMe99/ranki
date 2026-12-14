@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Renders every screen headlessly with the same view the window draws.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -57,7 +56,6 @@ cat > "$dir/scroll-page.json" <<'WHEEL'
 ]
 WHEEL
 
-# One screenshot of one scene. A fourth argument drives input first.
 snap() {
   local name="$1"
   local size="$2"

@@ -1,5 +1,3 @@
-//! The FSRS scheduler: learning steps, review scheduling, and previews.
-
 #![expect(
     clippy::too_many_arguments,
     clippy::excessive_nesting,
@@ -53,10 +51,6 @@ use super::params::D_MIN;
 use super::params::FsrsParams;
 use super::params::S_MIN;
 
-/// Anki's card ease after an answer.
-///
-/// A review card moves by Anki's deltas, while every other card keeps the ease
-/// it had. Graduation into review sets the initial ease instead.
 fn review_factor(ctx: &ReviewContext<'_>) -> u32 {
     if ctx.card.card_type != CardType::Review {
         return ctx.card.factor;
@@ -88,7 +82,6 @@ fn difficulty_factor(difficulty: f32) -> u32 {
     factor
 }
 
-/// Settings for the FSRS-5 scheduler.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FsrsPreset {
     pub desired_retention: f32,
@@ -97,7 +90,7 @@ pub struct FsrsPreset {
     pub relearning_steps_seconds: Vec<u32>,
     pub enable_fuzzing: bool,
     pub max_taken_secs: u32,
-    /// Ease a card graduates into review with, in thousandths.
+    /// In thousandths.
     pub initial_ease: u32,
 }
 
@@ -115,12 +108,10 @@ impl Default for FsrsPreset {
     }
 }
 
-/// FSRS scheduler with model-driven memory state and deterministic fuzzing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FsrsScheduler {
     preset: FsrsPreset,
     params: FsrsParams,
-    /// The filtered deck the card is being studied in, when it has one.
     preview: Option<FilteredDeck>,
     load_balance: Option<LoadBalance>,
 }
@@ -149,25 +140,16 @@ impl FsrsScheduler {
         }
     }
 
-    /// Studies the card in a filtered deck.
-    ///
-    /// With rescheduling off, answers only decide when the card comes back
-    /// inside the session, and the card returns home finished.
     #[must_use]
     pub fn with_preview(mut self, preview: Option<FilteredDeck>) -> Self {
         self.preview = preview;
         self
     }
 
-    /// True when answers in this deck must not touch real scheduling.
     fn is_preview(&self) -> Option<&FilteredDeck> {
         self.preview.as_ref().filter(|deck| !deck.reschedule)
     }
 
-    /// One answer in a preview deck.
-    ///
-    /// Again, Hard and Good come back after the delay the deck sets, and a
-    /// zero delay or Easy sends the card home exactly as it arrived.
     fn preview_decision(
         &self,
         card: &Card,
@@ -203,14 +185,10 @@ impl FsrsScheduler {
             }
         } else {
             answered.queue = CardQueue::Preview;
-            // Anki fuzzes the deck's delay like any other learning step
-            // before it stamps the due time.
             let fuzzed =
                 fuzzed_learning_delay(fuzz_seed(card.id, card.reps), delay);
             answered.due = timing.now.saturating_add(i64::from(fuzzed));
         }
-        // Anki reads the logged interval from the card's current state, and a
-        // preview deck reports the deck's Again delay as that state.
         let last_interval = i32::try_from(deck.preview_again_secs)
             .unwrap_or_default()
             .saturating_neg();
@@ -226,7 +204,6 @@ impl FsrsScheduler {
             ease: rating.code(),
             interval,
             last_interval,
-            // Anki logs no ease factor for an answer that only previews.
             factor: 0,
             time_ms: 0,
             kind: RevLogKind::Filtered,
@@ -245,7 +222,6 @@ impl FsrsScheduler {
         self
     }
 
-    /// Applies a deck's imported learning and relearning steps.
     #[must_use]
     pub fn with_steps(mut self, steps: DeckSteps) -> Self {
         self.preset.learning_steps_seconds = steps.learning;
@@ -253,46 +229,36 @@ impl FsrsScheduler {
         self
     }
 
-    /// Applies a deck's desired retention, clamped to Anki's valid range.
     #[must_use]
     pub const fn with_desired_retention(mut self, retention: f32) -> Self {
         self.preset.desired_retention = clamp_desired_retention(retention);
         self
     }
 
-    /// Caps answer time at the deck preset's `maxTaken` seconds.
     #[must_use]
     pub const fn with_max_taken_secs(mut self, secs: u32) -> Self {
         self.preset.max_taken_secs = secs;
         self
     }
 
-    /// Applies the deck preset's starting ease, in thousandths.
     #[must_use]
     pub const fn with_initial_ease(mut self, ease: u32) -> Self {
         self.preset.initial_ease = ease;
         self
     }
 
-    /// Applies the deck preset's maximum review interval in days.
     #[must_use]
     pub const fn with_maximum_interval(mut self, days: i32) -> Self {
         self.preset.maximum_interval = if days > 1 { days } else { 1 };
         self
     }
 
-    /// Spreads review intervals across the days given by Anki's load
-    /// balancer. Without it, reviews get plain fuzz.
     #[must_use]
     pub fn with_load_balance(mut self, load: LoadBalance) -> Self {
         self.load_balance = Some(load);
         self
     }
 
-    /// True for the cards Anki rounds before it fuzzes the new interval.
-    ///
-    /// Again keeps its own rule on every card type, unrounded and unfuzzed, so
-    /// this only decides the other three buttons.
     const fn rounds_before_fuzz(ctx: &ReviewContext<'_>) -> bool {
         matches!(
             ctx.card.card_type,
@@ -300,10 +266,6 @@ impl FsrsScheduler {
         )
     }
 
-    /// Anki's floor for a learning button.
-    ///
-    /// Hard and Good have none. Easy needs the fuzzed raw Good interval plus
-    /// one, which is not the Good button itself.
     fn learning_minimum(
         &self,
         ctx: &ReviewContext<'_>,
@@ -348,7 +310,6 @@ impl FsrsScheduler {
             .saturating_add(1)
     }
 
-    /// The memory state the answered rating produces.
     fn answered_memory(states: &[ItemState; 4], rating: Rating) -> MemoryState {
         let index = Self::rating_count(rating).saturating_sub(1);
         states.get(index).map_or(
@@ -373,9 +334,6 @@ impl FsrsScheduler {
         let learning = Self::rounds_before_fuzz(ctx);
         let mut intervals = [0_i32; 4];
         let mut previous_interval = 0_i32;
-        // A learning card's buttons do not depend on each other (the fuzz
-        // factor is seeded per card), so reviews need only their own slot.
-        // Previews ask for all four and keep the full loop.
         let (start, count) = if learning && needed < 4 {
             (needed.saturating_sub(1), 1)
         } else {
@@ -395,8 +353,6 @@ impl FsrsScheduler {
                 Self::interval_minimum(index, raw, previous, maximum, earlier)
             };
             if index == 0 {
-                // Anki takes Again from the raw interval with no fuzz or
-                // previous-interval floor, then caps it below the maximum.
                 let cap = maximum.saturating_sub(1).max(1);
                 let rounded = as_u32(raw.round()).clamp(1, cap);
                 *slot = i32::try_from(rounded).unwrap_or(i32::MAX);
@@ -409,8 +365,6 @@ impl FsrsScheduler {
         intervals
     }
 
-    /// The day a review interval lands on: load balanced where the preset
-    /// allows it, otherwise plain fuzz.
     fn review_interval(
         &self,
         ctx: &ReviewContext<'_>,
@@ -419,8 +373,6 @@ impl FsrsScheduler {
         maximum: u32,
         round_first: bool,
     ) -> i32 {
-        // Anki rounds a learning interval before it fuzzes it, and fuzzes a
-        // review interval as the raw model value.
         let interval = if round_first {
             raw.round().max(1.0)
         } else {
@@ -444,10 +396,6 @@ impl FsrsScheduler {
         })
     }
 
-    /// The rating states grading needs. A learning card's buttons do not
-    /// depend on each other, so only the answered slot is computed, plus
-    /// the Good slot the Easy minimum reads. A review card's buttons
-    /// chain, so the ratings up to the answered one are computed.
     fn states_for(
         &self,
         ctx: &ReviewContext<'_>,
@@ -521,7 +469,6 @@ impl FsrsScheduler {
     }
 
     fn plan(&self, ctx: &ReviewContext<'_>) -> ReviewOutcome {
-        // Unschedulable cards are rejected by the public API before planning.
         let card_data = CardData::parse(&ctx.card.data)
             .with_original_position(ctx.card, self.preview.is_some());
         let prepared = self.prepare(ctx, &card_data);
@@ -623,7 +570,6 @@ impl FsrsScheduler {
         }
     }
 
-    /// Convenience wrapper for callers without collection timing metadata.
     #[must_use]
     pub fn schedule(
         &self,
@@ -638,14 +584,6 @@ impl FsrsScheduler {
             .unwrap_or_else(|| unchanged(&ctx))
     }
 
-    /// Recomputes a review card due from its last review under current
-    /// weights and retention.
-    ///
-    /// The stored memory state stays as the last answer left it. Only the
-    /// interval from its stability, the due day from the last review day,
-    /// and the recorded retention and decay change. Returns `None` when
-    /// the card is not a review card with memory state, sits in a filtered
-    /// deck, or the recomputed schedule matches the stored one.
     #[must_use]
     pub fn reschedule_timed(
         &self,
@@ -716,8 +654,6 @@ impl FsrsScheduler {
         })
     }
 
-    /// Schedules `card` after `rating`, or returns `None` for a card that
-    /// cannot be answered. Answer time is capped by the effective preset.
     #[must_use]
     pub fn schedule_timed(
         &self,
@@ -742,7 +678,6 @@ impl FsrsScheduler {
         Some(decision)
     }
 
-    /// Returns the four rating intervals from one shared memory pass.
     #[must_use]
     pub fn preview_all_timed(
         &self,
@@ -806,10 +741,6 @@ impl FsrsScheduler {
     }
 }
 
-/// Keeps a card in its filtered deck until it graduates, then sends it home.
-///
-/// Anki mirrors the card's due into odue while it stays, and clears both od
-/// fields when the answer leaves the card in a review state.
 fn settle_filtered_card(decision: &mut ReviewDecision) {
     if decision.card.original_deck_id == 0 {
         return;
@@ -823,7 +754,6 @@ fn settle_filtered_card(decision: &mut ReviewDecision) {
     }
 }
 
-/// The delay a preview rating shows on its button, as negative seconds.
 fn preview_seconds(deck: &FilteredDeck, rating: Rating) -> i32 {
     let delay = match rating {
         Rating::Again => deck.preview_again_secs,

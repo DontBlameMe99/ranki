@@ -1,10 +1,3 @@
-//! Screens: the scrolling page, its title row, its panels, and its empty
-//! states.
-//!
-//! A page is one shell wherever it appears: the same edge padding, the same
-//! gap between its blocks, and the same always-visible scroll bar. A title row
-//! keeps its actions on screen and lets a long title give way.
-
 use rune::{Color, El, Icon, Tx, col, row, text};
 use rune_kit::{self as kit, ScrollBar};
 
@@ -20,11 +13,6 @@ use super::look::{page_scroll_bar, panel_scroll_bar};
 
 type Layout<S> = Box<dyn Fn(&mut S, [f32; 4], &mut Tx)>;
 
-/// A scrolling page: its viewport, its edge padding, and its scroll bar.
-///
-/// The padding sits on the content rather than the viewport, because a scroll
-/// viewport sizes its scrollable height to its last child and its own bottom
-/// padding would never show at the end of the scroll.
 pub struct Page<S: 'static> {
     style: Style,
     key: String,
@@ -34,7 +22,6 @@ pub struct Page<S: 'static> {
 }
 
 impl<S: 'static> Page<S> {
-    /// The page keyed `key`, on the padding for a `compact` window.
     #[must_use]
     pub fn new(style: Style, key: impl Into<String>, compact: bool) -> Self {
         Self {
@@ -46,8 +33,6 @@ impl<S: 'static> Page<S> {
         }
     }
 
-    /// Runs after the page is laid out, with its rect, so a screen can load
-    /// what the viewport will show.
     #[must_use]
     pub fn on_layout(
         mut self,
@@ -57,18 +42,17 @@ impl<S: 'static> Page<S> {
         self
     }
 
-    /// One block of the page, in order.
     #[must_use]
     pub fn child(mut self, element: El) -> Self {
         self.children.push(element);
         self
     }
 
-    /// The viewport, its scroll bar, and every block.
     #[must_use]
     pub fn build(self, kit_theme: &kit::Kit) -> El {
         let colors = self.style.colors;
         let (px, pt, pb) = page_padding(self.compact);
+        // Bottom padding sits on the content: a scroll viewport sizes to its last child and never shows its own bottom padding.
         let mut viewport = col()
             .key(self.key)
             .w_full()
@@ -95,8 +79,6 @@ impl<S: 'static> Page<S> {
     }
 }
 
-/// A panel's frame: its fill, its one point rim, and the rounding that clips
-/// what it holds.
 #[must_use]
 pub fn panel_frame(style: Style, body: El) -> El {
     body.rounded(Rounding::Panel)
@@ -105,8 +87,6 @@ pub fn panel_frame(style: Style, body: El) -> El {
         .clipped(Rounding::Panel)
 }
 
-/// A panel that scrolls behind its bar. The frame draws on the outside, so the
-/// panel's rounding shapes the bar's ends and its rim keeps its point to itself.
 #[must_use]
 pub fn scrolling_panel(kit: &kit::Kit, style: Style, viewport: El) -> El {
     panel_frame(
@@ -115,9 +95,6 @@ pub fn scrolling_panel(kit: &kit::Kit, style: Style, viewport: El) -> El {
     )
 }
 
-/// A page's title row: the title, an optional line under it, and the actions
-/// that sit at the row's end. A long title wraps, and the actions keep their
-/// place instead of being pushed off the row.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,
@@ -159,14 +136,11 @@ pub fn page_header(
         .children(actions)
 }
 
-/// A page title in the shared heading role. Callers keep the element's key,
-/// role, margins, and wrapper.
 #[must_use]
 pub fn page_title(label: impl Into<String>, ink: Color) -> El {
     text(label).font(TEXT_HEADING).color(ink)
 }
 
-/// A card title with an optional control pushed to the right edge.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,
@@ -195,9 +169,6 @@ pub fn card_header(
     header.children(trailing)
 }
 
-/// What an empty or filtered list says: one tinted mark, a title, a line of
-/// what to do, and the one action that fills the list. Every list that can be
-/// empty draws this, so an empty screen reads the same wherever it appears.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,

@@ -1,10 +1,7 @@
-//! Parsing and preservation of Anki image-occlusion field values.
-
 use std::collections::BTreeMap;
 
 use crate::cloze::cloze_markers;
 
-/// Shape encoded in an image-occlusion cloze marker.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ShapeKind {
     #[default]
@@ -15,7 +12,6 @@ pub enum ShapeKind {
 }
 
 impl ShapeKind {
-    /// Shape name used in Anki's `image-occlusion:` marker.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -26,10 +22,8 @@ impl ShapeKind {
         }
     }
 
-    /// True for a label, which is drawn on both card sides and hides nothing.
-    ///
-    /// Anki writes a label as `c0`, so it never makes a card.
     #[must_use]
+    // Anki writes a label as `c0`, so it never makes a card.
     pub const fn is_label(self) -> bool {
         matches!(self, Self::Text)
     }
@@ -45,27 +39,21 @@ impl ShapeKind {
     }
 }
 
-/// One parsed image-occlusion shape.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShapeMask {
     pub shape: ShapeKind,
-    /// Normalized coordinates and options. Unknown keys are kept as written.
     pub properties: BTreeMap<String, String>,
-    /// One-based cloze numbers associated with this shape.
     pub ordinals: Vec<u32>,
-    /// The exact marker body, preserved for Anki round trips.
+    /// Exact marker body, preserved for Anki round trips.
     pub raw: String,
 }
 
-/// Parsed contents of an `Occlusion` field.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ImageOcclusionField {
     pub shapes: Vec<ShapeMask>,
-    /// Original field text, including `<br>` separators and escaping.
     pub raw: String,
 }
 
-/// Parses Anki's image-occlusion cloze markers without rewriting them.
 #[must_use]
 pub fn parse_image_occlusion_field(text: &str) -> ImageOcclusionField {
     let mut shapes = Vec::new();
@@ -91,7 +79,7 @@ fn parse_shape(body: &str, ordinals: &[u32]) -> Option<ShapeMask> {
     for part in parts {
         let mut pair = split_unescaped(part, '=').into_iter();
         let key = unescape(pair.next()?);
-        // Anki keeps everything after the first `=` in the value.
+        // Anki keeps everything after the first = in the value.
         let value = unescape(&pair.collect::<Vec<_>>().join("="));
         let _ = properties.insert(key, value);
     }

@@ -1,5 +1,3 @@
-//! The `[scheduler]` table: FSRS weights, retention, and optimizer state.
-
 use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;

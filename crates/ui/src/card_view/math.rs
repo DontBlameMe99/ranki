@@ -1,5 +1,3 @@
-//! Typeset `MathJax` expressions with a native TeX renderer.
-
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque, hash_map::Entry},
@@ -20,8 +18,6 @@ use crate::theme::Space;
 const CACHE_LIMIT: usize = 96;
 const RASTER_DPI: i64 = 288;
 const PT_PER_PX: f64 = 72.0 / 96.0;
-/// Math is rasterized at one canonical size and scaled when drawn. Keeping the
-/// raster independent of the stage size lets every card side be prepared once.
 const RASTER_SIZE: f32 = 32.0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -117,8 +113,6 @@ fn key(source: &str, kind: MathKind) -> MathKey {
     }
 }
 
-/// Rasterizes one expression at the canonical size and keeps the 96 newest
-/// results. The glyphs are white so the view can tint them per text run.
 pub(super) fn prepare(source: &str, kind: MathKind) -> Option<CachedMath> {
     let size = rounded_size(RASTER_SIZE);
     if size == 0 || source.trim().is_empty() {
@@ -181,8 +175,6 @@ pub(super) fn prepare(source: &str, kind: MathKind) -> Option<CachedMath> {
     Some(cached)
 }
 
-/// Draws a prepared expression that never grows wider than `max_width`, so a
-/// long equation shrinks to fit the panel it is drawn in.
 #[must_use]
 pub(super) fn fitted_element(
     images: Option<&ImageCache>,
@@ -204,9 +196,6 @@ pub(super) fn fitted_element(
         .unwrap_or_else(|| fallback_text(source, color, style, max_width))
 }
 
-/// Where the baseline of one line of `style` text sits, measured from the top
-/// of its line box. Rune centres the font's extent in the line height, so the
-/// gap above the extent is half of what the line height leaves over.
 fn text_baseline(style: TextStyle) -> f32 {
     let (ascent, descent) =
         rune::text::primary_extents(style).unwrap_or((0.8, 0.2));
@@ -215,11 +204,6 @@ fn text_baseline(style: TextStyle) -> f32 {
     ascent + ((style.line_px() - (ascent + descent)) * 0.5).floor()
 }
 
-/// Width, height, and top offset of one expression drawn at `style.size`,
-/// scaled down as a whole when its width would pass `max_width`.
-///
-/// The offset drops the picture so its own baseline lands on the text
-/// baseline, which keeps an equation level with the words beside it.
 fn fitted_box(
     cached: &CachedMath,
     style: TextStyle,
@@ -261,9 +245,6 @@ fn image_element(
     )
 }
 
-/// The expression as written, for math this renderer cannot typeset. It wraps
-/// inside `max_width` so the card keeps the source readable instead of cutting
-/// it off at the sides.
 fn fallback_text(
     source: &str,
     color: RuneColor,

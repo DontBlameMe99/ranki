@@ -1,5 +1,3 @@
-//! Reading the collection and media entries out of a package archive.
-
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fs;
@@ -30,19 +28,13 @@ use super::version::PackageVersion;
 pub(super) const PACKAGE_KIND_APKG: &str = ".ranki-apkg";
 pub(super) const PACKAGE_KIND_COLPKG: &str = ".ranki-colpkg";
 
-/// Package kind recorded in the ZIP by `ranki-format`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PackageKind {
     Apkg,
     Colpkg,
-    /// A valid package without a Ranki kind marker.
     Unknown,
 }
 
-/// Opens a package and reads its version and collection entry name.
-///
-/// `malformed` names the package kind in the zip error, as callers have
-/// always worded it.
 #[expect(
     clippy::type_complexity,
     reason = "one opened package is its archive, entry names, version, and collection entry"
@@ -75,15 +67,6 @@ pub(super) fn open_package(
     }
     Ok((archive, names, version, collection_name))
 }
-/// Detect an Anki package's kind from its ZIP contents.
-///
-/// The kind markers are written by this crate. Anki packages and older
-/// Ranki packages have no marker and return [`PackageKind::Unknown`].
-///
-/// # Errors
-///
-/// Returns an error when the package is unreadable, unsupported, or carries
-/// conflicting kind markers.
 pub fn detect_package_kind(package: &Path) -> Result<PackageKind, FormatError> {
     let (_, names, _, _) = open_package(package, "malformed package")?;
     kind_from_names(&names)
@@ -113,15 +96,11 @@ pub struct ApkgPackage {
 }
 
 impl ApkgPackage {
-    /// Path to the collection extracted from the package.
     pub fn path(&self) -> &Path {
         &self.collection
     }
 
-    /// Kind recorded in the same archive read that produced this package.
-    ///
-    /// Callers use this instead of re-reading the package path, so a file
-    /// swapped between classification and extraction cannot change the outcome.
+    /// Recorded in the same archive read; re-reading the path could classify one file and extract another.
     pub const fn kind(&self) -> PackageKind {
         self.kind
     }
@@ -228,8 +207,7 @@ pub(super) fn entry_names(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let unique: BTreeSet<String> = names.iter().cloned().collect();
-    // A repeated entry name would silently resolve last-wins in the zip
-    // index, so the package could show one collection and import another.
+    // A repeated entry name resolves last-wins in the zip index, so the package could show one collection and import another.
     if unique.len() != names.len() {
         return Err(FormatError::new(
             "package contains a duplicate entry name",
@@ -309,8 +287,6 @@ pub(super) fn write_temp_collection(
             io_error(format!("cannot read package entry '{name}'"))(error)
         }
     };
-    // A wide manual buffer: io::copy through the take adapter reads in
-    // small chunks, which taxes the zip inflater per call.
     let mut buffer = vec![0_u8; 256 * 1024];
     let mut written = 0_u64;
     loop {

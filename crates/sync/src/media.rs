@@ -1,5 +1,3 @@
-//! The `AnkiWeb` media protocol: manifest changes, downloads, and uploads.
-
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
@@ -16,19 +14,14 @@ use zip::write::FileOptions;
 
 use crate::error::{Result, SyncError};
 
-/// `AnkiWeb` sends at most 25 files in one media ZIP.
 pub const DOWNLOAD_BATCH: usize = 25;
 
-/// `AnkiWeb` accepts at most 25 files or deletions in one upload ZIP.
 pub const UPLOAD_BATCH: usize = 25;
 
-/// `AnkiWeb` refuses a media file at or above 100 MiB.
 pub const MAX_UPLOAD_FILE_BYTES: u64 = 100 * 1024 * 1024;
 
-/// One upload stops looking for more files past this many bytes.
 pub const UPLOAD_TARGET_BYTES: usize = 2_621_440;
 
-/// Files one download batch asked for, as a name and its expected hash.
 pub type ExpectedFiles = Vec<(String, String)>;
 #[derive(Serialize)]
 pub struct BeginRequest {
@@ -100,12 +93,9 @@ pub fn parse_changes(bytes: &[u8]) -> Result<Vec<MediaChange>> {
 #[derive(Deserialize)]
 struct UploadReplyWire(usize, i32);
 
-/// What the server took from an upload ZIP.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UploadReply {
-    /// Entries the server stored, counted from the start of the ZIP.
     pub processed: usize,
-    /// Server media USN after the upload.
     pub current_usn: i32,
 }
 
@@ -118,21 +108,12 @@ pub fn parse_upload(bytes: &[u8]) -> Result<UploadReply> {
     })
 }
 
-/// One entry of an upload ZIP: file bytes, or `None` to delete the name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UploadEntry {
     pub name: String,
     pub data: Option<Vec<u8>>,
 }
 
-/// Builds the ZIP that `msync/uploadChanges` takes.
-///
-/// `_meta` lists every entry as `[filename, stored name or null]`, where a
-/// null stored name means the entry is a deletion.
-///
-/// # Errors
-///
-/// Returns an error when the ZIP cannot be built.
 pub fn zip_upload(entries: &[UploadEntry]) -> Result<Vec<u8>> {
     let options: FileOptions<'_, '_, ()> = FileOptions::default()
         .compression_method(zip::CompressionMethod::Stored);
@@ -165,7 +146,6 @@ fn zip_error(error: &ZipError) -> SyncError {
     SyncError::Decode(error.to_string())
 }
 
-/// Accepts a single plain filename, never a path or the media ZIP metadata.
 #[must_use]
 pub fn safe_media_name(name: &str) -> Option<&str> {
     if name == "_meta" || name.is_empty() {
@@ -182,7 +162,6 @@ pub fn sha1_hex(bytes: &[u8]) -> String {
     hex::encode(Sha1::digest(bytes))
 }
 
-/// SHA1 of a file's bytes, as `AnkiWeb` reports it.
 pub fn sha1_file(path: &Path) -> IoResult<String> {
     let mut file = fs::File::open(path)?;
     let mut hasher = Sha1::new();
@@ -197,7 +176,6 @@ pub fn sha1_file(path: &Path) -> IoResult<String> {
     Ok(hex::encode(hasher.finalize()))
 }
 
-/// A media file written from a download ZIP.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExtractedFile {
     pub name: String,
@@ -219,19 +197,6 @@ fn meta_map(
     }
     Ok(serde_json::from_slice(&bytes)?)
 }
-/// Writes the files from an `AnkiWeb` media ZIP into the media directory.
-///
-/// The server stops adding files once a download ZIP passes about 2.5 MiB,
-/// so the ZIP often holds only the first part of `expected`. The files it
-/// did carry are written and the rest is returned for the caller to ask
-/// for again. Every file in the ZIP must still match a requested name
-/// and hash, and a ZIP with none of the requested files is an error.
-///
-/// # Errors
-///
-/// Returns an error when the ZIP cannot be read, names a file outside the
-/// directory, carries a file that was not requested or has the wrong
-/// bytes, or the write fails.
 pub fn extract_files(
     media_dir: &Path,
     zip: &[u8],
@@ -247,9 +212,7 @@ pub fn extract_files(
     }
     fs::create_dir_all(media_dir)?;
 
-    // Files stage in tempfiles and persist only once the ZIP is checked
-    // against the requested names and hashes. A wrong ZIP must leave
-    // nothing behind for the next scan to adopt.
+    // Files persist only once the ZIP is checked against the requested names and hashes; a wrong ZIP must leave nothing for the next scan to adopt.
     let mut staged: Vec<(NamedTempFile, ExtractedFile)> = Vec::new();
     for index in 0..archive.len() {
         let entry = archive
@@ -313,7 +276,6 @@ pub fn extract_files(
     Ok((written, remaining))
 }
 
-/// The requested files a validated ZIP did not carry, in request order.
 fn remaining_after_staged(
     staged: &[(NamedTempFile, ExtractedFile)],
     expected: &[(String, String)],
@@ -354,7 +316,4 @@ mod tests {
         assert_eq!(safe_media_name("flags/flag.png"), None);
         assert_eq!(safe_media_name("_meta"), None);
     }
-
-    // 90d33f38: the server names every media file, so the guard must hold
-    // for any string it sends, not only the shapes in the test above.
 }

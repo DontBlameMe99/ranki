@@ -1,5 +1,3 @@
-//! Settings screen: the navigation shell and saved preferences.
-
 use super::{STEP, create_collection, no_save, seed};
 use crate::{
     SettingsSaver, ThemeChoice,

@@ -1,5 +1,3 @@
-//! Reading and writing the protobuf blobs stored in a collection.
-
 use std::ops::Range;
 
 use ranki_model::StoreError;
@@ -8,11 +6,6 @@ pub const fn signed_i32(unsigned: u32) -> i32 {
     i32::from_le_bytes(unsigned.to_le_bytes())
 }
 
-/// The raw chunks of every field that is neither in `known` nor the `other`
-/// field (255) that Anki reserves for bytes it does not expose. Keeping the
-/// chunks verbatim lets a rewrite by this build carry fields a newer Anki
-/// added. Parsing stops at the first malformed field and keeps what came
-/// before it.
 #[must_use]
 pub fn protobuf_unknown_fields(bytes: &[u8], known: &[u32]) -> Vec<u8> {
     let mut result = Vec::new();
@@ -80,13 +73,6 @@ pub fn append_varint(bytes: &mut Vec<u8>, mut value: u64) {
     bytes.push(u8::try_from(value & 0x7f).unwrap_or(0));
 }
 
-/// The fields of one protobuf blob, in order, as
-/// `(field_number, wire_type, payload_range)`.
-///
-/// Iteration stops at the first field whose tag, length, or value cannot
-/// be read whole. A length-delimited or fixed-width payload that runs
-/// past the end still yields its declared range, so readers using
-/// `bytes.get(range)` report it as missing.
 type Field = (u64, u64, Range<usize>);
 
 struct Fields<'a> {
@@ -153,30 +139,22 @@ impl Iterator for Fields<'_> {
     }
 }
 
-/// Reads a length-delimited protobuf field from Anki 25's `config` blobs.
 pub fn protobuf_string(bytes: &[u8], wanted: u32) -> Option<String> {
     protobuf_bytes(bytes, wanted)
         .and_then(|value| String::from_utf8(value).ok())
 }
 
-/// Reads a varint field as a boolean, with an absent field reading false.
 pub fn proto_bool(bytes: &[u8], field: u32) -> bool {
     protobuf_varint(bytes, field).unwrap_or_default() != 0
 }
 
-/// Reads a varint field as a `u32`.
 pub fn proto_u32(bytes: &[u8], field: u32) -> Option<u32> {
     protobuf_varint(bytes, field).and_then(|value| u32::try_from(value).ok())
 }
 
-/// Reads a varint field as an `i64`.
 pub fn proto_i64(bytes: &[u8], field: u32) -> Option<i64> {
     protobuf_varint(bytes, field).and_then(|value| i64::try_from(value).ok())
 }
-/// Reads a varint field from an Anki protobuf config blob.
-///
-/// Length-delimited and fixed-width fields are skipped so callers can read
-/// fields that occur after them.
 pub fn protobuf_varint(bytes: &[u8], wanted: u32) -> Option<u64> {
     let wanted_field = u64::from(wanted);
     for (field, wire, range) in Fields::new(bytes) {
@@ -188,7 +166,6 @@ pub fn protobuf_varint(bytes: &[u8], wanted: u32) -> Option<u64> {
     None
 }
 
-/// Reads Anki's repeated float fields, such as learning steps in a deck preset.
 #[must_use]
 pub fn protobuf_floats(bytes: &[u8], wanted: u32) -> Vec<f32> {
     let wanted_field = u64::from(wanted);
@@ -214,7 +191,6 @@ fn push_floats(result: &mut Vec<f32>, bytes: &[u8]) {
     }
 }
 
-/// Reads a nested message or `bytes` field from an Anki protobuf blob.
 #[must_use]
 pub fn protobuf_bytes(bytes: &[u8], wanted: u32) -> Option<Vec<u8>> {
     let wanted_field = u64::from(wanted);
@@ -226,7 +202,6 @@ pub fn protobuf_bytes(bytes: &[u8], wanted: u32) -> Option<Vec<u8>> {
     None
 }
 
-/// Reads every nested message with the given field number.
 #[must_use]
 pub fn protobuf_messages(bytes: &[u8], wanted: u32) -> Vec<Vec<u8>> {
     let wanted_field = u64::from(wanted);
@@ -242,7 +217,6 @@ pub fn protobuf_messages(bytes: &[u8], wanted: u32) -> Vec<Vec<u8>> {
     messages
 }
 
-/// Reads every value of a repeated varint field, packed or unpacked.
 #[must_use]
 pub fn protobuf_varints(bytes: &[u8], wanted: u32) -> Vec<u64> {
     let wanted_field = u64::from(wanted);
@@ -280,7 +254,6 @@ pub fn protobuf_varints(bytes: &[u8], wanted: u32) -> Vec<u64> {
     values
 }
 
-/// Reads a 32-bit float field from an Anki protobuf blob.
 #[must_use]
 pub fn protobuf_f32(bytes: &[u8], wanted: u32) -> Option<f32> {
     let wanted_field = u64::from(wanted);
@@ -294,7 +267,6 @@ pub fn protobuf_f32(bytes: &[u8], wanted: u32) -> Option<f32> {
     None
 }
 
-/// Reads every value of a repeated float field, packed or unpacked.
 #[must_use]
 pub fn protobuf_f32s(bytes: &[u8], wanted: u32) -> Vec<f32> {
     let wanted_field = u64::from(wanted);
@@ -329,17 +301,14 @@ pub fn protobuf_f32s(bytes: &[u8], wanted: u32) -> Vec<f32> {
     values
 }
 
-/// Writes a protobuf varint field.
 pub(crate) fn put_varint(bytes: &mut Vec<u8>, field: u32, value: u64) {
     varint_field(bytes, field, value);
 }
 
-/// Writes a protobuf length-delimited field.
 pub(crate) fn put_bytes(bytes: &mut Vec<u8>, field: u32, value: &[u8]) {
     bytes_field(bytes, field, value);
 }
 
-/// Writes a protobuf fixed32 field, used for floats.
 pub(crate) fn put_f32(bytes: &mut Vec<u8>, field: u32, value: f32) {
     let tag = u64::from(field)
         .checked_shl(3)
@@ -350,7 +319,6 @@ pub(crate) fn put_f32(bytes: &mut Vec<u8>, field: u32, value: f32) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
 
-/// Writes a repeated float field as a packed protobuf field.
 pub(crate) fn put_f32s(bytes: &mut Vec<u8>, field: u32, values: &[f32]) {
     if values.is_empty() {
         return;
@@ -387,14 +355,10 @@ mod characterization_tests {
     use super::protobuf_varint;
     use super::protobuf_varints;
 
-    // Field 1 length-delimited "abc", then field 2 length-delimited
-    // declaring 5 bytes with only "xy" present.
     const TRUNCATED_LD: &[u8] =
         &[0x0a, 3, b'a', b'b', b'c', 0x12, 5, b'x', b'y'];
-    // Field 1 fixed32 1.5, then field 2 fixed32 with only 2 of 4 bytes.
     const TRUNCATED_FIXED32: &[u8] =
         &[0x0d, 0x00, 0x00, 0xc0, 0x3f, 0x15, 0x00, 0x00];
-    // Field 1 varint 42, then field 2 varint truncated mid-value.
     const TRUNCATED_VARINT: &[u8] = &[0x08, 42, 0x10, 0x80];
 
     #[test]
@@ -418,12 +382,8 @@ mod characterization_tests {
     }
     #[test]
     fn packed_inner_truncation() {
-        // Packed varints: the second inner varint never terminates.
         let varints = [0x0a, 3, 1, 0x80, 0x80];
         assert_eq!(protobuf_varints(&varints, 1), [1]);
-        // A packed float payload that is not a multiple of four bytes
-        // contributes nothing to protobuf_floats, while protobuf_f32s
-        // keeps the whole chunks.
         let floats = [0x0a, 6, 0x00, 0x00, 0xc0, 0x3f, 0x00, 0x00];
         assert_eq!(protobuf_floats(&floats, 1), [] as [f32; 0]);
         assert_eq!(protobuf_f32s(&floats, 1), [1.5]);

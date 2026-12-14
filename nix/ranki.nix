@@ -9,7 +9,6 @@ self: {
   hasConfig = cfg.settings != {};
 
   validOrNull = predicate: value: value == null || predicate value;
-  # Key names mirror the Rust config schema (crates/model/src/config.rs), the source of truth.
   configKeys = {
     ui = [
       "theme"
@@ -92,9 +91,6 @@ self: {
   in
     wrongSections ++ builtins.concatMap wrongKeys (builtins.attrNames settings);
 
-  # The option type checks definitions, which still hold a nested `mkIf` as a
-  # property set, so the names are checked on the merged value the file is
-  # rendered from.
   checkKeys = settings: let
     unknown = unknownKeys settings;
   in
@@ -102,7 +98,6 @@ self: {
     then settings
     else throw "programs.ranki.settings: ${lib.concatStringsSep ", " unknown} not found in config.toml; use the snake_case names";
 
-  # Ranges mirror the Rust config validator (crates/model/src/config.rs), the source of truth.
   validSettings = settings: let
     section = name:
       if builtins.isAttrs (settings.${name} or null)

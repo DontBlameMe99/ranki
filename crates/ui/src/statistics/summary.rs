@@ -1,5 +1,3 @@
-//! Card count tiles: new, learning, review, and total.
-
 use crate::components::Tip;
 use rune::{El, col, el};
 
@@ -9,7 +7,6 @@ use super::{State, card, dot_label, strong};
 use crate::theme::Pad;
 use crate::theme::Space;
 
-/// Width at which the count tiles stop fitting side by side.
 const TILE_MIN_WIDTH: f32 = 180.0;
 
 impl State {

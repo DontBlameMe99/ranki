@@ -1,5 +1,3 @@
-//! Typst math spans read from a note field and converted to storage LaTeX.
-
 use std::mem::take;
 use std::ops::Range;
 
@@ -16,13 +14,11 @@ use crate::scan::balanced_group_end;
 use crate::scan::control_word;
 use crate::tylax_idents;
 
-/// One Typst equation found in a field.
 struct Equation {
     range: Range<usize>,
     display: bool,
 }
 
-/// Converts the Typst math spans in one field into Anki LaTeX spans.
 pub fn to_storage(field: &str) -> Result<String, String> {
     let tags = tag_ranges(field);
     let equations = equations(field, &tags)?;
@@ -63,8 +59,6 @@ fn convert_equation(
     if flat.is_empty() {
         return Err(String::from("math is empty after conversion"));
     }
-    // A matrix stores the parentheses a matrix draws, unless the author
-    // bracketed it in the source.
     let latex = align_rows(&parenthesized(&repaired(&flat)));
     check_mathjax(&latex)?;
     let (open, close) = if equation.display {
@@ -75,19 +69,10 @@ fn convert_equation(
     Ok(format!("{open}{latex}{close}"))
 }
 
-/// The Typst source `Tylax` reads as the math the author drew.
-///
-/// `Tylax` reads a few constructs as something else, and every repair here is
-/// one of those. A quoted string is text, so none of them touch it.
 fn typst_repairs(source: &str) -> String {
     delimiter_names(&call_repairs(&set_notation(source)))
 }
 
-/// Reads `\set{...}` and `\Set{...}` as the braced set a LaTeX note writes.
-///
-/// Typst has no such escape, so it reads the backslash as one letter and
-/// leaves `et` beside it, and a set written that way would reach the note as
-/// letters and a brace group. The braces are what the author draws either way.
 fn set_notation(source: &str) -> String {
     let mut output = String::with_capacity(source.len());
     let mut rest = source;
@@ -106,7 +91,6 @@ fn set_notation(source: &str) -> String {
     output
 }
 
-/// What follows `\set{` or `\Set{` at the start of a source span.
 fn braces_after_set(source: &str) -> Option<&str> {
     ["set", "Set"].into_iter().find_map(|name| {
         source
@@ -117,11 +101,6 @@ fn braces_after_set(source: &str) -> Option<&str> {
     })
 }
 
-/// Reads the calls `Tylax` draws as something else.
-///
-/// Typst draws `mat(...)` with parentheses and `vec(...)` as one column of
-/// them, and `Tylax` writes the first as a bare `matrix` and the second as the
-/// `vec` accent. The other calls here lose their content or their glyph.
 fn call_repairs(source: &str) -> String {
     let mut output = String::with_capacity(source.len());
     let mut rest = source;
@@ -142,7 +121,6 @@ fn call_repairs(source: &str) -> String {
     output
 }
 
-/// The next repaired call outside a quoted string, with its index.
 fn next_call(source: &str) -> Option<(&'static str, usize)> {
     let mut at = 0usize;
     let mut rest = source;
@@ -164,7 +142,6 @@ fn next_call(source: &str) -> Option<(&'static str, usize)> {
     None
 }
 
-/// Whether the whole call of `name` starts at `at`.
 fn starts_call(source: &str, at: usize, name: &str) -> bool {
     let head = source
         .get(..at)
@@ -176,7 +153,6 @@ fn starts_call(source: &str, at: usize, name: &str) -> bool {
     !head.is_some_and(is_name_char) && called
 }
 
-/// The byte length of the quoted string at the start of `source`.
 fn string_length(source: &str) -> usize {
     let mut length = 0usize;
     let mut escaped = false;
@@ -195,31 +171,23 @@ fn string_length(source: &str) -> usize {
     length
 }
 
-/// The parentheses Typst draws a matrix or a vector in by default.
 const DEFAULT_DELIMITER: &str = "\"(\"";
 
-/// The calls `call_text` reads.
 const CALLS: [&str; 6] = ["mat", "vec", "serif", "scr", "class", "primes"];
 
-/// One repaired call, as the call the note stores its math from.
 fn call_text(name: &str, inner: &str) -> String {
     let keep = || format!("{name}({inner})");
     let parts = arguments(inner);
     let value = |index: usize| parts.get(index).map(|part| part.trim());
     match name {
-        // The one argument of `primes` is how many primes it draws, and Typst
-        // reads a count as code when it is written with a leading `#`.
+        // Typst reads a primes count written with a leading # as code.
         "primes" => value(0)
             .map(|count| count.strip_prefix('#').unwrap_or(count))
             .and_then(|count| {
                 count.parse::<usize>().ok().filter(|parsed| *parsed <= 100)
             })
             .map_or_else(keep, |count| "'".repeat(count)),
-        // The class only spaces the content, so the content is what draws. The
-        // class comes first and the content second.
         "class" => value(1).map_or_else(keep, str::to_owned),
-        // Typst's serif family is the one math already uses, and the call is
-        // what groups its content, so the italic form carries both.
         "serif" => format!("italic({inner})"),
         "scr" => format!("cal({inner})"),
         "vec" => vector_text(&parts),
@@ -227,7 +195,6 @@ fn call_text(name: &str, inner: &str) -> String {
     }
 }
 
-/// A matrix call with the delimiters Typst draws it in.
 fn matrix_text(inner: &str, parts: &[String]) -> String {
     match delim(parts) {
         Some(_) => format!("mat({inner})"),
@@ -235,7 +202,6 @@ fn matrix_text(inner: &str, parts: &[String]) -> String {
     }
 }
 
-/// A vector as the one-column matrix Typst draws.
 fn vector_text(parts: &[String]) -> String {
     let rows: Vec<&str> = parts
         .iter()
@@ -249,7 +215,6 @@ fn vector_text(parts: &[String]) -> String {
     format!("mat(delim: {chosen}, {})", rows.join("; "))
 }
 
-/// The `delim:` value one call carries, if any.
 fn delim(parts: &[String]) -> Option<&str> {
     parts
         .iter()
@@ -257,7 +222,6 @@ fn delim(parts: &[String]) -> Option<&str> {
         .filter(|value| !value.is_empty())
 }
 
-/// The top-level arguments of a call, without their separators.
 fn arguments(inner: &str) -> Vec<String> {
     let mut arguments = Vec::new();
     let mut current = String::new();
@@ -287,7 +251,6 @@ fn arguments(inner: &str) -> Vec<String> {
     arguments
 }
 
-/// The index of the `)` that closes a call, given the text from its `(`.
 fn closing_paren(source: &str) -> Option<usize> {
     let mut depth = 0usize;
     let mut quoted = false;
@@ -311,11 +274,6 @@ fn closing_paren(source: &str) -> Option<usize> {
     None
 }
 
-/// Reads the Typst names of delimiters `Tylax` drops as the characters.
-///
-/// `bracket.l` and its neighbors stand for the delimiters themselves, which the
-/// permissive parser of a note field cannot read: they reach the card as
-/// letters or disappear.
 fn delimiter_names(source: &str) -> String {
     let mut output = String::with_capacity(source.len());
     let mut rest = source;
@@ -337,9 +295,6 @@ fn delimiter_names(source: &str) -> String {
     output
 }
 
-/// Copies the identifier at the start of `source` as what it names.
-///
-/// Returns the byte length of the identifier.
 fn copy_name(source: &str, output: &mut String) -> usize {
     let length: usize = source
         .chars()
@@ -354,7 +309,6 @@ fn copy_name(source: &str, output: &mut String) -> usize {
     length
 }
 
-/// The Typst names that stand for a delimiter, with the character each draws.
 const DELIMITER_NAMES: [(&str, &str); 4] = [
     ("paren.l", "("),
     ("paren.r", ")"),
@@ -362,10 +316,6 @@ const DELIMITER_NAMES: [(&str, &str); 4] = [
     ("bracket.r", "]"),
 ];
 
-/// One delimiter character, as the value a call reads when it names one.
-///
-/// A bare bracket after `delim:` would open a content block, so the value is
-/// quoted there, and text that merely follows the word `delim:` stays as it is.
 fn push_delimiter(output: &mut String, replacement: &str) {
     if output.trim_end().ends_with("delim:") {
         output.push('"');
@@ -376,12 +326,6 @@ fn push_delimiter(output: &mut String, replacement: &str) {
     output.push_str(replacement);
 }
 
-/// Puts back the math behind identifiers `Tylax` leaves as literal letters.
-///
-/// It writes `subsetneq` for `\subsetneq` and then reads that word as text, so
-/// the span would lose the relation. Each word in the table is math that the
-/// editor already spells that way, and a word outside the table is left alone
-/// so typed text stays text.
 fn repaired(latex: &str) -> String {
     let mut output = String::with_capacity(latex.len());
     let mut rest = latex;
@@ -406,7 +350,6 @@ fn repaired(latex: &str) -> String {
     output
 }
 
-/// Byte length of the identifier at the start of `latex`.
 fn identifier_length(latex: &str) -> usize {
     latex
         .chars()
@@ -414,7 +357,6 @@ fn identifier_length(latex: &str) -> usize {
         .count()
 }
 
-/// Copies one control sequence, with the argument whose text must stay text.
 fn keep_command<'a>(latex: &'a str, output: &mut String) -> &'a str {
     if latex.get(1..).is_none() {
         output.push('\\');
@@ -442,11 +384,6 @@ fn keep_command<'a>(latex: &'a str, output: &mut String) -> &'a str {
     rest
 }
 
-/// Folds a multi-line span onto one line.
-///
-/// A TikZ-free note field cannot hold a raw newline, and Typst writes a line
-/// break as `\`, which is LaTeX's `\\` row break. Existing `\\` row breaks are
-/// normalized first so only a lone backslash gains a second one.
 fn flatten(latex: &str) -> String {
     let normalized = latex.replace("\r\n", "\n");
     let paired = normalized.replace("\\\\\n", "\\\\ ");
@@ -456,10 +393,6 @@ fn flatten(latex: &str) -> String {
     ))
 }
 
-/// Escapes the characters TeX reads as markup inside `\text{...}`.
-///
-/// Typst draws `#`, `&` and `_`, and an unescaped one ends the text or opens a
-/// parameter, so the span would not draw at all.
 fn escape_text(latex: &str) -> String {
     let mut output = String::with_capacity(latex.len());
     let mut rest = latex;
@@ -483,10 +416,6 @@ fn escape_text(latex: &str) -> String {
     output
 }
 
-/// Escapes a percent sign, which TeX reads as a comment.
-///
-/// Typst draws `%`, so `$50%$` is a percent, and the stored LaTeX has to say
-/// `50\%` or `MathJax` drops the rest of the span.
 fn escape_percent(latex: &str) -> String {
     let mut output = String::with_capacity(latex.len());
     let mut escaped = false;
@@ -500,7 +429,6 @@ fn escape_percent(latex: &str) -> String {
     output
 }
 
-/// Escapes the markup TeX reads inside `\text{...}`.
 fn escaped_text(content: &str) -> String {
     let mut output = String::with_capacity(content.len());
     let mut chars = content.chars();
@@ -518,11 +446,6 @@ fn escaped_text(content: &str) -> String {
     output
 }
 
-/// Gives a bare alignment point an environment to belong to.
-///
-/// Typst aligns on `&` without one, and `MathJax` reports a misplaced
-/// alignment tab outside an environment, so the row becomes an `aligned`
-/// block.
 fn align_rows(latex: &str) -> String {
     if !needs_environment(latex) {
         return latex.to_owned();
@@ -538,10 +461,6 @@ fn align_rows(latex: &str) -> String {
     wrapped
 }
 
-/// True when an alignment tab or a row break sits outside every environment.
-///
-/// Quoted text is masked first: `&` and `\\` inside `\text{...}` are content,
-/// and a `\begin` inside it does not open a real environment.
 fn needs_environment(latex: &str) -> bool {
     let masked = mask_text_bodies(latex);
     let mut depth = 0usize;
@@ -568,7 +487,6 @@ fn needs_environment(latex: &str) -> bool {
     false
 }
 
-/// Removes the delimiters Tylax adds around a math span.
 fn unwrap_math(output: &str) -> &str {
     let opened = output.strip_prefix('$').unwrap_or(output).trim();
     let closed = opened.strip_suffix('$').unwrap_or(opened).trim();
@@ -576,10 +494,6 @@ fn unwrap_math(output: &str) -> &str {
     bracketed.strip_suffix("\\]").unwrap_or(bracketed).trim()
 }
 
-/// Collects every Typst equation in a field, in source order.
-///
-/// A `$` inside an HTML tag belongs to that tag, not to the field's text, so it
-/// is not math and never becomes a diagnosed span.
 fn equations(
     field: &str,
     tags: &[Range<usize>],
@@ -594,7 +508,6 @@ fn equations(
     Ok(scan.found)
 }
 
-/// Collected equations plus the tag ranges that are never math.
 struct Scan<'a> {
     tags: &'a [Range<usize>],
     found: Vec<Equation>,
@@ -655,8 +568,6 @@ fn read_equation(
     })
 }
 
-/// Rejects cloze braces inside math, which move a marker when the field is
-/// read back by Anki.
 fn reject_cloze_braces(body: &SyntaxNode) -> Result<(), String> {
     let text = body.full_text();
     if text.contains("{{") || text.contains("}}") {
@@ -667,8 +578,6 @@ fn reject_cloze_braces(body: &SyntaxNode) -> Result<(), String> {
     Ok(())
 }
 
-/// Rejects Typst code inside math, which runs during conversion and can drop
-/// content without a warning.
 fn reject_typst_code(body: &SyntaxNode) -> Result<(), String> {
     if contains(body, SyntaxKind::Hash) {
         return Err(String::from(
@@ -688,10 +597,6 @@ fn contains(node: &SyntaxNode, kind: SyntaxKind) -> bool {
     node.children().any(|child| contains(child, kind))
 }
 
-/// Byte ranges of HTML tags, whose attribute values are never math.
-///
-/// A `<` only starts a tag when a letter, `/`, `!`, or `?` follows it and a `>`
-/// closes it on the same field, so `x < 5` stays prose.
 fn tag_ranges(field: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut cursor = 0usize;
@@ -723,10 +628,6 @@ fn tag_ranges(field: &str) -> Vec<Range<usize>> {
     ranges
 }
 
-/// A tag body is a name, a closer, or a name with `key="value"` attributes.
-///
-/// `x<y and $a$>z` is math around a comparison, not a tag, because its body
-/// holds neither `=` nor a closing slash, so its `$` still converts.
 fn looks_like_tag(body: &str) -> bool {
     if body.contains('<') {
         return false;
@@ -751,7 +652,6 @@ fn inside(ranges: &[Range<usize>], at: usize) -> bool {
     ranges.iter().any(|range| range.contains(&at))
 }
 
-/// Rejects a `$` that the parser did not read as math, so no math is dropped.
 fn reject_stray_dollars(
     field: &str,
     equations: &[Equation],

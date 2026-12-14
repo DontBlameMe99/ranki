@@ -1,4 +1,3 @@
-//! End-to-end coverage of the MCP stdio server.
 #![expect(clippy::arithmetic_side_effects, reason = "test request ids")]
 #![expect(clippy::excessive_nesting, reason = "test response loop")]
 #![expect(clippy::indexing_slicing, reason = "test assertions")]
@@ -324,7 +323,6 @@ fn stdio_adds_answers_and_reports_one_card() {
     assert_eq!(stats["stats"]["total_cards"], json!(1));
     assert_eq!(stats["stats"]["new_cards"], json!(0));
     {
-        // Model discovery, and add_note accepts names case-insensitively.
         let (_dir, mut client) = fixture();
         let models = client.tool("list_models", json!({}));
         assert_ne!(

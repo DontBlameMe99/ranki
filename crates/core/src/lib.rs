@@ -1,5 +1,5 @@
-//! Anki-compatible FSRS scheduling for cards.
-//! Step delays use Unix seconds, while review intervals use day numbers.
+//! Anki-compatible FSRS scheduling. Step delays use Unix seconds;
+//! review intervals use day numbers.
 
 mod fsrs;
 mod optimizer;
@@ -22,10 +22,6 @@ pub use optimizer::{
 
 use ranki_model::{Card, Settings, Store, Timing};
 
-/// Builds the FSRS scheduler from resolved settings.
-///
-/// Anki defaults apply unless the settings provide parameters, decay, or a
-/// desired retention.
 #[must_use]
 pub fn from_settings(settings: &Settings) -> FsrsScheduler {
     let params = FsrsParams::from_slice(&settings.fsrs_params)
@@ -38,13 +34,6 @@ pub fn from_settings(settings: &Settings) -> FsrsScheduler {
     .with_params(params)
 }
 
-/// Applies the card's deck preset to a scheduler.
-///
-/// Anki's preset weights win over local config weights, because the collection
-/// is shared with Anki. A preset without weights keeps the scheduler's own, so
-/// auto-optimized config weights still apply. Filtered cards use their home
-/// deck's preset, and a store without preset metadata keeps the given model.
-/// The card is also spread across the days near its interval.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,
@@ -106,18 +95,10 @@ fn scheduler_for_card_inner<S: Store + ?Sized>(
     {
         deck_scheduler = deck_scheduler.with_load_balance(load);
     }
-    // The card is being studied in a filtered deck, which owns the preview
-    // delays and the rescheduling switch.
     let preview = store.filtered_deck(card.deck_id).unwrap_or(None);
     deck_scheduler.with_preview(preview)
 }
 
-/// Recomputes one card due under its deck preset after a retention or
-/// weight change.
-///
-/// The last review time comes from the store log when readable, and the
-/// card stored stamp otherwise. Returns `None` when the card keeps its
-/// current schedule.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,
@@ -129,9 +110,6 @@ pub fn reschedule_card<S: Store + ?Sized>(
     card: &Card,
     timing: &Timing,
 ) -> Option<ranki_model::ReviewDecision> {
-    // Load balance counts start today, so they only apply to a card
-    // reviewed today. Older cards take plain fuzz, and skipping the
-    // window query keeps a deck-wide pass off the per-card scan.
     let load_allowed = store.load_balancer_enabled().unwrap_or(true)
         && fsrs::card_elapsed_days(card, timing) == 0;
     let deck_scheduler =

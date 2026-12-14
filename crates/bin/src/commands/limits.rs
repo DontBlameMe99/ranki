@@ -1,5 +1,3 @@
-//! Daily new and review limits, and the hour a new Anki day starts.
-
 use ranki_storage::Collection;
 use serde_json::json;
 
@@ -13,7 +11,6 @@ use crate::store::resolve_deck_ref;
 use crate::store::set_rollover;
 use crate::store::update_deck_limits;
 
-/// Prints a deck's limits, writing the ones the caller named first.
 #[expect(
     clippy::too_many_arguments,
     reason = "the two limits and the deck are independent switches"
@@ -42,7 +39,6 @@ pub fn deck_limits(
     ))
 }
 
-/// Prints the rollover hour, writing the one the caller passed first.
 pub fn rollover(
     collection: &mut Collection,
     set: Option<u8>,

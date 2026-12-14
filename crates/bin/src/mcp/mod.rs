@@ -1,4 +1,3 @@
-//! Built-in MCP stdio server over the same store the CLI uses.
 #![expect(
     clippy::unused_async_trait_impl,
     reason = "rmcp's tool_handler macro generates async ServerHandler methods"
@@ -167,8 +166,6 @@ impl RankiMcp {
     }
 }
 
-/// Runs one blocking tool job. A panicking tool answers with an error
-/// instead of taking the blocking worker (and the server) down with it.
 fn guarded_job<F, T>(server: &RankiMcp, job: F) -> Result<T, ToolError>
 where
     F: FnOnce(&RankiMcp) -> Result<T, ToolError>,
@@ -200,9 +197,6 @@ impl RankiMcp {
         })?
     }
 }
-/// The one tool router. The macro-generated `list_tools` rebuilds a
-/// router per request, schemas included; every handler goes through
-/// this cache instead.
 fn shared_router() -> &'static ToolRouter<RankiMcp> {
     static ROUTER: OnceLock<ToolRouter<RankiMcp>> = OnceLock::new();
     ROUTER.get_or_init(RankiMcp::tool_router)
@@ -235,15 +229,8 @@ impl rmcp::ServerHandler for RankiMcp {
                 Err(error) => error.into_call_tool_result(),
             }
         } else {
-            // Lightweight tools run inline. Their bodies are synchronous,
-            // so the first poll normally completes the call: poll once
-            // inside catch_unwind so a panicking tool answers with an
-            // error instead of ending the server. A future that pends
-            // resumes on the normal await path.
             let call = ToolCallContext::new(self, request, context);
             let mut future = Box::pin(router.call(call));
-            // The poll context drops at the end of this block, before
-            // any await below.
             let first = {
                 let waker = Waker::noop();
                 let mut poll_context = Context::from_waker(waker);

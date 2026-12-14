@@ -1,5 +1,3 @@
-//! Gather order: the SQL ordering expressions and the queue mixer.
-
 use std::fmt::Write as _;
 
 use ranki_model::Card;

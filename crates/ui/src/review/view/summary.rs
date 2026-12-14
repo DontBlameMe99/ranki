@@ -1,5 +1,3 @@
-//! Study summary panels: session complete, caught up, and load failure.
-
 use crate::components::Tip;
 use ranki_motion::land_whole;
 use rune::{El, Tx, col, row, text};
@@ -99,7 +97,6 @@ fn centered_state(
     )
 }
 
-/// The tiles and counts shown once the session has nothing left to grade.
 fn summary_tiles(state: &AppState, colors: theme::Palette) -> El {
     let review = &state.review;
     row()
@@ -176,8 +173,6 @@ pub(super) fn summary_view(
     centered_state(style, card_width, children, "review-summary")
 }
 
-/// The caught-up panel, with the study ahead offer when the deck has cards
-/// coming.
 pub(super) fn caught_up_view(
     state: &AppState,
     style: Style,
@@ -185,9 +180,6 @@ pub(super) fn caught_up_view(
 ) -> El {
     let hints = !theme::is_mobile_width(state.width);
     let offered = state.review.study_ahead.is_some();
-    // The panel paints `surface0`, so a neutral button has no fill of its own
-    // and only a `surface1` rim, under 1.5:1, marks it. One button keeps the
-    // accent fill, which clears 3:1 at rest against this surface.
     let (offer_tone, exit_tone) = if offered {
         (components::Tone::Primary, components::Tone::Neutral)
     } else {

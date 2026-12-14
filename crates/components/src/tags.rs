@@ -1,5 +1,3 @@
-//! Tag chips and the field that adds them.
-
 use rune::{Cursor, El, Family, TextEdit, TextStyle, col, row, text};
 
 use super::icon;
@@ -11,30 +9,23 @@ use crate::{
     theme::{self, Bordered, Palette, Rounding},
 };
 
-/// A chip's height, and the height of the entry field beside it.
 pub const CHIP_H: f32 = 36.0;
 const CHIP_PAD_LEFT: Space = Space::RELATED;
 const CHIP_PAD_RIGHT: Space = Space::GROUP;
 const CHIP_GAP: Space = Space::GROUP;
-/// The box's smallest height: one chip row and its padding.
 pub(crate) const MIN_H: f32 = 60.0;
 pub(crate) const PAD_X: Space = Space::RELATED;
 pub(crate) const PAD_Y: Space = Space::GROUP;
-/// The narrowest the entry field gets before the chips wrap around it.
 pub const INPUT_MIN_W: f32 = 120.0;
 
-/// Chip label.
 const fn chip_font() -> TextStyle {
     TextStyle::new(14.0, 400.0).family(Family::Named("Inter, Liberation Sans"))
 }
 
-/// Chip remove button label.
 const fn remove_font() -> TextStyle {
     TextStyle::new(16.0, 400.0).family(Family::Named("Arial"))
 }
 
-/// Moves completed words out of the field and into chips, so a space adds the
-/// word before it as a tag.
 pub fn sync(input: &mut TextEdit, chips: &mut Vec<String>) {
     let words: Vec<String> =
         input.text.split_whitespace().map(str::to_owned).collect();
@@ -56,13 +47,10 @@ pub fn sync(input: &mut TextEdit, chips: &mut Vec<String>) {
     input.replace_text(remainder);
 }
 
-/// Drops the last chip when the field holds nothing, as a backspace past the
-/// first character does.
 pub fn pop(input: &TextEdit, chips: &mut Vec<String>) -> bool {
     input.text.is_empty() && input.preedit().is_none() && chips.pop().is_some()
 }
 
-/// The chips, followed by whatever is still half typed in the field.
 #[must_use]
 pub fn collected(chips: &[String], input: &TextEdit) -> Vec<String> {
     let mut tags = chips.to_vec();
@@ -108,7 +96,6 @@ fn chip<S: 'static>(
         )
 }
 
-/// The box holding the chips and the entry field the caller built.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,
@@ -156,9 +143,6 @@ mod tests {
 
     const POOL: [&str; 5] = ["a", "Tag", "tag", "x::y", "b"];
 
-    // 0e8282d8 moved this algorithm into components for the browse prompt
-    // to share with the add-card field. Sync only files completed words
-    // into chips, so the collected tags never change across it.
     proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
@@ -204,7 +188,5 @@ mod tests {
         prop_assert_eq!(input.text.as_str(), text_after.as_str());
     }
 
-    // The preedit arm of `pop` stays uncovered here: TextEdit exposes no
-    // test setter for an IME composition.
         }
 }

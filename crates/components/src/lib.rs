@@ -1,13 +1,3 @@
-//! Ranki's shared component kit.
-//!
-//! Every screen draws its surfaces, controls, and text from here, so a button,
-//! a search bar, a popup, and a page keep one shape as screens change. The kit
-//! knows nothing about Ranki's state: a component that needs a handler takes the
-//! state type as a parameter, and `ranki-ui` binds them to the app's own state.
-//!
-//! The modules hold the theme tokens ([`theme`]), the icon set ([`icons`]), and
-//! one module per component family.
-
 pub mod badge;
 pub mod deck;
 pub mod field;

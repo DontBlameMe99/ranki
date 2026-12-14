@@ -105,7 +105,6 @@ jobs:
                 --comment "$AUDIT_DIR/comment.md" --result "$AUDIT_DIR/result.txt")
           rc=0
           python3 .github/scripts/performance.py compare "${args[@]}" || rc=$?
-          # Fork runs measure the same code with a read-only token, so their numbers count. The comment says where they came from.
           if [ -f "$AUDIT_DIR/comment.md" ] && [ "${{ steps.resolve.outputs.fork }}" = 'true' ]; then
             printf '\nMeasured from a fork. The numbers are self-reported, so check the pull request for changes to the benchmark before trusting them.\n' >> "$AUDIT_DIR/comment.md"
           fi

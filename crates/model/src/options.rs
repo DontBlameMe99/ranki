@@ -1,19 +1,8 @@
-//! Storage-facing Anki deck options.
-//!
-//! These types describe the values Anki stores in schema-11 `dconf` JSON and
-//! schema-18 `deck_config`/`decks` tables. They are deliberately close to the
-//! stored shape: fields that Ranki does not use keep their raw representation
-//! instead of gaining a UI model.
-
 use serde::{Deserialize, Serialize};
 
 use crate::Id;
 use crate::filtered::FilteredDeck;
 
-/// Collection-wide Anki configuration.
-///
-/// `rollover` is the local hour at which a new Anki day starts, `0..=23`.
-/// Anki defaults to 04:00.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AnkiConfig {
     pub rollover: u8,
@@ -25,7 +14,6 @@ impl Default for AnkiConfig {
     }
 }
 
-/// Anki's deck kind, stored as `dyn` in schema 11 and as a oneof in schema 18.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
 )]
@@ -49,7 +37,6 @@ impl DeckKind {
     }
 }
 
-/// What Anki does when a card reaches the leech threshold.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
 )]
@@ -73,7 +60,6 @@ impl LeechAction {
     }
 }
 
-/// One of Anki's per-day limit pairs: the configured limit and today's count.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
 )]
@@ -81,11 +67,10 @@ impl LeechAction {
 pub struct DayLimit {
     pub limit: Option<u32>,
     pub today: u32,
-    /// Day number from a schema-11 `[day, amount]` pair.
+    /// Day number from a schema-11 [day, amount] pair.
     pub day: u32,
 }
 
-/// Deck-specific values that override a preset when reviewing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DeckOverrides {
@@ -98,7 +83,6 @@ pub struct DeckOverrides {
     pub review_today: DayLimit,
 }
 
-/// Counters Anki keeps in a deck's `common` protobuf.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
 )]
@@ -117,7 +101,6 @@ pub struct DeckCommon {
     pub milliseconds_studied: i32,
 }
 
-/// A deck with its effective identity and overrides resolved.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct EffectiveDeck {
     pub id: Id,
@@ -128,27 +111,21 @@ pub struct EffectiveDeck {
     pub common: DeckCommon,
     pub overrides: DeckOverrides,
     pub markdown_description: bool,
-    /// The exact schema-11 deck entry, kept so unknown keys survive writes.
+    /// Exact schema-11 entry, kept so unknown keys survive writes.
     pub raw_json: Option<String>,
-    /// Unknown protobuf `common` fields other than field 255, kept verbatim
-    /// so a rewrite carries fields a newer Anki added.
     #[serde(default)]
     pub unknown_common_fields: Vec<u8>,
-    /// Unknown fields inside the normal kind message, kept verbatim.
     #[serde(default)]
     pub unknown_normal_fields: Vec<u8>,
-    /// Unknown fields of the kind container itself, kept verbatim.
     #[serde(default)]
     pub unknown_kind_fields: Vec<u8>,
     pub raw_common: Vec<u8>,
-    /// Unknown fields in a filtered deck's `kind` message.
+    /// Unknown fields in a filtered deck's kind message.
     pub raw_kind: Option<Vec<u8>>,
-    /// The saved searches and preview delays of a filtered deck.
     pub filtered: Option<FilteredDeck>,
 }
 
 impl EffectiveDeck {
-    /// Resolves the deck's desired retention against its preset.
     #[must_use]
     pub fn desired_retention(&self, preset: &DeckPreset) -> f32 {
         self.overrides
@@ -157,7 +134,6 @@ impl EffectiveDeck {
     }
 }
 
-/// An Anki deck preset, decoded from schema-11 JSON or schema-18 protobuf.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 #[expect(
@@ -212,17 +188,15 @@ pub struct DeckPreset {
     pub answer_action: u32,
     pub wait_for_audio: bool,
     pub skip_question_when_replaying_answer: bool,
-    /// The exact schema-11 config entry, kept so unknown keys survive writes.
+    /// Exact schema-11 entry, kept so unknown keys survive writes.
     pub raw_json: Option<String>,
-    /// Unknown protobuf `config.other` bytes.
+    /// Unknown protobuf config.other bytes.
     pub raw: Vec<u8>,
-    /// Unknown protobuf fields other than field 255, kept verbatim so a
-    /// rewrite carries fields a newer Anki added.
+    /// Unknown fields other than 255, kept verbatim across rewrites.
     pub unknown_fields: Vec<u8>,
 }
 
 impl DeckPreset {
-    /// FSRS weights use the newest version present, falling back to older ones.
     #[must_use]
     pub fn fsrs_params(&self) -> &[f32] {
         if !self.fsrs_params_6.is_empty() {
@@ -292,10 +266,6 @@ impl Default for DeckPreset {
     }
 }
 
-/// Values shown in a deck's options editor.
-///
-/// Every field applies to one deck. The store backs these with a private
-/// Anki preset because Anki keeps most scheduling values on presets.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DeckSettings {
@@ -319,10 +289,8 @@ impl Default for DeckSettings {
     }
 }
 
-/// Largest step Anki can store in a 32-bit signed seconds field, in minutes.
 pub const MAX_STEP_MINUTES: f32 = 2_147_483_648.0 / 60.0;
 
-/// Parses Anki's `1m 10m 1d` step text into minute values.
 #[must_use]
 pub fn parse_steps(input: &str) -> Vec<f32> {
     input
@@ -345,7 +313,6 @@ pub fn parse_steps(input: &str) -> Vec<f32> {
         .collect()
 }
 
-/// Formats minute values the way Anki's deck options input does.
 #[must_use]
 pub fn format_steps(steps: &[f32]) -> String {
     steps

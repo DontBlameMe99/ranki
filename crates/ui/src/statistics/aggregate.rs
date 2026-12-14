@@ -1,6 +1,3 @@
-//! Review history aggregation: day buckets, the heatmap window, the retained
-//! share of reviews, the answer mix, intervals, hours, and the forecast.
-
 use chrono::{DateTime, Datelike};
 use ranki_model::{RevLog, RevLogKind, Timing};
 
@@ -8,41 +5,30 @@ pub(super) const SECONDS_PER_DAY: i64 = 86_400;
 pub(super) const DAYS: usize = 7;
 pub(super) const HEATMAP_WEEKS: usize = 24;
 pub(super) const HEATMAP_DAYS: usize = HEATMAP_WEEKS * DAYS;
-/// Days the month and the quarter windows cover.
 pub(super) const MONTH_DAYS: usize = 30;
 pub(super) const QUARTER_DAYS: usize = 91;
-/// Least days of review history the screen keeps, so the heatmap and the
-/// widest range always have a year to draw.
 pub(super) const HISTORY_DAYS: usize = 365;
-/// Most days it keeps, so a collection older than twenty years cannot grow
-/// the window without bound.
 pub(super) const MAX_HISTORY_DAYS: usize = 20 * HISTORY_DAYS;
 pub(super) const WEEKDAYS: [&str; 7] =
     ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-/// Card states an answer is counted under, by the interval it had before it.
 pub(super) const STATES: usize = 3;
 pub(super) const STATE_NAMES: [&str; STATES] = ["New", "Young", "Mature"];
-/// Interval buckets for review cards, in days.
 pub(super) const INTERVALS: usize = 6;
 pub(super) const INTERVAL_LABELS: [&str; INTERVALS] =
     ["1d", "2-7d", "8-30d", "1-6m", "6-12m", "1y+"];
 const INTERVAL_MAX: [i32; INTERVALS] = [1, 7, 30, 182, 365, i32::MAX];
 pub(super) const HOURS: usize = 24;
-/// Days of dues the store is asked for, so every range can be drawn.
 pub(super) const FORECAST_DAYS: usize = HISTORY_DAYS;
 
-/// One day of the review heatmap, oldest first.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DayReviews {
     pub day: i64,
     pub reviews: usize,
     pub millis: u64,
-    /// `Again`, `Hard`, `Good`, and `Easy` counts.
     pub ratings: [usize; 4],
 }
 
 impl DayReviews {
-    /// Percentage of a day's answers that were not Again.
     #[must_use]
     pub fn accuracy_percent(&self) -> Option<u8> {
         percent(
@@ -52,7 +38,6 @@ impl DayReviews {
     }
 }
 
-/// Answers of one kind, and how many of them were remembered.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tally {
     pub passed: usize,
@@ -67,28 +52,23 @@ impl Tally {
         }
     }
 
-    /// Share of the answers that were not Again.
     #[must_use]
     pub fn percent(&self) -> Option<u8> {
         percent(self.total, self.total.saturating_sub(self.passed))
     }
 }
 
-/// One card state's answers within a window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StateAnswers {
-    /// `Again`, `Hard`, `Good`, and `Easy` counts.
     pub ratings: [usize; 4],
     pub retention: Tally,
 }
 
 impl StateAnswers {
-    /// Folds one answer's rating into this state's mix.
     fn add_rating(&mut self, answer: Answer) {
         bump(&mut self.ratings, answer.rating);
     }
 
-    /// Answers in this state.
     #[must_use]
     pub fn answers(&self) -> usize {
         self.ratings
@@ -98,37 +78,26 @@ impl StateAnswers {
     }
 }
 
-/// Review-log totals for one range window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Slice {
     pub reviews: usize,
     pub millis: u64,
-    /// `Again`, `Hard`, `Good`, and `Easy` counts for every answer.
     pub ratings: [usize; 4],
-    /// Answers of cards that were out of learning, and how many stuck.
     pub retention: Tally,
-    /// Answers split by the state the card was in.
     pub states: [StateAnswers; STATES],
-    /// Review cards by the interval they were given.
     pub intervals: [usize; INTERVALS],
-    /// Answers by the local hour they were given.
     pub hours: [usize; HOURS],
 }
 
-/// What one answer contributes to a window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Answer {
     pub millis: u64,
     pub rating: usize,
     pub hour: usize,
     pub state: usize,
-    /// The interval bucket a review card landed in.
     pub interval: Option<usize>,
-    /// Whether the card was already out of learning, and whether it stuck.
     pub retained: Option<bool>,
-    /// Young or mature for retention, by the interval before the answer.
-    /// Anki buckets every retained answer under 21 days as young, even one
-    /// whose ratings state is new.
+    /// Anki buckets every retained answer under 21 days as young.
     pub retention_state: usize,
 }
 
@@ -159,7 +128,6 @@ impl Slice {
         }
     }
 
-    /// Answers in this window.
     #[must_use]
     pub fn answers(&self) -> usize {
         self.ratings
@@ -168,7 +136,6 @@ impl Slice {
             .fold(0_usize, usize::saturating_add)
     }
 
-    /// Seconds spent per answer.
     #[must_use]
     pub fn seconds_per_card(&self) -> Option<u64> {
         self.millis
@@ -177,22 +144,17 @@ impl Slice {
     }
 }
 
-/// Review history aggregated for the statistics screen.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Statistics {
     pub reviews_today: usize,
     pub millis_today: u64,
-    /// `Again`, `Hard`, `Good`, and `Easy` counts for today.
     pub ratings_today: [usize; 4],
-    /// Days ending today, oldest first.
     pub days: Vec<DayReviews>,
     pub streak: usize,
-    /// Per range window totals, in [`Range::ALL`] order.
     pub slices: [Slice; 3],
 }
 
 impl Statistics {
-    /// Percentage of today's answers that were not Again.
     #[must_use]
     pub fn accuracy_percent(&self) -> Option<u8> {
         percent(
@@ -201,7 +163,6 @@ impl Statistics {
         )
     }
 
-    /// Totals for one range window.
     #[must_use]
     pub fn slice(&self, range: Range) -> &Slice {
         let index = Range::ALL
@@ -212,7 +173,6 @@ impl Statistics {
     }
 }
 
-/// Window the time-scoped cards cover, and how finely they split it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Range {
     #[default]
@@ -222,10 +182,8 @@ pub enum Range {
 }
 
 impl Range {
-    /// Every window, shortest first.
     pub const ALL: [Self; 3] = [Self::Month, Self::Quarter, Self::All];
 
-    /// Days of a `history`-long window this range covers.
     #[must_use]
     pub const fn window(self, history: usize) -> usize {
         match self {
@@ -235,7 +193,6 @@ impl Range {
         }
     }
 
-    /// Name of the window in the range picker.
     pub const fn label(self) -> &'static str {
         match self {
             Self::Month => "1 month",
@@ -244,7 +201,6 @@ impl Range {
         }
     }
 
-    /// Key suffix for the range picker.
     pub const fn slug(self) -> &'static str {
         match self {
             Self::Month => "month",
@@ -254,7 +210,6 @@ impl Range {
     }
 }
 
-/// One bar of the trends chart.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TrendBucket {
     pub first_day: i64,
@@ -262,28 +217,20 @@ pub struct TrendBucket {
     pub reviews: usize,
 }
 
-/// Review history for one [`Range`]: the chart bars and the rating mix.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Trend {
-    /// Days of history the window actually covers.
     pub days: usize,
     pub reviews: usize,
-    /// Bars, oldest first.
     pub buckets: Vec<TrendBucket>,
 }
 
 impl Trend {
-    /// Reviews per covered day.
     #[must_use]
     pub fn per_day(&self) -> usize {
         self.reviews.checked_div(self.days).unwrap_or(0)
     }
 }
 
-/// Buckets the review history of `range`, oldest first.
-///
-/// Days before the collection existed are left out, so a fresh collection
-/// shows a short chart instead of a year of empty bars.
 #[must_use]
 pub fn trend(days: &[DayReviews], range: Range, start: i64) -> Trend {
     let live = days
@@ -315,7 +262,6 @@ const fn daily_bucket(day: DayReviews) -> TrendBucket {
     }
 }
 
-/// Weeks counted back from today, so the last bar always ends today.
 fn weekly_buckets(window: &[DayReviews]) -> Vec<TrendBucket> {
     let mut buckets = Vec::with_capacity(window.len().div_ceil(DAYS));
     let mut end = window.len();
@@ -330,7 +276,6 @@ fn weekly_buckets(window: &[DayReviews]) -> Vec<TrendBucket> {
     buckets
 }
 
-/// Calendar months, so the labels name the months a reader expects.
 fn monthly_buckets(window: &[DayReviews], start: i64) -> Vec<TrendBucket> {
     let mut buckets: Vec<TrendBucket> = Vec::new();
     let mut open: Option<(i32, u32)> = None;
@@ -367,13 +312,11 @@ fn month_key(day: i64, start: i64) -> Option<(i32, u32)> {
     timestamp_of(day, start).map(|stamp| (stamp.year(), stamp.month()))
 }
 
-/// Midnight UTC of an Anki day, dated from the collection's creation.
 const fn timestamp_of(day: i64, start: i64) -> Option<DateTime<chrono::Utc>> {
     let secs = start.saturating_add(day.saturating_mul(SECONDS_PER_DAY));
     DateTime::from_timestamp(secs, 0)
 }
 
-/// A day as `Mar 03, 2026`.
 #[must_use]
 pub fn day_date(day: i64, start: i64) -> String {
     timestamp_of(day, start).map_or_else(
@@ -382,7 +325,6 @@ pub fn day_date(day: i64, start: i64) -> String {
     )
 }
 
-/// A day as `Mar 03`.
 #[must_use]
 pub fn short_date(day: i64, start: i64) -> String {
     timestamp_of(day, start).map_or_else(
@@ -391,7 +333,6 @@ pub fn short_date(day: i64, start: i64) -> String {
     )
 }
 
-/// The month a day falls in, as `Mar`.
 #[must_use]
 pub fn month_name(day: i64, start: i64) -> String {
     timestamp_of(day, start)
@@ -412,17 +353,14 @@ fn bump(ratings: &mut [usize; 4], rating: usize) {
     }
 }
 
-/// A day count as the epoch-day math stores it.
 fn days_i64(days: usize) -> i64 {
     i64::try_from(days).unwrap_or(i64::MAX)
 }
 
-/// An empty window of `len` days, oldest first.
 pub(super) fn empty_days(len: usize) -> Vec<DayReviews> {
     vec![DayReviews::default(); len]
 }
 
-/// Anki numbers days from the collection's creation time, not from midnight.
 #[must_use]
 pub const fn day_number(
     timestamp_secs: i64,
@@ -433,7 +371,6 @@ pub const fn day_number(
         .div_euclid(SECONDS_PER_DAY)
 }
 
-/// Index of a day in the Sunday-first week grid.
 #[must_use]
 pub fn weekday_index(day: i64, collection_start_secs: i64) -> usize {
     let absolute = collection_start_secs
@@ -442,7 +379,6 @@ pub fn weekday_index(day: i64, collection_start_secs: i64) -> usize {
     usize::try_from(absolute.saturating_add(4).rem_euclid(7)).unwrap_or(0)
 }
 
-/// Sunday of the week containing the first heatmap day.
 #[must_use]
 pub fn heatmap_start(first_day: i64, collection_start_secs: i64) -> i64 {
     let offset = i64::try_from(weekday_index(first_day, collection_start_secs))
@@ -450,8 +386,6 @@ pub fn heatmap_start(first_day: i64, collection_start_secs: i64) -> i64 {
     first_day.saturating_sub(offset)
 }
 
-/// One bar of the forecast: the cards due over one day, one week, or one
-/// month, whichever keeps the plot readable.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DueBar {
     pub first_day: i64,
@@ -460,14 +394,12 @@ pub struct DueBar {
 }
 
 impl DueBar {
-    /// One bar holds exactly one day.
     #[must_use]
     pub const fn is_day(&self) -> bool {
         self.first_day == self.last_day
     }
 }
 
-/// Days a forecast bar spans for a horizon.
 #[must_use]
 pub const fn forecast_step(horizon: usize) -> usize {
     if horizon > QUARTER_DAYS {
@@ -479,7 +411,6 @@ pub const fn forecast_step(horizon: usize) -> usize {
     }
 }
 
-/// Buckets the due counts of `horizon` days into forecast bars.
 #[must_use]
 pub fn due_bars(due: &[usize], today: i64, horizon: usize) -> Vec<DueBar> {
     let step = forecast_step(horizon);
@@ -507,7 +438,6 @@ pub fn due_bars(due: &[usize], today: i64, horizon: usize) -> Vec<DueBar> {
     bars
 }
 
-/// Aggregates a full review log using Anki's day boundaries.
 #[must_use]
 pub fn build_statistics_timed(
     history: &[RevLog],
@@ -520,7 +450,6 @@ pub fn build_statistics_timed(
     })
 }
 
-/// Aggregates a full review log with fixed 86400-second days.
 #[must_use]
 pub fn build_statistics(
     history: &[RevLog],
@@ -535,8 +464,6 @@ pub fn build_statistics(
     )
 }
 
-/// Days of history the screen keeps: from the oldest answer to today, never
-/// fewer than a year and never more than [`MAX_HISTORY_DAYS`].
 fn kept_days(
     history: &[RevLog],
     today: i64,
@@ -582,11 +509,8 @@ fn build_statistics_impl(
     summary
 }
 
-/// Longest interval a card keeps while it is young, in days. Past it, the
-/// card is mature.
 pub(super) const YOUNG_DAYS: i32 = 20;
 
-/// The state a card was in when it was answered, from its interval before.
 const fn state_of(log: &RevLog) -> usize {
     if log.last_interval <= 0 {
         0
@@ -597,7 +521,6 @@ const fn state_of(log: &RevLog) -> usize {
     }
 }
 
-/// What each card state means, for the tooltips that name one.
 pub(super) const fn state_help(state: usize) -> &'static str {
     match state {
         0 => "Answers on cards you had not seen yet.",
@@ -606,7 +529,6 @@ pub(super) const fn state_help(state: usize) -> &'static str {
     }
 }
 
-/// The bucket a review card's new interval falls in.
 fn interval_bucket(interval: i32) -> usize {
     INTERVAL_MAX
         .iter()
@@ -614,7 +536,6 @@ fn interval_bucket(interval: i32) -> usize {
         .unwrap_or(INTERVALS.saturating_sub(1))
 }
 
-/// The local hour a log was written in.
 fn hour_of(stamp_secs: i64, offset_secs: i32) -> usize {
     let local = stamp_secs.saturating_sub(i64::from(offset_secs));
     usize::try_from(local.div_euclid(3_600).rem_euclid(24)).unwrap_or(0)
@@ -654,11 +575,8 @@ fn tally(
     }
     let schedulable =
         matches!(log.kind, RevLogKind::Review | RevLogKind::Relearn);
-    // Anki true retention: a rated answer the card was out of learning for,
-    // either a review or an answer whose previous interval was at least a
-    // day (or a learning step of at least a day). Cramming rows with no
-    // ease factor never count. Learning steps under a day stay out, so
-    // their passes do not lift the young split.
+    // True retention: rated answers out of learning (review, or previous interval at least a day).
+    // Cramming rows and learning steps under a day never count.
     let cramming = log.kind == RevLogKind::Filtered && log.factor == 0;
     let out_of_learning = log.kind == RevLogKind::Review
         || log.last_interval <= -86_400
@@ -763,18 +681,11 @@ mod tests {
             kind,
         };
         let logs = [
-            // A review remembered on a young card.
             entry(3, Rating::Good, RevLogKind::Review, 10, 2_500),
-            // A review forgotten on a mature card.
             entry(3, Rating::Again, RevLogKind::Review, 30, 2_500),
-            // A learning step pass under a day never reaches retention.
             entry(3, Rating::Good, RevLogKind::Learn, -60, 0),
-            // Cramming has no ease factor and never counts.
             entry(3, Rating::Good, RevLogKind::Filtered, 10, 0),
-            // An answer whose last interval was at least a day counts,
-            // whatever queue it was answered from.
             entry(3, Rating::Again, RevLogKind::Learn, 5, 0),
-            // A day long learning step counts as young retention too.
             entry(3, Rating::Good, RevLogKind::Learn, -86_400, 0),
         ];
         let summary = build_statistics(&logs, START + 3 * 86_400 + 100, START);

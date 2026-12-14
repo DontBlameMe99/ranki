@@ -1,15 +1,3 @@
-//! A frame-time HUD, for telling a slow frame from one the display skipped.
-//!
-//! Built with `--features frame-hud`, and drawn in the window's top right corner above every
-//! overlay; a build without the feature does not contain it. Rune reports
-//! every frame the window encodes, when that frame reached the screen (where the compositor
-//! publishes `wp_presentation` times), and how long each stage of the frame took, so the lines
-//! can put the display's own rate beside the window's and name the stage that costs the time: a window drawing fewer frames than the display refreshes is short of time, one drawing
-//! them all without presenting them is waiting on the compositor, and a stage that eats the
-//! refresh says which.
-//!
-//! Without the feature no hook is attached and the window pays nothing for it.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -23,13 +11,9 @@ use rune::{
 use crate::app::State;
 use crate::theme::{Pad, Palette, Space, alpha};
 
-/// The seconds of frames one line covers.
 const WINDOW: f64 = 0.5;
-/// A gap longer than this is the window waking, not refreshes it missed.
 const REST: f64 = 0.5;
-/// The face the line is set in.
 const FACE: TextStyle = TextStyle::new(11.0, 500.0).mono();
-/// The stages worth naming, nested ones included: they explain a slow update or a slow present.
 const STAGES: [(FrameStage, &str); 6] = [
     (FrameStage::Paint, "paint"),
     (FrameStage::GlyphAtlas, "glyph"),
@@ -38,7 +22,6 @@ const STAGES: [(FrameStage, &str); 6] = [
     (FrameStage::Submit, "submit"),
     (FrameStage::Present, "present"),
 ];
-/// The window's size in points and its device scale, as the shell reports them.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Screen {
     pub size: [f32; 2],
@@ -46,14 +29,12 @@ pub struct Screen {
 }
 
 impl Screen {
-    /// The pixels the window draws into.
     fn drawable(&self) -> (f32, f32) {
         let [width, height] = self.size;
         (width * self.scale, height * self.scale)
     }
 }
 
-/// One stage's frames in the window.
 #[derive(Clone, Copy, Default)]
 struct StageTime {
     sum_ms: f64,
@@ -61,7 +42,6 @@ struct StageTime {
     opened: Option<Instant>,
 }
 
-/// One frame the window drew, as Rune reported it.
 #[derive(Clone, Copy)]
 struct Drawn {
     seq: u64,
@@ -71,7 +51,6 @@ struct Drawn {
     encode_ms: f64,
 }
 
-/// The frames the hooks recorded since the line was last taken.
 #[derive(Default)]
 pub struct Tally {
     drawn: u32,
@@ -80,28 +59,20 @@ pub struct Tally {
     update_ms: f64,
     encode_ms: f64,
     work_max_ms: f64,
-    /// Refreshes the window missed: the gaps it left the display without a frame.
     missed: u32,
-    /// The first and last frames of the window: the span the rates are taken over.
     first: Option<Instant>,
     last: Option<Instant>,
-    /// The last frame the display showed, and the shortest and longest gaps between them.
     shown_at: Option<Instant>,
     shown_min_ms: Option<f64>,
     shown_max_ms: Option<f64>,
     refresh_hz: Option<f64>,
-    /// A presentation time has arrived at least once, so `shown` is real rather than absent.
     reported: bool,
-    /// The frame the last line change drew, which lands in this window. It moves the clock,
-    /// not the window's rate: a window that only drew that one was not drawing.
     own: u32,
-    /// The sequence of that frame, so the presentation of it is not the window's either.
     own_seq: Option<u64>,
     stages: [StageTime; STAGES.len()],
 }
 
 impl Tally {
-    /// Records one frame the window drew.
     fn frame(&mut self, frame: Drawn) {
         let own = self.own > 0;
         self.missed = self
@@ -124,12 +95,10 @@ impl Tally {
         self.work_max_ms = self.work_max_ms.max(work);
     }
 
-    /// Records one frame the window could not draw.
     const fn skip(&mut self) {
         self.skipped = self.skipped.saturating_add(1);
     }
 
-    /// Records one frame the display showed at `at`.
     fn present(&mut self, seq: u64, at: Instant) {
         if self.own_seq == Some(seq) {
             self.own_seq = None;
@@ -148,13 +117,11 @@ impl Tally {
         self.shown_at = Some(at);
     }
 
-    /// The milliseconds since the frame the display showed before `at`.
     fn shown_gap(&self, at: Instant) -> Option<f64> {
         let previous = self.shown_at?;
         Some(at.saturating_duration_since(previous).as_secs_f64() * 1000.0)
     }
 
-    /// Records one stage boundary.
     #[expect(
         clippy::too_many_arguments,
         reason = "a boundary is its stage, its time, and which edge it is"
@@ -179,7 +146,6 @@ impl Tally {
         time.busy = time.busy.saturating_add(1);
     }
 
-    /// The refreshes `at` left the display without a frame, since the one before it.
     fn missed_since(&self, at: Instant, refresh_hz: Option<f64>) -> u32 {
         let (Some(hz), Some(last)) = (refresh_hz, self.last) else {
             return 0;
@@ -188,15 +154,12 @@ impl Tally {
             return 0;
         };
         let gap = at.saturating_duration_since(last).as_secs_f64();
-        // A gap after a rest is the window waking, not refreshes it missed.
         if gap >= REST || gap <= period * 1.5 {
             return 0;
         }
         misses(gap, period)
     }
 
-    /// The seconds between the first and last frame, or `None` before two arrived: one frame
-    /// has no rate, and the display's own period would overstate every slower window.
     fn span(&self) -> Option<f64> {
         if self.drawn < 2 {
             return None;
@@ -205,12 +168,10 @@ impl Tally {
         Some(last.saturating_duration_since(first).as_secs_f64())
     }
 
-    /// The window's frame rate: every interval it drew, over the span they cover.
     fn rate(&self, span: f64) -> f64 {
         f64::from(self.drawn.saturating_sub(1)) / span
     }
 
-    /// The stage that cost the most in this window, when one cost enough to name.
     fn worst_stage(&self) -> Option<(&'static str, f64)> {
         STAGES
             .iter()
@@ -224,7 +185,6 @@ impl Tally {
             .filter(|(_, mean)| *mean >= 0.05)
     }
 
-    /// The lines these frames make, or nothing before the window drew one.
     fn line(&self, screen: Screen) -> String {
         let Some(span) = self.span() else {
             return String::new();
@@ -236,8 +196,6 @@ impl Tally {
         let mut cadence =
             vec![format!("{hz} Hz"), format!("{:.0} fps", self.rate(span))];
         if self.reported {
-            // The same interval the rate counts, so a window that drew and showed every
-            // frame reads the same number twice.
             let shown = f64::from(self.shown.saturating_sub(1)) / span;
             cadence.push(format!("{shown:.0} shown"));
         }
@@ -269,12 +227,10 @@ impl Tally {
     }
 }
 
-/// One display refresh for `hz`, when it is a rate worth dividing by.
 fn period(hz: f64) -> Option<f64> {
     (hz.is_finite() && hz > 0.0).then(|| 1.0 / hz)
 }
 
-/// How many refreshes `gap` covers past its first, for a display refreshing every `period`.
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -284,30 +240,19 @@ fn misses(gap: f64, period: f64) -> u32 {
     ((gap / period).round() - 1.0).max(0.0) as u32
 }
 
-/// The HUD: the tally the frame hooks fill, and the line the shell draws.
 #[derive(Default)]
 pub struct Hud {
-    /// The tally the hooks share.
     shared: Rc<RefCell<Tally>>,
     line: String,
     taken: Option<f64>,
 }
 
 impl Hud {
-    /// The tally to hand Rune's frame hooks.
     #[must_use]
     pub fn shared(&self) -> Rc<RefCell<Tally>> {
         Rc::clone(&self.shared)
     }
 
-    /// Takes a new line once the window behind the last one is over. Says whether the shell
-    /// has to commit for it.
-    ///
-    /// The rates cover the frames and the span they took, not the wall time since the last take,
-    /// so a window that slept through the take keeps its last accurate line instead of reading
-    /// a rate for time it spent resting. Only a window that is drawing gets a commit, and the
-    /// one frame that commit draws moves the clock without counting as the window's own, so the
-    /// HUD neither keeps a resting window awake nor inflates the rate it reports.
     pub fn poll(&mut self, now: f64, screen: Screen) -> bool {
         let shared = &self.shared;
         let taken = *self.taken.get_or_insert(now);
@@ -317,9 +262,6 @@ impl Hud {
         }
         let line = shared.borrow().line(screen);
         {
-            // What crosses a take is what measures a gap: the display's rate, the last frame,
-            // the last presented frame, the HUD's own unshown frame, and whether presentation
-            // times arrive at all. The frames and stages belong to the window that took them.
             let mut tally = shared.borrow_mut();
             let (refresh_hz, last, shown_at, reported, own_seq) = (
                 tally.refresh_hz,
@@ -338,18 +280,14 @@ impl Hud {
             };
         }
         self.taken = Some(now);
-        // One frame has no rate, so a window that drew none or one has no line to show: the
-        // take needs two frames before it draws anything of its own.
         if line.is_empty() || line == self.line {
             return false;
         }
         self.line = line;
-        // The frame this line draws is the HUD's, not the window's own.
         shared.borrow_mut().own = 1;
         true
     }
 
-    /// The HUD's lines as an element in the window's top right corner, over the shell.
     #[must_use]
     pub fn view(&self, colors: Palette, system_top: f32) -> Option<El> {
         if self.line.is_empty() {
@@ -375,7 +313,6 @@ impl Hud {
     }
 }
 
-/// `app` with the hooks that fill a fresh HUD, and that HUD for the window's state.
 #[must_use]
 pub fn hooks(app: App<State>) -> (App<State>, Hud) {
     let hud = Hud::default();
@@ -390,7 +327,6 @@ pub fn hooks(app: App<State>) -> (App<State>, Hud) {
     (hooked, hud)
 }
 
-/// Records one frame Rune encoded.
 pub fn encoded(tally: &RefCell<Tally>, frame: &FrameEncoded) {
     let mut held = tally.borrow_mut();
     match frame.outcome() {
@@ -402,23 +338,19 @@ pub fn encoded(tally: &RefCell<Tally>, frame: &FrameEncoded) {
             encode_ms: frame.encode_ms().unwrap_or_default(),
         }),
         FrameOutcome::Skipped => {
-            // No frame drew the HUD's line, so the next one that does is the window's own.
             held.own = 0;
             held.skip();
         }
-        // A timer's frame that drew what was already there, or a variant Rune adds later.
         FrameOutcome::Unchanged | _ => held.own = 0,
     }
 }
 
-/// Records one presentation time.
 pub fn shown(tally: &RefCell<Tally>, frame: &FramePresented) {
     if let Some(at) = frame.presented_at() {
         tally.borrow_mut().present(frame.seq(), at);
     }
 }
 
-/// Records one stage boundary.
 pub fn stage(tally: &RefCell<Tally>, event: &FrameStageEvent) {
     tally.borrow_mut().stage(
         event.stage(),

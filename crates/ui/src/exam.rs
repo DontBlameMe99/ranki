@@ -1,8 +1,3 @@
-//! Exam date dialog: the date, buffer and review cap for one deck.
-//!
-//! The dialog previews the plan before saving it. Nothing here writes a pace
-//! into a preset: the pace is derived from the plan every time it is read.
-
 mod calendar;
 mod view;
 
@@ -29,20 +24,12 @@ use crate::browse::{AfterWrite, Outcome, queue_write};
 use crate::components;
 use crate::theme::{self};
 
-/// Days a new plan starts with.
 const DEFAULT_DAYS: i64 = 30;
 
-/// What the dialog says when the buffer field holds no usable number.
 const BUFFER_MESSAGE: &str = "Buffer days must be a whole number from 0 to 14";
 
-/// A term limit high enough to take everything due; Anki's own field stops at
-/// 99999.
 const CRAM_LIMIT: u32 = 99_999;
 
-/// Open dialog state. Closed while `deck` is `None`.
-///
-/// `date` is the chosen local day number and `month` the first day of the
-/// month the picker shows. `buffer` is the buffer days field.
 #[derive(Default)]
 pub struct State {
     pub deck: Option<Id>,
@@ -56,19 +43,13 @@ pub struct State {
     pub error: Option<String>,
 }
 
-/// One month of the picker: its first day, length and weekday offset.
 pub struct Month {
     pub first: i64,
     pub len: i64,
-    /// Days from Monday to the first day.
     pub lead: i64,
     pub label: String,
 }
 
-/// The local calendar day number of `now_secs`.
-///
-/// An exam date is a calendar day, while the queue counts Anki days from the
-/// collection's creation, so plans are stored in this unit.
 #[must_use]
 pub fn local_day(now_secs: i64) -> i64 {
     let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1);
@@ -83,7 +64,6 @@ pub fn local_day(now_secs: i64) -> i64 {
         })
 }
 
-/// The calendar date of a day number.
 pub fn date_of(day: i64) -> Option<chrono::NaiveDate> {
     let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1)?;
     epoch.checked_add_signed(chrono::Duration::days(day))
@@ -96,7 +76,6 @@ const fn day_of(date: chrono::NaiveDate) -> i64 {
     date.signed_duration_since(epoch).num_days()
 }
 
-/// The month that contains `day`.
 pub fn month_of(day: i64) -> Month {
     let Some(date) = date_of(day) else {
         return Month {
@@ -118,13 +97,11 @@ pub fn month_of(day: i64) -> Month {
     }
 }
 
-/// A calendar date for display, for example `Fri 25 Dec 2026`.
 pub fn date_label(day: i64) -> String {
     date_of(day)
         .map_or_else(String::new, |date| date.format("%a %d %b %Y").to_string())
 }
 
-/// Shows the month `step` months after the picker's month.
 pub fn shift_month(state: &mut AppState, step: i32) {
     let Some(date) = date_of(state.exam.month) else {
         return;
@@ -139,14 +116,12 @@ pub fn shift_month(state: &mut AppState, step: i32) {
     }
 }
 
-/// Chooses a day in the picker and reprojects the plan.
 pub fn pick(state: &mut AppState, day: i64) {
     state.exam.date = day;
     state.exam.month = month_of(day).first;
     refresh_preview(state);
 }
 
-/// Opens the dialog for one deck, seeded from its plan or from defaults.
 pub fn open(state: &mut AppState, deck: Id) {
     let now = now_secs();
     let today = local_day(now);
@@ -191,14 +166,12 @@ pub const fn close(state: &mut AppState) {
     state.exam.deck = None;
 }
 
-/// Recomputes the dialog's projection from the form's current values.
 pub fn refresh_preview(state: &mut AppState) {
     let preview = preview(state);
     state.exam.error = None;
     state.exam.preview = Some(preview);
 }
 
-/// Builds and validates the plan the form describes.
 pub fn draft(state: &AppState) -> Result<ExamPlan, String> {
     let deck = state
         .exam
@@ -211,8 +184,6 @@ pub fn draft(state: &AppState) -> Result<ExamPlan, String> {
         .trim()
         .parse::<u32>()
         .map_err(|_| String::from("Review cap must be a whole number"))?;
-    // Enter saves without leaving the field, so text the stepper would clamp
-    // on blur is refused here instead.
     let buffer_days = if state.exam.buffer.is_invalid() {
         None
     } else {
@@ -234,7 +205,6 @@ pub fn draft(state: &AppState) -> Result<ExamPlan, String> {
         .map_or(Ok(plan), |rejection| Err(rejection.message().to_owned()))
 }
 
-/// Projects the form's plan, so the dialog previews before saving.
 pub fn preview(state: &AppState) -> Result<ExamStatus, String> {
     let plan = draft(state)?;
     state
@@ -243,11 +213,7 @@ pub fn preview(state: &AppState) -> Result<ExamStatus, String> {
         .map_err(|error| error.to_string())
 }
 
-/// Stores the form's plan and refreshes the deck screen.
 pub fn save(state: &mut AppState) {
-    // The footer disables Save for a plan that cannot fit. Enter reaches
-    // this function directly, so the gate lives here as well: recompute the
-    // projection from the form as it stands and refuse an infeasible plan.
     if let Ok(status) = preview(state)
         && view::blocked_reason(Some(&status)).is_some()
     {
@@ -263,8 +229,6 @@ pub fn save(state: &mut AppState) {
     };
     close(state);
     queue_write(state, move |store| {
-        // Writes queued ahead of this one land first, so recheck against
-        // the collection as it stands now, not as it was at submit time.
         if let Ok(status) = store.exam_preview(&plan, now_secs())
             && let Some(reason) = view::blocked_reason(Some(&status))
         {
@@ -292,7 +256,6 @@ pub fn save(state: &mut AppState) {
     });
 }
 
-/// Removes the deck's plan and refreshes the deck screen.
 pub fn remove(state: &mut AppState) {
     let Some(deck) = state.exam.deck else {
         return;
@@ -313,10 +276,6 @@ pub fn remove(state: &mut AppState) {
     });
 }
 
-/// The plan that governs a deck path: its own, or the closest parent's.
-///
-/// Live plans are rare and deck rows are not, so this walks the plans outward
-/// from the row's own path instead of mapping every deck for every row.
 fn status_for<'a>(state: &'a AppState, path: &str) -> Option<&'a ExamStatus> {
     let mut name = path;
     loop {
@@ -334,7 +293,6 @@ fn status_for<'a>(state: &'a AppState, path: &str) -> Option<&'a ExamStatus> {
     }
 }
 
-/// The chip a deck row shows, or `None` when no plan is live.
 #[must_use]
 pub fn chip_label(state: &AppState, path: &str) -> Option<String> {
     let status = status_for(state, path)?;
@@ -357,13 +315,6 @@ pub fn chip_label(state: &AppState, path: &str) -> Option<String> {
     })
 }
 
-/// Everything in one deck due by the exam, gathered into a filtered deck.
-///
-/// An ordinary filtered deck, not a tag or a saved search. The `deck:` term
-/// keeps the gather inside `name` and its subdecks, because a filtered deck's
-/// terms are collection wide. `prop:due` counts days from today, so `today`
-/// is a local day number. A deck name containing `*` still behaves as a
-/// wildcard: the search language has no escape for it.
 #[must_use]
 pub fn cram_definition(
     name: &str,
@@ -385,7 +336,6 @@ pub fn cram_definition(
     }
 }
 
-/// Escapes a deck name for a quoted search term.
 fn quoted(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     for character in name.chars() {
@@ -397,7 +347,6 @@ fn quoted(name: &str) -> String {
     out
 }
 
-/// Whether a plan still has cards worth cramming: before the exam, or on it.
 #[must_use]
 pub fn cram_allowed(plan: &ExamPlan, today: i64) -> bool {
     matches!(
@@ -408,19 +357,12 @@ pub fn cram_allowed(plan: &ExamPlan, today: i64) -> bool {
     )
 }
 
-/// Builds the cram deck for a live plan, or refills the one already there.
-///
-/// Answers in it are previews: `reschedule` is off, so the card's real
-/// scheduling is untouched and the plan keeps its pace.
 pub fn start_cram(state: &mut AppState, deck: Id) {
     let today = local_day(now_secs());
     if !state.decks.iter().any(|item| item.id == deck) {
         return;
     }
     queue_write(state, move |store| {
-        // The plan and any cram deck already there are read here, behind
-        // every write queued before this one, so a second cram refills the
-        // deck the first one made instead of colliding with its name.
         let Some(plan) = store
             .exam_plans()
             .unwrap_or_default()
@@ -429,8 +371,6 @@ pub fn start_cram(state: &mut AppState, deck: Id) {
         else {
             return Outcome::default();
         };
-        // The deck name is read here too, so a rename still owed cannot
-        // pair one deck's name with another deck's plan.
         let Some(name) = store
             .decks()
             .unwrap_or_default()
@@ -471,7 +411,6 @@ pub fn start_cram(state: &mut AppState, deck: Id) {
     });
 }
 
-/// The dialog, mounted above the shell, or `None` while closed.
 #[expect(
     clippy::needless_pass_by_ref_mut,
     reason = "the module contract receives the view context"
@@ -484,12 +423,6 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
     let (mut width, mut height, mobile) =
         components::dialog_size(state, cx, 480.0, 768.0);
     if mobile {
-        // A phone width opens as a full width sheet, so the calendar grid
-        // gets the window width and its cells reach the touch target.
-        // Resizing back to a desktop width returns the card dialog. The
-        // sheet also takes the dialog margin back from the height, so the
-        // taller calendar still leaves the preview on screen. The bottom
-        // inset below keeps the sheet clear of the phone nav bar.
         width = state.width;
         height += 32.0;
     }

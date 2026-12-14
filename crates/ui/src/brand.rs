@@ -1,5 +1,3 @@
-//! The Ranki wordmark, embedded because the Nix source filter keeps only Rust files.
-
 pub const RAI: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <svg
    width="800"

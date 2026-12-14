@@ -1,5 +1,3 @@
-//! Id allocation, note type table writes and SQL placeholder helpers.
-
 use crate::anki;
 use crate::col::ColStamp;
 use crate::conn::backend;
@@ -44,8 +42,7 @@ pub fn fresh_id(conn: &Connection, table: &str) -> Result<Id, StoreError> {
                 |row| row.get(0),
             )
             .map_err(backend)?;
-        // An id with a grave is dead. Reusing it would let a later sync
-        // deletion land on the live row that took the id.
+        // A grave id is dead: reusing it would let a later sync deletion land on the live row that took the id.
         let graved: bool = if has_graves {
             conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM graves WHERE oid = ?1)",
@@ -77,9 +74,6 @@ pub fn fresh_revlog_id(
     }))
 }
 
-/// Allocates a deck id past every existing deck. `fresh_id` only checks
-/// the notes table, so a new process at the same millisecond can
-/// re-derive an id a deck already holds.
 pub fn fresh_deck_id(
     conn: &Connection,
     existing: &[Deck],
@@ -101,8 +95,6 @@ pub fn fresh_deck_id(
         )
         .map_err(backend)?;
     if has_graves {
-        // Start past every graved id, not just past the first candidate:
-        // hierarchy creation increments from here without rechecking.
         let graved_max: Option<Id> = conn
             .query_row("SELECT MAX(oid) FROM graves", [], |row| row.get(0))
             .map_err(backend)?;
@@ -135,10 +127,6 @@ pub fn fresh_model_id(
     Ok(id)
 }
 
-/// Adds one model to `col.models` JSON and returns the new document.
-///
-/// The installed entry carries the write stamp, matching the table layout
-/// paths. Keeping the stored (mod, usn) pair would make sync skip the upload.
 pub fn models_json_installing(
     json: &str,
     model: &NoteModel,
@@ -160,7 +148,6 @@ pub fn models_json_installing(
         .map_err(|error| invalid(error.to_string()))
 }
 
-/// True when the collection keeps its note types in schema-18 tables.
 pub fn models_in_tables(
     conn: &Connection,
     col: &records::ColData,
@@ -171,7 +158,6 @@ pub fn models_in_tables(
     Ok(col.ver >= 18)
 }
 
-/// Writes one note type into the schema-18 normalized tables.
 pub fn insert_model_tables(
     conn: &Connection,
     model: &NoteModel,
@@ -191,10 +177,6 @@ pub fn insert_model_tables(
     insert_model_children(conn, model, stamp)
 }
 
-/// Replaces a note type's row and every field and template row of it.
-///
-/// Field and template ordinals are the row positions, so the rows are removed
-/// and written again rather than matched.
 pub fn update_model_tables(
     conn: &Connection,
     model: &NoteModel,
@@ -216,7 +198,6 @@ pub fn update_model_tables(
     insert_model_children(conn, model, stamp)
 }
 
-/// Deletes a note type with its field and template rows.
 pub fn delete_model_tables(
     conn: &Connection,
     id: Id,
@@ -283,7 +264,6 @@ fn insert_model_children(
     Ok(())
 }
 
-/// Removes one model from `col.models` JSON and returns the new document.
 pub fn models_json_without(json: &str, id: Id) -> Result<String, StoreError> {
     let mut object: Map<String, Json> =
         serde_json::from_str(json).unwrap_or_default();
@@ -292,11 +272,6 @@ pub fn models_json_without(json: &str, id: Id) -> Result<String, StoreError> {
         .map_err(|error| invalid(error.to_string()))
 }
 
-/// Writes a note type into normalized tables with explicit import stamps.
-///
-/// # Errors
-///
-/// Returns an error when a normalized row cannot be written.
 #[expect(
     clippy::too_many_arguments,
     reason = "import passes explicit connection, note type, and stamps"

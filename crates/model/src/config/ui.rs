@@ -1,7 +1,3 @@
-//! Window choices: theme, motion, math markup, and the saved window state.
-//!
-//! These are the `[ui]` keys of `config.toml` plus the GUI's own state file.
-
 use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;
@@ -10,7 +6,6 @@ use super::checked_field;
 use super::{checked, invalid};
 use crate::Id;
 
-/// Which visual theme the review window should use.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
 )]
@@ -22,10 +17,6 @@ pub enum ThemeChoice {
     System,
 }
 
-/// Markup language used for math spans typed into note fields.
-///
-/// LaTeX is canonical in storage. `Typst` only changes how field text is read
-/// on the way in and shown on the way out.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
 )]
@@ -36,22 +27,11 @@ pub enum MathSyntax {
     Typst,
 }
 
-/// The window's own state, stored by the GUI in `ui-state.json` under the
-/// cache directory.
-///
-/// A choice belongs here only while it has no home in `config.toml` and no
-/// owner on a screen: the rail's width, and the deck the Add Card form adds
-/// to. Every screen starts fresh, so a launch never opens on a query or a
-/// half-typed note an older run left behind. Settings belong to
-/// configuration, and an unknown key an older build wrote here is ignored.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiState {
-    /// Whole points, so the file carries no fraction of a pixel. Clamped to
-    /// the rail's range when the window opens.
     #[serde(deserialize_with = "nav_width_field")]
     pub nav_width: Option<f32>,
-    /// The deck the Add Card form adds to.
     pub add_card_deck: Option<Id>,
 }
 
@@ -66,7 +46,6 @@ pub struct UiConfig {
     pub reduce_motion: Option<bool>,
     #[serde(deserialize_with = "math_syntax_field")]
     pub math_syntax: MathSyntax,
-    /// Paints the dark appearance on a true black page, for OLED screens.
     #[serde(default, deserialize_with = "amoled_field")]
     pub amoled: bool,
 }
@@ -125,8 +104,6 @@ checked_field!(
     |_| true
 );
 
-/// Rounds a saved rail width to whole points, so an older or hand-written
-/// file cannot bring back a fraction of a pixel.
 fn nav_width_field<'de, D>(deserializer: D) -> Result<Option<f32>, D::Error>
 where
     D: Deserializer<'de>,
@@ -142,10 +119,6 @@ mod tests {
 
     #[test]
     fn a_state_file_that_named_settings_keeps_only_the_window_state() {
-        // Older builds saved the screen, the filters, the Add Card draft and
-        // the settings in one file. Only the rail width still belongs to the
-        // window: the settings come from `config.toml`, and every screen
-        // starts fresh.
         let state: UiState = serde_json::from_str(
             r#"{"view":"browse","previous_view":"settings",
                 "theme":"light","motion":"reduce","sync_auto":false,

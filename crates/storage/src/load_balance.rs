@@ -1,5 +1,3 @@
-//! Anki's load balancer: the review load it spreads cards across.
-
 use chrono::Datelike as _;
 use ranki_model::EffectiveDeck;
 use ranki_model::Id;
@@ -14,17 +12,9 @@ use crate::Collection;
 use crate::conn::backend;
 use crate::conn::invalid;
 
-/// Days Anki reads ahead: its 90-day balancing range plus ten percent, so
-/// siblings just past a window still count.
 const WINDOW_DAYS: u32 = 99;
 
 impl Collection {
-    /// Reads the review load a card's preset is balanced across.
-    ///
-    /// Returns `None` when the deck or its preset is missing.
-    ///
-    /// # Errors
-    /// Returns an error when the collection or its cards cannot be read.
     #[expect(
         clippy::too_many_arguments,
         reason = "a window needs the deck, the note and the day boundaries"
@@ -60,15 +50,12 @@ impl Collection {
     }
 }
 
-/// What one preset's window is built from.
 struct Window<'a> {
     decks: &'a [EffectiveDeck],
     preset_id: Id,
     siblings: Option<Id>,
 }
 
-/// Counts the cards due on each day of the window, and marks the days where
-/// another card of the same note is due.
 fn window(
     conn: &Connection,
     request: &Window<'_>,
@@ -118,7 +105,6 @@ fn window(
     Ok(days)
 }
 
-/// The weekday of the day `index` days from today, Monday is 0.
 fn weekday(timing: &Timing, index: u32) -> Result<u8, StoreError> {
     let offset = i64::from(index).saturating_sub(1).saturating_mul(86_400);
     let stamp = timing.next_day_at.saturating_add(offset);

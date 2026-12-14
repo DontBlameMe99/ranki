@@ -1,9 +1,3 @@
-//! Linked packages: the shared decks an import came from.
-//!
-//! An `.apkg` import records the file it read. A newer copy of that file at the
-//! same path applies itself the next time Ranki opens, so a shared deck the
-//! author republished keeps up with notes the user has already studied.
-
 use std::path::Path;
 
 use ranki_storage::Collection;
@@ -24,12 +18,6 @@ use crate::output::emit_status;
 use crate::output::write_json;
 use crate::output::write_line;
 
-/// Removes the media a deleted note named and nothing names any more.
-///
-/// The next media sync uploads the removals, so `AnkiWeb` drops them too. The
-/// files wait in `media.trash` beside the media folder. A collection that
-/// cannot be read or a file that cannot be moved is reported instead of
-/// failing the delete, which already landed.
 pub fn prune_media(
     collection: &Collection,
     media_dir: &Path,
@@ -52,11 +40,6 @@ pub fn prune_media(
     }
 }
 
-/// Merges newer copies of every linked package.
-///
-/// Prints what it applied to stderr, where commands report work they did not
-/// ask for, and returns the line the window shows after it opens. `None` means
-/// nothing changed.
 pub fn update_once(settings: &Settings) -> Option<String> {
     match update_linked(&settings.paths.collection, &settings.paths.media_dir) {
         Ok(summary) => {
@@ -72,7 +55,6 @@ pub fn update_once(settings: &Settings) -> Option<String> {
     }
 }
 
-/// What `ranki shared` was asked to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SharedAction {
     List,
@@ -80,11 +62,6 @@ pub enum SharedAction {
     Forget,
 }
 
-/// Lists the linked packages, applies their newer copies, or forgets them.
-///
-/// # Errors
-/// Returns an error when the links or the collection cannot be read or written,
-/// or when an update is requested without a collection.
 pub fn run_shared(
     settings: &Settings,
     action: SharedAction,

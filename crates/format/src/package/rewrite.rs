@@ -1,6 +1,3 @@
-//! Rewriting the media references of a package collection after the media
-//! files are renamed.
-
 use std::collections::HashMap;
 use std::str;
 

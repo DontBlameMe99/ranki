@@ -1,9 +1,3 @@
-//! Anki package import and export.
-//!
-//! The crate reads and writes `.apkg` and `.colpkg` files directly. Collection
-//! changes are applied through SQLite so existing notes, cards and metadata
-//! survive an import.
-
 pub mod backup;
 pub mod csv;
 
@@ -50,7 +44,6 @@ use crate::package::rewrite_note_media;
 use crate::package::sql::placeholders;
 use crate::package::validate_collection_ids;
 
-/// When an incoming record should replace a matching target record.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum UpdateCondition {
     #[default]
@@ -59,7 +52,6 @@ pub enum UpdateCondition {
     Never,
 }
 
-/// Choices shared by package exports.
 #[expect(
     clippy::struct_excessive_bools,
     reason = "the four export choices map directly onto CLI flags"
@@ -100,14 +92,12 @@ impl FromStr for UpdateCondition {
     }
 }
 
-/// Result of replacing a collection from a `.colpkg` backup.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RestoreReport {
     pub media: usize,
     pub backup: Option<PathBuf>,
 }
 
-/// Outcomes recorded for one kind of imported record.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ImportCounts {
     pub new: usize,
@@ -127,14 +117,10 @@ impl ImportCounts {
     }
 }
 
-/// Counts and outcomes from an `.apkg` import.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ImportReport {
-    /// New and updated notes, matching the CLI's historical note count.
     pub notes: usize,
-    /// Inserted cards.
     pub cards: usize,
-    /// Copied media files.
     pub media: usize,
     pub note_outcomes: ImportCounts,
     pub notetype_outcomes: ImportCounts,
@@ -144,7 +130,6 @@ pub struct ImportReport {
     pub revlogs: usize,
 }
 
-/// Choices controlling how a package is merged into a collection.
 #[expect(
     clippy::struct_excessive_bools,
     reason = "import switches map directly onto CLI flags"
@@ -171,12 +156,6 @@ impl Default for ImportOptions {
         }
     }
 }
-/// Merge an `.apkg` with the default import options.
-///
-/// # Errors
-///
-/// Returns an error when the package is malformed, media cannot be copied, or
-/// the destination collection cannot be opened and updated.
 pub fn import_apkg(
     imported_package: &Path,
     collection: &Path,
@@ -190,12 +169,6 @@ pub fn import_apkg(
     )
 }
 
-/// Merge an `.apkg` into an existing collection with explicit options.
-///
-/// # Errors
-///
-/// Returns an error when the package is malformed, media cannot be copied, or
-/// the destination collection cannot be opened and updated.
 #[expect(
     clippy::too_many_arguments,
     reason = "paths and options are passed separately to the wrapper"
@@ -284,12 +257,6 @@ fn retain_referenced_media(
     Ok(())
 }
 
-/// Export a collection into an `.apkg` file Anki can import.
-///
-/// # Errors
-///
-/// Returns an error when the collection cannot be read, media cannot be read,
-/// or the destination package cannot be written.
 pub fn export_apkg(
     collection: &Path,
     media_dir: &Path,
@@ -303,12 +270,6 @@ pub fn export_apkg(
     )
 }
 
-/// Export a collection with Anki's common package choices.
-///
-/// # Errors
-///
-/// Returns an error when the collection or media cannot be read, or the
-/// package cannot be written.
 #[expect(
     clippy::too_many_arguments,
     reason = "collection, media, destination, and options are separate inputs"
@@ -322,19 +283,6 @@ pub fn export_apkg_with_options(
     export_package(collection, media_dir, destination, options, None)
 }
 
-/// Export the collection as delimited text Anki can import back: one row per
-/// note, a header row of field names, and a trailing `tags` column. Notes of
-/// more than one note type shares the file, so the header is the union of
-/// the fields of the note types that have notes in note type order, and a
-/// note leaves fields it does not have empty.
-///
-/// The destination is refused when it already exists unless `overwrite` is
-/// set, the same rule package export follows.
-///
-/// # Errors
-///
-/// Returns an error when the collection cannot be read or the destination
-/// cannot be written.
 #[expect(
     clippy::excessive_nesting,
     clippy::too_many_arguments,
@@ -429,11 +377,6 @@ fn push_csv_row(text: &mut String, row: &[String], delimiter: char) {
     text.push('\n');
 }
 
-/// Export one deck and its subdecks with Anki's common package choices.
-///
-/// # Errors
-///
-/// Returns an error when the deck is missing or the package cannot be written.
 #[expect(
     clippy::too_many_arguments,
     reason = "collection, media, destination, deck id, and options are separate inputs"
@@ -448,9 +391,6 @@ pub fn export_deck_apkg_with_options(
     export_package(collection, media_dir, destination, options, Some(deck_id))
 }
 
-/// The media an export carries: every file the collection refers to, plus
-/// static names (underscore and `latex-` prefixed) whether or not anything
-/// refers to them, matching what import keeps.
 fn kept_export_media(
     media_dir: &Path,
     connection: &Connection,
@@ -603,12 +543,6 @@ fn filter_deck_metadata(
     Ok(())
 }
 
-/// Export a collection into a `.colpkg` backup Anki can import.
-///
-/// # Errors
-///
-/// Returns an error when the collection or media cannot be read, or the
-/// destination package cannot be written.
 pub fn export_colpkg(
     collection: &Path,
     media_dir: &Path,
@@ -622,12 +556,6 @@ pub fn export_colpkg(
     )
 }
 
-/// Export a backup with Anki's common package choices.
-///
-/// # Errors
-///
-/// Returns an error when the collection or media cannot be read, or the
-/// package cannot be written.
 #[expect(
     clippy::too_many_arguments,
     reason = "collection, media, destination, and options are separate inputs"
@@ -670,12 +598,6 @@ pub fn export_colpkg_with_options(
     )
 }
 
-/// Extract a `.colpkg` backup without overwriting existing files.
-///
-/// # Errors
-///
-/// Returns an error when the package is malformed or the destination already
-/// contains a collection file.
 pub fn import_colpkg(
     imported_package: &Path,
     destination_dir: &Path,
@@ -683,15 +605,6 @@ pub fn import_colpkg(
     package::extract_colpkg(imported_package, destination_dir)
 }
 
-/// Replace the target collection from a `.colpkg` backup.
-///
-/// A copy of the existing collection is written beside it before the restore.
-/// Media is restored with Anki's filename rules and recorded in the media DB.
-///
-/// # Errors
-///
-/// Returns an error when the package is invalid or the collection cannot be
-/// replaced.
 pub fn restore_colpkg(
     package: &Path,
     collection: &Path,
@@ -738,9 +651,6 @@ pub fn restore_colpkg(
     })
 }
 
-/// Drops the target collection's SQLite WAL and shm sidecars. They belong
-/// to the database being replaced, and a stale WAL would replay old pages
-/// over the restored collection.
 fn remove_stale_sidecars(collection: &Path) -> Result<(), FormatError> {
     for suffix in ["-wal", "-shm"] {
         let mut sidecar_name = collection.as_os_str().to_owned();

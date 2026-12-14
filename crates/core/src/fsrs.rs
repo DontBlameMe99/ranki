@@ -1,10 +1,3 @@
-//! FSRS weights, the retention-to-interval formula, memory state, and the
-//! scheduler that ties them together.
-//!
-//! Memory state and the forgetting curve come from the `fsrs` crate, the same
-//! model Anki ships. Learning steps, fuzz, and the queue rules around it are
-//! Anki's scheduler, which the crate does not implement.
-
 mod estimate;
 mod interval;
 mod load_balance;
@@ -31,7 +24,6 @@ pub use scheduler::FsrsScheduler;
 pub const RATINGS: [Rating; 4] =
     [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy];
 
-/// Whole days since a card last review on the collection clock.
 #[must_use]
 pub fn card_elapsed_days(
     card: &ranki_model::Card,
@@ -40,8 +32,6 @@ pub fn card_elapsed_days(
     memory::CardData::parse(&card.data).elapsed_days(card, None, *timing)
 }
 
-/// Seconds elapsed since the last review, as Anki stored-state queries
-/// derive them: stored last review time first, then due minus interval.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "Anki converts timestamps through u32 deliberately"
@@ -76,7 +66,6 @@ fn elapsed_secs(
     }
 }
 
-/// Seconds since the stored last review time, when one is present.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "Anki converts timestamps through u32 deliberately"
@@ -94,9 +83,6 @@ fn stored_decay(parsed: &memory::CardData<'_>) -> f32 {
     parsed.decay_stamp().unwrap_or(DEFAULT_DECAY)
 }
 
-/// Current retrievability from stored card data, as Anki computes it for
-/// filtered deck ordering. `due` is the home due, or the original due
-/// when the card sits in a filtered deck. `None` without memory state.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,
@@ -122,9 +108,6 @@ pub fn card_retrievability(
     ))
 }
 
-/// Relative retrievability from stored card data, as Anki orders filtered
-/// decks by it ascending. Cards without memory state or a stored desired
-/// retention fall back to elapsed days over interval.
 #[must_use]
 #[expect(
     clippy::cast_precision_loss,

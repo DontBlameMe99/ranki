@@ -1,5 +1,3 @@
-//! Fixtures shared by the sync module tests.
-
 use std::fs;
 use std::path::Path;
 

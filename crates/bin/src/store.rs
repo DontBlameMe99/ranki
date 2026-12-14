@@ -1,5 +1,3 @@
-//! Collection access and store helpers shared by the command line, MCP, and connect servers.
-
 use ranki_core::FsrsScheduler;
 use ranki_math::FieldError;
 use ranki_model::Deck;
@@ -106,8 +104,6 @@ pub fn model_by_id(collection: &Collection, id: Id) -> CliResult<NoteModel> {
         .ok_or_else(|| CliError::Message(format!("model not found: {id}")))
 }
 
-/// Resolves a command line deck reference. An id that names no deck subtree
-/// falls back to a deck whose name is the original argument text.
 pub fn resolve_deck_ref(
     collection: &Collection,
     deck: &DeckRef,
@@ -175,8 +171,6 @@ pub fn validate_first_field(fields: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Checks replacement fields against a model. A partial edit may omit fields
-/// entirely, in which case only a supplied first field is checked.
 pub fn validate_note_fields(
     model: &NoteModel,
     fields: &[String],

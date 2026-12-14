@@ -2,8 +2,6 @@
     clippy::redundant_pub_crate,
     reason = "the timing config is crate visible for the facade and store"
 )]
-//! Deck steps, retention, timing, rollover, reviews and position
-//! helpers.
 
 use crate::Collection;
 use crate::anki;
@@ -202,8 +200,6 @@ pub fn minutes_to_seconds(minutes: f64) -> Option<u32> {
     Some(value)
 }
 
-/// The position a missing or corrupt `nextPos` falls back to: one past the
-/// highest new-card position already in use, so positions stay unique.
 fn fallback_position(conn: &Connection) -> Result<i64, StoreError> {
     let highest: Option<Option<i64>> = conn
         .query_row("SELECT MAX(due) FROM cards WHERE type = 0", [], |row| {
@@ -214,10 +210,6 @@ fn fallback_position(conn: &Connection) -> Result<i64, StoreError> {
     Ok(highest.flatten().map_or(1, |due| due.saturating_add(1)))
 }
 
-/// Reads the next new-card position.
-///
-/// Schema-18 collections keep configuration in the `config` table and leave
-/// `col.conf` empty, so both paths are supported.
 pub fn next_position(conn: &Connection) -> Result<i64, StoreError> {
     if records::table_exists(conn, "config")? {
         let position = config_table_value(conn, "nextPos")?
@@ -325,22 +317,13 @@ pub(crate) fn timing_config(
     Ok(timing_config_from_conf(&conf_text(conn)?))
 }
 
-/// The Anki day number a calendar date falls on, from the timing of the
-/// current Anki day. The current day starts a day before `next_day_at`, so
-/// a date picked before the rollover hour still lands on the day the
-/// collection calls today, not the calendar one. `local_offset_secs` is
-/// the west-of-UTC offset used to build the timing (the offset at now),
-/// in seconds: 18000 for EST and 14400 for EDT.
 #[must_use]
 pub fn due_day_for_date(
     timing: &ranki_model::Timing,
     local_offset_secs: i32,
     target: chrono::NaiveDate,
 ) -> i64 {
-    // The next Anki day starts at `next_day_at`. Converting that instant
-    // with the offset the timing was built from, then stepping back one
-    // calendar day, names the current Anki day even in the hours around a
-    // DST transition, where the offset at `next_day_at` itself differs.
+    // Convert next_day_at with the offset timing was built from, then step back one calendar day: at the offset in effect there, DST transitions would name the wrong Anki day.
     let next_local = timing
         .next_day_at
         .saturating_sub(i64::from(local_offset_secs));
@@ -357,24 +340,15 @@ pub fn due_day_for_date(
 }
 
 impl Collection {
-    /// Returns Anki's day boundary for `now_secs`.
-    ///
-    /// # Errors
-    /// Returns an error when the collection metadata cannot be read.
     pub fn timing(&self, now_secs: i64) -> Result<Timing, StoreError> {
         Ok(self.timing_full(now_secs)?.0)
     }
 
-    /// The day boundary for `now_secs` with the config it came from, so
-    /// callers that also need `learn_ahead` share one `col.mod` read.
     pub(crate) fn timing_full(
         &self,
         now_secs: i64,
     ) -> Result<(Timing, TimingConfig), StoreError> {
-        // Both caches key on col.mod, so another writer changing the
-        // rollover or offset invalidates them here instead of never. Two
-        // timing slots keep the caller's `now` and the real `now` from
-        // evicting each other on every due query.
+        // Both caches key on col.mod, so another writer's rollover or offset change invalidates them here.
         let modified = col_mod(&self.conn)?;
         let config = self.timing_config_at(modified)?;
         for entry in self.timing_now.get() {
@@ -408,18 +382,10 @@ impl Collection {
         Ok((timing, config))
     }
 
-    /// Returns the local offset from UTC at `now_secs`, in seconds west of UTC.
-    ///
-    /// # Errors
-    /// Returns an error when the local timezone cannot be read.
     pub fn local_utc_offset(&self, now_secs: i64) -> Result<i32, StoreError> {
         Ok(anki::local_minutes_west(now_secs)?.saturating_mul(60))
     }
 
-    /// Sets the local hour when Anki starts a new day.
-    ///
-    /// # Errors
-    /// Returns an error when the collection config cannot be written.
     pub fn write_rollover(&mut self, hour: u8) -> Result<(), StoreError> {
         if timing_config(&self.conn)?.scheduler_v1 {
             return Err(invalid(
@@ -461,44 +427,20 @@ impl Collection {
         Ok(config)
     }
 
-    /// Returns Anki's learn-ahead window in seconds, from `collapseTime`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the collection config cannot be read.
     pub fn learn_ahead_secs(&self) -> Result<i64, StoreError> {
         self.timing_config_cached().map(|config| config.learn_ahead)
     }
 
-    /// Returns whether `loadBalancerEnabled` allows load balancing.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the collection config cannot be read.
     pub fn load_balancer_enabled(&self) -> Result<bool, StoreError> {
         self.timing_config_cached()
             .map(|config| config.load_balancer_enabled)
     }
 
-    /// Returns whether the collection config enables FSRS.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the collection config cannot be read.
     pub fn fsrs_enabled(&self) -> Result<bool, StoreError> {
         self.timing_config_cached()
             .map(|config| config.fsrs_enabled)
     }
 
-    /// Scheduling decisions a user should see at startup.
-    ///
-    /// Ranki has no SM-2 scheduler. A scheduler v1 or FSRS off collection
-    /// therefore keeps FSRS scheduling and says so instead of silently
-    /// building a scheduler the collection did not ask for.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the collection config cannot be read.
     pub fn collection_warnings(&self) -> Result<Vec<String>, StoreError> {
         let config = self.timing_config_cached()?;
         let mut warnings = Vec::new();
@@ -518,11 +460,6 @@ impl Collection {
         }
         Ok(warnings)
     }
-    /// Returns a single review log entry by id.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the database cannot be read.
     pub fn revlog(&self, id: Id) -> Result<Option<RevLog>, StoreError> {
         self.conn
             .query_row(
@@ -535,12 +472,6 @@ impl Collection {
             .map_err(backend)
     }
 
-    /// The schema-18 layout flag, cached on the schema version so a
-    /// conversion under this connection recomputes it.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the collection metadata cannot be read.
     pub(crate) fn layout_normalized(&self) -> Result<bool, StoreError> {
         let schema_version: i64 = self
             .conn
@@ -556,11 +487,6 @@ impl Collection {
         Ok(value)
     }
 
-    /// Points the mod-keyed caches at the stamp a review commit wrote.
-    /// The write changed deck counters (threaded through `decks`) and
-    /// bumps only, so contents stamped at `pre_mod` stay valid. Entries
-    /// stamped earlier may predate an external config change the review
-    /// never saw, so they are cleared instead of restamped.
     #[expect(
         clippy::too_many_arguments,
         reason = "both stamps and the threaded decks are the inputs"
@@ -603,13 +529,6 @@ impl Collection {
         self.timing_now.set(slots);
     }
 
-    /// Persists several scheduled reviews and their log entries in one
-    /// transaction.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when any card does not exist or the write fails. A
-    /// failed batch writes nothing.
     pub fn apply_reviews(
         &mut self,
         decisions: &[ReviewDecision],
@@ -853,8 +772,6 @@ mod tests {
 
     #[test]
     fn dst_rollovers_name_the_right_anki_today() {
-        // America/New_York springs forward on 2024-03-10. The next Anki
-        // day starts 2024-03-11 00:00 EDT (04:00 UTC, west offset 14400).
         let timing = Timing {
             now: 1_710_072_000,
             days_elapsed: 100,
@@ -862,8 +779,6 @@ mod tests {
         };
         assert_eq!(due_day_for_date(&timing, 14_400, date(2024, 3, 10)), 100);
         assert_eq!(due_day_for_date(&timing, 14_400, date(2024, 3, 11)), 101);
-        // America/New_York falls back on 2024-11-03. With a 23:00 rollover
-        // the next Anki day starts 2024-11-03 23:00 EST (west offset 18000).
         let timing = Timing {
             now: 1_730_640_000,
             days_elapsed: 100,
@@ -871,10 +786,6 @@ mod tests {
         };
         assert_eq!(due_day_for_date(&timing, 18_000, date(2024, 11, 2)), 100);
         assert_eq!(due_day_for_date(&timing, 18_000, date(2024, 11, 3)), 101);
-        // Rollover 0, 01:30 EDT on 2024-11-03 (05:30 UTC). The timing
-        // already rolled to Nov 3 at midnight EDT, and the next rollover
-        // is 2024-11-04 00:00 EST built with the EDT offset still in
-        // effect at now (west 14400).
         let timing = Timing {
             now: 1_730_611_800,
             days_elapsed: 200,
@@ -882,9 +793,6 @@ mod tests {
         };
         assert_eq!(due_day_for_date(&timing, 14_400, date(2024, 11, 3)), 200);
         assert_eq!(due_day_for_date(&timing, 14_400, date(2024, 11, 4)), 201);
-        // Rollover 23, 23:30 EST on 2024-03-09 (04:30 UTC next day). The
-        // timing label is Mar 9, and the next rollover instant built with
-        // the EST offset in effect at now (west 18000) is 2024-03-11 04:00 UTC.
         let timing = Timing {
             now: 1_710_045_000,
             days_elapsed: 100,

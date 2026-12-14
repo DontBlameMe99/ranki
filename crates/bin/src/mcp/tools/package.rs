@@ -1,5 +1,3 @@
-//! Package tools: importing and exporting Anki packages.
-
 use std::fs;
 
 use ranki_format::shared::package_state;
@@ -30,7 +28,6 @@ pub(super) fn import_apkg(
         )));
     }
     server.store().checkpoint()?;
-    // The link records the file this import reads, so its state is taken first.
     let read = package_state(&path);
     let report = ranki_format::import_apkg(
         &path,

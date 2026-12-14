@@ -1,5 +1,3 @@
-//! Export data: a whole-collection `.colpkg` written off the UI thread.
-
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -19,28 +17,22 @@ use crate::{
 
 use super::widgets::{button, setting_row};
 
-/// The default file name a collection export offers.
 const FILE_NAME: &str = "collection.colpkg";
 
-/// What a finished export leaves for the UI thread.
 type Report = Result<String, String>;
 
-/// The export job: whether one is running, and what the last one left for the
-/// UI thread.
 #[derive(Default)]
 pub struct Job {
     pub running: bool,
     result: Arc<Mutex<Option<Report>>>,
 }
 
-/// The paths one export reads from, and the file it fills.
 struct Request {
     collection: PathBuf,
     media_dir: PathBuf,
     file: FileHandle,
 }
 
-/// The manual full export row, inside the shared Export data card.
 pub(super) fn export_row(
     state: &AppState,
     compact: bool,
@@ -70,8 +62,6 @@ pub(super) fn export_row(
         control,
         colors,
     );
-    // A phone picks the destination in the system file picker, which has no
-    // starting folder to name.
     if cfg!(target_os = "android") {
         return row;
     }
@@ -84,7 +74,6 @@ pub(super) fn export_row(
     ])
 }
 
-/// Asks where the backup goes, then writes it on a worker thread.
 pub(super) fn export_collection(state: &mut AppState, tx: &mut Tx) {
     if state.settings.export.running {
         state.toast(
@@ -138,7 +127,6 @@ pub(super) fn export_collection(state: &mut AppState, tx: &mut Tx) {
     });
 }
 
-/// Starts the export and shows the in-flight message.
 fn start(state: &mut AppState, request: Request) {
     state.settings.export.running = true;
     state.toast(
@@ -164,7 +152,6 @@ fn start(state: &mut AppState, request: Request) {
     }
 }
 
-/// Writes the backup through the same path the CLI uses.
 fn write(request: &Request) -> Report {
     let exported = save::write_package(
         &request.file,
@@ -188,7 +175,6 @@ fn write(request: &Request) -> Report {
         .map_err(|error| format!("Could not export the collection: {error}"))
 }
 
-/// Adopts a finished export. Returns whether the screen changed.
 pub fn poll(state: &mut AppState) -> bool {
     let finished = state
         .settings
@@ -208,8 +194,6 @@ pub fn poll(state: &mut AppState) -> bool {
     true
 }
 
-/// True when the chosen file is the live collection, directly or through a
-/// link, so an export cannot replace the database with a package.
 fn is_active_collection(destination: &Path, collection: &Path) -> bool {
     let resolved = |path: &Path| {
         fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
@@ -217,8 +201,6 @@ fn is_active_collection(destination: &Path, collection: &Path) -> bool {
     resolved(destination) == resolved(collection)
 }
 
-/// The handle with Anki's package extension on a name that lacks one. Android
-/// names the document itself, so only a path can need it.
 fn named(file: FileHandle) -> FileHandle {
     let extended = file.path().map(|path| {
         FileHandle::from_path(with_package_extension(path.to_path_buf()))
@@ -226,7 +208,6 @@ fn named(file: FileHandle) -> FileHandle {
     extended.unwrap_or(file)
 }
 
-/// The package extension Anki's export adds when the name has none.
 fn with_package_extension(path: PathBuf) -> PathBuf {
     if path.is_dir() {
         return path.join(FILE_NAME);

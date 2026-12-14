@@ -1,8 +1,5 @@
-//! Card content model: the blocks, runs, spans, and tokens a card draws.
-
 use rune::Color;
 
-/// Which half of a card is drawn.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Side {
     #[default]
@@ -10,33 +7,23 @@ pub enum Side {
     Answer,
 }
 
-/// One piece of card text with its own color override.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextRun {
     pub text: String,
     pub foreground: Option<Color>,
     pub background: Option<Color>,
-    /// Math source and kind when this run is a math expression.
     pub source: String,
     pub kind: MathKind,
     pub math: bool,
-    /// Inline code rendered in the monospace font.
     pub code: bool,
-    /// Bold markup such as `b` and `strong` tags.
     pub bold: bool,
-    /// Italic markup such as `i` and `em` tags.
     pub italic: bool,
-    /// Underline markup such as `u` tags and underline text decoration.
     pub underline: bool,
-    /// Strikethrough markup such as `s` and `del` tags.
     pub strikethrough: bool,
-    /// Inside the active cloze deletion, so note type CSS can color it.
     pub cloze_active: bool,
-    /// Address this run links to, when it sits inside an anchor.
     pub link: Option<String>,
 }
 
-/// A rendered card is a sequence of text and code blocks.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CardBlock {
     Text(Vec<CardLine>),
@@ -67,21 +54,14 @@ pub struct TextSpan {
     pub kind: TextSpanKind,
     pub foreground: Option<Color>,
     pub background: Option<Color>,
-    /// Math source and kind when this span holds a typeset expression.
     pub source: String,
     pub math: bool,
     pub math_kind: MathKind,
-    /// Bold markup such as `b` and `strong` tags.
     pub bold: bool,
-    /// Italic markup such as `i` and `em` tags.
     pub italic: bool,
-    /// Underline markup such as `u` tags and underline text decoration.
     pub underline: bool,
-    /// Strikethrough markup such as `s` and `del` tags.
     pub strikethrough: bool,
-    /// Inside the active cloze deletion, so note type CSS can color it.
     pub cloze_active: bool,
-    /// Address this span links to, when it sits inside an anchor.
     pub link: Option<String>,
 }
 
@@ -111,7 +91,6 @@ pub enum TokenKind {
     Punctuation,
 }
 
-/// One rendered cloze span.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClozeSegment {
     pub text: String,
@@ -126,8 +105,6 @@ pub enum ClozeKind {
     Inactive,
 }
 
-/// `MathJax` markup in a field becomes these display spans. Anki stores inline
-/// math between `\(` and `\)` and display math between `\[` and `\]`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MathSegment {
     pub text: String,
@@ -143,7 +120,6 @@ pub enum MathKind {
     Block,
 }
 
-/// Flattens structured card content into the plain text used by previews.
 #[must_use]
 pub fn blocks_text(blocks: &[CardBlock]) -> String {
     let mut output = String::new();

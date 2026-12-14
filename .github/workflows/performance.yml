@@ -99,9 +99,6 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      # A pull request shares GitHub's concurrency pool with the rest of the
-      # checks, and letting every variant start at once starved the CI jobs
-      # behind it. Ten at a time stays well inside the pool.
       max-parallel: 10
       matrix:
         sha: ${{ fromJSON(needs.plan.outputs.variants) }}
@@ -143,10 +140,6 @@ jobs:
             cp -R "$GITHUB_WORKSPACE/crates/bench/." "$dir/crates/bench/"
           fi
           if grep -q 'pub enum BenchKey' "$dir/crates/ui/src/bench.rs" 2>/dev/null; then
-            # Older variants route an ignored key through frame. The copied
-            # harness calls frame() with none, so pass the ignored argument
-            # those builds expect. Without it the GUI bench cannot compile
-            # against them and the variant produces no ranki binary.
             sed -i 's/\.frame()/.frame(None)/g' "$dir/crates/bench/src/measure.rs"
           fi
           skip_gui=0
@@ -171,11 +164,6 @@ jobs:
             echo "skip_gui=$skip_gui"
           } >> "$GITHUB_OUTPUT"
 
-      # Most of the matrix is ceiling commits that are already merged and never
-      # change, so their binaries are worth keeping: a cache hit skips the
-      # build entirely. The key covers everything the binary depends on, which
-      # is the variant's own source being built, the bench harness copied in
-      # from the head, the feature split and the lock file.
       - name: Cache built benchmarks
         id: binaries
         uses: actions/cache@v6
@@ -183,11 +171,6 @@ jobs:
           path: binaries
           key: bench-bin-v1-${{ matrix.sha }}-${{ steps.variant.outputs.skip_gui }}-${{ steps.variant.outputs.legacy_api }}-${{ steps.variant.outputs.key }}-${{ hashFiles('crates/bench/**') }}
 
-      # The dependency artifacts do not depend on which commit is being built,
-      # only on the lock file and the feature set. Keying the cache on the
-      # commit gave every variant its own copy that no other variant could use,
-      # and those copies filled the repository's cache pool until it evicted
-      # the caches the rest of the checks depend on.
       - uses: actions/cache@v6
         if: steps.binaries.outputs.cache-hit != 'true'
         with:
@@ -200,13 +183,6 @@ jobs:
         env:
           DIR: ${{ steps.variant.outputs.dir }}
         run: |
-          # A restored build tree arrives with the mtimes it was cached with,
-          # and cargo decides whether an output is up to date by comparing it
-          # with the source mtimes. A tree saved by another variant could
-          # therefore be accepted as this variant's own and the measurement
-          # would describe the wrong commit. Touching the sources makes every
-          # workspace crate newer than anything the cache brought, while the
-          # dependencies still come from the vendored tree and are reused.
           find "$GITHUB_WORKSPACE" "$(realpath "$DIR")" -path '*/target' -prune -o -type f -print0 |
             xargs -0 -r touch
 
@@ -229,9 +205,6 @@ jobs:
               features=(--no-default-features)
             fi
             export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
-            # The nix shell of an older variant can point CARGO_TARGET_DIR at
-            # its own tree. The flag wins over the environment, so the copy
-            # below reads the binary this build just produced.
             (cd "$DIR" && nix develop --command cargo build --release --target-dir "$CARGO_TARGET_DIR" -p ranki -p ranki-bench "${features[@]}")
             mkdir -p binaries
             cp "$CARGO_TARGET_DIR/release/ranki" "$CARGO_TARGET_DIR/release/ranki-bench" binaries/

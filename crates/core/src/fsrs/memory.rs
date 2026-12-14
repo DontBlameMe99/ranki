@@ -1,6 +1,3 @@
-//! FSRS memory state: stability and difficulty, and the `cards.data` JSON
-//! that carries them.
-
 use fsrs::ItemState;
 use fsrs::MemoryState;
 use fsrs::NextStates;
@@ -27,7 +24,6 @@ use super::params::FsrsParams;
 use super::params::S_MAX;
 use super::params::S_MIN;
 
-/// One top-level `cards.data` entry the scheduler reads or rewrites.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum KnownKey {
     Stability,
@@ -63,9 +59,6 @@ impl KnownKey {
     }
 }
 
-/// What a scan of one `cards.data` object found: the byte spans of the
-/// known entries, the extracted `s`, `d` and `lrt` values (last
-/// duplicate wins, like a JSON map), and where the object closes.
 struct Scanned {
     spans: Vec<(KnownKey, Range<usize>)>,
     stability: Option<f64>,
@@ -86,7 +79,6 @@ pub(super) struct CardData<'a> {
     position_insert: Option<i64>,
 }
 
-/// The clamped memory state a scan found, when both fields are usable.
 fn scanned_memory(found: &Scanned) -> Option<MemoryState> {
     let stability = found.stability.and_then(finite_f32)?;
     let difficulty = found.difficulty.and_then(finite_f32)?;
@@ -117,12 +109,6 @@ impl<'a> CardData<'a> {
         }
     }
 
-    /// Records the new-queue position the first time a new card leaves it.
-    ///
-    /// The position is the card's due, unless the card sits in a filtered
-    /// deck: there Anki gathered it with a negative due and kept its real
-    /// position in `original_due`. Both are clamped at zero, and the
-    /// position is kept afterwards.
     pub(super) fn with_original_position(
         mut self,
         card: &Card,
@@ -149,7 +135,6 @@ impl<'a> CardData<'a> {
         self.last_review_secs
     }
 
-    /// Stored desired retention stamp, when present and finite.
     pub(super) fn retention_stamp(&self) -> Option<f32> {
         self.scanned
             .as_ref()
@@ -157,7 +142,6 @@ impl<'a> CardData<'a> {
             .and_then(finite_f32)
     }
 
-    /// Stored decay stamp, when present and finite.
     pub(super) fn decay_stamp(&self) -> Option<f32> {
         self.scanned
             .as_ref()
@@ -165,11 +149,6 @@ impl<'a> CardData<'a> {
             .and_then(finite_f32)
     }
 
-    /// True when stored retention and decay already match a preset.
-    /// Rescheduling rewrites both stamps, so a repeat pass at
-    /// unchanged preset values finds this and leaves the card alone.
-    /// Cards written before these stamps existed simply run once and
-    /// gain them.
     pub(super) fn matches_preset(&self, retention: f32, decay: f32) -> bool {
         let Some(found) = &self.scanned else {
             return false;
@@ -196,17 +175,12 @@ impl<'a> CardData<'a> {
         last_review_secs: Option<i64>,
         timing: Timing,
     ) -> u32 {
-        // The caller's explicit last review time wins over the stored stamp.
         let last = last_review_secs
             .or(self.last_review_secs)
             .unwrap_or(card.modified);
         timing.elapsed_days_since(last)
     }
 
-    /// The persisted `cards.data` after `memory` is answered: known values
-    /// rewritten in place, unknown entries kept byte for byte. An empty
-    /// or unreadable original becomes a fresh object in sorted key
-    /// order, the shape a map round trip produced.
     #[expect(
         clippy::excessive_nesting,
         reason = "the fresh-object fallback nests inside the scanned branch"
@@ -245,9 +219,6 @@ impl<'a> CardData<'a> {
     }
 }
 
-/// Rewrites the spans of the replaced keys in `raw`, keeps everything
-/// else byte for byte, and appends the missing keys before the closing
-/// brace.
 #[expect(
     clippy::too_many_arguments,
     reason = "one pass rewrites spans, then appends what is missing"
@@ -306,9 +277,6 @@ fn splice(
     out
 }
 
-/// A fresh object holding `pairs` in sorted key order. A wrapped
-/// non-object payload rides first under `_rankiRaw`, where sorted
-/// order puts it.
 fn fresh_object(
     pairs: &[(KnownKey, String)],
     raw_wrap: Option<String>,
@@ -346,11 +314,6 @@ fn fresh_object(
     out
 }
 
-/// The `_rankiRaw` payload for a stored value the scanner cannot read
-/// as an object: the value itself when it parses as JSON, the raw
-/// string when it does not. Empty data and (valid) objects get no
-/// wrap. The wrapped form scans back as an ordinary object, so a
-/// second write never wraps twice.
 fn raw_wrap_text(raw: &str) -> Option<String> {
     if raw.is_empty() {
         return None;
@@ -362,13 +325,6 @@ fn raw_wrap_text(raw: &str) -> Option<String> {
     }
 }
 
-/// A strict JSON object scan over `cards.data`. Returns `None` for
-/// anything that is not a well-formed object: the caller then reads no
-/// memory state and rewrites from scratch, the same outcome a failed
-/// map parse gave.
-/// The `f64` a scanned number token stood for. Decimal tokens parse
-/// through `serde_json` so the result is bit-identical to the map
-/// parser this replaced; integer tokens convert exactly as before.
 fn scanned_number(value: &ParsedValue<'_>) -> Option<f64> {
     match value {
         ParsedValue::Number(token) => serde_json::from_str::<f64>(token)
@@ -380,8 +336,6 @@ fn scanned_number(value: &ParsedValue<'_>) -> Option<f64> {
 }
 
 impl Scanned {
-    /// Records one scanned entry. Unknown keys and keys that overflowed
-    /// the decode buffer leave no trace beyond the entry count.
     #[expect(
         clippy::too_many_arguments,
         reason = "one entry records its key, value and span"
@@ -491,8 +445,6 @@ enum ParsedValue<'a> {
     Other,
 }
 
-/// A decoded object key that fit the small buffer. Longer keys are
-/// discarded by the scanner; no known key is longer than five bytes.
 struct DecodedKey {
     bytes: [u8; 8],
     len: usize,
@@ -527,9 +479,6 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    /// Parses a string at the cursor. Returns the decoded bytes while
-    /// they fit the small buffer known keys need; longer keys come back
-    /// as `None` (still consumed, never a known key).
     #[expect(
         clippy::excessive_nesting,
         reason = "string scanning branches on each byte kind"
@@ -607,8 +556,6 @@ impl<'a> Scanner<'a> {
             if !(0xDC00..0xE000).contains(&second) {
                 return None;
             }
-            // Both halves are range-checked above, so the wrapping
-            // arithmetic never actually wraps.
             let combined = 0x1_0000_u32
                 .wrapping_add(
                     u32::from(first).wrapping_sub(0xD800).wrapping_shl(10),
@@ -642,10 +589,6 @@ impl<'a> Scanner<'a> {
         reason = "recursive descent over nested JSON values"
     )]
     fn parse_value(&mut self, depth: usize) -> Option<ParsedValue<'a>> {
-        // Only containers count against the limit (the root object is
-        // depth 1, member values start at 2), matching the acceptance
-        // boundary of the map parser this replaced. Scalars at the
-        // deepest legal container still parse.
         match self.peek()? {
             b'"' => {
                 self.parse_string()?;
@@ -731,9 +674,6 @@ impl<'a> Scanner<'a> {
         Some(())
     }
 
-    /// A JSON number token with the JSON grammar (no leading zeros, no
-    /// bare fraction or exponent). Integer tokens also return their
-    /// text so `lrt` can keep serde's integer-only reading.
     #[expect(
         clippy::excessive_nesting,
         reason = "the number grammar walks sign, digits, fraction and exponent"
@@ -780,10 +720,7 @@ impl<'a> Scanner<'a> {
         }
         let token_bytes = self.bytes.get(start..self.pos)?;
         let text = from_utf8(token_bytes).ok()?;
-        // Validate acceptance with serde_json, the parser the old map
-        // path and the fallback wrap both use: the two parsers disagree
-        // on overflow boundaries, and the scan must not reject (or
-        // accept) objects the fallback treats the other way.
+        // Validate with serde_json: the two parsers disagree on overflow boundaries, and the scan must match the fallback parser.
         let number = serde_json::from_str::<f64>(text).ok()?;
         if !number.is_finite() {
             return None;
@@ -796,15 +733,6 @@ impl<'a> Scanner<'a> {
     }
 }
 
-/// The first `count` rating states, in rating order. Slots past `count`
-/// keep a zero state. Review scheduling needs the ratings up to the
-/// answered one because each button minimum builds on the previous
-/// interval, so `count` is the answered rating's position there.
-///
-/// The branched step reproduces the crate formulas with the same operand
-/// order, computes retrievability once since it depends only on stability,
-/// elapsed days and decay, and a non-finite result falls back to the crate
-/// pass.
 #[expect(
     clippy::too_many_arguments,
     reason = "a model pass needs the model, state, retention and elapsed days"
@@ -828,8 +756,6 @@ pub(super) fn next_states_upto(
         })
 }
 
-/// One rating's state and interval. A learning card's buttons do not
-/// depend on each other, so grading one rating needs only its own slot.
 #[expect(
     clippy::too_many_arguments,
     reason = "one step needs the model, state, retention, elapsed days and rating"
@@ -879,6 +805,8 @@ pub(super) const fn zero_state() -> ItemState {
     }
 }
 
+// Same operand order as the crate formulas, for bit-identical results. A
+// non-finite result falls back to the crate pass.
 #[expect(
     clippy::too_many_arguments,
     reason = "a model pass needs the model, state, retention and elapsed days"
@@ -925,8 +853,6 @@ fn branched_states(
     Some(states)
 }
 
-/// The crate model pass, kept as the fallback for non-finite branched
-/// results. Slots past `count` keep a zero state.
 #[expect(
     clippy::too_many_arguments,
     reason = "a model pass needs the model, state, retention and elapsed days"
@@ -1061,7 +987,6 @@ const fn rating_index(rating: Rating) -> usize {
     }
 }
 
-/// Memory of a new card answered with `rating` on its first review.
 pub fn initial_memory(params: &FsrsParams, rating: Rating) -> MemoryState {
     next_state_one(
         params,
@@ -1073,7 +998,6 @@ pub fn initial_memory(params: &FsrsParams, rating: Rating) -> MemoryState {
     .memory
 }
 
-/// Memory after a review `days` after the last one.
 #[expect(
     clippy::too_many_arguments,
     reason = "the update takes the model, the current state, the days and the rating"
@@ -1094,10 +1018,6 @@ pub fn update_memory(
     .memory
 }
 
-/// Probability a card with `stability` is still remembered `days` later.
-///
-/// The curve depends on stability and decay only, so the difficulty passed to
-/// the crate's formula is a placeholder.
 pub fn retention(params: &FsrsParams, stability: f32, days: u32) -> f32 {
     if !stability.is_finite() || stability <= 0.0 {
         return 1.0;
@@ -1110,8 +1030,6 @@ pub fn retention(params: &FsrsParams, stability: f32, days: u32) -> f32 {
     current_retrievability(state, as_f32_u32(days), decay)
 }
 
-/// Probability a card with `stability` is still remembered after `secs`
-/// at an explicit decay, as Anki stored-state queries compute it.
 #[expect(
     clippy::cast_precision_loss,
     reason = "elapsed seconds stay far below f32 exact integer range"
@@ -1141,14 +1059,7 @@ const fn finite_f32(value: f64) -> Option<f32> {
 }
 
 fn json_number(value: f32, decimals: usize) -> Value {
-    // `value` is already rounded to `decimals` places in f32. Recovering
-    // the integer count of decimal units in f64 is exact (an f32 times
-    // its scale fits in 53 bits), and dividing back gives the nearest
-    // f64 to that decimal, the same number formatting then parsing
-    // f64 to that decimal, the same number formatting then parsing
-    // produces. Exact halfway values do occur (a dyadic stability
-    // times the scale can land on .5), and formatting rounds those
-    // ties to even, so this does too.
+    // An f32 times this scale fits in 53 bits, so the f64 count is exact and dividing back rounds ties to even, like formatting.
     let scale = match decimals {
         2 => 100.0,
         3 => 1_000.0,
@@ -1170,8 +1081,6 @@ pub(super) struct MemoryWrite {
     pub(super) now_secs: i64,
 }
 
-/// Card data after a preview answer: the memory state stays untouched, and
-/// Anki still records the decay it would schedule with.
 pub(super) fn write_decay(data: &str, decay: f32) -> String {
     let rounded_decay = rounded(positive_factor(decay, DEFAULT_DECAY), 1_000.0);
     let replacements =

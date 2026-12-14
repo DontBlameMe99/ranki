@@ -1,11 +1,3 @@
-//! Linked packages: the shared decks an import came from.
-//!
-//! An `.apkg` import records the package it read, so a newer copy of that file
-//! applies itself the next time Ranki runs. Ranki never fetches a deck; the file
-//! the user downloaded is the source. Applying an update merges the package the
-//! same way an import does, with two differences: note text follows
-//! [`UpdateCondition::IfNewer`] and existing cards keep the local review state.
-
 use std::fs;
 use std::io::ErrorKind;
 use std::io::Write as _;
@@ -27,17 +19,14 @@ use crate::import_apkg_with_options;
 use crate::package::PackageKind;
 use crate::package::detect_package_kind;
 
-/// File next to the collection that lists the packages an import read.
 pub const LINKS_FILE: &str = "ranki-shared.json";
 
-/// The file state an import read, taken from the file it was about to read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PackageState {
     pub size: u64,
     pub modified_ms: i64,
 }
 
-/// Reads a package's file state, or `None` when it cannot be inspected.
 #[must_use]
 pub fn package_state(package: &Path) -> Option<PackageState> {
     let metadata = fs::metadata(package).ok()?;
@@ -47,7 +36,6 @@ pub fn package_state(package: &Path) -> Option<PackageState> {
     })
 }
 
-/// One package an import read, and the file state it applied.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkedSource {
     pub path: PathBuf,
@@ -65,44 +53,36 @@ impl LinkedSource {
     }
 }
 
-/// The packages one collection links, in the order they were imported.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkedSources {
     pub sources: Vec<LinkedSource>,
 }
 
-/// A package whose newer copy was merged.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpdatedSource {
     pub path: PathBuf,
     pub report: ImportReport,
 }
 
-/// A linked package that was left alone, with the reason why.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SkippedSource {
     pub path: PathBuf,
     pub reason: String,
 }
 
-/// What one pass over the linked packages did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UpdateSummary {
     pub updated: Vec<UpdatedSource>,
     pub skipped: Vec<SkippedSource>,
-    /// Linked packages whose file no longer exists.
     pub dropped: usize,
 }
 
 impl UpdateSummary {
-    /// Notes merged from newer package copies.
     #[must_use]
     pub fn notes(&self) -> usize {
         self.updated.iter().map(|source| source.report.notes).sum()
     }
 
-    /// One sentence the window shows after an update lands, or `None` when
-    /// nothing applied.
     #[must_use]
     pub fn message(&self) -> Option<String> {
         let first = self.updated.first()?;
@@ -127,16 +107,11 @@ impl UpdateSummary {
     }
 }
 
-/// Where one collection's links live.
 #[must_use]
 pub fn links_path(collection: &Path) -> PathBuf {
     collection.with_file_name(LINKS_FILE)
 }
 
-/// Reads the linked packages, returning none when nothing was imported.
-///
-/// # Errors
-/// Returns an error when the file exists but cannot be read as link state.
 pub fn load_links(collection: &Path) -> Result<Vec<LinkedSource>, FormatError> {
     let path = links_path(collection);
     let text = match fs::read_to_string(&path) {
@@ -155,13 +130,6 @@ pub fn load_links(collection: &Path) -> Result<Vec<LinkedSource>, FormatError> {
     Ok(links.sources)
 }
 
-/// Records the package an import read, replacing any earlier entry for it.
-///
-/// `state` is the file state the import read, so the link never describes a
-/// newer file than the collection holds.
-///
-/// # Errors
-/// Returns an error when the links cannot be read or written.
 pub fn record_link(
     collection: &Path,
     package: &Path,
@@ -179,32 +147,18 @@ pub fn record_link(
     save_links(collection, &sources)
 }
 
-/// Forgets every linked package, so no import updates itself again.
-///
-/// # Errors
-/// Returns an error when the link file exists and cannot be removed.
 pub fn forget_links(collection: &Path) -> Result<(), FormatError> {
     save_links(collection, &[])
 }
 
-/// Whether the package behind a link changed since the import that recorded it.
 #[must_use]
 pub fn is_pending(source: &LinkedSource) -> bool {
-    // A missing file is not pending; the next pass drops the link.
     fs::metadata(&source.path).is_ok_and(|metadata| {
         metadata.len() != source.size
             || modified_ms(&metadata) != source.modified_ms
     })
 }
 
-/// Merges the newer copies of every linked package.
-///
-/// Each package applies once per file state, so a link costs one `stat` per
-/// run. A package whose merge failed keeps its previous state, so the next run
-/// retries it.
-///
-/// # Errors
-/// Returns an error when the links cannot be read or written.
 pub fn update_linked(
     collection: &Path,
     media_dir: &Path,
@@ -225,8 +179,7 @@ pub fn update_linked(
                 continue;
             }
             Err(error) => {
-                // The file is still there as far as the link knows: a
-                // permission or device error must not unlink it.
+                // A permission or device error must not unlink a file the link still expects.
                 summary.skipped.push(SkippedSource {
                     path: source.path,
                     reason: format!("cannot read it: {error}"),
@@ -250,8 +203,6 @@ pub fn update_linked(
                 });
                 applied.push(LinkedSource::at(source.path, state));
             }
-            // A whole-collection backup is a decision, not a failure: note the
-            // state so it is not reported on every run.
             Ok(None) => {
                 summary.skipped.push(SkippedSource {
                     path: source.path.clone(),
@@ -271,8 +222,6 @@ pub fn update_linked(
     Ok(summary)
 }
 
-/// Merges one package as an update. `None` means the file is a whole-collection
-/// backup, so applying it would replace the collection instead of updating it.
 fn apply(
     package: &Path,
     collection: &Path,
@@ -289,8 +238,6 @@ fn apply(
             update_notes: UpdateCondition::IfNewer,
             update_notetypes: UpdateCondition::IfNewer,
             merge_notetypes: false,
-            // An update brings note text, not the author's review history or
-            // deck options, and never touches a card the user has studied.
             with_scheduling: false,
             with_deck_configs: false,
             with_media: true,
@@ -299,10 +246,6 @@ fn apply(
     .map(Some)
 }
 
-/// Writes the outcomes onto the links as they are now.
-///
-/// The write reloads the registry first, so a link another process recorded or
-/// forgot while the packages merged survives.
 fn apply_changes(
     collection: &Path,
     applied: &[LinkedSource],
@@ -325,7 +268,6 @@ fn save_links(
 ) -> Result<(), FormatError> {
     let path = links_path(collection);
     if sources.is_empty() {
-        // Nothing links anymore, so no file records it.
         return match fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),

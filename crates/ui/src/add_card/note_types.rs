@@ -1,5 +1,3 @@
-//! Note-type tabs and the cards that switch the form between them.
-
 use crate::components::Tip;
 use ranki_model::{NoteModel, StockModelKind};
 use rune::{Color, El, Icon, Tx, col, row, text};
@@ -17,7 +15,6 @@ use super::style as s;
 use crate::theme::Pad;
 
 use crate::theme::Space;
-/// Short name a stock kind shows as before the collection installs it.
 const fn short_name(kind: StockModelKind) -> &'static str {
     match kind {
         StockModelKind::Basic => "Basic",
@@ -29,11 +26,6 @@ const fn short_name(kind: StockModelKind) -> &'static str {
     }
 }
 
-/// Distinct note-type tabs, one per stored note type.
-///
-/// A stock type the collection has not installed yet keeps its short name, so
-/// picking it installs the stock definition. Every stored type shows the name
-/// it is stored under.
 pub(super) fn note_tabs(models: &[NoteModel]) -> Vec<(String, usize)> {
     let mut tabs: Vec<(String, usize)> = StockModelKind::ALL
         .iter()
@@ -59,9 +51,6 @@ pub(super) fn note_tabs(models: &[NoteModel]) -> Vec<(String, usize)> {
     tabs
 }
 
-/// Ranks the models that read as one stock kind: an installed type before the
-/// placeholder, and one whose own name is the stock name before a type that
-/// only inherited the stock kind, so a clone never takes the stock tab.
 fn tab_rank(model: &NoteModel, kind: StockModelKind) -> (bool, bool) {
     (
         model.id == 0,
@@ -69,7 +58,6 @@ fn tab_rank(model: &NoteModel, kind: StockModelKind) -> (bool, bool) {
     )
 }
 
-/// What each stock type asks, for the tab's tooltip.
 const fn note_help(kind: StockModelKind) -> &'static str {
     match kind {
         StockModelKind::Basic => "Shows a front, then its back.",
@@ -91,9 +79,6 @@ const fn note_help(kind: StockModelKind) -> &'static str {
     }
 }
 
-/// The tooltip for one note-type tab. Its first words are the type's whole
-/// name, since the tab cuts that name to fit and the tooltip is the only place
-/// the rest of it shows.
 fn tab_help(state: &AppState, index: usize) -> String {
     let Some(model) = state.models.get(index) else {
         return String::new();
@@ -103,8 +88,6 @@ fn tab_help(state: &AppState, index: usize) -> String {
     format!("{}: {detail}", model.name)
 }
 
-/// Imported note types have no known behavior, so the tooltip gives their shape.
-/// Templates rather than cards: a cloze model's card count depends on its text.
 fn custom_help(model: &NoteModel) -> String {
     format!(
         "{} and {}.",
@@ -113,8 +96,6 @@ fn custom_help(model: &NoteModel) -> String {
     )
 }
 
-/// The type's name on its card: one line, cut with an ellipsis. The tab's own
-/// tooltip names the type in full, so a cut name is still readable there.
 fn note_name(label: &str, ink: Color) -> El {
     text(label)
         .font(s::type_title())
@@ -135,7 +116,6 @@ fn note_icon(kind: StockModelKind) -> &'static Icon {
     }
 }
 
-/// Columns in the wide type row: one per type, six at most.
 #[expect(
     clippy::cast_precision_loss,
     reason = "the column count divides the row width"
@@ -229,10 +209,6 @@ pub(super) fn note_cards(
     bar
 }
 
-/// Switches note type, installing a stock model when it is not yet in the collection.
-///
-/// Fields carry over by position, so a note that moves to a type with fewer
-/// fields loses the text past the last one.
 pub(super) fn select_model(state: &mut AppState, index: usize, tx: &mut Tx) {
     tx.instant();
     let Some(model) = state.models.get(index).cloned() else {
@@ -255,9 +231,6 @@ pub(super) fn select_model(state: &mut AppState, index: usize, tx: &mut Tx) {
         .map_err(|error| error.to_string())
     {
         Ok(installed) => {
-            // Point at the installed model before the reload re-resolves
-            // by id. The placeholder id 0 resolves nowhere, and the
-            // fallback in sync_model_index would drop the carried text.
             state.add.model_id = Some(installed.id);
             state.reload_collection();
             if let Some(found) = state.models.iter().position(|item| {

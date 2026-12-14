@@ -10,7 +10,6 @@ ranki-model.workspace = true
 # `cli` is Tylax's only default feature and it pulls in `clap`. Ranki uses the
 # library, so the binary wrapper is not built.
 tylax = { version = "0.3.8", default-features = false }
-# Pinned to the minor version Tylax depends on, so the tree holds one copy.
 typst-syntax = "0.15"
 
 [dev-dependencies]

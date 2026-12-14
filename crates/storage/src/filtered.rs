@@ -1,11 +1,5 @@
-//! Building, emptying and rebuilding Anki filtered decks.
-//!
-//! A filtered deck is a saved search, not a view. Anki runs the deck's terms,
-//! skips cards that are suspended, buried or already in another filtered deck,
-//! keeps at most `limit` of them and moves them into the deck. A moved card
-//! keeps its home deck in `odid`, its old due in `odue`, and takes a gathering
-//! position as its new due, counting from -100000. Emptying the deck puts every
-//! card home and rebuilds its queue from its type.
+//! A filtered deck is a saved search that moves cards: home deck in odid, old due in
+//! odue, gathering position from -100000 as the new due.
 
 use std::cmp::Ordering;
 use std::fmt::Write as _;
@@ -33,13 +27,10 @@ use crate::conn::invalid;
 use crate::records;
 use crate::search;
 
-/// The position Anki gives the first card it moves into a filtered deck.
 const FIRST_POSITION: i32 = -100_000;
 
-/// One prepared term: the clause, its limit and the order it gathers in.
 type TermQuery = (search::SearchQuery, u32, FilteredOrder);
 
-/// One card that matched a filtered deck term.
 struct Candidate {
     id: Id,
     modified: i64,
@@ -57,7 +48,6 @@ struct Candidate {
 }
 
 impl Candidate {
-    /// Anki compares `due` as a day number, except for timestamps.
     const fn due_key(&self, today: i64, now: i64) -> i64 {
         if self.due > 1_000_000_000 {
             self.due
@@ -71,10 +61,6 @@ impl Candidate {
 }
 
 impl Collection {
-    /// Reads a deck's filtered definition, if it has one.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     pub fn filtered_deck(
         &self,
         deck_id: Id,
@@ -86,16 +72,6 @@ impl Collection {
             .and_then(|deck| deck.filtered))
     }
 
-    /// Creates a filtered deck, fills it and returns its id and card count.
-    ///
-    /// Anki refuses to create a deck whose search matches nothing, because an
-    /// empty filtered deck is almost always a typo. `allow_empty` keeps the
-    /// deck anyway, and the deck is removed when it matched nothing.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the name is invalid, a search is not
-    /// understood, the search matches nothing and `allow_empty` is false, or
-    /// the write fails.
     #[expect(
         clippy::too_many_arguments,
         reason = "name, definition and the empty-search override are distinct"
@@ -118,12 +94,6 @@ impl Collection {
         Ok((deck.id, count))
     }
 
-    /// Replaces a filtered deck's definition, refills it and returns its count.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the deck is not filtered, a search is not
-    /// understood, the search matches nothing and `allow_empty` is false, or
-    /// the write fails.
     #[expect(
         clippy::too_many_arguments,
         reason = "deck, definition and the empty-search override are distinct"
@@ -152,13 +122,6 @@ impl Collection {
         Ok(count)
     }
 
-    /// Puts every card in a filtered deck back before gathering it again.
-    ///
-    /// Returns how many cards the deck now holds.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the deck is not filtered, a search is not
-    /// understood, or the write fails.
     pub fn rebuild_filtered_deck(
         &mut self,
         deck_id: Id,
@@ -206,10 +169,6 @@ impl Collection {
         Ok(moved)
     }
 
-    /// Returns every card in a filtered deck to its home deck.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the deck is not filtered or the write fails.
     pub fn empty_filtered_deck(
         &mut self,
         deck_id: Id,
@@ -226,10 +185,6 @@ impl Collection {
         Ok(returned)
     }
 
-    /// The cards a filtered deck shows, in gathering order.
-    ///
-    /// Card positions became the due column, so ordering by it reproduces the
-    /// order the deck was built with.
     #[expect(
         clippy::too_many_arguments,
         reason = "the due query needs the deck, the limit and the current time"
@@ -268,7 +223,6 @@ impl Collection {
         Ok(cards)
     }
 
-    /// One prepared search per term, already carrying Anki's exclusions.
     fn term_queries(
         &self,
         definition: &FilteredDeck,
@@ -311,10 +265,6 @@ impl Collection {
     }
 }
 
-/// Applies a definition to a deck's effective values.
-///
-/// Anki trims a search and saves a blank one as `deck:*`, which gathers every
-/// card.
 fn apply_definition(deck: &mut EffectiveDeck, definition: &FilteredDeck) {
     let mut saved = definition.clone();
     for term in &mut saved.terms {
@@ -341,7 +291,6 @@ fn filtered_deck_ids(collection: &Collection) -> Result<Vec<Id>, StoreError> {
         .collect())
 }
 
-/// Runs one term and returns the ids to move, in Anki's order.
 #[expect(
     clippy::too_many_arguments,
     reason = "a gather needs its clause, limit, order and the current day"
@@ -427,7 +376,6 @@ fn gather(
         .collect())
 }
 
-/// Anki's order clauses, with its `fnvhash(id, mod)` tie-break.
 #[expect(
     clippy::too_many_arguments,
     reason = "sorting needs the collected cards, the order and the current day"
@@ -458,15 +406,13 @@ fn sort(
                 .then_with(|| left.ordinal.cmp(&right.ordinal)),
             FilteredOrder::ReverseAdded => right
                 .note_id
+                // Anki falls back to random for retrievability orders when FSRS is off; missing memory state sorts first ascending, last descending.
                 .cmp(&left.note_id)
                 .then_with(|| left.ordinal.cmp(&right.ordinal)),
             FilteredOrder::Due => left
                 .due_key(today, now)
                 .cmp(&right.due_key(today, now))
                 .then_with(|| left.ordinal.cmp(&right.ordinal)),
-            // Anki falls back to random for retrievability orders when
-            // FSRS is off. Missing memory state sorts first ascending and
-            // last descending, matching its null ordering.
             FilteredOrder::RetrievabilityAscending if fsrs_enabled => left
                 .retrievability
                 .partial_cmp(&right.retrievability)
@@ -491,7 +437,6 @@ fn sort(
     });
 }
 
-/// Moves one card into a filtered deck at `position`.
 #[expect(
     clippy::too_many_arguments,
     reason = "one card write carries the deck, position, mode and stamp"
@@ -515,7 +460,6 @@ fn move_card(
     Ok(())
 }
 
-/// Returns every card in a filtered deck to its home deck.
 fn return_cards(
     conn: &Connection,
     deck_id: Id,
@@ -541,7 +485,6 @@ fn return_cards(
     Ok(changed)
 }
 
-/// Reads one effective deck, or fails when it is gone.
 impl Collection {
     fn effective_deck(&self, deck_id: Id) -> Result<EffectiveDeck, StoreError> {
         self.effective_decks()?

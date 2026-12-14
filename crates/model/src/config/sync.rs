@@ -1,5 +1,3 @@
-//! The `[sync]` table and the `AnkiWeb` host key it points at.
-
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -15,7 +13,6 @@ use super::checked_field;
 use super::section_value;
 use super::warn;
 
-/// Raw sync settings. The host key is a path or environment value only.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -53,7 +50,6 @@ impl Default for SyncConfig {
     }
 }
 
-/// Resolved sync settings. Passwords are never part of this struct.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -83,10 +79,8 @@ impl Default for SyncSettings {
     }
 }
 
-/// Upper bound for one host key read from a file or the environment.
 const SYNC_KEY_MAX_LEN: usize = 256;
 
-/// Whether a value looks like one `AnkiWeb` host key.
 #[must_use]
 pub fn valid_sync_key(value: &str) -> bool {
     !value.is_empty()
@@ -94,7 +88,6 @@ pub fn valid_sync_key(value: &str) -> bool {
         && value.chars().all(|character| character.is_ascii_graphic())
 }
 
-/// Reads a private host-key file, returning `None` for unusable contents.
 #[must_use]
 pub fn read_sync_key(path: &Path) -> Option<String> {
     #[cfg(unix)]

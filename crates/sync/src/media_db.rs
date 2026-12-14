@@ -1,18 +1,7 @@
-//! The local record of what `AnkiWeb` has.
-//!
-//! The rows live beside the media folder in Anki's `collection.media.db2`
-//! format: one row per file with the checksum it had when it last matched the
-//! server, its modification time, and whether it is still waiting to be
-//! uploaded. Keeping the file in Anki's format means a collection moved
-//! between Anki and Ranki keeps its history, and that a package import, which
-//! already records the media it wrote, marks those files for upload.
-//!
-//! A row whose checksum is `NULL` is a file `AnkiWeb` still has and this copy
-//! no longer does, so the deletion is uploaded with the next batch.
-//!
-//! `mtime` is recorded in seconds since the epoch, the unit Anki's change
-//! tracker writes, so a folder that moves between the two clients keeps
-//! its history without rehashing.
+//! Rows live in Anki's collection.media.db2 beside the media folder, so a folder moved
+//! between Anki and Ranki keeps its history. A NULL checksum is a file `AnkiWeb` still
+//! has and this copy does not: upload the deletion with the next batch. mtime is in
+//! seconds since the epoch, the unit Anki's change tracker writes.
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -27,28 +16,20 @@ use unicode_normalization::is_nfc;
 use crate::error::Result;
 use crate::media;
 
-/// One media file as the database has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MediaFile {
-    /// Name inside the media folder.
     pub name: String,
-    /// Checksum of the bytes `AnkiWeb` has, or `None` for a pending deletion.
+    /// Checksum `AnkiWeb` has, or `None` for a pending deletion.
     pub sha1: Option<String>,
-    /// Modification time in seconds since the epoch, zero when deleted.
+    /// Seconds since the epoch; zero when deleted.
     pub mtime: i64,
-    /// Whether the row still has to reach `AnkiWeb`.
     pub pending: bool,
 }
 
-/// Anki's media database, kept beside the media folder.
-///
-/// The file is `collection.media.db2`, so a copy that moves between Anki and
-/// Ranki shares one history instead of uploading everything again.
 pub struct MediaDb {
     connection: Connection,
 }
 
-/// Path of the database Anki keeps for a media folder.
 pub fn db_path(media_dir: &Path) -> PathBuf {
     let name = media_dir.file_name().map_or_else(
         || OsString::from("collection.media"),
@@ -63,12 +44,6 @@ pub fn db_path(media_dir: &Path) -> PathBuf {
 }
 
 impl MediaDb {
-    /// Opens the database, creating it when it is missing.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the file cannot be opened or the schema cannot be
-    /// created.
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path
             .parent()
@@ -91,15 +66,6 @@ impl MediaDb {
         Ok(Self { connection })
     }
 
-    /// Whether the folder has never been compared with its files.
-    ///
-    /// `Anki` records the folder's modification time after a scan, so a zero
-    /// means this copy has no history to compare against and every file has to
-    /// be matched against `AnkiWeb`'s manifest once.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the metadata row cannot be read.
     pub fn untracked(&self) -> Result<bool> {
         let dirmod: Option<i64> = self
             .connection
@@ -108,15 +74,6 @@ impl MediaDb {
         Ok(dirmod.unwrap_or_default() == 0)
     }
 
-    /// Records files added, changed, and removed since the last scan.
-    ///
-    /// Files whose modification time did not move are skipped, so a folder of
-    /// unchanged files costs one `stat` each. A file whose time moved is hashed
-    /// and only marked for upload when the bytes really differ.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the folder or the database cannot be read.
     #[expect(
         clippy::excessive_nesting,
         reason = "each entry settles its own change before it is recorded"
@@ -125,9 +82,7 @@ impl MediaDb {
         let Ok(dirmod) = folder_mtime(media_dir) else {
             return Ok(());
         };
-        // No folder shortcut: rewriting a file in place leaves the folder
-        // time alone, so an unchanged stamp would skip the edit forever.
-        // Each entry is statted below and only a moved mtime is rehashed.
+        // No folder shortcut: an in-place rewrite leaves the folder time alone, so an unchanged stamp would skip the edit forever.
         let mut known = self.all_files()?;
         let mut changed = Vec::new();
         for dir_entry in fs::read_dir(media_dir)? {
@@ -140,9 +95,7 @@ impl MediaDb {
                 continue;
             }
             let Some(name) = media_key(&raw) else {
-                // A name the server cannot carry keeps its row as it is. A row
-                // left behind would read as a file gone from disk, and that
-                // deletion would go to AnkiWeb.
+                // A name the server cannot carry keeps its row: dropping it would read as a deletion and upload one.
                 known.remove(&raw.nfc().collect::<String>());
                 continue;
             };
@@ -169,8 +122,6 @@ impl MediaDb {
             });
         }
         for (name, stored) in known {
-            // A name the server cannot carry never becomes a deletion:
-            // the upload path refuses and forgets such a row instead.
             if stored.sha1.is_none() || !is_nfc(&name) {
                 continue;
             }
@@ -184,11 +135,6 @@ impl MediaDb {
         self.write(&changed, dirmod)
     }
 
-    /// One row, if the database has it.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the row cannot be read.
     pub fn entry(&self, name: &str) -> Result<Option<MediaFile>> {
         Ok(self
             .connection
@@ -207,11 +153,6 @@ impl MediaDb {
             .optional()?)
     }
 
-    /// The rows waiting to reach `AnkiWeb`, oldest first.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the rows cannot be read.
     pub fn pending(&self, limit: usize) -> Result<Vec<MediaFile>> {
         let max_rows = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut statement = self.connection.prepare(
@@ -229,11 +170,6 @@ impl MediaDb {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// Whether any row still waits for `AnkiWeb`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the rows cannot be read.
     pub fn has_pending(&self) -> Result<bool> {
         let pending: Option<i64> = self
             .connection
@@ -246,21 +182,10 @@ impl MediaDb {
         Ok(pending.is_some())
     }
 
-    /// Marks rows the server now has.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the rows cannot be written.
     pub fn mark_clean(&self, names: &[String]) -> Result<()> {
         self.transaction(|connection| mark_clean_rows(connection, names))
     }
 
-    /// Records files taken from a download ZIP as the server's copies.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when a file cannot be inspected or the rows cannot be
-    /// written.
     pub fn record_downloaded(
         &self,
         media_dir: &Path,
@@ -279,20 +204,10 @@ impl MediaDb {
         self.insert(&rows)
     }
 
-    /// Drops rows, for names that no longer exist on either side.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the rows cannot be written.
     pub fn forget(&self, names: &[String]) -> Result<()> {
         self.transaction(|connection| forget_rows(connection, names))
     }
 
-    /// Drops every row, so the next sync refetches the whole manifest.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the rows cannot be written.
     pub fn clear(&self) -> Result<()> {
         self.connection.execute_batch(
             "DELETE FROM media; UPDATE meta SET dirMod = 0, lastUsn = 0",
@@ -300,11 +215,6 @@ impl MediaDb {
         Ok(())
     }
 
-    /// Records the server media USN Anki keeps in this file.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the row cannot be written.
     pub fn set_usn(&self, usn: i32) -> Result<()> {
         self.connection
             .execute("UPDATE meta SET lastUsn = ?1", params![usn])?;
@@ -359,14 +269,6 @@ impl MediaDb {
     }
 }
 
-/// The name and time of one file, when it is a file `AnkiWeb` carries.
-/// The name this copy records for an on-disk file, or `None` when `AnkiWeb`
-/// cannot carry that name.
-///
-/// macOS stores file names decomposed, and its file system resolves the
-/// composed name to the same file, so the composed form is what goes in the
-/// database. Elsewhere a decomposed name is a different file, and a name the
-/// server would refuse stays local.
 fn media_key(name: &str) -> Option<String> {
     if cfg!(target_vendor = "apple") {
         return Some(name.nfc().collect());
@@ -377,10 +279,6 @@ fn media_key(name: &str) -> Option<String> {
     None
 }
 
-/// One file, when it is a size the server takes.
-///
-/// An emptied or oversized file reads as gone, which is what Anki does: its
-/// change tracker skips those sizes before it counts the name as present.
 fn describe(entry: &fs::DirEntry, name: String) -> Option<MediaFile> {
     let file_type = entry.file_type().ok()?;
     if !file_type.is_file() {
@@ -434,7 +332,6 @@ fn insert_rows(connection: &Connection, files: &[MediaFile]) -> Result<()> {
     Ok(())
 }
 
-/// Modification time in seconds, or zero when the file has none.
 fn file_mtime(path: &Path) -> i64 {
     let Ok(metadata) = fs::metadata(path) else {
         return 0;
@@ -448,11 +345,6 @@ fn file_mtime(path: &Path) -> i64 {
     i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
 }
 
-/// True for names `AnkiWeb` carries.
-///
-/// The media folder also holds Ranki's own staging files and whatever the
-/// desktop dropped in it, and `AnkiWeb` rejects a name that is not NFC or that
-/// one of its clients reserved, so those stay local.
 pub fn syncable_name(name: &str) -> bool {
     !name.starts_with('.')
         && name != "_meta"

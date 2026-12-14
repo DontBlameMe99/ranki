@@ -1,5 +1,3 @@
-//! Card media: the images and sounds a field names, and how they draw.
-
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -16,7 +14,6 @@ use crate::theme::Pad;
 use crate::theme::Space;
 use crate::theme::{Bordered, Palette, Rounding};
 
-/// A media reference extracted from a field value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MediaRef {
     pub kind: MediaKind,
@@ -30,10 +27,6 @@ pub enum MediaKind {
     Video,
 }
 
-/// Resolves a media name inside the collection media directory.
-///
-/// Names come from imported card content, so absolute paths and parent
-/// segments are rejected instead of escaping `media_dir`.
 #[must_use]
 pub fn media_path(media_dir: &Path, name: &str) -> Option<PathBuf> {
     let path = Path::new(name);
@@ -43,11 +36,6 @@ pub fn media_path(media_dir: &Path, name: &str) -> Option<PathBuf> {
     single.then(|| media_dir.join(path))
 }
 
-/// The pixel size of an image file, read from its header.
-///
-/// Image occlusion places masks by fractions of the picture, and the decoder
-/// reports its size off-thread, so the first frames have no size to ask for.
-/// The answer is cached, so each file is read once.
 #[must_use]
 pub fn picture_size(path: &Path) -> Option<(u32, u32)> {
     static SIZES: OnceLock<Mutex<HashMap<PathBuf, (u32, u32)>>> =
@@ -83,8 +71,6 @@ fn media_image(
     let Some(images) = images else {
         return unavailable_media(colors, height);
     };
-    // Pending images paint nothing and the decode wake repaints them, so the
-    // pixels handle is attached before it resolves.
     let pixels = images.file(path, height, 1.0).pixels().clone();
     el().w(max_width.clamp(0.0, 520.0))
         .h(height)
@@ -99,10 +85,6 @@ fn unavailable_media(colors: Palette, height: f32) -> El {
         .center()
 }
 
-/// One sound: a play glyph, the caption Anki draws, and the file name.
-///
-/// Clicking the row plays the file. Where nothing can play, the same row draws
-/// and the click does nothing.
 fn sound_row(state: &AppState, name: &str, colors: Palette) -> El {
     media_row(
         state,
@@ -115,9 +97,6 @@ fn sound_row(state: &AppState, name: &str, colors: Palette) -> El {
     )
 }
 
-/// One video: a placeholder row naming the file. Video frames cannot be
-/// decoded here, so no picture draws. Clicking plays the file's sound
-/// track where the collection media has one.
 fn video_row(state: &AppState, name: &str, colors: Palette) -> El {
     media_row(
         state,
@@ -150,7 +129,6 @@ fn media_row(
         .rounded(Rounding::Pill)
         .fill(colors.surface0)
         .cursor(Cursor::Pointer)
-        // The card body is memoized, so a tooltip anchor there would never mount.
         .help(if path.is_some() {
             format!("{help}: {name}.")
         } else {
@@ -175,7 +153,6 @@ fn media_row(
     }
     row_el
 }
-/// Renders field value media into a column of images and sounds.
 #[must_use]
 pub fn media_column(
     state: &AppState,
@@ -202,7 +179,6 @@ pub fn media_column(
     column
 }
 
-/// Extracts `<img src>` and `[sound:...]` references without changing fields.
 #[must_use]
 pub fn media_refs(source: &str) -> Vec<MediaRef> {
     let cleaned = without_hidden(source);
@@ -227,8 +203,6 @@ pub fn media_refs(source: &str) -> Vec<MediaRef> {
         };
         cursor = cursor.saturating_add(at);
         let rest = input.get(cursor..).unwrap_or("");
-        // Audio tags carry their file in a `src` attribute like images do.
-        // Only the bracket marker takes the sound branch.
         if kind == MediaKind::Sound && rest.starts_with("[sound:") {
             let tail = rest.get(7..).unwrap_or("");
             if let Some(end) = tail.find(']') {
@@ -252,8 +226,6 @@ pub fn media_refs(source: &str) -> Vec<MediaRef> {
         let tag = rest.get(..tag_end).unwrap_or(rest);
         let mut name = src_name(tag);
         if name.is_none() && kind != MediaKind::Image {
-            // An audio or video element can carry its file on a nested
-            // source tag instead of its own src attribute.
             let lower_tag = tag.to_ascii_lowercase();
             let (element, _) = tag_name(&lower_tag);
             name = source_name(input, cursor.saturating_add(tag_end), element);
@@ -269,7 +241,6 @@ pub fn media_refs(source: &str) -> Vec<MediaRef> {
     refs
 }
 
-/// The `src` attribute value of one tag, quoted or bare.
 fn src_name(tag: &str) -> Option<&str> {
     let after = tag.find("src=")?;
     let tail = tag.get(after.saturating_add(4)..)?;
@@ -284,7 +255,6 @@ fn src_name(tag: &str) -> Option<&str> {
     }
 }
 
-/// The `src` of the first source tag before an element closes.
 fn source_name<'a>(
     input: &'a str,
     start: usize,
@@ -303,8 +273,6 @@ fn source_name<'a>(
     src_name(input.get(tag_start..tag_end)?)
 }
 
-/// The input with `display: none` elements removed, so hidden media
-/// neither draws nor autoplays.
 fn without_hidden(input: &str) -> String {
     let mut output = String::with_capacity(input.len());
     let mut hidden: Option<(String, usize)> = None;

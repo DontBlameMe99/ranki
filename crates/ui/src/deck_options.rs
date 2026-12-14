@@ -1,5 +1,3 @@
-//! Deck options dialog: daily limits, learning steps and FSRS retention.
-
 mod chart;
 mod save;
 mod view;
@@ -14,7 +12,6 @@ use rune::{Cx, El, TextEdit};
 
 use crate::{app::State as AppState, components, theme::Style};
 
-/// Open dialog state. Closed while `deck` is `None`.
 #[derive(Default)]
 pub struct State {
     pub deck: Option<Id>,
@@ -25,15 +22,12 @@ pub struct State {
     pub relearning_steps: TextEdit,
     pub desired_retention: TextEdit,
     pub error: Option<String>,
-    /// FSRS state of the deck's cards, read when the dialog opens.
     pub memory: Vec<CardMemory>,
-    /// Weights and maximum interval the estimate runs with.
     pub params: FsrsParams,
     pub preset: FsrsPreset,
 }
 
 impl State {
-    /// Retention the form asks for, once the field parses.
     pub fn retention(&self) -> f32 {
         self.desired_retention
             .text
@@ -45,7 +39,6 @@ impl State {
             )
     }
 
-    /// Reviews the deck's cards need on each of the next `days` days.
     pub fn estimate(&self, days: usize) -> Vec<usize> {
         estimated_reviews(
             &self.memory,
@@ -57,7 +50,6 @@ impl State {
     }
 }
 
-/// Anki day boundaries for the wall clock, for the estimate's elapsed days.
 fn timing(state: &AppState) -> Timing {
     let now = now_secs();
     state.store.timing(now).unwrap_or_else(|_| {
@@ -65,7 +57,6 @@ fn timing(state: &AppState) -> Timing {
     })
 }
 
-/// Opens the dialog for one deck, seeded from its stored settings.
 pub fn open(state: &mut AppState, deck: Id) {
     let Ok(Some(settings)) = state.store.deck_settings(deck) else {
         return;
@@ -107,7 +98,6 @@ pub fn open(state: &mut AppState, deck: Id) {
     ui.memory = card_memories(&cards, &timing);
 }
 
-/// The dialog, mounted above the shell, or `None` while closed.
 #[expect(
     clippy::needless_pass_by_ref_mut,
     reason = "the module contract receives the view context"
@@ -143,7 +133,6 @@ pub const fn close(state: &mut AppState) {
     state.deck_options.deck = None;
 }
 
-/// Reschedules a deck subtree after a retention change.
 pub fn reschedule(state: &mut AppState, deck: Id) {
     save::reschedule(state, deck);
 }

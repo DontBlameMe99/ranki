@@ -1,11 +1,3 @@
-//! Type-in-the-answer: Anki's `{{type:Field}}` prompt and its comparison.
-//!
-//! Anki compares the typed answer with the field character by character. Both
-//! sides are normalized first: the expected text loses its media and markup,
-//! its line breaks become spaces, and its ends are trimmed. Case and spacing
-//! stay significant, and combining marks only stop mattering for
-//! `{{type:nc:Field}}`, which is what Anki's `nc:` prefix means.
-
 use std::ops::Range;
 
 use unicode_normalization::UnicodeNormalization;
@@ -13,53 +5,34 @@ use unicode_normalization::char::is_combining_mark;
 
 use crate::card_view::markup::inline::strip_tags;
 
-/// Answers longer than this many compared characters skip the alignment and
-/// show as they are, so one long field cannot spend an unbounded table.
 const MAX_ALIGNED_CELLS: usize = 1_000_000;
 
-/// Characters a line-break tag can span, `<br />` and `</div>` included. The
-/// search for its end stops here, so stray `<` characters cost one pass.
 const TAG_WINDOW: usize = 16;
 
-/// A `{{type:Field}}` prompt: how the answer compares, and what it compares
-/// against.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Typing {
-    /// `{{type:nc:Field}}` ignores accents, as Anki's `nc:` prefix does.
     pub combining: bool,
-    /// `{{type:cm:Field}}` and `{{type:ci:Field}}` ignore case.
     pub ignore_case: bool,
-    /// The expected answer, stripped the way Anki compares it.
     pub expected: String,
 }
 
-/// One run of a compared answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Token {
     pub kind: TokenKind,
     pub text: String,
 }
 
-/// How one run of the comparison reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TokenKind {
-    /// The expected answer shown as it is, because nothing was typed.
     Plain,
-    /// Typed and expected agree.
     Good,
-    /// Typed and expected disagree here.
     Bad,
-    /// The expected answer has characters the typed one lacks.
     Missed,
 }
 
-/// What Anki draws where the filter was: the typed answer when it differs,
-/// then the expected one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Comparison {
-    /// The typed line, when an answer was typed and it differs.
     pub typed: Option<Vec<Token>>,
-    /// The expected line.
     pub expected: Vec<Token>,
 }
 
@@ -85,22 +58,12 @@ impl Token {
     }
 }
 
-/// Strips a field down to the text Anki compares: media and markup go, line
-/// breaks become spaces, and the ends are trimmed.
 #[must_use]
 pub fn strip_expected(field: &str) -> String {
     let text = strip_tags(&collapse_line_breaks(&without_media_tags(field)));
     text.replace('\n', " ").trim().to_owned()
 }
 
-/// Flattens the line breaks Anki turns into a single space before it strips
-/// markup.
-///
-/// Anki's own regex covers a run of newlines, `<br>`, `<div>` and `</div>`, so
-/// an opening `<div>` separates words as surely as a closing one. `<p>` and
-/// `<hr>` are not in that regex, so Anki glues them; `strip_tags` keeps their
-/// break here, which reads as a space. That leniency only accepts answers Anki
-/// would reject, and only for markup Anki's own editor does not write.
 fn collapse_line_breaks(field: &str) -> String {
     let mut output = String::with_capacity(field.len());
     let mut rest = field;
@@ -121,7 +84,6 @@ fn collapse_line_breaks(field: &str) -> String {
     output
 }
 
-/// Byte length of the line break at the start of `rest`, if it starts with one.
 fn line_break_len(rest: &str) -> Option<usize> {
     if rest.starts_with('\n') {
         return Some(1);
@@ -138,7 +100,6 @@ fn line_break_len(rest: &str) -> Option<usize> {
     matches!(name, "br" | "div" | "/div").then(|| end.saturating_add(1))
 }
 
-/// Compares a typed answer with the prompt's expected answer.
 #[must_use]
 pub fn compare(typing: &Typing, typed: &str) -> Comparison {
     let expected = typing.expected.as_str();
@@ -163,9 +124,6 @@ pub fn compare(typing: &Typing, typed: &str) -> Comparison {
     }
 }
 
-/// Removes `[sound:...]` tags, which Anki's answer comparison drops, and the
-/// `[anki:play:...]` placeholders Anki's renderer writes but never stores in a
-/// field. Stripping the second is deliberate leniency.
 fn without_media_tags(field: &str) -> String {
     const OPENERS: [&str; 2] = ["[sound:", "[anki:play:"];
     let mut output = String::with_capacity(field.len());
@@ -187,11 +145,6 @@ fn without_media_tags(field: &str) -> String {
     }
 }
 
-/// Both answers as the characters the comparison walks, plus the expected
-/// ones grouped the way they are drawn.
-///
-/// Grouping keeps the marks Anki's `nc:` form wants shown: `á` compares as
-/// `a` and still draws as `á`.
 struct Normalized {
     typed: Vec<char>,
     typed_display: Vec<char>,
@@ -203,7 +156,6 @@ struct Normalized {
     expected_shown: std::cell::RefCell<Vec<bool>>,
 }
 
-/// One stretch of the alignment: what both answers share, or where they part.
 struct Run {
     kind: RunKind,
     typed: Range<usize>,
@@ -218,8 +170,6 @@ enum RunKind {
     ExpectedOnly,
 }
 
-/// One character of the alignment, read the way the longest common
-/// subsequence pairs the two answers.
 #[derive(Clone, Copy)]
 enum Step {
     Same,
@@ -227,10 +177,6 @@ enum Step {
     Expected,
 }
 
-/// The characters compared, with the index of the shown character each
-/// one came from. Lowercasing runs on the whole string, so context rules
-/// such as the final sigma apply, and a character that folds to several
-/// characters maps all of them back to its own slot.
 fn fold_compare(
     original: &[char],
     ignore_case: bool,
@@ -238,8 +184,7 @@ fn fold_compare(
     if !ignore_case {
         return (original.to_vec(), (0..original.len()).collect());
     }
-    // Case folding maps both sigma forms to one letter, where whole
-    // string lowercasing keeps the final form apart from the plain one.
+    // Case folding maps both sigma forms to one letter; whole-string lowercasing keeps the final form apart.
     let folded: Vec<char> = original
         .iter()
         .collect::<String>()
@@ -254,9 +199,6 @@ fn fold_compare(
             character.to_lowercase().count(),
         ));
     }
-    // Whole string and per character folds can differ in length only for
-    // context mappings, which keep the count. Clamp anyway so a range
-    // never walks past the shown text.
     map.truncate(folded.len());
     while map.len() < folded.len() {
         map.push(original.len().saturating_sub(1));
@@ -264,9 +206,6 @@ fn fold_compare(
     (folded, map)
 }
 
-/// Shown character indices a compared range covers, each once across the
-/// whole comparison, so a character that folds to several compared
-/// characters shows only in the first run that reaches it.
 fn shown_indices(
     map: &[usize],
     range: &Range<usize>,
@@ -378,7 +317,6 @@ impl Normalized {
             .collect()
     }
 
-    /// The typed line and the expected line, token by token.
     fn tokens(&self) -> (Vec<Token>, Vec<Token>) {
         let mut typed_tokens = Vec::new();
         let mut expected_tokens = Vec::new();
@@ -408,8 +346,6 @@ impl Normalized {
         (typed_tokens, expected_tokens)
     }
 
-    /// Groups the alignment into the runs Anki draws: matches, characters
-    /// typed wrong, and characters the expected answer has over the typed one.
     fn runs(&self) -> Vec<Run> {
         let typed = self.typed.len();
         let expected = self.expected.len();
@@ -453,8 +389,6 @@ impl Normalized {
         runs
     }
 
-    /// The longest common subsequence, walked from the end so a shared run
-    /// wins over a shared first character.
     fn steps(&self) -> Vec<Step> {
         let typed = &self.typed;
         let expected = &self.expected;

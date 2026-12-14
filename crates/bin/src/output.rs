@@ -1,5 +1,3 @@
-//! Stdout and JSON rendering shared by the command families.
-
 use ranki_model::Id;
 use ranki_model::Store;
 use ranki_storage::Collection;

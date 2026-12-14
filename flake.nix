@@ -56,25 +56,16 @@
           filter = path: type:
             craneLib.filterCargoSources path type
             || (pkgs.lib.hasSuffix ".ttf" path && type == "regular")
-            # The math font, embedded with `include_bytes!`.
             || (pkgs.lib.hasSuffix ".otf" path && type == "regular")
-            # Tests open these from the crate's `tests/fixtures` directory, and
-            # crane's own filter drops every file that is not Rust.
             || (
               pkgs.lib.hasInfix "/tests/fixtures/" (toString path)
               && type == "regular"
             )
-            # The parity corpus and its MathJax recording, read by the tests.
             || (
               pkgs.lib.hasInfix "/tests/parity/" (toString path)
               && type == "regular"
             )
-            # The glyph and Typst identifier tables, embedded with
-            # `include_str!`.
             || (pkgs.lib.hasSuffix ".tsv" path && type == "regular")
-            # The window icon, the Windows executable icon, and the
-            # occlusion scene image, embedded with `include_bytes!` and
-            # the build script.
             || (
               pkgs.lib.hasInfix "/assets/" (toString path)
               && type == "regular"
@@ -138,7 +129,6 @@
           installPhase = ''
             runHook preInstall
             mkdir -p $out
-            # Crane points its source replacement at this directory itself.
             cp -r vendor/. $out/
             runHook postInstall
           '';
@@ -231,16 +221,12 @@
             ripsecrets.enable = true;
             typos = {
               enable = true;
-              # The generated glyph table and oracle record TeX command names,
-              # not prose.
               settings.config.files.extend-exclude = [
                 "crates/math/src/glyphs.tsv"
                 "crates/math/tests/parity/mathjax.json"
               ];
               settings.config.default.extend-words = {
                 PN = "PN";
-                # `\nin` is an amssymb alias for `\notin`, and `\hom` is the
-                # TeX operator for a hom-set.
                 nin = "nin";
                 hom = "hom";
               };
@@ -250,7 +236,6 @@
             check-executables-have-shebangs.enable = true;
             check-added-large-files = {
               enable = true;
-              # The math font is the one large file the app ships itself.
               excludes = ["^crates/math/fonts/"];
             };
             check-symlinks.enable = true;
@@ -294,8 +279,6 @@
 
           build = package;
 
-          # The vendor tree is a fixed-output derivation, so nothing but
-          # building it notices a lockfile that moved without its hash.
           vendor = vendoredSources;
           clippy = craneLib.cargoClippy (
             commonArgs

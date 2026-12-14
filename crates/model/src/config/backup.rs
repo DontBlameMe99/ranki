@@ -1,5 +1,3 @@
-//! The `[backup]` table: automatic collection backups on launch.
-
 use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;
@@ -7,12 +5,9 @@ use serde::Serialize;
 use super::checked;
 use super::checked_field;
 
-/// How many older copies a launch keeps beside the newest one.
 pub const MAX_BACKUP_KEEP: u32 = 99;
-/// The number of older copies kept when `[backup]` leaves `keep` out.
 pub const DEFAULT_BACKUP_KEEP: u32 = 10;
 
-/// Automatic backup settings stored in `[backup]`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BackupConfig {

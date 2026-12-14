@@ -1,5 +1,3 @@
-//! Note type actions: the draft's edits, the store writes, and the dialogs.
-
 use ranki_model::{Id, StockModelKind, Store, StoreError};
 use rune::{Mods, PointerPress, TextEdit, Tx};
 
@@ -8,8 +6,6 @@ use crate::browse::{AfterWrite, Outcome, queue_write};
 
 use super::state::{Create, Draft, Menu, Template};
 
-/// Loads the screen: keeps the selection on a stored type and reloads its
-/// draft, so entering the screen drops an unsaved edit.
 pub fn refresh(state: &mut AppState) {
     state
         .note_types
@@ -26,17 +22,12 @@ pub fn refresh(state: &mut AppState) {
         .primary()
         .and_then(|id| draft_for(state, *id));
     state.note_types.error = None;
-    // A type's note count labels its row; a store that cannot answer leaves
-    // the last counts, and no banner over a decorative number.
     if let Ok(counts) = state.store.model_note_counts() {
         state.note_types.notes = counts;
     }
     state.note_types.revision = state.note_types.revision.wrapping_add(1);
 }
 
-/// Adopts a landed write without reloading the draft: edits typed while
-/// the write was in flight stay in the form. A draft whose type is gone,
-/// or no longer the selected one, reloads from the selection instead.
 pub fn refresh_after_write(state: &mut AppState) {
     state
         .note_types
@@ -70,8 +61,6 @@ fn draft_for(state: &AppState, id: Id) -> Option<Draft> {
         .map(Draft::load)
 }
 
-/// Applies a click on one type: a plain click edits it, and a Ctrl or Shift
-/// click grows the selection the row menu acts on.
 pub fn click(state: &mut AppState, id: Id, mods: Mods) {
     let order = state
         .models
@@ -79,17 +68,12 @@ pub fn click(state: &mut AppState, id: Id, mods: Mods) {
         .map(|model| model.id)
         .collect::<Vec<_>>();
     state.note_types.selection.click(id, &order, mods);
-    // The screen always edits one type, so a toggle that drops the last pick
-    // keeps it.
     if state.note_types.selection.is_empty() {
         state.note_types.selection.select(id);
     }
     follow(state);
 }
 
-/// Opens the row menu on `id`, picking it first when the selection did not
-/// already hold it. A press inside the selection keeps every pick, so the menu
-/// speaks for all of them.
 pub fn open_menu(state: &mut AppState, id: Id, at: PointerPress) {
     if !state.note_types.selection.contains(&id) {
         click(state, id, Mods::default());
@@ -97,7 +81,6 @@ pub fn open_menu(state: &mut AppState, id: Id, at: PointerPress) {
     state.note_types.menu = Some(Menu { id, at });
 }
 
-/// Loads the anchor's draft, keeping the one already open for it.
 fn follow(state: &mut AppState) {
     let anchor = state.note_types.selection.primary().copied();
     if anchor.is_some()
@@ -109,7 +92,6 @@ fn follow(state: &mut AppState) {
     state.note_types.error = None;
 }
 
-/// Asks first, then deletes `ids` with every note and card of them.
 pub fn ask_remove(state: &mut AppState, ids: Vec<Id>) {
     if ids.is_empty() {
         return;
@@ -130,9 +112,6 @@ pub fn ask_remove(state: &mut AppState, ids: Vec<Id>) {
     state.confirmation = Some(Confirmation::RemoveNoteType { ids, names });
 }
 
-/// Asks first, then deletes the note types no card uses. Anki's core types
-/// stay even when unused, and a collection always keeps one type to add cards
-/// with.
 pub fn ask_remove_unused(state: &mut AppState) {
     let used = match state.store.models_with_cards() {
         Ok(used) => used,
@@ -144,8 +123,6 @@ pub fn ask_remove_unused(state: &mut AppState) {
             return;
         }
     };
-    // Only the stock types themselves stay. A clone or a genanki type
-    // reads as a stock kind, but it is not one, so an unused one goes.
     let mut unused: Vec<Id> = state
         .models
         .iter()
@@ -166,8 +143,6 @@ pub fn ask_remove_unused(state: &mut AppState) {
         Some(Confirmation::RemoveUnusedNoteTypes { ids: unused });
 }
 
-/// Deletes the unused note types a confirmation accepted, keeping any that
-/// gained cards while the dialog was open and every core type.
 pub fn remove_unused(state: &mut AppState, ids: &[Id], _tx: &mut Tx) {
     let used = match state.store.models_with_cards() {
         Ok(used) => used,
@@ -180,8 +155,6 @@ pub fn remove_unused(state: &mut AppState, ids: &[Id], _tx: &mut Tx) {
             return;
         }
     };
-    // The dialog skips core types. Checking again here, where the deletion
-    // happens, keeps them safe from any other caller.
     let unused: Vec<Id> = ids
         .iter()
         .copied()
@@ -202,9 +175,6 @@ pub fn remove_unused(state: &mut AppState, ids: &[Id], _tx: &mut Tx) {
     state.note_types.selection.clear();
     state.models.retain(|model| !unused.contains(&model.id));
     queue_write(state, move |store| {
-        // Rechecked here, behind every write queued before this one: a
-        // type that gained cards while its removal was owed is not unused
-        // any more, and core types stay safe from any caller.
         let targets = unused_targets(store, unused);
         if targets.is_empty() {
             return Outcome {
@@ -228,7 +198,6 @@ pub fn remove_unused(state: &mut AppState, ids: &[Id], _tx: &mut Tx) {
     });
 }
 
-/// Writes the draft over its stored note type.
 pub fn save(state: &mut AppState) {
     let Some(model) = state.note_types.draft.as_ref().map(Draft::model) else {
         return;
@@ -237,9 +206,6 @@ pub fn save(state: &mut AppState) {
         state.note_types.error = Some(String::from("A note type needs a name"));
         return;
     }
-    // The save assigns ordinals to new templates. Keeping them in the
-    // live draft preserves those identities while edits made in flight
-    // stay, so a later save cannot reshuffle them.
     if let Some(draft) = state.note_types.draft.as_mut() {
         for (template, ord) in draft
             .templates
@@ -269,7 +235,6 @@ pub fn save(state: &mut AppState) {
     });
 }
 
-/// Opens Browse on every card the note type has.
 pub fn browse_cards(state: &mut AppState, tx: &mut Tx) {
     let Some(id) = state.note_types.draft.as_ref().map(Draft::id) else {
         return;
@@ -286,8 +251,6 @@ pub fn browse_cards(state: &mut AppState, tx: &mut Tx) {
     state.goto(View::Browse, tx);
 }
 
-/// A search that finds the cards of the note type named `name`: the operand
-/// quoted, since a name holds spaces, and its own quotes escaped.
 fn note_type_query(name: &str) -> String {
     let mut query = String::from("note:\"");
     for character in name.chars() {
@@ -300,7 +263,6 @@ fn note_type_query(name: &str) -> String {
     query
 }
 
-/// Adds an empty field under the last one.
 pub fn add_field(state: &mut AppState) {
     let Some(draft) = state.note_types.draft.as_mut() else {
         return;
@@ -309,7 +271,6 @@ pub fn add_field(state: &mut AppState) {
     draft.fields.push(TextEdit::new(name));
 }
 
-/// Removes one field, keeping the last one a note type needs.
 pub fn remove_field(state: &mut AppState, index: usize) {
     let Some(draft) = state.note_types.draft.as_mut() else {
         return;
@@ -319,7 +280,6 @@ pub fn remove_field(state: &mut AppState, index: usize) {
     }
 }
 
-/// Adds a card whose front and back show the draft's fields.
 pub fn add_card(state: &mut AppState) {
     let Some(draft) = state.note_types.draft.as_mut() else {
         return;
@@ -337,8 +297,6 @@ pub fn add_card(state: &mut AppState) {
     });
 }
 
-/// The front and back a new card starts with: the first field on the front and
-/// the last one on the back, so the card renders on notes that have text.
 fn template_formats(draft: &Draft) -> (String, String) {
     let field = |index: usize| {
         draft
@@ -356,7 +314,6 @@ fn template_formats(draft: &Draft) -> (String, String) {
     )
 }
 
-/// Removes one card template, keeping the last one a note type needs.
 pub fn remove_card(state: &mut AppState, index: usize) {
     let Some(draft) = state.note_types.draft.as_mut() else {
         return;
@@ -366,19 +323,15 @@ pub fn remove_card(state: &mut AppState, index: usize) {
     }
 }
 
-/// Opens the new-note-type dialog on an empty name, with the name ready to
-/// type.
 pub fn open_create(state: &mut AppState, tx: &mut Tx) {
     state.note_types.create = Some(Create::default());
     tx.focus("note-types-create-name", true);
 }
 
-/// Closes the new-note-type dialog and drops what was typed into it.
 pub fn close_create(state: &mut AppState) {
     state.note_types.create = None;
 }
 
-/// Stores the note type the dialog describes and selects it.
 pub fn submit_create(state: &mut AppState) {
     let Some(create) = state.note_types.create.as_ref() else {
         return;
@@ -392,7 +345,6 @@ pub fn submit_create(state: &mut AppState) {
     }
     let mut model = create.shape.definition();
     model.name = name;
-    // The stock kind is what a type reads as, and a new type is the user's.
     model.original_stock_kind = None;
     let model_from = state.note_types.draft.as_ref().map(Draft::model);
     state.note_types.create = None;
@@ -407,7 +359,6 @@ pub fn submit_create(state: &mut AppState) {
             )),
             ..Outcome::default()
         },
-        // A name the store refuses reads as its own message.
         Err(StoreError::InvalidData(message)) => Outcome {
             after: AfterWrite::NoteTypes,
             ..Outcome::toast(ToastKind::Error, message)
@@ -419,7 +370,6 @@ pub fn submit_create(state: &mut AppState) {
     });
 }
 
-/// Deletes the note types with every note and card of them.
 pub fn remove_note_types(state: &mut AppState, ids: &[Id], _tx: &mut Tx) {
     let owned = ids.to_vec();
     state.confirmation = None;
@@ -437,7 +387,6 @@ pub fn remove_note_types(state: &mut AppState, ids: &[Id], _tx: &mut Tx) {
     });
 }
 
-/// The ids still unused and unprotected on `store` right now.
 fn unused_targets(store: &dyn Store, ids: Vec<Id>) -> Vec<Id> {
     let used = store.models_with_cards().unwrap_or_default();
     let models = store.models().unwrap_or_default();
@@ -452,7 +401,6 @@ fn unused_targets(store: &dyn Store, ids: Vec<Id>) -> Vec<Id> {
         })
         .collect()
 }
-/// Deletes each type in turn, stopping at the first refusal.
 fn remove_models(
     store: &mut dyn Store,
     ids: &[Id],
@@ -465,7 +413,6 @@ fn remove_models(
     Ok(count)
 }
 
-/// What a removal says, whichever count of types it took.
 fn removed(types: usize) -> String {
     if types == 1 {
         String::from("Note type removed")

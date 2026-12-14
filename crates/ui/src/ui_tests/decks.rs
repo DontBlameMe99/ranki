@@ -1,6 +1,3 @@
-//! Deck list screen: deck dialogs, header, summary, rows and the
-//! virtualized table.
-
 use super::{click_key, click_label, no_save, press, seed, text};
 use crate::app::View;
 use crate::study_ahead;
@@ -50,7 +47,6 @@ fn creating_renaming_and_removing_a_deck_through_dialogs() -> Result<(), String>
     Ok(())
 }
 
-/// The seeded deck plus Alpha, Beta, and a Beta subdeck, folded shut.
 fn three_decks() -> Result<(super::Fixture, ranki_model::Id), String> {
     let mut f = seed(1, no_save())?;
     for name in ["Alpha", "Beta", "Beta::Child"] {
@@ -121,13 +117,11 @@ fn arrows_move_the_cursor_and_enter_studies_the_selected_deck()
     assert!(!f.rt.state.review.scope_all, "the session is one deck");
     assert_eq!(f.rt.state.selected, Some(beta), "the session is Beta");
     {
-        // Up from no cursor selects the last visible deck.
         let (mut f, _) = three_decks()?;
         press(&mut f.rt, Key::Up, Mods::default());
         assert_eq!(cursor(&f).as_deref(), Some("Seeded"));
     }
     {
-        // The study-ahead dialog blocks deck arrows and enter.
         let (mut f, beta) = three_decks()?;
         press(&mut f.rt, Key::Down, Mods::default());
         assert_eq!(cursor(&f).as_deref(), Some("Alpha"));

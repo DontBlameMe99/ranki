@@ -1,5 +1,3 @@
-//! Live preview of the draft: both card sides and their media.
-
 use ranki_model::{Card, CardQueue, CardType, Note};
 use rune::{Color, El, col, row, text};
 
@@ -131,7 +129,6 @@ pub(super) fn preview_panel(
     }
     panel
 }
-/// Draws one preview half the way a card draws it, so math is typeset.
 #[expect(
     clippy::too_many_arguments,
     reason = "a preview body needs its state, rendering, ink, height, and width"
@@ -156,7 +153,6 @@ fn preview_body(
     body
 }
 
-/// Reparses the draft into card bodies for the preview rail.
 pub(super) fn update_preview(state: &mut AppState) {
     let fields: Vec<String> = state
         .add

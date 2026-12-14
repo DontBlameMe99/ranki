@@ -1,10 +1,3 @@
-//! Automatic collection backups: the newest copy at a stable path, with the
-//! copies it replaced rotated beside it.
-//!
-//! Every backup goes through [`crate::export_colpkg_with_options`], which
-//! stages the package in a temporary file and renames it into place, so a
-//! crash cannot leave a truncated copy.
-
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
@@ -16,27 +9,17 @@ use crate::error::io_error;
 use crate::export_colpkg_with_options;
 use crate::schema;
 
-/// The newest backup, kept beside the collection.
 pub const LATEST_BACKUP: &str = "ranki_latest.colpkg";
-/// Prefix of the copies a backup rotates aside.
 pub const ROTATED_BACKUP_PREFIX: &str = "ranki_backup_";
-/// The `col.mod` value the newest backup covers, so an unchanged collection
-/// is not exported again.
 const STAMP_FILE: &str = "ranki-backup.stamp";
-/// Where the export fills the package before it replaces the newest copy.
 const STAGING_FILE: &str = "ranki-backup-staging.colpkg";
 
-/// What a backup run did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BackupRun {
-    /// There is no collection to copy, or it has not changed since the newest
-    /// backup.
     Skipped,
-    /// A new backup is at this path.
     Written(PathBuf),
 }
 
-/// The directory a collection and its backups share.
 #[must_use]
 pub fn data_dir(collection: &Path) -> &Path {
     match collection.parent() {
@@ -45,22 +28,11 @@ pub fn data_dir(collection: &Path) -> &Path {
     }
 }
 
-/// The path of the newest backup in `data_dir`.
 #[must_use]
 pub fn latest_backup(data_dir: &Path) -> PathBuf {
     data_dir.join(LATEST_BACKUP)
 }
 
-/// Writes a backup of `collection` into `data_dir` unless the newest one
-/// already covers every change.
-///
-/// Media is left out, so a backup costs one copy of the collection database.
-/// The previous newest copy is rotated to `ranki_backup_<timestamp>.colpkg`,
-/// and only the newest `keep` rotated copies are retained.
-///
-/// # Errors
-/// Returns an error when the collection cannot be read or the package cannot
-/// be written or rotated.
 #[expect(
     clippy::too_many_arguments,
     reason = "collection, media, data directory, and retention are separate inputs"
@@ -99,7 +71,6 @@ pub fn backup(
     Ok(BackupRun::Written(latest))
 }
 
-/// Reads a collection's `col.mod` stamp without opening the collection.
 fn collection_stamp(collection: &Path) -> Result<i64, FormatError> {
     let connection = schema::open_collection_read_only(collection)?;
     connection
@@ -118,14 +89,10 @@ fn read_stamp(data_dir: &Path) -> Option<i64> {
         .ok()
 }
 
-/// Records the covered stamp. A failed write only costs one backup next
-/// launch, so it is not reported.
 fn write_stamp(data_dir: &Path, stamp: i64) {
     let _ = fs::write(data_dir.join(STAMP_FILE), stamp.to_string());
 }
 
-/// Moves the newest copy aside under a timestamp. The copy it is about to
-/// replace survives a failed export this way.
 fn rotate(
     latest: &Path,
     data_dir: &Path,
@@ -139,10 +106,7 @@ fn rotate(
     Ok(Some(rotated))
 }
 
-/// A name that sorts after every rotated copy on disk.
-///
-/// Retention orders copies by name, and a rename keeps the older copy's
-/// modification time, so the name is the only record of the rotation order.
+/// Retention orders by name and rename keeps mtime, so the name must sort after every older copy.
 fn free_rotation_path(data_dir: &Path) -> PathBuf {
     let mut seconds =
         ranki_model::unix_duration().unwrap_or_default().as_secs();
@@ -164,7 +128,6 @@ fn free_rotation_path(data_dir: &Path) -> PathBuf {
     }
 }
 
-/// The timestamp a rotated copy's name carries.
 fn rotation_seconds(name: &str) -> Option<u64> {
     name.strip_prefix(ROTATED_BACKUP_PREFIX)?
         .strip_suffix(".colpkg")?
@@ -172,7 +135,6 @@ fn rotation_seconds(name: &str) -> Option<u64> {
         .ok()
 }
 
-/// Keeps the newest `retain` rotated copies and removes the rest.
 fn prune(data_dir: &Path, retain: u32) -> Result<(), FormatError> {
     let mut rotated = rotated_copies(data_dir)?;
     rotated.sort();
@@ -188,7 +150,6 @@ fn prune(data_dir: &Path, retain: u32) -> Result<(), FormatError> {
     Ok(())
 }
 
-/// Every rotated copy in `data_dir`, oldest name first once sorted.
 fn rotated_copies(data_dir: &Path) -> Result<Vec<String>, FormatError> {
     let entries = fs::read_dir(data_dir)
         .map_err(io_error(format!("cannot list {}", data_dir.display())))?;
@@ -221,7 +182,6 @@ mod tests {
     };
     use crate::schema::open_or_create;
 
-    /// A collection with one note, and the data directory that holds it.
     fn seeded() -> tempfile::TempDir {
         let directory = tempfile::tempdir().expect("temp dir");
         let path = directory.path().join("collection.anki2");

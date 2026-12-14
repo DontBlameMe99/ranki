@@ -1,5 +1,3 @@
-//! The filtered deck dialog: saved searches, limits, order and preview delays.
-
 use ranki_model::FilteredDeck;
 use ranki_model::FilteredOrder;
 use ranki_model::FilteredSearchTerm;
@@ -16,27 +14,23 @@ use crate::theme::Pad;
 use crate::theme::Space;
 use crate::theme::{self, Style};
 
-/// Whether the dialog is closed, creating a deck, or editing one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Create,
     Edit(Id),
 }
 
-/// The dialog's editable form.
 #[derive(Debug)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each flag is an independent Anki filtered deck option"
 )]
 pub struct State {
-    /// The dialog's mode, or `None` while it is closed.
     pub open: Option<Mode>,
     pub name: TextEdit,
     pub search: TextEdit,
     pub limit: TextEdit,
     pub order: FilteredOrder,
-    /// Whether the ordering listbox is open.
     pub order_open: bool,
     pub second_search: TextEdit,
     pub second_limit: TextEdit,
@@ -68,14 +62,12 @@ impl Default for State {
 }
 
 impl State {
-    /// Whether the dialog is on screen.
     #[must_use]
     pub const fn is_open(&self) -> bool {
         self.open.is_some()
     }
 }
 
-/// Opens the dialog for a new filtered deck, seeded from the current deck name.
 pub fn open_create(state: &mut AppState) {
     let hint = state
         .selected
@@ -89,7 +81,6 @@ pub fn open_create(state: &mut AppState) {
     };
 }
 
-/// Opens the dialog to edit an existing filtered deck.
 pub fn open_edit(state: &mut AppState, deck_id: Id) {
     let Ok(Some(definition)) = state.store.filtered_deck(deck_id) else {
         return;
@@ -121,12 +112,10 @@ pub fn open_edit(state: &mut AppState, deck_id: Id) {
     };
 }
 
-/// Closes the dialog without writing anything.
 pub fn close(state: &mut AppState) {
     state.filtered_deck = State::default();
 }
 
-/// Validates the form, builds or updates the deck, and closes on success.
 pub fn save(state: &mut AppState, _tx: &mut Tx) {
     let definition = match read_form(state) {
         Ok(definition) => definition,
@@ -169,7 +158,6 @@ pub fn save(state: &mut AppState, _tx: &mut Tx) {
     state.persist_ui();
 }
 
-/// Refills a filtered deck and reports how many cards it holds.
 pub fn rebuild(state: &mut AppState, deck_id: Id) {
     queue_write(state, move |store| {
         match store.rebuild_filtered_deck(deck_id) {
@@ -182,7 +170,6 @@ pub fn rebuild(state: &mut AppState, deck_id: Id) {
     });
 }
 
-/// Puts every card in a filtered deck back in its home deck.
 pub fn empty(state: &mut AppState, deck_id: Id) {
     queue_write(state, move |store| {
         match store.empty_filtered_deck(deck_id) {
@@ -195,12 +182,6 @@ pub fn empty(state: &mut AppState, deck_id: Id) {
     });
 }
 
-/// The dialog, mounted above the shell, or nothing while closed.
-///
-/// The ordering field's listbox is a layer overlay of its own, so it is pushed
-/// after the panel: mounted before it, the listbox would take the panel's place
-/// in the layer, and Rune would read the moved panel as a new element and
-/// remount the whole dialog on every open.
 #[expect(
     clippy::too_many_lines,
     reason = "the form is one layout sequence, as in the deck options dialog"
@@ -422,7 +403,6 @@ where
     )
 }
 
-/// What one preview delay does to a card answered at that rating.
 fn delay_help(label: &'static str) -> &'static str {
     match label {
         "Again" => {
@@ -451,7 +431,6 @@ fn order_select(
         .iter()
         .map(|order| order.label())
         .collect();
-    // The listbox opens at least as wide as the field it hangs under.
     let select = kit::Select::new("filtered-deck-order", &options)
         .label("Ordering")
         .appearance(kit::SelectAppearance::Field)

@@ -1,5 +1,3 @@
-//! Tool registry: each tool's schema, annotations, and dispatch.
-
 mod cards;
 mod collection;
 mod decks;

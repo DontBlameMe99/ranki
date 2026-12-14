@@ -1,5 +1,3 @@
-//! The explicit `ranki sync` command: modes, errors, and result text.
-
 use std::fmt;
 
 use thiserror::Error;
@@ -15,7 +13,6 @@ use super::credentials::build_client;
 use super::credentials::configured_key_unusable;
 use super::credentials::has_stored_key;
 
-/// What the explicit `ranki sync` command should do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SyncMode {
     Safe,
@@ -24,7 +21,6 @@ pub(crate) enum SyncMode {
     FullDownload,
 }
 
-/// Errors from an explicit `ranki sync` command.
 #[derive(Debug, Error)]
 pub(crate) enum ManualSyncError {
     #[error(
@@ -39,7 +35,6 @@ pub(crate) enum ManualSyncError {
     Sync(#[from] SyncError),
 }
 
-/// Collection result from an explicit sync, with any later media failure.
 #[derive(Debug)]
 pub(crate) struct ManualSyncReport {
     pub text: String,
@@ -57,14 +52,6 @@ impl fmt::Display for ManualSyncReport {
     }
 }
 
-/// Performs the explicit `ranki sync` operation and returns its display text.
-///
-/// Explicit sync needs credentials or a stored host key, even for status.
-/// Safe sync conflicts and retries are errors so the command exits nonzero.
-///
-/// # Errors
-/// Returns an error when credentials are missing, a safe sync needs a user
-/// decision or retry, or a request or local file operation fails.
 #[expect(
     clippy::too_many_arguments,
     reason = "transport, settings, credentials and mode are distinct inputs"
@@ -151,7 +138,6 @@ pub(crate) fn manual_sync<T: SyncTransport>(
     }
 }
 
-/// Refreshes media after a collection sync that left both copies in step.
 fn refresh_media<T: SyncTransport>(
     client: &mut SyncClient<T>,
     outcome: &SyncOutcome,
@@ -163,7 +149,6 @@ fn refresh_media<T: SyncTransport>(
     Ok(())
 }
 
-/// Human-readable result of an automatic sync.
 #[must_use]
 pub(super) fn outcome_text(outcome: &SyncOutcome) -> String {
     match outcome {

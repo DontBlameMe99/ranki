@@ -1,5 +1,3 @@
-//! The deck options estimate: reviews expected on each of the next days.
-
 use crate::components::Tip;
 use rune::{El, col, el, row, text};
 
@@ -9,7 +7,6 @@ use super::State;
 use crate::theme::Pad;
 use crate::theme::Space;
 
-/// Days the estimate looks ahead.
 pub(super) const DAYS: usize = 30;
 const CHART_HEIGHT: f32 = 72.0;
 const BAR_MIN_HEIGHT: f32 = 2.0;
@@ -107,7 +104,6 @@ fn bar(colors: Palette, index: usize, count: usize, peak: usize) -> El {
         )
 }
 
-/// What one day's bar counts: the reviews FSRS expects to hand over that day.
 fn bar_help(index: usize, count: usize) -> String {
     let day = match index {
         0 => String::from("Today"),

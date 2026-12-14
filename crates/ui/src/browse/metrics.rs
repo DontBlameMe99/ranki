@@ -1,5 +1,3 @@
-//! Measured geometry from the browse mockup.
-
 use crate::theme::Space;
 
 pub(super) const PAGE_PAD_TOP_DESKTOP: Space = Space::units(10);
@@ -17,8 +15,6 @@ pub(super) const GRID_GAP: Space = Space::SECTION;
 pub(super) const PREVIEW_WIDTH: f32 = 340.0;
 pub(super) const TABLE_MIN_HEIGHT: f32 = 140.0;
 pub(super) const MOBILE_PREVIEW_MIN_HEIGHT: f32 = 160.0;
-/// Share of the window height the preview may take on a narrow screen, so the
-/// table under it keeps the room to scroll.
 pub(super) const MOBILE_PREVIEW_MAX_RATIO: f32 = 0.30;
 
 pub(super) const HEADER_ROW_HEIGHT: f32 = 44.0;
@@ -35,15 +31,9 @@ pub(super) const MOBILE_DUE_COLUMN: f32 = 56.0;
 pub(super) const MOBILE_ACTION_WIDTH: f32 = 44.0;
 
 pub(super) const NAME_GAP: Space = Space::RELATED;
-/// Offset each level of nesting adds. One step for every level, on wide
-/// and narrow screens alike, so the rules stay evenly spaced and a deep
-/// deck chain stays narrow instead of walking into the name column.
 pub(super) const SUB_STEP: f32 = 16.0;
-/// Where a card in a top level deck starts. Each deeper deck adds one
-/// `SUB_STEP` on wide and narrow screens alike.
 pub(super) const CARD_INDENT: Space = Space::units(24);
 pub(super) const MOBILE_CARD_INDENT: Space = Space::GUTTER;
-/// Width of the rule that marks one level of nesting.
 pub(super) const MARKER_WIDTH: f32 = 2.0;
 
 pub(super) const BUTTON_SIZE: f32 = 44.0;
@@ -62,8 +52,6 @@ pub(super) fn is_wide(viewport_width: f32) -> bool {
     viewport_width > BREAKPOINT
 }
 
-/// Column widths in table order: cards, due, interval, reps, actions. A
-/// zero width hides the column, as the cards column hides on a phone.
 pub(super) const fn columns(wide: bool) -> (f32, f32, f32, f32, f32) {
     if wide {
         (

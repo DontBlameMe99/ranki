@@ -1,5 +1,3 @@
-//! Deck listing, creation, renaming, and removal.
-
 use ranki_model::FilteredDeck;
 use ranki_model::FilteredSearchTerm;
 use ranki_model::Store;
@@ -66,7 +64,6 @@ pub fn run_deck_command(
     Ok(())
 }
 
-/// Handles the filtered deck subcommands.
 #[expect(
     clippy::too_many_lines,
     reason = "the four filtered subcommands share one match"

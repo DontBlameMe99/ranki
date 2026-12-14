@@ -355,8 +355,6 @@ fn schema11_export_has_legacy_envelope_and_referenced_media_only() {
         serde_json::json!({"0": "pic.png"})
     );
     {
-        // A colpkg uses the same layout: meta version bytes, both SQLite
-        // entries, and media by numeric index, as the desktop reader reads.
         let fixture = Fixture::new("<img src=pic.png> front");
         fs::write(fixture.media.join("pic.png"), b"image").unwrap();
         let package = fixture.dir.path().join("layout.colpkg");

@@ -1,11 +1,8 @@
-//! Card records and the queue and type codes Anki stores for them.
-
 use serde::{Deserialize, Serialize};
 
 use crate::Id;
 use crate::Note;
 
-/// One card and the note that owns it.
 pub type CardWithNote = (Card, Note);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,7 +26,6 @@ impl CardType {
         crate::code_of(Self::TABLE, self, 0)
     }
 
-    /// Unknown values are treated as new, matching Anki's tolerant readers.
     #[must_use]
     pub fn from_code(code: i64) -> Self {
         crate::enum_of(Self::TABLE, code, Self::New)
@@ -65,7 +61,6 @@ impl CardQueue {
         crate::code_of(Self::TABLE, self, -1)
     }
 
-    /// Unknown values are treated as suspended so they are never shown by accident.
     #[must_use]
     pub fn from_code(code: i64) -> Self {
         crate::enum_of(Self::TABLE, code, Self::Suspended)
@@ -90,7 +85,7 @@ pub struct Card {
     pub note_id: Id,
     pub deck_id: Id,
     pub ordinal: u16,
-    /// Seconds since epoch.
+    /// Seconds since the epoch.
     pub modified: i64,
     pub usn: i32,
     pub card_type: CardType,
@@ -109,11 +104,6 @@ pub struct Card {
 }
 
 impl Card {
-    /// Moves this card to `deck_id`, leaving any filtered deck it guests in.
-    ///
-    /// A filtered guest restores its home due time and, for a preview card,
-    /// the queue for its type and restored due. A card that is not a guest
-    /// keeps its due and original due.
     pub fn move_out_of_filtered_deck(&mut self, deck_id: Id) {
         if self.original_deck_id == 0 {
             self.deck_id = deck_id;
@@ -131,7 +121,6 @@ impl Card {
     }
 }
 
-/// The queue a card returns to from preview or suspension, from its type and due.
 #[must_use]
 pub const fn restored_queue(card_type: CardType, due: i64) -> CardQueue {
     match card_type {

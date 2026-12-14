@@ -1,16 +1,5 @@
-//! Anki LaTeX parity: the same math draws the same everywhere.
-//!
-//! Anki typesets a note field with `MathJax` 3.2. `scripts/mathjax-oracle.mjs`
-//! asks `MathJax` what it makes of `tests/parity/corpus.json` and records the
-//! answer in `tests/parity/mathjax.json`, so these checks hold the app to
-//! Anki's own typesetting without needing node or the network:
-//!
-//! * every symbol Anki draws renders in the card view,
-//! * the plain text of a field shows the character Anki draws,
-//! * the LaTeX Typst mode stores is LaTeX Anki draws,
-//! * and editing a note in Typst mode never changes its math.
-//!
-//! Run `node scripts/mathjax-oracle.mjs` after editing the corpus.
+//! Checks use the `MathJax` recording in tests/parity/mathjax.json.
+//! After editing the corpus, regenerate it with: node scripts/mathjax-oracle.mjs
 
 #![expect(
     clippy::expect_used,
@@ -53,7 +42,6 @@ fn object<'a>(
         .unwrap_or_else(|| panic!("the corpus has no {key}"))
 }
 
-/// Every math body the corpus lists.
 fn corpus_bodies() -> BTreeSet<String> {
     let corpus = corpus();
     let mut bodies = BTreeSet::new();
@@ -71,7 +59,6 @@ fn corpus_bodies() -> BTreeSet<String> {
     bodies
 }
 
-/// Every body Anki is asked about, including the ones a Typst field stores.
 fn covered_bodies() -> BTreeSet<String> {
     let mut bodies = corpus_bodies();
     for stored in goldens().values() {
@@ -80,7 +67,6 @@ fn covered_bodies() -> BTreeSet<String> {
     bodies
 }
 
-/// The bodies Anki's `MathJax` typesets.
 fn drawn_bodies() -> BTreeSet<String> {
     object(&oracle(), "expressions")
         .iter()
@@ -91,7 +77,6 @@ fn drawn_bodies() -> BTreeSet<String> {
         .collect()
 }
 
-/// The Typst source paired with the field Ranki stores for it.
 fn goldens() -> BTreeMap<String, String> {
     let corpus = corpus();
     object(&corpus, "typst")
@@ -103,7 +88,6 @@ fn goldens() -> BTreeMap<String, String> {
         .collect()
 }
 
-/// The character `MathJax` draws for every command it draws as one glyph.
 fn mathjax_glyphs() -> BTreeMap<String, String> {
     let oracle = oracle();
     object(&oracle, "commands")
@@ -119,7 +103,6 @@ fn font() -> MathFont {
         .expect("the shipped math font loads")
 }
 
-/// Why one expression would not draw, or `None` when it draws.
 fn draw_failure(source: &str) -> Option<String> {
     let rewritten = for_renderer(source);
     let ast = match parse(&rewritten) {
@@ -148,7 +131,6 @@ fn draw_failure(source: &str) -> Option<String> {
         .then(|| format!("{source}: renders no pixels"))
 }
 
-/// Every span body in one stored field.
 fn span_bodies(field: &str) -> Vec<String> {
     let mut bodies = Vec::new();
     let mut rest = field;
@@ -184,14 +166,12 @@ fn next_span(field: &str) -> Option<Span<'_>> {
     })
 }
 
-/// The field saved from one editor text, or `None` when it does not save.
 fn save(editor: &str) -> Option<String> {
     to_storage(MathSyntax::Typst, &[editor.to_owned()], &[])
         .ok()
         .and_then(|fields| fields.into_iter().next())
 }
 
-/// The editor text one stored field opens with.
 fn open(stored: &str) -> String {
     let loaded = to_editor(MathSyntax::Typst, &[stored.to_owned()]);
     loaded
@@ -235,8 +215,6 @@ fn the_plain_text_table_matches_mathjax() {
             ));
         }
     }
-    // The table is a file, so a row the oracle does not know is drift too, and
-    // nothing else reads the file itself.
     let recorded = mathjax_glyphs();
     for line in SHIPPED_GLYPHS.lines().filter(|line| !line.starts_with('#')) {
         let Some((name, glyph)) = line.split_once('\t') else {
@@ -256,7 +234,6 @@ fn the_plain_text_table_matches_mathjax() {
     );
 }
 
-/// Why one golden does not store what Anki draws, or `None` when it does.
 fn golden_failure(
     source: &str,
     stored: &str,
@@ -296,7 +273,6 @@ fn typst_goldens_store_the_latex_anki_draws() {
     );
 }
 
-/// Why one stored field does not settle after one save, or `None` when it does.
 fn settling_failure(stored: &str) -> Option<String> {
     let editor = open(stored);
     if editor == stored {

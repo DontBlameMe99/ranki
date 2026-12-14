@@ -178,7 +178,6 @@ internal class RuneSelectionOverlay(
         try {
             mode.finish()
         } catch (_: Throwable) {
-            // Ignore framework teardown races.
         } finally {
             suppressDestroyCallback = false
         }
@@ -194,7 +193,6 @@ internal class RuneSelectionOverlay(
         try {
             (mag as Magnifier).show(xPx, yPx)
         } catch (_: Throwable) {
-            // Ignore magnifier failures when surface is transitioning.
         }
     }
 
@@ -221,7 +219,6 @@ internal class RuneSelectionOverlay(
         try {
             (mag as Magnifier).dismiss()
         } catch (_: Throwable) {
-            // Ignore teardown races.
         }
     }
 
@@ -315,7 +312,6 @@ internal class RuneSelectionOverlay(
                     win.showAtLocation(hostView, Gravity.NO_GRAVITY, winX, winY)
                 }
             } catch (_: Throwable) {
-                // Ignore WindowManager token races during activity transitions.
             }
         }
 
@@ -326,7 +322,6 @@ internal class RuneSelectionOverlay(
                 try {
                     win.dismiss()
                 } catch (_: Throwable) {
-                    // Ignore WindowManager teardown races.
                 }
             }
         }

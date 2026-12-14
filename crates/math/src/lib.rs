@@ -1,11 +1,5 @@
-//! Typst math input for note fields, converted to and from storage LaTeX.
-//!
-//! LaTeX is canonical in storage. A note always holds Anki `MathJax` spans
-//! (`\(...\)` inline, `\[...\]` display). Typst mode only changes how field
-//! text is read on the way in and how stored math is shown while editing.
-//!
-//! Only math spans are converted. HTML, cloze markers, media references, and
-//! prose pass through byte for byte.
+//! LaTeX is canonical in storage. Only math spans convert; the rest of a field passes
+//! through byte for byte.
 
 mod compat;
 mod gate;
@@ -23,24 +17,12 @@ use ranki_model::MathSyntax;
 pub use compat::for_renderer;
 pub use gate::check_mathjax;
 pub use glyphs::mathjax_glyph;
-/// New Computer Modern Math, the face Typst draws math with: the Computer
-/// Modern design LaTeX uses, extended to the whole symbol catalog.
-///
-/// The card view typesets every math span with these bytes, and the tests here
-/// lay the converted LaTeX out with the same face, so a command the shipped
-/// font cannot draw fails here instead of reaching a card.
-///
-/// GUST Font License 1.0, an instance of the LaTeX Project Public License. The
-/// license ships next to the font as `fonts/NewComputerModern-LICENSE.txt`.
 pub static NEW_COMPUTER_MODERN_MATH_OTF: &[u8] =
     include_bytes!("../fonts/NewCMMath-Regular.otf");
 
-/// A field that could not be converted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FieldError {
-    /// Zero-based index of the field in the note.
     pub field: usize,
-    /// Why the field was rejected.
     pub message: String,
 }
 
@@ -51,25 +33,12 @@ impl fmt::Display for FieldError {
     }
 }
 
-/// A stored field paired with the text the editor showed for it.
-///
-/// Saving an untouched field writes `stored` back unchanged, so a note only
-/// normalizes when the author actually edits it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoadedField {
-    /// Text shown in the editor.
     pub editor: String,
-    /// Field text exactly as stored in the collection.
     pub stored: String,
 }
 
-/// Converts editor field text into the LaTeX that is stored in Anki.
-///
-/// `loaded` comes from [`to_editor`] for the same fields. A field whose editor
-/// text is unchanged keeps its stored LaTeX.
-///
-/// # Errors
-/// Returns one [`FieldError`] per field that cannot be converted safely.
 pub fn to_storage(
     syntax: MathSyntax,
     fields: &[String],
@@ -109,10 +78,6 @@ fn convert_field(
     typst::to_storage(field)
 }
 
-/// Converts stored field text into the text an editor should show.
-///
-/// Fields that need no conversion, or whose LaTeX cannot be represented as
-/// Typst, come back unchanged so the author can still edit the LaTeX.
 #[must_use]
 pub fn to_editor(syntax: MathSyntax, fields: &[String]) -> Vec<LoadedField> {
     fields
@@ -130,10 +95,6 @@ pub fn to_editor(syntax: MathSyntax, fields: &[String]) -> Vec<LoadedField> {
         .collect()
 }
 
-/// The distinct LaTeX commands a converted span may not contain.
-///
-/// Every entry either needs a `MathJax` package Anki does not ship, or is a
-/// command Anki's math mode does not draw.
 pub(crate) const REJECTED_COMMANDS: &[&str] = &[
     "require",
     "usepackage",
@@ -179,9 +140,7 @@ pub(crate) const REJECTED_COMMANDS: &[&str] = &[
     "vspace",
     "newline",
     "linebreak",
-    // MathJax 2 spellings Anki's MathJax 3 no longer defines. Ranki still draws
-    // them, so an existing note keeps its picture, but Typst mode never writes
-    // math that would show as undefined text in Anki.
+    // MathJax 2 spellings Anki's MathJax 3 dropped. Ranki draws them; Typst mode never writes math Anki would show as undefined.
     "dag",
     "ddag",
     "P",
@@ -195,7 +154,6 @@ pub(crate) const REJECTED_COMMANDS: &[&str] = &[
     "hfill",
 ];
 
-/// LaTeX environments `MathJax` renders in a note field.
 pub(crate) const ALLOWED_ENVIRONMENTS: &[&str] = &[
     "matrix",
     "pmatrix",
@@ -217,8 +175,6 @@ pub(crate) const ALLOWED_ENVIRONMENTS: &[&str] = &[
     "eqnarray",
 ];
 
-/// Cloze marker numbers in the order they appear, used to prove a conversion
-/// did not move or renumber a card.
 pub(crate) fn cloze_signature(text: &str) -> Vec<u32> {
     let mut numbers = Vec::new();
     for marker in ranki_model::cloze_markers(text) {
@@ -227,14 +183,11 @@ pub(crate) fn cloze_signature(text: &str) -> Vec<u32> {
     numbers
 }
 
-/// The first byte that is not whitespace, at or after `cursor`.
 pub(crate) fn skip_spaces(latex: &str, cursor: usize) -> usize {
     let rest = latex.get(cursor..).unwrap_or_default();
     cursor.saturating_add(rest.len().saturating_sub(rest.trim_start().len()))
 }
 
-/// Byte index of the brace that closes the group whose opening brace precedes
-/// `rest`.
 pub(crate) fn brace_close(rest: &str) -> Option<usize> {
     let mut depth = 1usize;
     for (index, character) in rest.char_indices() {
@@ -250,7 +203,6 @@ pub(crate) fn brace_close(rest: &str) -> Option<usize> {
     None
 }
 
-/// Whether a character continues a name, as the `c` in `frac(` does.
 pub(crate) const fn is_name_char(character: char) -> bool {
     character.is_ascii_alphanumeric() || matches!(character, '_' | '.')
 }
@@ -272,7 +224,6 @@ mod tests {
             })
     }
 
-    /// Typst input and the LaTeX Anki must receive for it.
     const ACCEPTED: &[(&str, &str)] = &[
         ("$x^2$", "\\(x^2\\)"),
         ("$ x^2 $", "\\[x^2\\]"),
@@ -300,10 +251,8 @@ mod tests {
             "answer: $x^2$ and $ y^2 $",
             "answer: \\(x^2\\) and \\[y^2\\]",
         ),
-        // Typst has no `\set` escape, so the set a LaTeX note writes is read
-        // as the braces it draws.
+        // Typst has no \set escape, so a LaTeX set is read as the braces it draws.
         (r"$\set{1, 2}$", "\\(\\left\\{1 , 2\\right\\}\\)"),
-        // Typst draws `mat` in parentheses and a vector as one column.
         (
             r#"$mat(delim: "[", 1, 2)$"#,
             "\\(\\begin{bmatrix} 1 & 2 \\end{bmatrix}\\)",
@@ -312,7 +261,6 @@ mod tests {
             "$mat(delim: none, 1, 2)$",
             "\\(\\begin{pmatrix} 1 & 2 \\end{pmatrix}\\)",
         ),
-        // Brackets the author wrote around the matrix are the only ones.
         (
             "$(mat(delim: none, 1, 2))$",
             "\\(\\left(\\begin{matrix} 1 & 2 \\end{matrix}\\right)\\)",
@@ -326,15 +274,12 @@ mod tests {
             r"$vec(delim: bracket.l, 1, 2)$",
             "\\(\\begin{bmatrix} 1 \\\\ 2 \\end{bmatrix}\\)",
         ),
-        // Calls `Tylax` writes as their own name, as their content, or as an
-        // accent.
         (r"$x primes(3)$", "\\(x '''\\)"),
         (r#"$class("relation", x)y$"#, "\\(xy\\)"),
         (r"$serif(A)$", "\\(\\mathit{A}\\)"),
         (r"$serif(a + b)/c$", "\\(\\frac{\\mathit{a + b}}{c}\\)"),
         (r"$scr(A)$", "\\(\\mathcal{A}\\)"),
         (r"$\Set{x}$", "\\(\\left\\{x\\right\\}\\)"),
-        // `#` and `&` are markup in TeX, so text keeps them escaped.
         ("$\"C#\"$", "\\(\\text{C\\#}\\)"),
         ("$\"a & b\"$", "\\(\\text{a \\& b}\\)"),
         (
@@ -349,7 +294,6 @@ mod tests {
         ),
     ];
 
-    /// Typst input that must block the save.
     const REJECTED: &[&str] = &[
         "$x^2",
         "cost $5",
@@ -374,7 +318,6 @@ mod tests {
             assert!(storage(input).is_err(), "{input} must be rejected");
         }
         {
-            // A closing brace inside math does not end a cloze.
             let field = "{{c1::value $sqrt(frac(1, 2))$ math}}";
             let converted = storage(field).expect("converted");
             assert_eq!(
@@ -390,7 +333,6 @@ mod tests {
             );
         }
         {
-            // Unchanged fields keep their stored latex.
             let stored = vec![String::from("\\(\\frac{a}{b}\\) and $x$")];
             let loaded = to_editor(MathSyntax::Typst, &stored);
             assert_eq!(

@@ -1,5 +1,3 @@
-//! Settings widgets: cards, rows, and the controls shared by settings views.
-
 use crate::theme::Pad;
 use crate::theme::Space;
 use rune::{El, Tx, col, row};
@@ -14,22 +12,10 @@ use crate::{
     },
 };
 
-/// Room for a number field's value, its unit, and its two step buttons.
 pub const STEPPER_WIDTH: f32 = 170.0;
 
-/// Vertical room a row keeps above and below its control. A body that ends in
-/// a bare control pads its bottom by this too, so it ends like a row.
 pub const ROW_PADDING_Y: Space = Space::BLOCK;
 
-/// The kit for a control inside a settings card. The shared kit draws its
-/// fields, tracks, and toggles from surface roles that stay under the 3:1 WCAG
-/// asks of a control boundary on a card, so this one rims them with
-/// [`control_border`] and lifts captions and unselected labels to
-/// [`muted_ink`].
-///
-/// One rim serves every role: the field ring, the segmented track, and the
-/// switch track all clear 3:1 against `base`, so they share a value instead of
-/// the three-step ramp the shared kit draws.
 #[must_use]
 pub fn card_kit(state: &AppState) -> kit::Kit {
     let colors = state.colors();
@@ -38,8 +24,6 @@ pub fn card_kit(state: &AppState) -> kit::Kit {
     kit.c.border_strong = control_border(colors);
     kit.c.text_muted = muted_ink(colors);
     kit.c.text_faint = muted_ink(colors);
-    // An off track keeps its `surface1` fill, which the knob needs to read
-    // against; a rim carries its boundary instead.
     let switch = kit::SwitchLook {
         track_border: 1.0,
         ..components::look::switch_look(&kit)
@@ -48,7 +32,6 @@ pub fn card_kit(state: &AppState) -> kit::Kit {
     kit
 }
 
-/// A card surface and its one point rim.
 #[expect(
     clippy::too_many_arguments,
     reason = "a card is its palette, key, accessible name, and children"
@@ -75,7 +58,6 @@ pub fn card(
         .children(children)
 }
 
-/// A labelled setting with an optional description and its control.
 #[expect(
     clippy::too_many_arguments,
     reason = "a row is its label, description, control, wrapping mode, and palette"
@@ -102,7 +84,6 @@ pub fn setting_row(
     row_shell(compact, name, control, colors)
 }
 
-/// An uppercase divider that starts a subsection inside a card.
 #[must_use]
 pub fn subsection(colors: Palette, label: &'static str) -> El {
     col()
@@ -119,7 +100,6 @@ pub fn subsection(colors: Palette, label: &'static str) -> El {
         )
 }
 
-/// Explanatory copy below a control group.
 #[must_use]
 pub fn note(text: &'static str, colors: Palette, top: f32) -> El {
     rune::text(text)
@@ -130,8 +110,6 @@ pub fn note(text: &'static str, colors: Palette, top: f32) -> El {
         .margin_b(Space::RELATED)
 }
 
-/// An action button from the shared kit, with the trailing art and minimum
-/// width a settings row may ask of it.
 #[expect(
     clippy::too_many_arguments,
     reason = "a button is its key, icon, label, tone, style, art, and handler"
