@@ -531,6 +531,18 @@ impl Collection {
         self.timing_now.set(slots);
     }
 
+    /// Persists several scheduled reviews in one transaction.
+    ///
+    /// Every decision must still match the card revision it was computed
+    /// from. A batch therefore cannot contain a decision for a sibling
+    /// card that an earlier decision in the same batch buries, since the
+    /// burial stamps that card.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a card does not exist, when a card changed
+    /// since its decision was computed, or when a write fails. A failed
+    /// batch writes nothing.
     pub fn apply_reviews(
         &mut self,
         decisions: &[ReviewDecision],
@@ -560,12 +572,17 @@ impl Collection {
         };
         let usn = update_col(&transaction, false)?;
         for decision in decisions {
-            let current = card_revision(&transaction, decision.card.id)?;
+            let current = card_revision_full(&transaction, decision.card.id)?;
+            let expected = (decision.expected_modified, decision.expected_usn);
             if current
-                != Some((decision.expected_modified, decision.expected_usn))
+                .is_none_or(|(modified, usn, ..)| (modified, usn) != expected)
             {
                 return Err(invalid("card changed since it was loaded"));
             }
+            let known_previous =
+                current.map(|(modified, _, queue, did, odid)| {
+                    (queue, did, odid, modified)
+                });
             write_review(
                 &transaction,
                 usn,
@@ -575,7 +592,7 @@ impl Collection {
                 &mut decks,
                 &presets,
                 normalized,
-                None,
+                known_previous,
             )?;
         }
         let new_mod = read_stamps(&transaction)?.modified;
@@ -618,10 +635,9 @@ impl Collection {
         {
             return Err(invalid("card changed since it was loaded"));
         }
-        let known_previous =
-            current.map(|(modified, _, queue, did, odid)| {
-                (queue, did, odid, modified)
-            });
+        let known_previous = current.map(|(modified, _, queue, did, odid)| {
+            (queue, did, odid, modified)
+        });
         let usn = update_col(&transaction, false)?;
         let applied = write_review(
             &transaction,

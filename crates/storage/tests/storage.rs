@@ -614,7 +614,16 @@ fn apply_reviews_writes_a_batch_atomically() {
         assert_eq!(log.card_id, decision.card.id);
     }
 
-    let mut failing = decisions[0].clone();
+    let refreshed = store
+        .card(decisions[0].card.id)
+        .expect("card")
+        .expect("exists");
+    let mut failing = ReviewDecision {
+        card: refreshed.clone(),
+        expected_modified: refreshed.modified,
+        expected_usn: refreshed.usn,
+        revlog: decisions[0].revlog.clone(),
+    };
     failing.revlog.id = 90_000;
     failing.card.interval = 9;
     let mut missing = failing.clone();

@@ -553,6 +553,62 @@ fn a_failed_confirm_read_does_not_adopt_the_server_stamp() -> TestResult {
 }
 
 #[test]
+fn an_unconfirmed_first_upload_reconciles_on_the_next_sync() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 2))?;
+    let seeded_key = fixture.key();
+    write_state(&fixture.state_path, &seeded_state(&seeded_key))?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((100, 100, false, now_secs()?))?,
+        )
+        .with_response(SyncMethod::Upload, upload_ok()?)
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((400, 100, false, now_secs()?))?,
+        );
+    let mut client = fixture.client(transport)?;
+    client.full_upload()?;
+    assert_eq!(client.state().last_mod, None);
+    drop(client);
+
+    // The next healthy sync finds the local copy unmoved since that
+    // upload and both sides at the uploaded USN, so it merges instead
+    // of asking for a manual choice, and adopts the confirmed stamp.
+    let connection = Connection::open(&fixture.collection)?;
+    let scm: i64 = connection.query_row(
+        "SELECT scm FROM col WHERE id = 1",
+        [],
+        |row| row.get(0),
+    )?;
+    drop(connection);
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((400, scm, false, now_secs()?))?,
+        )
+        .with_response(
+            SyncMethod::Download,
+            download_ok(fs::read(&fixture.collection)?)?,
+        )
+        .with_response(SyncMethod::Upload, upload_ok()?)
+        .with_response(
+            SyncMethod::Meta,
+            meta_stamps((500, scm, false, now_secs()?), 0, 9)?,
+        )
+        .with_response(
+            SyncMethod::Meta,
+            meta_stamps((500, scm, false, now_secs()?), 0, 9)?,
+        );
+    let mut client = fixture.client(transport)?;
+
+    assert_eq!(client.sync(None)?, SyncOutcome::Merged);
+    assert_eq!(client.state().last_mod, Some(500));
+    Ok(())
+}
+
+#[test]
 
 fn sync_refuses_conflict_without_writing() -> TestResult {
     let fixture = Fixture::new()?;

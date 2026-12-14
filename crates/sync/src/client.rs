@@ -1157,6 +1157,18 @@ impl<T: SyncTransport> SyncClient<T> {
             self.record_success()?;
             return Ok(SyncOutcome::NoChanges);
         }
+        // Our own upload whose stamp confirmation failed left no recorded
+        // server stamp, but the local copy has not moved since that upload
+        // and both sides report the uploaded USN. Merge the copies back
+        // instead of asking for a manual choice.
+        if self.state.last_usn > 0
+            && self.state.last_usn == status.usn
+            && self.state.last_local_mod == Some(local.mod_time)
+            && local.schema_mod_time == status.schema_mod_time
+        {
+            let since_usn = status.usn.saturating_sub(1);
+            return self.both_changed(status, local, since_usn);
+        }
         Ok(conflict(
             "choose whether to keep the local or AnkiWeb collection",
         ))

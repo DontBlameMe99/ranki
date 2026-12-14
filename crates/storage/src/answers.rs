@@ -681,9 +681,7 @@ fn previous_card_row(
         return Ok(Some(previous));
     }
     let mut statement = transaction
-        .prepare_cached(
-            "SELECT queue, did, odid, mod FROM cards WHERE id = ?1",
-        )
+        .prepare_cached("SELECT queue, did, odid, mod FROM cards WHERE id = ?1")
         .map_err(backend)?;
     statement
         .query_row([card_id], |row| {
