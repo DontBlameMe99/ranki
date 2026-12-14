@@ -447,6 +447,7 @@ pub fn field_view(
                                     styled.color,
                                     style,
                                     max_width,
+                                    state.scale,
                                 )
                                 .key(format!("{key}-math-{math_index}")),
                             );
@@ -622,6 +623,7 @@ fn styled_line(
                 span.color,
                 style,
                 max_width,
+                state.scale,
             ));
             continue;
         }

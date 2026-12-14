@@ -8,6 +8,11 @@ use crate::{browse, decks, review, settings, statistics, sync};
 
 pub fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
+    let scale = tx.scale();
+    if (state.scale - scale).abs() > f32::EPSILON {
+        state.scale = scale;
+        changed = true;
+    }
     changed |= poll_desktop_theme(state, tx);
     changed |= poll_startup(state, now, tx);
     changed |= poll_startup_load(state);
