@@ -78,51 +78,32 @@ impl super::State {
             .iter()
             .find(|hit| hit.card_id == *id)
             .map_or(card.deck.as_str(), |hit| hit.deck_path.as_str());
-        content.push_child(fact(
+        let deck_label = components::deck_label(path);
+        content.push_child(pair(
             "Deck",
-            components::deck_path(path)
-                .key("browse-preview-deck")
-                .font(VALUE_STYLE)
-                .color(colors.text)
-                .w_full()
-                .min_w(0.0)
-                .truncate()
-                .help_when_truncated(path.to_owned()),
+            &deck_label,
+            "browse-preview-deck",
+            "Note type",
+            &card.model,
+            "browse-preview-note-type",
             colors,
+            Some("Deck this card belongs to."),
+            Some("Note type this card was made from."),
         ));
-        content.push_child(
-            row()
-                .w_full()
-                .gap_by(PREVIEW_KV_GAP)
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .child(detail_label("Note type", colors))
-                        .child(
-                            text(card.model.clone())
-                                .key("browse-preview-note-type")
-                                .font(VALUE_STYLE)
-                                .color(colors.text)
-                                .truncate()
-                                .w_full()
-                                .min_w(0.0)
-                                .help_when_truncated(card.model.clone()),
-                        ),
-                )
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .child(detail_label("Due", colors))
-                        .child(
-                            text(card.due.clone())
-                                .key("browse-preview-due")
-                                .font(VALUE_STYLE)
-                                .color(colors.text),
-                        ),
-                ),
-        );
+        let last_review = card
+            .last_review_secs
+            .map_or_else(|| String::from("-"), day_label);
+        content.push_child(pair(
+            "Due",
+            &card.due,
+            "browse-preview-due",
+            "Last review",
+            &last_review,
+            "browse-preview-last-review",
+            colors,
+            Some("When this card is next due."),
+            Some("When this card was last reviewed."),
+        ));
         content.push_child(pair(
             "Reps",
             &card.reps.to_string(),
@@ -131,49 +112,25 @@ impl super::State {
             &card.lapses.to_string(),
             "browse-preview-lapses",
             colors,
+            Some("Times this card was reviewed."),
+            Some("Times this card was forgotten."),
         ));
-        content.push_child(
-            pair(
-                "Ease factor",
-                &ease_label(card.factor),
-                "browse-preview-ease",
-                "Interval",
-                &interval_text(card.interval),
-                "browse-preview-interval",
-                colors,
-            )
-            .tip("Higher ease means longer gaps after a good answer. A dash means no factor or interval yet."),
-        );
-        let position = if card.card_type == ranki_model::CardType::New {
-            card.due_raw.to_string()
-        } else {
-            String::from("-")
-        };
-        let last_review = card
-            .last_review_secs
-            .map_or_else(|| String::from("-"), day_label);
         content.push_child(pair(
-            "Position",
-            &position,
-            "browse-preview-position",
-            "Last review",
-            &last_review,
-            "browse-preview-last-review",
+            "Ease factor",
+            &ease_label(card.factor),
+            "browse-preview-ease",
+            "Interval",
+            &interval_text(card.interval),
+            "browse-preview-interval",
             colors,
+            Some("Higher ease means longer gaps after a good answer."),
+            Some("Gap until the next review."),
         ));
-        if !card.history.is_empty() {
-            content.push_child(fact(
-                "Review history",
-                history_list(&card.history, colors),
-                colors,
-            ));
-        }
         if !card.tags.is_empty() {
-            content.push_child(fact(
-                "Tags",
-                tag_row(&card.tags, colors),
-                colors,
-            ));
+            content.push_child(
+                fact("Tags", tag_row(&card.tags, colors), colors)
+                    .tip("Tags on this note."),
+            );
         }
         let model = state
             .models
@@ -387,34 +344,48 @@ fn pair(
     right_value: &str,
     right_key: &str,
     colors: theme::Palette,
+    left_tip: Option<&'static str>,
+    right_tip: Option<&'static str>,
 ) -> El {
+    let mut left = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .child(detail_label(left_label, colors))
+        .child(
+            text(left_value.to_owned())
+                .key(left_key.to_owned())
+                .font(VALUE_STYLE)
+                .color(colors.text)
+                .truncate()
+                .w_full()
+                .min_w(0.0)
+                .help_when_truncated(left_value.to_owned()),
+        );
+    if let Some(tip) = left_tip {
+        left = left.tip(tip);
+    }
+    let mut right = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .child(detail_label(right_label, colors))
+        .child(
+            text(right_value.to_owned())
+                .key(right_key.to_owned())
+                .font(VALUE_STYLE)
+                .color(colors.text)
+                .truncate()
+                .w_full()
+                .min_w(0.0)
+                .help_when_truncated(right_value.to_owned()),
+        );
+    if let Some(tip) = right_tip {
+        right = right.tip(tip);
+    }
     row()
         .w_full()
         .gap_by(PREVIEW_KV_GAP)
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .child(detail_label(left_label, colors))
-                .child(
-                    text(left_value.to_owned())
-                        .key(left_key.to_owned())
-                        .font(VALUE_STYLE)
-                        .color(colors.text),
-                ),
-        )
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .child(detail_label(right_label, colors))
-                .child(
-                    text(right_value.to_owned())
-                        .key(right_key.to_owned())
-                        .font(VALUE_STYLE)
-                        .color(colors.text),
-                ),
-        )
+        .child(left)
+        .child(right)
 }
 
 fn ease_label(factor: u32) -> String {
@@ -443,37 +414,4 @@ fn day_label(secs: i64) -> String {
                 .to_string()
         },
     )
-}
-
-fn history_list(history: &[ranki_model::RevLog], colors: theme::Palette) -> El {
-    let mut list = col()
-        .key("browse-preview-history")
-        .w_full()
-        .min_w(0.0)
-        .gap_by(Space::GROUP);
-    for log in history {
-        let line = format!(
-            "{} {:?} {} {}",
-            day_label(log.id.div_euclid(1000)),
-            log.kind,
-            button_label(log.ease),
-            interval_text(log.interval),
-        );
-        list = list.child(
-            text(line)
-                .font(theme::text_style(13.0, 400.0))
-                .color(colors.text),
-        );
-    }
-    list
-}
-
-const fn button_label(ease: u8) -> &'static str {
-    match ease {
-        1 => "Again",
-        2 => "Hard",
-        3 => "Good",
-        4 => "Easy",
-        _ => "-",
-    }
 }
