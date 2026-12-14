@@ -49,7 +49,7 @@ pub fn print_due(
             .map(|card| {
                 card_json(
                     card.id,
-                    Some((card.deck_id, card.due)),
+                    Some((card.deck_id, card.due, card.queue)),
                     details.as_ref().and_then(|all| all.get(&card.id)),
                 )
             })

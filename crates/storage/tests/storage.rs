@@ -1551,3 +1551,64 @@ fn forecast_counts_new_cards_once_for_nested_decks() {
     );
     assert_eq!(forecast.counts[1..].iter().sum::<usize>(), 0);
 }
+
+#[test]
+fn capped_stats_caps_new_and_review_at_the_parent_limit() {
+    let (_directory, path) = fixture();
+    let now = now_secs();
+    let mut store = Collection::open(&path).expect("open");
+    let parent = store.create_deck("Parent").expect("parent");
+    let child = store.create_deck("Parent::Child").expect("child");
+    let mut preset = store.presets().expect("presets")[0].clone();
+    preset.new_per_day = 2;
+    preset.reviews_per_day = 1;
+    store.write_preset(&preset).expect("write preset");
+    set_conf_values(&path, &[("newCardsIgnoreReviewLimit", json!(true))]);
+    for deck_id in [parent.id, child.id] {
+        for index in 0..(if deck_id == parent.id { 2 } else { 3 }) {
+            store
+                .add_note(&NewNote {
+                    model_id: 1,
+                    deck_id,
+                    fields: vec![
+                        format!("capped {deck_id} {index}"),
+                        "answer".to_owned(),
+                    ],
+                    tags: Vec::new(),
+                })
+                .expect("add");
+        }
+    }
+    {
+        let conn = Connection::open(&path).expect("connection");
+        for id in 20..23 {
+            insert_queue_card(&conn, id, id, child.id, 2, 2, 0);
+        }
+    }
+    let uncapped = store.stats(None, now).expect("uncapped stats");
+    assert_eq!(uncapped.new_cards, 5);
+    assert_eq!(uncapped.review_cards, 3);
+    assert_eq!(uncapped.total_cards, 8);
+    let global = store.capped_stats(None, now).expect("capped stats");
+    assert_eq!(global.new_cards, 2, "the parent cap counts the child once");
+    assert_eq!(global.review_cards, 1);
+    assert_eq!(global.total_cards, 8);
+    let parent_stats = store
+        .capped_stats(Some(parent.id), now)
+        .expect("parent capped stats");
+    assert_eq!(parent_stats.new_cards, 2);
+    assert_eq!(parent_stats.review_cards, 1);
+    assert_eq!(parent_stats.total_cards, 8);
+    let child_stats = store
+        .capped_stats(Some(child.id), now)
+        .expect("child capped stats");
+    assert_eq!(child_stats.new_cards, 2);
+    assert_eq!(child_stats.review_cards, 1);
+    assert_eq!(child_stats.total_cards, 6);
+    let due = store.due_cards(None, 50, now).expect("due cards");
+    assert_eq!(
+        due.len(),
+        global.new_cards + global.learning_cards + global.review_cards,
+        "global capped stats match the due queue"
+    );
+}
