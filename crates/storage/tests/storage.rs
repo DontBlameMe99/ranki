@@ -1553,6 +1553,58 @@ fn forecast_counts_new_cards_once_for_nested_decks() {
 }
 
 #[test]
+fn forecast_caps_today_at_reviews_per_day() {
+    let (_directory, path) = fixture();
+    let now = now_secs();
+    let mut store = Collection::open(&path).expect("open");
+    let mut card_ids = Vec::new();
+    for index in 0..10 {
+        card_ids.push(
+            store
+                .add_note(&note(
+                    &[&format!("forecast review {index}"), "answer"],
+                    &[],
+                ))
+                .expect("add")[0],
+        );
+    }
+    let timing = store.timing(now).expect("timing");
+    let today = i64::from(timing.days_elapsed);
+    {
+        let conn = Connection::open(&path).expect("connection");
+        for (index, card_id) in card_ids.iter().enumerate() {
+            let due = match index {
+                0..=5 => today,
+                6..=7 => today + 1,
+                _ => today + 3,
+            };
+            conn.execute(
+                "UPDATE cards SET type = 2, queue = 2, due = ?1 WHERE id = ?2",
+                rusqlite::params![due, card_id],
+            )
+            .expect("reschedule");
+        }
+    }
+    let forecast = store.due_forecast(7, now).expect("forecast");
+    assert_eq!(forecast.counts, [6, 2, 0, 2, 0, 0, 0]);
+
+    let mut preset = store.presets().expect("presets")[0].clone();
+    preset.reviews_per_day = 2;
+    store.write_preset(&preset).expect("write preset");
+    let forecast = store.due_forecast(7, now).expect("forecast");
+    assert_eq!(
+        forecast.counts,
+        [2, 2, 0, 2, 0, 0, 0],
+        "today caps at reviews per day, later scheduled days stay"
+    );
+
+    preset.reviews_per_day = 0;
+    store.write_preset(&preset).expect("write preset");
+    let forecast = store.due_forecast(7, now).expect("forecast");
+    assert_eq!(forecast.counts, [0, 2, 0, 2, 0, 0, 0]);
+}
+
+#[test]
 fn capped_stats_caps_new_and_review_at_the_parent_limit() {
     let (_directory, path) = fixture();
     let now = now_secs();
