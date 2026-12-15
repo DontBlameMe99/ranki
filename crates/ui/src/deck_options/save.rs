@@ -55,7 +55,7 @@ fn retention_value(text: &str) -> Result<f32, String> {
     Ok(value)
 }
 
-pub(super) fn save(state: &mut AppState) {
+pub fn save(state: &mut AppState) {
     let Some(deck) = state.deck_options.deck else {
         return;
     };

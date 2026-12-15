@@ -10,7 +10,7 @@ use crate::icons;
 use crate::theme::Pad;
 use crate::theme::Space;
 use crate::theme::{
-    Bordered, MOBILE_NAV_HEIGHT, Palette, Rounding, Style, alpha, text_style,
+    Bordered, MOBILE_NAV_HEIGHT, Palette, Style, alpha, text_style,
 };
 
 use super::badge::icon_button;
@@ -119,18 +119,6 @@ pub(crate) fn modal_header<S: 'static>(
         );
     }
     header
-}
-
-#[must_use]
-pub(crate) fn modal_layer(key: impl Into<String>, scrim: El, panel: El) -> El {
-    col()
-        .key(key)
-        .absolute(0.0, 0.0)
-        .w_full()
-        .h_full()
-        .center()
-        .child(scrim)
-        .child(panel)
 }
 
 type KeyPreview<S> = Box<dyn Fn(&mut S, &KeyEvent, &mut Tx) -> bool>;
@@ -249,78 +237,127 @@ impl<S: 'static> Modal<S> {
         self
     }
 
-    #[must_use]
-    pub fn build(self, style: Style, kit_theme: &kit::Kit) -> El {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a modal build is its style, kit theme, and output layer"
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the dialog assembly is one linear sequence, as in the deck picker"
+    )]
+    pub fn build(
+        self,
+        style: Style,
+        kit_theme: &kit::Kit,
+        layer: &mut Vec<El>,
+    ) {
         let colors = style.colors;
-        let close = Arc::new(self.close);
-        let panel_key = format!("{}-modal", self.key);
-        let mut scroll = col()
-            .key(format!("{}-scroll", self.key))
+        let dismiss = Arc::new(self.close);
+        let sheet = self.form == PanelForm::Sheet;
+        let layer_margin = if sheet { 0.0 } else { 16.0 };
+        let wrapped = modal_scroll(&self.key, self.fit, self.body, kit_theme);
+        let key_preview = self.preview;
+        let scroll = match key_preview {
+            Some(hook) => wrapped.on_key_preview(hook),
+            None => wrapped,
+        };
+        let error_line = self.error.map(|words| {
+            text(words).font(text_style(13.0, 400.0)).color(colors.red)
+        });
+        let mut tail = Vec::new();
+        if let Some(line) = error_line {
+            tail.push(line);
+        }
+        if let Some(foot) = self.footer {
+            tail.push(foot);
+        }
+        let on_close = {
+            let again = Arc::clone(&dismiss);
+            move |state: &mut S| again(state)
+        };
+        let sheet_close = {
+            let again = Arc::clone(&dismiss);
+            move |state: &mut S| again(state)
+        };
+        let mut dialog = kit::Dialog::new(self.key.clone(), self.title.clone())
+            .open(true)
+            .preserve_focus_on_body_press(false)
+            .width(self.width)
+            .layer_margin(layer_margin)
+            .on_close(on_close);
+        dialog = if self.fit {
+            dialog.fit()
+        } else {
+            dialog.height(self.height)
+        };
+        let header = modal_header::<S>(
+            style,
+            self.title.clone(),
+            self.show_close,
+            sheet_close,
+        );
+        let mut sheet_children = vec![header, scroll.clone()];
+        sheet_children.extend(tail.iter().cloned());
+        let sheet_body = col()
             .w_full()
-            .min_w(0.0)
+            .grow(1.0)
             .min_h(0.0)
-            .shrink()
-            .gap_by(Space::BLOCK)
-            .scroll(ScrollSpec::default());
-        if !self.fit {
-            scroll = scroll.grow(1.0);
+            .pad(Space::RELATED)
+            .gap_by(Space::INLINE)
+            .children(sheet_children);
+        let mut card_items = vec![scroll];
+        if !tail.is_empty() {
+            let tailwrap = col()
+                .gap_by(Space::GROUP)
+                .children(tail)
+                .margin_t(Space::GROUP);
+            card_items.push(tailwrap);
         }
-        scroll = scroll.child(self.body);
-        let mut panel = col()
-            .key(panel_key)
-            .role("dialog")
-            .label(self.title.clone())
-            .w(self.width)
-            .min_w(0.0)
-            .gap_by(Space::GROUP)
-            .fill(colors.mantle)
-            .rim(colors.surface0)
-            .modal(true, {
-                let dismiss = Arc::clone(&close);
-                move |state: &mut S| dismiss(state)
-            })
-            .child(modal_header::<S>(
-                style,
-                self.title,
-                self.show_close,
-                move |state: &mut S| {
-                    close(state);
-                },
-            ))
-            .child(ScrollBar::scroll_bar(scroll, kit_theme));
-        panel = if self.form == PanelForm::Sheet {
-            panel
-                .pad_y(Space::RELATED)
-                .pad_x(Space::RELATED)
-                .gap_by(Space::INLINE)
+        let card_body =
+            col().w_full().grow(1.0).min_h(0.0).children(card_items);
+        dialog = if sheet {
+            dialog.header(false).child(sheet_body)
         } else {
-            panel.pad(Space::SECTION).rounded(Rounding::Sheet)
+            dialog
+                .close_button(self.show_close)
+                .body_padded(true)
+                .child(card_body)
         };
-        panel = if self.fit {
-            panel.max_h(self.height)
+        let mut built = Vec::new();
+        dialog.build(kit_theme, &mut built);
+        let bottom_pad = if self.inset == Space::NONE {
+            0.0
         } else {
-            panel.h(self.height)
+            layer_margin + self.inset.px()
         };
-        if let Some(preview) = self.preview {
-            panel = panel.on_key_preview(preview);
+        let adjusted = match (built.pop(), bottom_pad) {
+            (Some(c), pad) if pad > 0.0 => Some(c.pb(pad)),
+            (only, _) => only,
+        };
+        if let Some(container) = adjusted {
+            built.push(container);
         }
-        if let Some(error) = self.error {
-            panel = panel.child(
-                text(error).font(text_style(13.0, 400.0)).color(colors.red),
-            );
-        }
-        if self.inset != Space::NONE {
-            panel = panel.margin_b(self.inset);
-        }
-        if let Some(footer) = self.footer {
-            panel = panel.child(footer);
-        }
-        modal_layer(
-            format!("{}-layer", self.key),
-            modal_scrim(format!("{}-backdrop", self.key), colors),
-            panel,
-        )
+        layer.extend(built);
     }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a modal scroll viewport is its key, fit, body, and kit theme"
+)]
+fn modal_scroll(key: &str, fit: bool, body: El, kit_theme: &kit::Kit) -> El {
+    let mut viewport = col()
+        .key(format!("{key}-scroll"))
+        .w_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .shrink()
+        .gap_by(Space::BLOCK)
+        .scroll(ScrollSpec::default());
+    if !fit {
+        viewport = viewport.grow(1.0);
+    }
+    ScrollBar::scroll_bar(viewport.child(body), kit_theme)
 }
 
 #[must_use]

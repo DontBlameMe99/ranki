@@ -228,7 +228,7 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     })
     .footer(footer)
     .inset_if_mobile(mobile);
-    layer.push(dialog.build(style, &kit));
+    dialog.build(style, &kit, layer);
 }
 
 fn shortcut_sections(state: &AppState, colors: theme::Palette) -> Vec<El> {

@@ -1,7 +1,7 @@
 use rune::{Key, KeyEvent, Tx};
 
 use super::{State, UiAction, View, dispatch, keymap, keymap::Action};
-use crate::{browse, decks, nav::close_help};
+use crate::{browse, components, deck_options, decks, exam, nav::close_help};
 #[expect(
     clippy::wildcard_enum_match_arm,
     reason = "keys without a shortcut are deliberately ignored"
@@ -96,7 +96,20 @@ fn modal_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> Option<bool> {
         return Some(true);
     }
     if state.deck_options.deck.is_some() {
-        return Some(false);
+        return Some(components::escape_enter(
+            state,
+            event,
+            deck_options::close,
+            deck_options::save::save,
+        ));
+    }
+    if state.exam.deck.is_some() {
+        return Some(components::escape_enter(
+            state,
+            event,
+            exam::close,
+            exam::save,
+        ));
     }
     if state.note_types.create.is_some() {
         return Some(false);

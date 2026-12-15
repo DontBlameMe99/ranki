@@ -8,7 +8,7 @@ fn open_help(f: &mut Fixture) {
 }
 
 fn row_in_view(rt: &mut Rt, key: &str) -> Result<ElementInfo, String> {
-    let sheet = by_key(rt, "help-modal");
+    let sheet = by_key(rt, "help-dialog");
     let top = sheet.rect[1] + 96.0;
     let bottom = sheet.rect[1] + sheet.rect[3] - 64.0;
     let mut steps: usize = 0;

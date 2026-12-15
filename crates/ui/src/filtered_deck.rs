@@ -338,7 +338,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
     if let Some(error) = form.error.clone() {
         dialog = dialog.error(Some(error));
     }
-    layer.push(dialog.build(style, &kit));
+    dialog.build(style, &kit, layer);
     layer.append(&mut popups);
 }
 

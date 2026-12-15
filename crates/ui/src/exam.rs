@@ -415,8 +415,10 @@ pub fn start_cram(state: &mut AppState, deck: Id) {
     clippy::needless_pass_by_ref_mut,
     reason = "the module contract receives the view context"
 )]
-pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
-    let _deck = state.exam.deck?;
+pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
+    let Some(_deck) = state.exam.deck else {
+        return;
+    };
     let colors = state.colors();
     let style = theme::Style::new(colors, state.theme());
     let kit = state.kit();
@@ -443,7 +445,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
             .error(error.cloned())
             .inset_if_mobile(mobile)
             .sheet(mobile);
-    Some(dialog.build(style, &kit))
+    dialog.build(style, &kit, layer);
 }
 
 #[cfg(test)]

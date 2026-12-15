@@ -57,7 +57,7 @@ fn infeasible_plan_blocks_save_and_enter() -> Result<(), String> {
         f.rt.set_viewport((390.0, 844.0), 1.0);
         f.rt.frame(0.2);
         open_with(&mut f, 24, 200)?;
-        let modal = rect_of(&f.rt, "exam-modal")?;
+        let modal = rect_of(&f.rt, "exam-dialog")?;
         assert!(
             modal[0] <= 0.5 && modal[2] >= 389.5,
             "sheet spans the window: {modal:?}"
@@ -76,5 +76,34 @@ fn infeasible_plan_blocks_save_and_enter() -> Result<(), String> {
             "month stepper reaches 44px: {stepper:?}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn enter_saves_exam_dialog_from_the_close_button() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    open_with(&mut f, 24, 200)?;
+    let close = super::by_key(&f.rt, "close");
+    assert!(close.focused, "focus starts on the header close button");
+    press(&mut f.rt, Key::Enter, Mods::default());
+    assert!(f.rt.state.exam.deck.is_none(), "Enter closes the dialog");
+    for _ in 0..10 {
+        if f.rt
+            .state
+            .toasts
+            .iter()
+            .any(|toast| toast.text == "Exam date saved")
+        {
+            break;
+        }
+        f.rt.frame(0.2);
+    }
+    assert!(
+        f.rt.state
+            .toasts
+            .iter()
+            .any(|toast| toast.text == "Exam date saved"),
+        "Enter saved the plan instead of only closing"
+    );
     Ok(())
 }

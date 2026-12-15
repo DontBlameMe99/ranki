@@ -1,5 +1,5 @@
 mod chart;
-mod save;
+pub mod save;
 mod view;
 
 use crate::app::now_secs;
@@ -102,8 +102,10 @@ pub fn open(state: &mut AppState, deck: Id) {
     clippy::needless_pass_by_ref_mut,
     reason = "the module contract receives the view context"
 )]
-pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
-    let _deck = state.deck_options.deck?;
+pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
+    let Some(_deck) = state.deck_options.deck else {
+        return;
+    };
     let colors = state.colors();
     let style = Style::new(colors, state.theme());
     let kit = state.kit();
@@ -126,7 +128,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
     .footer(view::footer(style))
     .error(state.deck_options.error.clone())
     .inset_if_mobile(mobile);
-    Some(dialog.build(style, &kit))
+    dialog.build(style, &kit, layer);
 }
 
 pub const fn close(state: &mut AppState) {
