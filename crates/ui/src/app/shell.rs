@@ -187,7 +187,7 @@ fn overlays(state: &State, cx: &mut Cx<State>) -> Vec<El> {
     deck_options::dialog(state, cx, &mut layer);
     study_ahead::overlays(state, cx, &mut layer);
     exam::dialog(state, cx, &mut layer);
-    if !state.toasts.is_empty() {
+    if !state.toasts.entries().is_empty() {
         layer.push(nav::toasts(state, cx));
     }
     state.sync.overlays(state, cx, &mut layer);

@@ -136,8 +136,9 @@ fn delete_unused_removes_genanki_and_cloned_types_but_keeps_stock_types()
         assert!(
             f.rt.state
                 .toasts
+                .entries()
                 .iter()
-                .any(|toast| toast.text == "Note type created")
+                .any(|toast| toast.options.text == "Note type created")
         );
         by_key(&f.rt, "note-card-0");
     }
@@ -202,8 +203,9 @@ fn delete_unused_removes_genanki_and_cloned_types_but_keeps_stock_types()
         assert!(
             f.rt.state
                 .toasts
+                .entries()
                 .iter()
-                .any(|toast| toast.text == "Note type removed")
+                .any(|toast| toast.options.text == "Note type removed")
         );
         assert!(f.rt.state.confirmation.is_none());
     }

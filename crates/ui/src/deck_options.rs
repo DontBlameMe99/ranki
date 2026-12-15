@@ -188,8 +188,9 @@ mod tests {
         assert!(
             state
                 .toasts
+                .entries()
                 .iter()
-                .any(|toast| toast.text == "Deck options saved")
+                .any(|toast| toast.options.text == "Deck options saved")
         );
         let settings = state
             .store
@@ -209,8 +210,10 @@ mod tests {
         assert!(
             state
                 .toasts
+                .entries()
                 .iter()
-                .any(|toast| toast.text == "No cards needed rescheduling")
+                .any(|toast| toast.options.text
+                    == "No cards needed rescheduling")
         );
     }
 }

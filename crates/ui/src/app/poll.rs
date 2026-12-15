@@ -1,6 +1,7 @@
 use std::sync::PoisonError;
 
 use rune::Tx;
+use rune_kit as kit;
 
 use super::collection::current_stamp;
 use super::{State, View, poll_startup_load};
@@ -132,24 +133,25 @@ fn poll_collection_stamp(state: &mut State) -> bool {
     true
 }
 
+const TOAST_BAR_STEP: f64 = 1.0 / 30.0;
+
 fn poll_toast_expiry(state: &mut State, now: f64, tx: &mut Tx) -> bool {
-    state.hold_toasts_open(now);
-    let before = state.toasts.len();
-    state.toasts.retain(|toast| toast.expires > now);
-    let changed = state.toasts.len() != before;
-    if state.toasts.is_empty() {
-        state.toast_stack_expanded = false;
-    }
-    if let Some(next) = state
-        .toasts
-        .iter()
-        .map(|toast| toast.expires)
-        .min_by(f64::total_cmp)
-    {
-        tx.wake_at(next);
-    }
+    let before = state.toasts.entries().len();
+    state.toast_event(kit::ToastEvent::Tick { now }, tx);
     tx.wake_at(state.collection_checked_at);
-    changed
+    let expired = state.toasts.entries().len() != before;
+    let running =
+        state.toasts.entries().iter().any(|entry| {
+            matches!(entry.timer, kit::ToastTimer::Running { .. })
+        });
+    if running {
+        tx.wake_at(now + TOAST_BAR_STEP);
+    }
+    let bar_due = running && now >= state.toast_bar_at;
+    if bar_due {
+        state.toast_bar_at = now + TOAST_BAR_STEP;
+    }
+    expired || bar_due
 }
 
 fn poll_subsystems(state: &mut State, now: f64, tx: &mut Tx) -> bool {

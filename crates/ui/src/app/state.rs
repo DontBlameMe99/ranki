@@ -13,8 +13,7 @@ use rune_kit as kit;
 #[cfg(feature = "frame-hud")]
 use super::Hud;
 use super::{
-    Confirmation, MAX_TOASTS, StartupLoad, TOAST_LIFETIME, Toast, ToastHold,
-    ToastKind,
+    Confirmation, MAX_TOASTS, StartupLoad, TOAST_LIFETIME, Toast, ToastKind,
 };
 use crate::{
     Options, SettingsSaver, add_card, browse, card_view, components,
@@ -74,10 +73,9 @@ pub struct State {
     pub models: Vec<NoteModel>,
     pub collection_modified: i64,
     pub collection_checked_at: f64,
-    pub toasts: Vec<Toast>,
+    pub toasts: kit::ToastStack<Toast>,
     pub toast_seq: u64,
-    pub toast_stack_expanded: bool,
-    pub toast_hold: Option<ToastHold>,
+    pub toast_bar_at: f64,
     pub help_open: bool,
     pub confirmation: Option<Confirmation>,
     pub import_running: bool,
@@ -187,10 +185,9 @@ impl State {
             models: Vec::new(),
             collection_modified: 0,
             collection_checked_at: 1.0,
-            toasts: Vec::new(),
+            toasts: kit::ToastStack::default(),
             toast_seq: 0,
-            toast_stack_expanded: false,
-            toast_hold: None,
+            toast_bar_at: 0.0,
             help_open: false,
             confirmation: None,
             import_running: false,
@@ -322,63 +319,43 @@ impl State {
     ) -> u64 {
         self.toast_seq = self.toast_seq.saturating_add(1);
         let seq = self.toast_seq;
-        self.toasts.push(Toast {
-            kind,
-            text: text.into(),
-            seq,
-            expires: self.clock + TOAST_LIFETIME,
+        let _ = self.toasts.step(kit::ToastEvent::Shown {
+            key: format!("toast-card-{seq}"),
+            options: Toast {
+                kind,
+                text: text.into(),
+            },
+            secs: Some(TOAST_LIFETIME),
+            now: self.clock,
         });
-        let excess = self.toasts.len().saturating_sub(MAX_TOASTS);
-        self.toasts.drain(..excess);
-        seq
-    }
-
-    pub fn clear_toast_if(&mut self, seq: Option<u64>) {
-        match seq {
-            Some(target) => self.toasts.retain(|toast| toast.seq != target),
-            None => self.toasts.clear(),
-        }
-        if self.toasts.is_empty() {
-            self.toast_stack_expanded = false;
-        }
-    }
-
-    pub fn hold_toast(&mut self, seq: u64, now: f64) {
-        self.hold_toasts_open(now);
-        self.toast_hold = Some(ToastHold { seq, since: now });
-    }
-
-    pub fn release_toast(&mut self, seq: u64, now: f64) {
-        if self.toast_hold.is_some_and(|hold| hold.seq == seq) {
-            self.hold_toasts_open(now);
-            self.toast_hold = None;
-        }
-    }
-
-    pub fn hold_toasts_open(&mut self, now: f64) {
-        let Some(hold) = self.toast_hold else {
-            return;
-        };
-        let Some(index) =
-            self.toasts.iter().position(|toast| toast.seq == hold.seq)
-        else {
-            self.toast_hold = None;
-            return;
-        };
-        let held_for = (now - hold.since).max(0.0);
-        self.toast_hold = Some(ToastHold { since: now, ..hold });
-        for toast in self.toasts.iter_mut().take(index.saturating_add(1)) {
-            toast.expires += held_for;
-        }
-    }
-
-    pub fn held_toasts(&self) -> usize {
-        let Some(hold) = self.toast_hold else {
-            return 0;
-        };
-        self.toasts
+        let excess = self.toasts.entries().len().saturating_sub(MAX_TOASTS);
+        let oldest: Vec<u64> = self
+            .toasts
+            .entries()
             .iter()
-            .position(|toast| toast.seq == hold.seq)
-            .map_or(0, |index| index.saturating_add(1))
+            .take(excess)
+            .map(|entry| entry.id)
+            .collect();
+        for id in oldest {
+            let _ = self.toasts.step(kit::ToastEvent::Dismissed {
+                id: Some(id),
+                now: self.clock,
+            });
+        }
+        self.toasts.entries().last().map_or(seq, |entry| entry.id)
+    }
+
+    pub fn toast_event(&mut self, event: kit::ToastEvent<Toast>, tx: &mut Tx) {
+        for due in
+            self.toasts.step(event).into_iter().filter_map(
+                |effect| match effect {
+                    kit::ToastEffect::WakeAt(due) => Some(due),
+                    kit::ToastEffect::Pulse(_)
+                    | kit::ToastEffect::Closed(_) => None,
+                },
+            )
+        {
+            tx.wake_at(due);
+        }
     }
 }

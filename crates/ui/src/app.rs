@@ -29,7 +29,7 @@ pub use startup::{
     StartupLoad, poll as poll_startup_load, start as start_startup_load,
 };
 pub use state::{Launch, SchedulerUpdate, State, View};
-pub use toast::{MAX_TOASTS, TOAST_LIFETIME, Toast, ToastHold, ToastKind};
+pub use toast::{MAX_TOASTS, TOAST_LIFETIME, Toast, ToastKind};
 
 #[must_use]
 pub fn now_secs() -> i64 {
