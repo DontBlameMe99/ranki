@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use ranki_model::NoteKind;
 use ranki_model::NoteModel;
+use ranki_model::StockModelKind;
 use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
@@ -40,7 +41,7 @@ struct ModelIdentity {
     original_id: Option<i64>,
     ascii_name: String,
     ascii_fields: Vec<String>,
-    stock: bool,
+    stock_kind: Option<StockModelKind>,
     mtime: i64,
 }
 
@@ -135,7 +136,7 @@ impl ModelIndex {
     ) -> Option<usize> {
         self.names.get(name)?.iter().copied().find(|position| {
             let identity = &identities[*position];
-            !identity.stock && *identity.schema == *schema
+            *identity.schema == *schema
         })
     }
 
@@ -207,13 +208,22 @@ fn model_identity(model: &NoteModel) -> ModelIdentity {
             .iter()
             .map(|field| ascii_lower(field))
             .collect(),
-        stock: model.original_stock_kind.is_some(),
+        stock_kind: StockModelKind::of(model),
         mtime,
     }
 }
 
 fn same_names_identity(left: &ModelIdentity, right: &ModelIdentity) -> bool {
     left.ascii_name == right.ascii_name
+        && left.schema.kind == right.schema.kind
+        && left.ascii_fields == right.ascii_fields
+}
+
+fn same_stock_identity(left: &ModelIdentity, right: &ModelIdentity) -> bool {
+    left.stock_kind.is_some()
+        && left.stock_kind == right.stock_kind
+        && StockModelKind::from_name(&left.ascii_name) == left.stock_kind
+        && StockModelKind::from_name(&right.ascii_name) == right.stock_kind
         && left.schema.kind == right.schema.kind
         && left.ascii_fields == right.ascii_fields
 }
@@ -244,13 +254,20 @@ fn find_model_match(
             &source_identity.schema,
             identities,
         );
-        sibling.or(former_id).or(same_name).or_else(|| {
-            if merge_notetypes {
-                direct.or_else(|| index.first_original_or_id(original))
-            } else {
-                None
-            }
-        })
+        let same_stock = identities.iter().position(|identity| {
+            same_stock_identity(identity, source_identity)
+        });
+        sibling
+            .or(former_id)
+            .or(same_name)
+            .or(same_stock)
+            .or_else(|| {
+                if merge_notetypes {
+                    direct.or_else(|| index.first_original_or_id(original))
+                } else {
+                    None
+                }
+            })
     } else {
         None
     }
@@ -316,7 +333,8 @@ fn merge_matching_model(
     let _ = mapping.insert(source.id, target_id);
     let compatible = templates_match(&destination[position], source)
         && (identities[position].schema == source_identity.schema
-            || same_names_identity(&identities[position], source_identity));
+            || same_names_identity(&identities[position], source_identity)
+            || same_stock_identity(&identities[position], source_identity));
     let kind_conflict = destination[position].kind != source.kind;
     if kind_conflict || (!compatible && !state.options.merge_notetypes) {
         let id = insert_new_model(

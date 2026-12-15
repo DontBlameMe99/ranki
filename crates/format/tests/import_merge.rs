@@ -599,6 +599,222 @@ fn original_id_maps_note_type_and_remaps_fields() {
 }
 
 #[test]
+fn renamed_stock_basic_stays_separate() {
+    let fixture = Fixture::new();
+    let decks = entries(&[deck(1, "Default", 1)]);
+    let presets = entries(&[preset(1, "Default", &[1.0, 10.0])]);
+    fixture.collection11(
+        "renamed-basic-dest",
+        entries(&[model(1, "Basic", &["Front", "Back"])]),
+        decks.clone(),
+        presets.clone(),
+        &[],
+        &[],
+        &[],
+    );
+    let mut foreign = model(1_607_392_324_130, "Vocab", &["Front", "Back"]);
+    let object = foreign.as_object_mut().unwrap();
+    let _ = object.insert("originalStockKind".to_owned(), json!(1));
+    let source = fixture.collection11(
+        "renamed-basic-source",
+        entries(&[foreign]),
+        decks,
+        presets,
+        &[note(
+            11,
+            "theirs",
+            1_607_392_324_130,
+            200,
+            "front\u{001f}back",
+        )],
+        &[],
+        &[],
+    );
+    let package = fixture.package(&source, "renamed-basic");
+    let (collection, report) = fixture.import(&package, "renamed-basic-dest");
+    assert_eq!(report.notetype_outcomes.new, 1);
+    let connection = Connection::open(collection).unwrap();
+    let models = col_value(&connection, "models");
+    assert_eq!(models.as_object().unwrap().len(), 2);
+    let names: Vec<&str> = models
+        .as_object()
+        .unwrap()
+        .values()
+        .filter_map(|model| model.get("name").and_then(Value::as_str))
+        .collect();
+    assert!(names.contains(&"Vocab"), "{names:?}");
+    assert_ne!(
+        number(&connection, "SELECT mid FROM notes WHERE guid = 'theirs'"),
+        1
+    );
+}
+
+#[test]
+fn foreign_basic_skips_renamed_destination_clone() {
+    let fixture = Fixture::new();
+    let decks = entries(&[deck(1, "Default", 1)]);
+    let presets = entries(&[preset(1, "Default", &[1.0, 10.0])]);
+    let mut local = model(50, "Vocab", &["Front", "Back"]);
+    let object = local.as_object_mut().unwrap();
+    let _ = object.insert("originalStockKind".to_owned(), json!(1));
+    fixture.collection11(
+        "renamed-dest",
+        entries(&[local]),
+        decks.clone(),
+        presets.clone(),
+        &[],
+        &[],
+        &[],
+    );
+    let source = fixture.collection11(
+        "renamed-source",
+        entries(&[model(1_607_392_324_130, "Basic", &["Front", "Back"])]),
+        decks,
+        presets,
+        &[note(
+            11,
+            "theirs",
+            1_607_392_324_130,
+            200,
+            "front\u{001f}back",
+        )],
+        &[],
+        &[],
+    );
+    let package = fixture.package(&source, "renamed");
+    let (collection, report) = fixture.import(&package, "renamed-dest");
+    assert_eq!(report.notetype_outcomes.new, 1);
+    let connection = Connection::open(collection).unwrap();
+    let models = col_value(&connection, "models");
+    assert_eq!(models.as_object().unwrap().len(), 2);
+    let names: Vec<&str> = models
+        .as_object()
+        .unwrap()
+        .values()
+        .filter_map(|model| model.get("name").and_then(Value::as_str))
+        .collect();
+    assert!(names.contains(&"Basic"), "{names:?}");
+    assert_ne!(
+        number(&connection, "SELECT mid FROM notes WHERE guid = 'theirs'"),
+        50
+    );
+}
+
+#[test]
+fn foreign_basic_merges_into_stock_basic() {
+    let fixture = Fixture::new();
+    let decks = entries(&[deck(1, "Default", 1)]);
+    let presets = entries(&[preset(1, "Default", &[1.0, 10.0])]);
+    fixture.collection11(
+        "stock-basic-dest",
+        entries(&[model(1, "Basic", &["Front", "Back"])]),
+        decks.clone(),
+        presets.clone(),
+        &[note(1, "mine", 1, 100, "mine\u{001f}back")],
+        &[],
+        &[],
+    );
+    let mut foreign = model(1_607_392_324_130, "Basic", &["Front", "Back"]);
+    let object = foreign.as_object_mut().unwrap();
+    let _ = object.insert("css".to_owned(), json!("sender css"));
+    let template = object
+        .get_mut("tmpls")
+        .and_then(Value::as_array_mut)
+        .and_then(|templates| templates.first_mut())
+        .and_then(Value::as_object_mut)
+        .unwrap();
+    let _ = template
+        .insert("afmt".to_owned(), json!("{{FrontSide}}\n\n{{Back}} sender"));
+    let source = fixture.collection11(
+        "stock-basic-source",
+        entries(&[foreign]),
+        decks,
+        presets,
+        &[note(
+            11,
+            "theirs",
+            1_607_392_324_130,
+            200,
+            "front\u{001f}back",
+        )],
+        &[Card {
+            id: 20,
+            nid: 11,
+            did: 1,
+            ord: 0,
+        }],
+        &[],
+    );
+    let package = fixture.package(&source, "stock-basic");
+    let (collection, report) = fixture.import(&package, "stock-basic-dest");
+    assert_eq!(report.notetype_outcomes.duplicate, 1);
+    assert_eq!(report.notetype_outcomes.new, 0);
+    let connection = Connection::open(collection).unwrap();
+    let models = col_value(&connection, "models");
+    assert_eq!(models.as_object().unwrap().len(), 1);
+    assert_eq!(
+        number(&connection, "SELECT mid FROM notes WHERE guid = 'theirs'"),
+        1
+    );
+    assert_eq!(
+        field(&connection, "SELECT flds FROM notes WHERE guid = 'theirs'"),
+        "front\u{001f}back"
+    );
+}
+
+#[test]
+fn foreign_basic_with_extra_field_stays_separate() {
+    let fixture = Fixture::new();
+    let decks = entries(&[deck(1, "Default", 1)]);
+    let presets = entries(&[preset(1, "Default", &[1.0, 10.0])]);
+    fixture.collection11(
+        "extra-basic-dest",
+        entries(&[model(1, "Basic", &["Front", "Back"])]),
+        decks.clone(),
+        presets.clone(),
+        &[],
+        &[],
+        &[],
+    );
+    let source = fixture.collection11(
+        "extra-basic-source",
+        entries(&[model(
+            1_607_392_324_130,
+            "Basic",
+            &["Front", "Back", "Extra"],
+        )]),
+        decks,
+        presets,
+        &[note(
+            11,
+            "theirs",
+            1_607_392_324_130,
+            200,
+            "front\u{001f}back\u{001f}extra",
+        )],
+        &[],
+        &[],
+    );
+    let package = fixture.package(&source, "extra-basic");
+    let (collection, report) = fixture.import(&package, "extra-basic-dest");
+    assert_eq!(report.notetype_outcomes.new, 1);
+    let connection = Connection::open(collection).unwrap();
+    let models = col_value(&connection, "models");
+    assert_eq!(models.as_object().unwrap().len(), 2);
+    let names: Vec<&str> = models
+        .as_object()
+        .unwrap()
+        .values()
+        .filter_map(|model| model.get("name").and_then(Value::as_str))
+        .collect();
+    assert!(names.contains(&"Basic+"), "{names:?}");
+    assert_ne!(
+        number(&connection, "SELECT mid FROM notes WHERE guid = 'theirs'"),
+        1
+    );
+}
+
+#[test]
 fn unknown_protobuf_fields_survive_schema_conversion() {
     let fixture = Fixture::new();
     let raw = vec![0xaa, 0xbb, 0xcc];
