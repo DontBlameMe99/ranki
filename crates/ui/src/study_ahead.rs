@@ -386,7 +386,7 @@ pub fn overlays(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     .fit()
     .footer(footer(state, style))
     .inset_if_mobile(mobile);
-    layer.push(dialog.build(style, &kit));
+    dialog.build(style, &kit, layer);
 }
 
 fn fields(app: &AppState, kit: &kit::Kit) -> El {

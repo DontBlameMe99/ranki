@@ -184,13 +184,9 @@ fn overlays(state: &State, cx: &mut Cx<State>) -> Vec<El> {
     }
     nav::overlays(state, cx, &mut layer);
     filtered_deck::dialog(state, cx, &mut layer);
-    if let Some(dialog) = deck_options::dialog(state, cx) {
-        layer.push(dialog);
-    }
+    deck_options::dialog(state, cx, &mut layer);
     study_ahead::overlays(state, cx, &mut layer);
-    if let Some(dialog) = exam::dialog(state, cx) {
-        layer.push(dialog);
-    }
+    exam::dialog(state, cx, &mut layer);
     if !state.toasts.is_empty() {
         layer.push(nav::toasts(state, cx));
     }

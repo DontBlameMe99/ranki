@@ -34,7 +34,7 @@ pub(super) fn overlays(
     .fit()
     .inset_if_mobile(mobile)
     .footer(footer(state, style));
-    layer.push(dialog.build(style, &kit));
+    dialog.build(style, &kit, layer);
 }
 
 const fn detail() -> &'static str {
