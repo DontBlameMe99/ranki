@@ -44,6 +44,7 @@ fn deck_combo(
     .max_height(LIST_MAX_HEIGHT)
     .show_check(false)
     .surface_fill(colors.mantle)
+    .animate_filtering(state.animations())
     .filter(|option, query| {
         let folded = query.trim().to_lowercase();
         let display = folded.replace("::", " \u{203a} ");
