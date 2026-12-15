@@ -102,14 +102,14 @@
     },
     "gui/frame/reveal": {
       "budget_ms": 100.0,
-      "median_ms": 0.56551,
+      "median_ms": 0.557798,
       "method": 1,
       "repeat": 1,
       "samples": 10,
-      "sha": "bc6f1c6f7dd080a7b66455a57c5a7916916c72d6",
-      "updated_at": "2026-12-14T12:05:39.449250+00:00",
+      "sha": "ff06e1fbed4ebb2a1ee90f3460f6f344a827b440",
+      "updated_at": "2026-12-15T04:21:46.526565+00:00",
       "warmup": 2,
-      "worst_median_ms": 0.5854509999999999
+      "worst_median_ms": 0.563577
     },
     "mcp/roundtrip/list-decks": {
       "budget_ms": 100.0,
@@ -233,7 +233,7 @@
       "worst_median_ms": 0.034202
     }
   },
-  "sha": "3dcafaed3cb84893a50b4a330bd0f420eeb8895b",
+  "sha": "ff06e1fbed4ebb2a1ee90f3460f6f344a827b440",
   "version": 1,
   "workload_hash": "f87ac51ef5eb9aad"
 }
