@@ -1219,12 +1219,17 @@ impl Store for Collection {
                 .unwrap_or(usize::MAX);
             record_forecast_count(&mut counts, offset, count);
         }
-        // New cards have no scheduled day, so today takes the new cards
-        // left in today's allowance, the same capped count the deck
-        // stats report as due.
-        let new_today = self.capped_stats(None, now_secs)?.new_cards;
+        // Today shows what is left under today's daily limits, the same
+        // capped count the deck stats report as due. New cards have no
+        // scheduled day, so they only appear here. Later days keep their
+        // scheduled counts.
+        let capped = self.capped_stats(None, now_secs)?;
+        let due_today = capped
+            .new_cards
+            .saturating_add(capped.learning_cards)
+            .saturating_add(capped.review_cards);
         if let Some(slot) = counts.first_mut() {
-            *slot = slot.saturating_add(new_today);
+            *slot = due_today;
         }
         let day_start_ms = timing
             .next_day_at

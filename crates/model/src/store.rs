@@ -642,9 +642,10 @@ pub trait Store {
         Ok(u32::try_from(count).unwrap_or(u32::MAX))
     }
 
-    /// First entry is today. Includes overdue cards and learning cards due before the
-    /// rollover. New cards have no scheduled day, so today also counts the new
-    /// cards left in today's allowance.
+    /// First entry is today, counted under today's remaining daily limits like
+    /// the capped deck stats, overdue included. Later entries count scheduled
+    /// cards by due day. New cards have no scheduled day, so they only appear
+    /// today.
     fn due_forecast(
         &self,
         _days: usize,
