@@ -44,7 +44,7 @@ impl State {
                     tx.live_only();
                 }
             })
-            .child(self.header(style, state.width))
+            .child(self.header(&kit, style, state.width))
             .child(self.summary(state, style, compact, width))
             .child(self.table(state, style, compact, content))
             .build(&kit)
@@ -193,12 +193,13 @@ pub fn dialogs_overlay(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
 }
 
 impl State {
-    fn header(&self, style: Style, viewport: f32) -> El {
+    fn header(&self, kit: &kit::Kit, style: Style, viewport: f32) -> El {
         let colors = style.colors;
         let compact = theme::compact_content(viewport);
         let mobile = theme::is_mobile_width(viewport);
         let title = components::page_title("Decks", colors.text);
         let search = components::SearchBar::new(
+            kit,
             style,
             "decks-search",
             &self.search,

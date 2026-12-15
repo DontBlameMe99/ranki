@@ -99,9 +99,9 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
 
 fn focus_search(state: &State, tx: &mut Tx) {
     let key = match state.view {
-        View::Decks => "decks-search-input",
-        View::Browse => "browse-search-input",
-        View::Tags => "tags-search-input",
+        View::Decks => "decks-search",
+        View::Browse => "browse-search",
+        View::Tags => "tags-search",
         View::Review
         | View::AddCard
         | View::Settings

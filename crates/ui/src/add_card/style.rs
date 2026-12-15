@@ -91,11 +91,6 @@ pub const fn field_label() -> TextStyle {
 }
 
 #[must_use]
-pub const fn field_text() -> TextStyle {
-    font(16.0, 400.0).lh(27.2)
-}
-
-#[must_use]
 pub const fn toolbar_button() -> TextStyle {
     font(14.0, 600.0).lh(17.0)
 }

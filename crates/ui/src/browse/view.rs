@@ -105,7 +105,7 @@ impl super::State {
         let table_room = body_height - GRID_GAP.px() - preview_max;
         let page_scroll = !wide && table_room < TABLE_MIN_HEIGHT;
         let title = Self::title(colors);
-        let search = self.search_field(style, mobile);
+        let search = self.search_field(&kit, style, mobile);
         let header = if header_inline {
             row()
                 .w_full()
@@ -176,12 +176,22 @@ impl super::State {
             .color(colors.text)
     }
 
-    fn search_field(&self, style: Style, mobile: bool) -> El {
-        components::SearchBar::new(style, "browse-search", &self.search, mobile)
-            .hint("Search cards, e.g. tag:verbs")
-            .on_edit(|state: &mut AppState| &mut state.browse.search)
-            .on_change(schedule_refresh)
-            .build()
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a search field is its kit, style, and density"
+    )]
+    fn search_field(&self, kit: &kit::Kit, style: Style, mobile: bool) -> El {
+        components::SearchBar::new(
+            kit,
+            style,
+            "browse-search",
+            &self.search,
+            mobile,
+        )
+        .hint("Search cards, e.g. tag:verbs")
+        .on_edit(|state: &mut AppState| &mut state.browse.search)
+        .on_change(schedule_refresh)
+        .build()
     }
 
     #[expect(

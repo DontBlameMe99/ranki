@@ -47,19 +47,18 @@ pub(super) fn field_box(
         name
     };
     let hint = (!occlusion && back_extra).then_some("Optional");
-    let mut field_kit = kit.clone();
-    field_kit.metrics.text_area = Some(rune_kit::TextAreaMetrics {
-        style: if occlusion_field {
-            s::occlusion_text()
-        } else {
-            s::field_text()
-        },
-        padding: s::FIELD_PAD.px(),
-    });
-    field_kit.metrics.text_area_min_height = Some(0.0);
-    if occlusion_field {
-        field_kit.c.text_base = colors.subtext;
-    }
+    let mut field_kit_owned;
+    let field_kit = if occlusion_field {
+        field_kit_owned = kit.clone();
+        field_kit_owned.metrics.text_area = Some(rune_kit::TextAreaMetrics {
+            style: s::occlusion_text(),
+            padding: s::FIELD_PAD.px(),
+        });
+        field_kit_owned.c.text_base = colors.subtext;
+        &field_kit_owned
+    } else {
+        kit
+    };
     let min_height = if occlusion_field {
         s::OCCLUSION_TEXT_MIN_H
     } else if name.eq_ignore_ascii_case("Back Extra") {
@@ -86,7 +85,7 @@ pub(super) fn field_box(
         let field = add.fields.get(index).unwrap_or(&add.fallback_field);
         editor = editor.spans(cloze_marker_spans(&field.text, colors));
     }
-    let mut editor_el = editor.build(&field_kit).min_h(min_height);
+    let mut editor_el = editor.build(field_kit).min_h(min_height);
     if occlusion_field {
         editor_el = editor_el.color(colors.subtext);
     }

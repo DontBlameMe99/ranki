@@ -1,3 +1,4 @@
+use rune::tok::Family;
 use rune::{Anim, HelpLook, Spring, TextStyle};
 use rune_kit as kit;
 
@@ -71,6 +72,13 @@ pub fn kit(colors: Palette, theme: Theme, animations: bool) -> kit::Kit {
         ..kit::SwitchMetrics::NS_SWITCH
     });
     kit.metrics.switch_look = Some(switch_look(&kit));
+    kit.metrics.text_area = Some(kit::TextAreaMetrics {
+        style: TextStyle::new(16.0, 400.0)
+            .lh(27.2)
+            .family(Family::Named("Inter, Liberation Sans")),
+        padding: Space::BLOCK.px(),
+    });
+    kit.metrics.text_area_min_height = Some(0.0);
     if !animations {
         kit.motion.control = Spring::NONE;
         kit.motion.overlay = Spring::NONE;
