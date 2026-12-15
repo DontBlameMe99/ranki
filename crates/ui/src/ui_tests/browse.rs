@@ -423,9 +423,10 @@ fn browse_changes_the_note_type_of_every_selected_note() -> Result<(), String> {
         4,
         "the reversed type adds a card per note and the table reloads"
     );
-    assert!(f.rt.state.toasts.iter().any(|toast| {
-        toast.kind == ToastKind::Success
-            && toast.text == "2 notes changed to Basic (and reversed card)"
+    assert!(f.rt.state.toasts.entries().iter().any(|toast| {
+        toast.options.kind == ToastKind::Success
+            && toast.options.text
+                == "2 notes changed to Basic (and reversed card)"
     }));
     assert!(
         f.rt.find("browse-note-type-prompt").is_none(),
@@ -453,9 +454,10 @@ fn browse_changes_the_note_type_of_every_selected_note() -> Result<(), String> {
             "a note with no cloze marker keeps its type and its card"
         );
         assert_eq!(f.rt.state.browse.hits.len(), 1);
-        assert!(f.rt.state.toasts.iter().any(|toast| {
-            toast.kind == ToastKind::Warning
-                && toast.text == "Nothing changed: 1 note would make no cards"
+        assert!(f.rt.state.toasts.entries().iter().any(|toast| {
+            toast.options.kind == ToastKind::Warning
+                && toast.options.text
+                    == "Nothing changed: 1 note would make no cards"
         }));
     }
     Ok(())

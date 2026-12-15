@@ -141,10 +141,11 @@ fn a_preset_write_beside_the_window_reloads_instead_of_blocking_study()
         !f.rt
             .state
             .toasts
+            .entries()
             .iter()
-            .any(|toast| toast.text.contains("outside Ranki")),
+            .any(|toast| toast.options.text.contains("outside Ranki")),
         "no error toast for a write from beside the window: {:?}",
-        f.rt.state.toasts
+        f.rt.state.toasts.entries()
     );
     assert!(
         f.rt.state
@@ -290,19 +291,20 @@ fn a_worker_grade_advances_at_once_and_undoes_after_it_lands()
             && f.rt
                 .state
                 .toasts
+                .entries()
                 .iter()
-                .any(|toast| toast.text.starts_with("Could not"))
+                .any(|toast| toast.options.text.starts_with("Could not"))
         {
             break;
         }
     }
     assert!(
-        f.rt.state
-            .toasts
-            .iter()
-            .any(|toast| toast.text.starts_with("Could not save review:")),
+        f.rt.state.toasts.entries().iter().any(|toast| toast
+            .options
+            .text
+            .starts_with("Could not save review:")),
         "the failed write reported loudly: {:?}",
-        f.rt.state.toasts
+        f.rt.state.toasts.entries()
     );
     assert_eq!(
         f.rt.state.review.answered, 0,
@@ -335,8 +337,9 @@ fn a_worker_grade_advances_at_once_and_undoes_after_it_lands()
             && f.rt
                 .state
                 .toasts
+                .entries()
                 .iter()
-                .any(|toast| toast.text.starts_with("Could not"))
+                .any(|toast| toast.options.text.starts_with("Could not"))
         {
             break;
         }
@@ -344,10 +347,11 @@ fn a_worker_grade_advances_at_once_and_undoes_after_it_lands()
     assert!(
         f.rt.state
             .toasts
+            .entries()
             .iter()
-            .any(|toast| toast.text.starts_with("Could not undo:")),
+            .any(|toast| toast.options.text.starts_with("Could not undo:")),
         "the failed undo reported loudly: {:?}",
-        f.rt.state.toasts
+        f.rt.state.toasts.entries()
     );
     assert_eq!(f.rt.state.review.answered, 1, "the grade counts again");
     assert!(

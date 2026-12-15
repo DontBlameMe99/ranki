@@ -9,14 +9,6 @@ pub enum ToastKind {
 pub struct Toast {
     pub kind: ToastKind,
     pub text: String,
-    pub seq: u64,
-    pub expires: f64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ToastHold {
-    pub seq: u64,
-    pub since: f64,
 }
 
 pub const TOAST_LIFETIME: f64 = 5.0;

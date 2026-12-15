@@ -468,8 +468,9 @@ mod tests {
         assert!(
             state
                 .toasts
+                .entries()
                 .iter()
-                .any(|toast| toast.text == "Sync cancelled")
+                .any(|toast| toast.options.text == "Sync cancelled")
         );
         let directory = tempfile::tempdir().expect("temp dir");
         let (mut state, _calls) = window_with_idle_runs(directory.path());

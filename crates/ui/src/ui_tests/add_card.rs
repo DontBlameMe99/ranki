@@ -92,8 +92,12 @@ fn ctrl_enter_saves_the_add_card_form() -> Result<(), String> {
             },
         );
         assert!(
-            f.rt.state.toasts.iter().any(|toast| toast.text
-                == "A note with this first field already exists"),
+            f.rt.state
+                .toasts
+                .entries()
+                .iter()
+                .any(|toast| toast.options.text
+                    == "A note with this first field already exists"),
             "the duplicate reported loudly"
         );
         let texts: Vec<&str> =

@@ -1,11 +1,10 @@
 use crate::components::Tip;
 use crate::theme::Pad;
 use crate::theme::Space;
-use std::{cell::RefCell, collections::HashMap};
 
 use rune::{
     Curve, Cx, Drag, El, Icon, Phase, ScrollSpec, Spring, TextEdit, TextStyle,
-    Tween, Tx, col, el, row, text,
+    Tx, col, el, row, text,
 };
 use rune_kit::{ScrollBar, ScrollBarStyle};
 
@@ -19,8 +18,6 @@ use crate::{
     icons,
     theme::{self, Bordered, Rounding},
 };
-
-type ProgressCache = RefCell<HashMap<u64, Tween<[f32; 4]>>>;
 
 const RAIL_ICON_SIZE: f32 = 18.0;
 
@@ -183,7 +180,6 @@ pub struct State {
     pub more_open: bool,
     pub help_capture: Option<Capture>,
     pub help_draft: TextEdit,
-    pub(super) progress: ProgressCache,
 }
 
 impl Default for State {
@@ -199,7 +195,6 @@ impl Default for State {
             more_open: false,
             help_capture: None,
             help_draft: TextEdit::new(String::new()),
-            progress: RefCell::new(HashMap::new()),
         }
     }
 }
