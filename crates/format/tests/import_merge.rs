@@ -650,6 +650,57 @@ fn renamed_stock_basic_stays_separate() {
 }
 
 #[test]
+fn foreign_basic_skips_renamed_destination_clone() {
+    let fixture = Fixture::new();
+    let decks = entries(&[deck(1, "Default", 1)]);
+    let presets = entries(&[preset(1, "Default", &[1.0, 10.0])]);
+    let mut local = model(50, "Vocab", &["Front", "Back"]);
+    let object = local.as_object_mut().unwrap();
+    let _ = object.insert("originalStockKind".to_owned(), json!(1));
+    fixture.collection11(
+        "renamed-dest",
+        entries(&[local]),
+        decks.clone(),
+        presets.clone(),
+        &[],
+        &[],
+        &[],
+    );
+    let source = fixture.collection11(
+        "renamed-source",
+        entries(&[model(1_607_392_324_130, "Basic", &["Front", "Back"])]),
+        decks,
+        presets,
+        &[note(
+            11,
+            "theirs",
+            1_607_392_324_130,
+            200,
+            "front\u{001f}back",
+        )],
+        &[],
+        &[],
+    );
+    let package = fixture.package(&source, "renamed");
+    let (collection, report) = fixture.import(&package, "renamed-dest");
+    assert_eq!(report.notetype_outcomes.new, 1);
+    let connection = Connection::open(collection).unwrap();
+    let models = col_value(&connection, "models");
+    assert_eq!(models.as_object().unwrap().len(), 2);
+    let names: Vec<&str> = models
+        .as_object()
+        .unwrap()
+        .values()
+        .filter_map(|model| model.get("name").and_then(Value::as_str))
+        .collect();
+    assert!(names.contains(&"Basic"), "{names:?}");
+    assert_ne!(
+        number(&connection, "SELECT mid FROM notes WHERE guid = 'theirs'"),
+        50
+    );
+}
+
+#[test]
 fn foreign_basic_merges_into_stock_basic() {
     let fixture = Fixture::new();
     let decks = entries(&[deck(1, "Default", 1)]);

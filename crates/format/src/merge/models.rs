@@ -222,6 +222,8 @@ fn same_names_identity(left: &ModelIdentity, right: &ModelIdentity) -> bool {
 fn same_stock_identity(left: &ModelIdentity, right: &ModelIdentity) -> bool {
     left.stock_kind.is_some()
         && left.stock_kind == right.stock_kind
+        && StockModelKind::from_name(&left.ascii_name) == left.stock_kind
+        && StockModelKind::from_name(&right.ascii_name) == right.stock_kind
         && left.schema.kind == right.schema.kind
         && left.ascii_fields == right.ascii_fields
 }
@@ -252,12 +254,9 @@ fn find_model_match(
             &source_identity.schema,
             identities,
         );
-        let same_stock =
-            StockModelKind::from_name(&source.name).and_then(|_| {
-                identities.iter().position(|identity| {
-                    same_stock_identity(identity, source_identity)
-                })
-            });
+        let same_stock = identities.iter().position(|identity| {
+            same_stock_identity(identity, source_identity)
+        });
         sibling
             .or(former_id)
             .or(same_name)
