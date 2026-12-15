@@ -128,15 +128,17 @@ fn toast_card(
             .tip("Press to dismiss. Hover to pause the countdown.")
             .on_press_tx(dismiss)
     } else {
-        el().w(width)
-            .h(place.height)
-            .rounded(Rounding::Chip)
-            .fill(colors.mantle)
-            .rim(colors.surface1)
-            .role("button")
-            .label(format!("Dismiss notification: {}", entry.options.text))
-            .tip("Press to dismiss. Hover to pause the countdown.")
-            .on_press_tx(dismiss)
+        k.elevate(
+            el().w(width)
+                .h(place.height)
+                .rounded(Rounding::Chip)
+                .fill(k.c.layer_01),
+            &k.elevation.floating,
+        )
+        .role("button")
+        .label(format!("Dismiss notification: {}", entry.options.text))
+        .tip("Press to dismiss. Hover to pause the countdown.")
+        .on_press_tx(dismiss)
     };
     let wrapper = el()
         .key(format!("toast-{id}"))
