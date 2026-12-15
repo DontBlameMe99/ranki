@@ -11,7 +11,7 @@ use crate::{
 use super::State;
 use super::actions::{add_shortcuts, handle};
 use super::color::color_popup;
-use super::deck_picker::{deck_button, deck_popup};
+use super::deck_picker::{deck_overlay, deck_trigger};
 use super::fields::field_box;
 use super::link::link_popup;
 use super::markup::accent_keycap;
@@ -95,7 +95,7 @@ impl State {
                     .help_when_truncated(title)
                     .max_w(title_max),
             )
-            .child(deck_button(state));
+            .child(deck_trigger(state, &kit));
 
         let mut page = col()
             .key("add-page")
@@ -254,22 +254,17 @@ impl State {
         {
             layer.push(popup);
         }
-        if state.add.deck_picker
-            || state.add.color_picker.is_some()
-            || state.add.link_picker.is_some()
-        {
+        if state.add.color_picker.is_some() || state.add.link_picker.is_some() {
             layer.push(components::popup_backdrop(
                 "add-popup-backdrop",
                 |s: &mut AppState| {
-                    s.add.deck_picker = false;
+                    s.add.deck_combo.close();
                     s.add.color_picker = None;
                     s.add.link_picker = None;
                 },
             ));
         }
-        if state.add.deck_picker {
-            layer.push(deck_popup(state, kit));
-        }
+        deck_overlay(state, kit, layer);
         if state.add.color_picker.is_some() || state.add.link_picker.is_some() {
             let bottom = cx
                 .layout("root")

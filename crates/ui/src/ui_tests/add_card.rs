@@ -375,3 +375,27 @@ fn saving_an_edited_occlusion_note_keeps_every_mask_marker()
     assert_eq!(shapes.shapes[3].shape.as_str(), "text");
     Ok(())
 }
+
+#[test]
+fn deck_combobox_selection_sets_deck_and_clears_error() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    f.rt.update(|state, _tx| {
+        state
+            .add
+            .errors
+            .insert("deck".to_owned(), "Choose a deck".to_owned());
+    });
+    click_key(&mut f.rt, "add-deck-picker")?;
+    f.rt.frame(STEP);
+    let option = format!("add-deck-picker-option-{}", f.deck);
+    click_key(&mut f.rt, &option)?;
+    f.rt.frame(STEP);
+    assert_eq!(f.rt.state.add.deck_id, Some(f.deck));
+    assert!(
+        !f.rt.state.add.errors.contains_key("deck"),
+        "choosing a deck clears the deck error"
+    );
+    Ok(())
+}

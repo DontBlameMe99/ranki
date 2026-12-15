@@ -1,18 +1,114 @@
-use crate::components::Tip;
-use rune::{El, Tx, col, row, text};
+use ranki_model::Id;
+use rune::{Color, El, Tx, col, row, text};
 use rune_kit as kit;
 
 use crate::{
     app::State as AppState,
     components, icons,
-    theme::{self, Bordered, Rounding},
+    theme::{self, Bordered, Pad, Rounding},
 };
 
 use super::style as s;
-use crate::theme::Pad;
-use crate::theme::Space;
 
-pub(super) fn deck_button(state: &AppState) -> El {
+const DECK_COMBO_KEY: &str = "add-deck-picker";
+const MENU_MIN_WIDTH: f32 = 320.0;
+const LIST_MAX_HEIGHT: f32 = 220.0;
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a combobox is its state, options, row hues, and custom trigger"
+)]
+fn deck_combo(
+    state: &AppState,
+    options: &[kit::ComboboxOption],
+    hues: Vec<(String, Color)>,
+    trigger_el: Option<El>,
+) -> kit::Combobox<AppState> {
+    let colors = state.colors();
+    let current = state.add.deck_id.map(|id| id.to_string());
+    let text_ink = colors.text;
+    let mauve_ink = colors.mauve;
+    let mut combo = kit::Combobox::new(
+        DECK_COMBO_KEY,
+        &state.add.deck_combo,
+        options,
+        |s: &mut AppState| &mut s.add.deck_combo,
+    )
+    .label("Choose a deck")
+    .current(current.as_deref())
+    .search_placeholder("Search decks")
+    .search_label("Search decks")
+    .empty_message("No decks match")
+    .match_trigger_width()
+    .menu_min_width(MENU_MIN_WIDTH)
+    .max_height(LIST_MAX_HEIGHT)
+    .show_check(false)
+    .surface_fill(colors.mantle)
+    .filter(|option, query| {
+        let folded = query.trim().to_lowercase();
+        let display = folded.replace("::", " \u{203a} ");
+        let raw = option.label.replace(" \u{203a} ", "::").to_lowercase();
+        folded.is_empty()
+            || raw.contains(&folded)
+            || option.label.to_lowercase().contains(&display)
+    })
+    .option_leading(move |option| {
+        hues.iter()
+            .find(|(id, _)| *id == option.id)
+            .map(|(_, hue)| components::icon(&icons::BOOK, 16.0, *hue))
+    })
+    .render_option(move |option, chosen| {
+        components::deck_path(&option.label)
+            .truncate()
+            .color(if chosen { mauve_ink } else { text_ink })
+    })
+    .on_choose(|s: &mut AppState, id: &str, _tx: &mut Tx| {
+        select_deck(s, id);
+    });
+    if let Some(el) = trigger_el {
+        combo = combo.trigger(el);
+    }
+    combo
+}
+
+pub(super) fn deck_trigger(state: &AppState, kit: &kit::Kit) -> El {
+    deck_combo(state, &[], Vec::new(), Some(deck_button(state)))
+        .build_trigger(kit)
+}
+
+pub(super) fn deck_overlay(
+    state: &AppState,
+    kit: &kit::Kit,
+    layer: &mut Vec<El>,
+) {
+    if !state.add.deck_combo.is_open() {
+        return;
+    }
+    let colors = state.colors();
+    let options: Vec<kit::ComboboxOption> = state
+        .decks
+        .iter()
+        .map(|deck| {
+            kit::ComboboxOption::new(
+                deck.id.to_string(),
+                components::deck_label(&deck.name),
+            )
+        })
+        .collect();
+    let hues: Vec<(String, Color)> = state
+        .decks
+        .iter()
+        .map(|deck| (deck.id.to_string(), theme::deck_hue(&deck.name, colors)))
+        .collect();
+    let mut row_kit = kit.clone();
+    row_kit.metrics.popup_row = Some(kit::PopupRowMetrics {
+        height: theme::BUTTON_HEIGHT,
+        radius: Rounding::Control.px(),
+    });
+    deck_combo(state, &options, hues, None).build_overlay(&row_kit, layer);
+}
+
+fn deck_button(state: &AppState) -> El {
     let colors = state.colors();
     let deck = state
         .add
@@ -36,14 +132,6 @@ pub(super) fn deck_button(state: &AppState) -> El {
         .rounded(Rounding::Control)
         .fill(colors.surface0)
         .cursor(rune::Cursor::Pointer)
-        .on_layout_tx(|s: &mut AppState, rect, _| {
-            s.add.deck_anchor = rect;
-        })
-        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
-            s.add.deck_picker = !s.add.deck_picker;
-            s.add.deck_filter.replace_text(String::new());
-            tx.instant();
-        })
         .child(
             row()
                 .grow(1.0)
@@ -79,93 +167,11 @@ pub(super) fn deck_button(state: &AppState) -> El {
         ))
 }
 
-pub(super) fn deck_popup(state: &AppState, kit: &kit::Kit) -> El {
-    let colors = state.colors();
-    let query = state.add.deck_filter.text.trim().to_lowercase();
-    let mut list = col()
-        .gap_by(Space::INLINE)
-        .max_h(220.0)
-        .scroll(rune::ScrollSpec::default());
-    let mut visible: usize = 0;
-    for (index, deck) in state.decks.iter().enumerate() {
-        if !query.is_empty() && !deck.name.to_lowercase().contains(&query) {
-            continue;
-        }
-        visible = visible.saturating_add(1);
-        let selected = state.add.deck_id == Some(deck.id);
-        let ink = if selected { colors.mauve } else { colors.text };
-        list = list.child(
-            row()
-                .key(format!("add-deck-{index}"))
-                .role("button")
-                .label(components::deck_label(&deck.name))
-                .tip(format!(
-                    "Adds the card to {}.",
-                    components::deck_label(&deck.name)
-                ))
-                .h(theme::BUTTON_HEIGHT)
-                .pad_x(Space::RELATED)
-                .gap_by(Space::GROUP)
-                .items_center()
-                .rounded(Rounding::Control)
-                .fill(if selected {
-                    theme::alpha(colors.mauve, 0.18)
-                } else {
-                    colors.base
-                })
-                .color(ink)
-                .cursor(rune::Cursor::Pointer)
-                .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
-                    select_deck(s, index);
-                    tx.instant();
-                })
-                .child(components::icon(
-                    &icons::BOOK,
-                    16.0,
-                    theme::deck_hue(&deck.name, colors),
-                ))
-                .child(
-                    components::deck_path(&deck.name)
-                        .grow(1.0)
-                        .truncate()
-                        .color(ink),
-                ),
-        );
-    }
-    if visible == 0 {
-        list = list.child(
-            text("No decks match")
-                .color(colors.overlay)
-                .pad(Space::RELATED),
-        );
-    }
-    let [x, y, w, h] = state.add.deck_anchor;
-    components::popup(
-        colors,
-        "add-deck-popup",
-        x,
-        y + h + Space::INLINE.px(),
-        w.max(320.0),
-    )
-    .gap_by(Space::INLINE)
-    .pad(Space::RELATED)
-    .rounded(Rounding::Panel)
-    .shadow(4.0, 16.0, colors.crust)
-    .child(
-        kit::TextInput::new(&state.add.deck_filter)
-            .width(None)
-            .placeholder("Search decks")
-            .label("Search decks")
-            .on_edit(|s: &mut AppState| &mut s.add.deck_filter)
-            .build(kit),
-    )
-    .child(list)
-}
-
-pub(super) fn select_deck(state: &mut AppState, index: usize) {
-    if let Some(deck) = state.decks.get(index) {
-        state.add.deck_id = Some(deck.id);
-        state.add.deck_picker = false;
+pub(super) fn select_deck(state: &mut AppState, value: &str) {
+    if let Ok(deck_id) = value.parse::<Id>()
+        && state.decks.iter().any(|deck| deck.id == deck_id)
+    {
+        state.add.deck_id = Some(deck_id);
         state.add.errors.remove("deck");
     }
 }

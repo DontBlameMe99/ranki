@@ -57,9 +57,7 @@ pub struct State {
     tag_suggestions_dismissed: bool,
     tag_anchor: [f32; 4],
     pub errors: BTreeMap<String, String>,
-    deck_filter: TextEdit,
-    deck_picker: bool,
-    deck_anchor: [f32; 4],
+    pub(crate) deck_combo: rune_kit::ComboboxState,
     color_hex: TextEdit,
     color_picker: Option<(ColorTarget, usize)>,
     color_anchors: Vec<[f32; 4]>,
@@ -95,8 +93,8 @@ pub struct SavedDraft {
     masks: Vec<OcclusionMask>,
 }
 impl State {
-    pub const fn clear_transient(&mut self) {
-        self.deck_picker = false;
+    pub fn clear_transient(&mut self) {
+        self.deck_combo.close();
         self.color_picker = None;
         self.link_picker = None;
     }
