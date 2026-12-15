@@ -231,7 +231,7 @@ pub fn load_note(state: &mut AppState, card_id: Id, note_id: Id) -> bool {
 pub(super) fn discard(state: &mut AppState) {
     state.add.edit = None;
     state.add.edit_return = None;
-    state.add.deck_picker = false;
+    state.add.deck_combo.close();
     state.add.color_picker = None;
     state.add.link_picker = None;
     state.add.tag_chips.clear();

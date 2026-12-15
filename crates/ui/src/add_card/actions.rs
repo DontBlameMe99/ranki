@@ -71,8 +71,8 @@ pub(super) fn add_shortcuts(
         return true;
     }
     if matches!(event.key, Key::Escape) {
-        if state.add.deck_picker {
-            state.add.deck_picker = false;
+        if state.add.deck_combo.is_open() {
+            state.add.deck_combo.close();
         } else if state.add.color_picker.is_some() {
             state.add.color_picker = None;
         } else if state.add.link_picker.is_some() {
