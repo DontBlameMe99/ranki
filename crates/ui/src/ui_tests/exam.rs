@@ -91,8 +91,9 @@ fn enter_saves_exam_dialog_from_the_close_button() -> Result<(), String> {
         if f.rt
             .state
             .toasts
+            .entries()
             .iter()
-            .any(|toast| toast.text == "Exam date saved")
+            .any(|toast| toast.options.text == "Exam date saved")
         {
             break;
         }
@@ -101,8 +102,9 @@ fn enter_saves_exam_dialog_from_the_close_button() -> Result<(), String> {
     assert!(
         f.rt.state
             .toasts
+            .entries()
             .iter()
-            .any(|toast| toast.text == "Exam date saved"),
+            .any(|toast| toast.options.text == "Exam date saved"),
         "Enter saved the plan instead of only closing"
     );
     Ok(())
