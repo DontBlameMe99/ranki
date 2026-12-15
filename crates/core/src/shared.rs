@@ -258,11 +258,14 @@ pub fn step_outcome(
             };
             let (queue, due, interval, left) =
                 learning_placement(ctx, seconds, steps_left);
-            let card_interval = if config.relearning {
-                ctx.card.interval.max(0)
-            } else {
-                0
-            };
+            let card_interval =
+                if config.relearning && ctx.rating == Rating::Again {
+                    config.graduation_interval
+                } else if config.relearning {
+                    ctx.card.interval.max(0)
+                } else {
+                    0
+                };
             ReviewOutcome {
                 card_type: if config.relearning {
                     CardType::Relearning

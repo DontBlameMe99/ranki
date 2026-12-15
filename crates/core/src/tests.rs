@@ -138,6 +138,7 @@ fn new_card_good_uses_the_next_learning_step() {
         assert_eq!(decision.card.card_type, CardType::Relearning);
         assert_eq!(decision.card.queue, CardQueue::Learning);
         assert_eq!(decision.card.lapses, 1);
+        assert_eq!(decision.card.interval, 2);
         assert_eq!(decision.revlog.kind, RevLogKind::Review);
     }
 }
