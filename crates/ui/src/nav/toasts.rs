@@ -65,6 +65,7 @@ pub fn toasts(state: &AppState, _cx: &mut Cx<AppState>) -> El {
         .h(height)
         .motion(spring)
         .on_hover_change(|s: &mut AppState, inside, tx: &mut Tx| {
+            s.toast_pointer_inside = inside;
             let now = tx.clock();
             let event = if inside {
                 kit::ToastEvent::PointerOver { now }

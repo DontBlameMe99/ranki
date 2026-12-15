@@ -8,6 +8,7 @@ use ranki_core::FsrsScheduler;
 use ranki_model::{Deck, Id, NoteModel, Store, UiState};
 use ranki_sync::SyncOutcome;
 use rune::Tx;
+use rune::machine::Effects;
 use rune_kit as kit;
 
 #[cfg(feature = "frame-hud")]
@@ -76,6 +77,7 @@ pub struct State {
     pub toasts: kit::ToastStack<Toast>,
     pub toast_seq: u64,
     pub toast_bar_at: f64,
+    pub toast_pointer_inside: bool,
     pub help_open: bool,
     pub confirmation: Option<Confirmation>,
     pub import_running: bool,
@@ -188,6 +190,7 @@ impl State {
             toasts: kit::ToastStack::default(),
             toast_seq: 0,
             toast_bar_at: 0.0,
+            toast_pointer_inside: false,
             help_open: false,
             confirmation: None,
             import_running: false,
@@ -346,16 +349,28 @@ impl State {
     }
 
     pub fn toast_event(&mut self, event: kit::ToastEvent<Toast>, tx: &mut Tx) {
-        for due in
-            self.toasts.step(event).into_iter().filter_map(
-                |effect| match effect {
-                    kit::ToastEffect::WakeAt(due) => Some(due),
-                    kit::ToastEffect::Pulse(_)
-                    | kit::ToastEffect::Closed(_) => None,
-                },
-            )
+        let dismissed = matches!(event, kit::ToastEvent::Dismissed { .. });
+        wake_toast_due(self.toasts.step(event), tx);
+        // Dismissing down to one toast collapses the stack in the kit and
+        // resumes the timer. If the pointer is still inside, re-enter so it stays paused.
+        if dismissed
+            && self.toast_pointer_inside
+            && !self.toasts.entries().is_empty()
         {
-            tx.wake_at(due);
+            let now = tx.clock();
+            wake_toast_due(
+                self.toasts.step(kit::ToastEvent::PointerOver { now }),
+                tx,
+            );
         }
+    }
+}
+
+fn wake_toast_due(effects: Effects<kit::ToastEffect>, tx: &mut Tx) {
+    for due in effects.into_iter().filter_map(|effect| match effect {
+        kit::ToastEffect::WakeAt(due) => Some(due),
+        kit::ToastEffect::Pulse(_) | kit::ToastEffect::Closed(_) => None,
+    }) {
+        tx.wake_at(due);
     }
 }
