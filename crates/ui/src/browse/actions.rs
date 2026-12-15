@@ -66,7 +66,7 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
         UiAction::ClearBrowseSearch => {
             state.browse.search.clear();
             schedule_refresh(state, tx);
-            tx.focus("browse-search-input", true);
+            tx.focus("browse-search", true);
         }
         UiAction::BrowseUp | UiAction::BrowseDown
             if state.view == View::Browse =>

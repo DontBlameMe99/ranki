@@ -48,14 +48,14 @@ impl State {
                 .w_full()
                 .gap_by(Space::SECTION)
                 .child(self.list(state, style))
-                .child(self.editor(state, style))
+                .child(self.editor(state, &kit, style))
         } else {
             row()
                 .w_full()
                 .items_start()
                 .gap_by(Space::GUTTER)
                 .child(self.list(state, style).w(LIST_WIDTH).shrink())
-                .child(self.editor(state, style).grow(1.0).min_w(0.0))
+                .child(self.editor(state, &kit, style).grow(1.0).min_w(0.0))
         };
         components::Page::new(style, "note-types-scroll", compact)
             .child(self.header(state, style))
@@ -169,6 +169,7 @@ impl State {
                     )),
             );
         let mut name = components::line_input(
+            kit,
             style,
             &create.name,
             "note-types-create-name",
@@ -358,7 +359,7 @@ impl State {
         panel
     }
 
-    fn editor(&self, state: &AppState, style: Style) -> El {
+    fn editor(&self, state: &AppState, kit: &kit::Kit, style: Style) -> El {
         let colors = style.colors;
         let Some(draft) = self.draft.as_ref() else {
             return col()
@@ -396,9 +397,9 @@ impl State {
             );
         }
         panel = panel
-            .child(self.name_section(draft, style))
-            .child(self.fields_section(draft, style))
-            .child(self.cards_section(draft, style))
+            .child(self.name_section(draft, kit, style))
+            .child(self.fields_section(draft, kit, style))
+            .child(self.cards_section(draft, kit, style))
             .child(self.css_section(draft, style));
         panel
     }
@@ -476,7 +477,7 @@ impl State {
         )
     }
 
-    fn name_section(&self, draft: &Draft, style: Style) -> El {
+    fn name_section(&self, draft: &Draft, kit: &kit::Kit, style: Style) -> El {
         let colors = style.colors;
         col()
             .w_full()
@@ -484,6 +485,7 @@ impl State {
             .gap_by(Space::RELATED)
             .child(section_title(colors, "Name"))
             .child(components::line_input(
+                kit,
                 style,
                 &draft.name,
                 "note-type-name",
@@ -496,7 +498,12 @@ impl State {
             ))
     }
 
-    fn fields_section(&self, draft: &Draft, style: Style) -> El {
+    fn fields_section(
+        &self,
+        draft: &Draft,
+        kit: &kit::Kit,
+        style: Style,
+    ) -> El {
         let colors = style.colors;
         let mut section = col()
             .w_full()
@@ -511,6 +518,7 @@ impl State {
                 .gap_by(Space::GROUP)
                 .child(
                     components::line_input(
+                        kit,
                         style,
                         field,
                         format!("note-field-{index}"),
@@ -557,7 +565,7 @@ impl State {
         )
     }
 
-    fn cards_section(&self, draft: &Draft, style: Style) -> El {
+    fn cards_section(&self, draft: &Draft, kit: &kit::Kit, style: Style) -> El {
         let colors = style.colors;
         let mut section = col()
             .w_full()
@@ -572,6 +580,7 @@ impl State {
                 .gap_by(Space::GROUP)
                 .child(
                     components::line_input(
+                        kit,
                         style,
                         &template.name,
                         format!("note-card-{index}"),

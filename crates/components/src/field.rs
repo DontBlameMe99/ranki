@@ -1,16 +1,12 @@
 use std::sync::Arc;
 
-use rune::{
-    Align, Color, Cursor, El, Icon, TextEdit, TextStyle, Tx, el, row,
-    text_input,
-};
+use rune::{Color, Cursor, El, Icon, TextEdit, TextStyle, Tx, el, row};
 use rune_kit as kit;
 
 use crate::theme::Pad;
 use crate::theme::Space;
 use crate::theme::{
-    BUTTON_HEIGHT, Bordered, Rounding, Style, alpha, placeholder_color,
-    text_style,
+    BUTTON_HEIGHT, Bordered, Rounding, Style, placeholder_color, text_style,
 };
 
 use crate::icons;
@@ -27,6 +23,7 @@ type Change<S> = Arc<dyn Fn(&mut S, &mut Tx) + 'static>;
 pub const SEARCH_WIDTH: f32 = 320.0;
 
 pub struct SearchBar<'a, S: 'static> {
+    kit: &'a kit::Kit,
     style: Style,
     key: String,
     glyph: &'static Icon,
@@ -44,12 +41,14 @@ impl<'a, S: 'static> SearchBar<'a, S> {
         reason = "a search bar is its style, key, field, and density"
     )]
     pub fn new(
+        kit: &'a kit::Kit,
         style: Style,
         key: impl Into<String>,
         input: &'a TextEdit,
         mobile: bool,
     ) -> Self {
         Self {
+            kit,
             style,
             key: key.into(),
             glyph: &icons::DECK_SEARCH,
@@ -94,49 +93,49 @@ impl<'a, S: 'static> SearchBar<'a, S> {
     #[must_use]
     pub fn build(self) -> El {
         let colors = self.style.colors;
-        let input_key = format!("{}-input", self.key);
-        // Rune keeps accessibility on the element that owns the input, not the row around it.
-        let mut field = text_input(self.input, SEARCH_TEXT)
-            .key(input_key.clone())
+        let mut kit = self.kit.clone();
+        kit.c.bg_base = colors.surface0;
+        kit.c.hover = colors.surface0;
+        kit.c.text_faint = placeholder_color(self.style.theme);
+        kit.elevation = kit.elevation.clone().with_input(Vec::new());
+        kit.elevation.button_neutral.clear();
+        kit.metrics.field = Some(kit::FieldMetrics {
+            padding_x: ICON_PAD.px(),
+            ..kit::FieldMetrics::kit(&kit)
+        });
+        let mut input = kit::TextInput::new(self.input)
             .label("Search")
-            .single_line()
-            .align_y(Align::Center)
-            .grow(1.0)
-            .min_w(0.0)
-            .color(colors.text)
-            .placeholder(self.hint, placeholder_color(self.style.theme))
-            .caret(colors.text, alpha(colors.mauve, 0.3));
+            .placeholder(self.hint)
+            .text_style(SEARCH_TEXT)
+            .height(BUTTON_HEIGHT)
+            .width(if self.mobile {
+                None
+            } else {
+                Some(SEARCH_WIDTH)
+            })
+            .leading(icon(self.glyph, 18.0, colors.subtext).mr(2.0));
         if let Some(edit) = self.on_edit.clone() {
-            field = field.on_edit(move |state: &mut S| edit(state));
+            input = input.on_edit(move |state: &mut S| edit(state));
         }
         if let Some(change) = self.on_change.clone() {
-            let hook = move |state: &mut S, tx: &mut Tx| change(state, tx);
-            field = field.on_input_change(hook);
+            input = input
+                .on_change(move |state: &mut S, tx: &mut Tx| change(state, tx));
         }
-        let shell = row()
+        if !self.mobile {
+            input = input.trailing(
+                keycap(colors, false, "/").tip("Press / to focus search."),
+            );
+        }
+        let bar = input
+            .build(&kit)
             .key(self.key.clone())
-            .h(BUTTON_HEIGHT)
-            .min_w(0.0)
-            .shrink()
-            .items_center()
-            .gap_by(Space::GROUP)
-            .pad_x(ICON_PAD)
-            .rounded(Rounding::Control)
-            .fill(colors.surface0)
-            .focus_within_ring(1.0, -1.0, colors.mauve)
             .cursor(Cursor::Text)
-            .on_background_press_tx(move |_: &mut S, tx: &mut Tx| {
-                tx.focus(input_key.clone(), true);
-            })
-            .child(icon(self.glyph, 18.0, colors.subtext))
-            .child(field);
+            .shrink();
         if self.mobile {
-            return shell.w_full();
+            bar
+        } else {
+            bar.max_w(SEARCH_WIDTH)
         }
-        shell
-            .child(keycap(colors, false, "/").tip("Press / to focus search."))
-            .w(SEARCH_WIDTH)
-            .max_w(SEARCH_WIDTH)
     }
 }
 
@@ -245,6 +244,7 @@ impl<'a, S: 'static> LabelledField<'a, S> {
     reason = "an input is its style, text, key, names, rim, and accessor"
 )]
 pub fn line_input<S: 'static, F>(
+    kit: &kit::Kit,
     style: Style,
     edit: &TextEdit,
     key: impl Into<String>,
@@ -257,27 +257,32 @@ where
     F: for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static,
 {
     let colors = style.colors;
+    let mut hint_kit = kit.clone();
+    hint_kit.c.text_faint = placeholder_color(style.theme);
+    let input = kit::TextInput::new(edit)
+        .label(label)
+        .placeholder(placeholder)
+        .text_style(text_style(14.0, 400.0))
+        .width(None)
+        .plain()
+        .reveal_caret_on_focus(true)
+        .on_edit(access)
+        .build(&hint_kit)
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0);
     row()
+        .key(key)
         .w_full()
         .min_w(0.0)
         .h(BUTTON_HEIGHT)
         .items_center()
         .pad_x(Space::RELATED)
+        .pl(Space::INLINE.px())
+        .pr(Space::INLINE.px())
         .gap_by(Space::GROUP)
         .rounded(Rounding::Control)
         .fill(colors.surface0)
         .rim(rim)
-        .child(
-            text_input(edit, text_style(14.0, 400.0))
-                .key(key)
-                .label(label)
-                .single_line()
-                .grow(1.0)
-                .min_w(0.0)
-                .color(colors.text)
-                .placeholder(placeholder, placeholder_color(style.theme))
-                .caret(colors.text, alpha(colors.mauve, 0.3))
-                .reveal_caret_on_focus(true)
-                .on_edit(access),
-        )
+        .child(input)
 }
