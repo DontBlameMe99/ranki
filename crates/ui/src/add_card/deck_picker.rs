@@ -106,7 +106,13 @@ pub(super) fn deck_overlay(
         height: theme::BUTTON_HEIGHT,
         radius: Rounding::Control.px(),
     });
-    deck_combo(state, &options, hues, None).build_overlay(&row_kit, layer);
+    let mut overlay: Vec<El> = Vec::new();
+    deck_combo(state, &options, hues, None)
+        .build_overlay(&row_kit, &mut overlay);
+    if state.animations() {
+        overlay = overlay.into_iter().map(El::animated_changes).collect();
+    }
+    layer.append(&mut overlay);
 }
 
 fn deck_button(state: &AppState) -> El {
