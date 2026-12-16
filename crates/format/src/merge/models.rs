@@ -8,6 +8,8 @@ use std::rc::Rc;
 use ranki_model::NoteKind;
 use ranki_model::NoteModel;
 use ranki_model::StockModelKind;
+use ranki_model::stock::STOCK_LATEX_POST;
+use ranki_model::stock::STOCK_LATEX_PRE;
 use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
@@ -25,6 +27,7 @@ use super::ords::merge_model_ords;
 use super::ords::record_template_blobs;
 use super::raw_stamps;
 use super::should_update;
+use crate::UpdateCondition;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct SchemaKey {
@@ -228,6 +231,41 @@ fn same_stock_identity(left: &ModelIdentity, right: &ModelIdentity) -> bool {
         && left.ascii_fields == right.ascii_fields
 }
 
+fn is_pristine_stock(model: &NoteModel) -> bool {
+    let Some(kind) = StockModelKind::of(model) else {
+        return false;
+    };
+    let stock = kind.definition();
+    model.name.eq_ignore_ascii_case(stock.name.as_str())
+        && model.kind == stock.kind
+        && model.css == stock.css
+        && model.fields == stock.fields
+        && model.templates == stock.templates
+        && model.sort_field_index == stock.sort_field_index
+        && model.field_tags == stock.field_tags
+        && model.template_ordinals == stock.template_ordinals
+        && model.original_stock_kind == stock.original_stock_kind
+        && stock_latex_intact(model)
+}
+fn stock_latex_intact(model: &NoteModel) -> bool {
+    let Some(raw) = model.raw_json.as_deref() else {
+        return true;
+    };
+    let Ok(raw) = serde_json::from_str::<Value>(raw) else {
+        return false;
+    };
+    [
+        ("latexPre", STOCK_LATEX_PRE),
+        ("latexPost", STOCK_LATEX_POST),
+    ]
+    .into_iter()
+    .all(|(key, expected)| match raw.get(key) {
+        None | Some(Value::Null) => true,
+        Some(Value::String(text)) => text.as_str() == expected,
+        Some(_) => false,
+    })
+}
+
 fn find_model_match(
     index: &ModelIndex,
     identities: &[ModelIdentity],
@@ -331,10 +369,12 @@ fn merge_matching_model(
 ) -> Result<(), FormatError> {
     let target_id = destination[position].id;
     let _ = mapping.insert(source.id, target_id);
+    let stock_match =
+        same_stock_identity(&identities[position], source_identity);
     let compatible = templates_match(&destination[position], source)
         && (identities[position].schema == source_identity.schema
             || same_names_identity(&identities[position], source_identity)
-            || same_stock_identity(&identities[position], source_identity));
+            || stock_match);
     let kind_conflict = destination[position].kind != source.kind;
     if kind_conflict || (!compatible && !state.options.merge_notetypes) {
         let id = insert_new_model(
@@ -364,7 +404,16 @@ fn merge_matching_model(
         accepted,
     );
     let (template_map, committed) = if compatible {
-        if will_update {
+        let foreign_stock = stock_match
+            && source.id != target_id
+            && identities[position].original_id != Some(original);
+        let pristine_stock = stock_match
+            && identities[position].original_id.is_none()
+            && is_pristine_stock(&destination[position]);
+        let adopt = will_update
+            || ((foreign_stock || pristine_stock)
+                && state.options.update_notetypes != UpdateCondition::Never);
+        if adopt {
             let mut updated = source.clone();
             updated.id = target_id;
             updated.name.clone_from(&destination[position].name);

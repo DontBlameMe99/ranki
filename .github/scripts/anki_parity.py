@@ -1056,10 +1056,66 @@ def filter_note_types(snapshot, names):
     return result
 
 
+def canonicalize_cloned_note_types(snapshot):
+    """Fold a clone-only note type group onto its bare name.
+
+    Anki clones a conflicting stock-named type as Basic+ and points the
+    notes at the clone. Ranki merges the incoming type into Basic instead.
+    When a side's notes reference exactly one + variant and never the bare
+    name, rename that variant to the bare name and drop the bare entry, so
+    content still compares exactly under the bare name. Groups whose notes
+    reference the bare name or several variants keep their exact names.
+    """
+    note_types = snapshot.get("note_types")
+    notes = snapshot.get("notes")
+    if not isinstance(note_types, dict) or not isinstance(notes, dict):
+        return snapshot
+    referenced = {note.get("note_type") for note in notes.values()
+                  if isinstance(note, dict)}
+    variants = {}
+    for name in note_types:
+        if isinstance(name, str):
+            base = name.rstrip("+")
+            if base and base != name:
+                variants.setdefault(base, set()).add(name)
+    rewrite = {}
+    for base, present in variants.items():
+        if base not in note_types or base in referenced:
+            continue
+        used = {name for name in referenced
+                if isinstance(name, str) and name != base
+                and name.rstrip("+") == base}
+        if len(used) == 1:
+            variant = next(iter(used))
+            if variant in present:
+                rewrite[variant] = base
+    if not rewrite:
+        return snapshot
+    result = dict(snapshot)
+    result["notes"] = {
+        guid: ({**note, "note_type": rewrite[note["note_type"]]}
+               if isinstance(note, dict) and note.get("note_type") in rewrite
+               else note)
+        for guid, note in notes.items()}
+    dropped = set(rewrite.values())
+    canonical_types = {}
+    for name, entry in note_types.items():
+        if name in dropped:
+            continue
+        canonical = rewrite.get(name, name)
+        if canonical != name and isinstance(entry, dict) and "name" in entry:
+            entry = {**entry, "name": canonical}
+        canonical_types[canonical] = entry
+    result["note_types"] = canonical_types
+    return result
+
+
 def diff_snapshots(left, right, label):
     names = referenced_note_types(left, right)
-    lfields = dict(flatten(filter_note_types(left, names)))
-    rfields = dict(flatten(filter_note_types(right, names)))
+    lfields = dict(flatten(canonicalize_cloned_note_types(
+        filter_note_types(left, names))))
+    rfields = dict(flatten(canonicalize_cloned_note_types(
+        filter_note_types(right, names))))
     findings = []
     for field in sorted(set(lfields) | set(rfields)):
         a, b = lfields.get(field, MISSING), rfields.get(field, MISSING)

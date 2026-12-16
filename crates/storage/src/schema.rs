@@ -1,6 +1,9 @@
 use ranki_model::DEFAULT_DECK_ID;
 use ranki_model::DEFAULT_MODEL_ID;
+use ranki_model::stock::NORMAL_CSS;
 use ranki_model::stock::ORIGINAL_STOCK_KIND_BASIC;
+use ranki_model::stock::STOCK_LATEX_POST;
+use ranki_model::stock::STOCK_LATEX_PRE;
 use serde_json::Value;
 use serde_json::json;
 
@@ -181,8 +184,8 @@ pub fn default_col(
         "usn": 0,
         "sortf": 0,
         "did": DEFAULT_DECK_ID,
-        "latexPre": "\\documentclass[12pt]{article}\n\\special{papersize=3in,5in}\n\\usepackage[utf8]{inputenc}\n\\pagestyle{empty}\n\\setlength{\\parindent}{0in}\n\\begin{document}\n",
-        "latexPost": "\\end{document}",
+        "latexPre": STOCK_LATEX_PRE,
+        "latexPost": STOCK_LATEX_POST,
         "tmpls": [{
             "name": "Card 1",
             "ord": 0,
@@ -198,7 +201,7 @@ pub fn default_col(
             {"name": "Front", "ord": 0, "sticky": false, "rtl": false, "font": "Arial", "size": 20},
             {"name": "Back", "ord": 1, "sticky": false, "rtl": false, "font": "Arial", "size": 20}
         ],
-        "css": ".card {\n font-family: arial;\n font-size: 20px;\n text-align: center;\n color: black;\n background-color: white;\n}\n",
+        "css": NORMAL_CSS,
         "req": [[0, "any", [0]]],
         "originalStockKind": ORIGINAL_STOCK_KIND_BASIC
     });

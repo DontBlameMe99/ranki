@@ -682,5 +682,119 @@ class UnicaseIndexTest(unittest.TestCase):
                 connection.close()
 
 
+def note_type_entry(name, css="", latex_pre="", templates=None):
+    return {
+        "name": name,
+        "css": css,
+        "latex_pre": latex_pre,
+        "templates": templates if templates is not None else [],
+    }
+
+
+def cloned_snapshot(note_types, references):
+    return {
+        "notes": {guid: {"note_type": name}
+                  for guid, name in references.items()},
+        "note_types": note_types,
+    }
+
+
+class ClonedNoteTypeTest(unittest.TestCase):
+    def test_a_merged_clone_matches_the_bare_type(self):
+        templates = [{"qfmt": "{{Front}}", "afmt": "{{Back}}"}]
+        anki = cloned_snapshot({
+            "Basic": note_type_entry(
+                "Basic", css="builtin", latex_pre="builtin",
+                templates=[{"qfmt": "builtin"}]),
+            "Basic+": note_type_entry(
+                "Basic+", css="incoming", latex_pre="incoming",
+                templates=templates),
+        }, {"guid-one": "Basic+"})
+        ranki = cloned_snapshot({
+            "Basic": note_type_entry(
+                "Basic", css="incoming", latex_pre="incoming",
+                templates=templates),
+        }, {"guid-one": "Basic"})
+        self.assertEqual(
+            harness.diff_snapshots(anki, ranki, "after import"), [])
+        self.assertEqual(anki["notes"]["guid-one"]["note_type"], "Basic+")
+        self.assertEqual(sorted(anki["note_types"]), ["Basic", "Basic+"])
+
+    def test_a_merged_clone_still_reports_a_css_difference(self):
+        templates = [{"qfmt": "{{Front}}", "afmt": "{{Back}}"}]
+        anki = cloned_snapshot({
+            "Basic": note_type_entry("Basic", css="builtin"),
+            "Basic+": note_type_entry(
+                "Basic+", css="incoming", latex_pre="incoming",
+                templates=templates),
+        }, {"guid-one": "Basic+"})
+        ranki = cloned_snapshot({
+            "Basic": note_type_entry(
+                "Basic", css="changed", latex_pre="incoming",
+                templates=templates),
+        }, {"guid-one": "Basic"})
+        findings = harness.diff_snapshots(anki, ranki, "after import")
+        self.assertEqual([item["field"] for item in findings],
+                         ["note_types.Basic.css"])
+        self.assertEqual(findings[0]["left"], "incoming")
+        self.assertEqual(findings[0]["right"], "changed")
+        self.assertFalse(any(item["field"].endswith(".note_type")
+                             for item in findings))
+
+    def test_a_group_with_both_names_referenced_keeps_exact_names(self):
+        def side(clone_css):
+            return cloned_snapshot({
+                "Basic": note_type_entry("Basic", css="builtin"),
+                "Basic+": note_type_entry("Basic+", css=clone_css),
+            }, {"guid-one": "Basic", "guid-two": "Basic+"})
+
+        findings = harness.diff_snapshots(
+            side("incoming"), side("changed"), "after import")
+        self.assertEqual([item["field"] for item in findings],
+                         ["note_types.Basic+.css"])
+
+    def test_both_sides_cloning_compare_exactly(self):
+        def side(css):
+            return cloned_snapshot(
+                {"Basic+": note_type_entry("Basic+", css=css)},
+                {"guid-one": "Basic+"})
+
+        self.assertEqual(harness.diff_snapshots(
+            side("incoming"), side("incoming"), "after import"), [])
+        findings = harness.diff_snapshots(
+            side("incoming"), side("changed"), "after import")
+        self.assertEqual([item["field"] for item in findings],
+                         ["note_types.Basic+.css"])
+
+    def test_a_double_plus_clone_canonicalizes(self):
+        templates = [{"qfmt": "{{Front}}", "afmt": "{{Back}}"}]
+        anki = cloned_snapshot({
+            "Basic": note_type_entry("Basic", css="builtin"),
+            "Basic++": note_type_entry(
+                "Basic++", css="incoming", latex_pre="incoming",
+                templates=templates),
+        }, {"guid-one": "Basic++"})
+        ranki = cloned_snapshot({
+            "Basic": note_type_entry(
+                "Basic", css="incoming", latex_pre="incoming",
+                templates=templates),
+        }, {"guid-one": "Basic"})
+        self.assertEqual(
+            harness.diff_snapshots(anki, ranki, "after import"), [])
+
+    def test_multiple_referenced_variants_keep_exact_names(self):
+        def side(double_css):
+            return cloned_snapshot({
+                "Basic": note_type_entry("Basic", css="builtin"),
+                "Basic+": note_type_entry("Basic+", css="incoming"),
+                "Basic++": note_type_entry("Basic++", css=double_css),
+            }, {"guid-one": "Basic+", "guid-two": "Basic++"})
+
+        findings = harness.diff_snapshots(
+            side("incoming"), side("changed"), "after import")
+        self.assertEqual([item["field"] for item in findings],
+                         ["note_types.Basic++.css"])
+
+
 if __name__ == "__main__":
     unittest.main()
