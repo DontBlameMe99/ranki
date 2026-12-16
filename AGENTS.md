@@ -113,16 +113,6 @@ Never drive Ranki with `ydotool`, `xdotool`, Umbriel input, or any other
 system-wide input tool. Headless runs take scripted input (`--script`) and
 scenes (`--scene`), so no physical or virtual pointer is needed.
 
-## Checks
-
-Run the same checks as CI before finishing UI or storage work:
-
-```bash
-nix develop --command cargo test --workspace --all-targets --no-fail-fast
-nix develop --command cargo clippy --workspace --all-features --all-targets -- -D warnings
-nix develop --command cargo fmt --all -- --check
-```
-
 ## Pull Requests
 
 - Any pull request that changes code must show the result. When the change is
