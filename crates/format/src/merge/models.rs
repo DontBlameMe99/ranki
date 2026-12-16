@@ -8,6 +8,8 @@ use std::rc::Rc;
 use ranki_model::NoteKind;
 use ranki_model::NoteModel;
 use ranki_model::StockModelKind;
+use ranki_model::stock::STOCK_LATEX_POST;
+use ranki_model::stock::STOCK_LATEX_PRE;
 use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
@@ -932,6 +934,24 @@ fn template_config_default(key: &str) -> Value {
     }
 }
 
+fn latex_values(model: &NoteModel, raw: &Value) -> (String, String, bool) {
+    let mut pre = raw_string(raw, "latexPre");
+    let mut post = raw_string(raw, "latexPost");
+    if StockModelKind::of(model).is_some() {
+        if pre.is_empty() {
+            STOCK_LATEX_PRE.clone_into(&mut pre);
+        }
+        if post.is_empty() {
+            STOCK_LATEX_POST.clone_into(&mut post);
+        }
+    }
+    (
+        pre,
+        post,
+        raw_bool(raw, "latexSvg") || raw_bool(raw, "latexsvg"),
+    )
+}
+
 fn model_content_differs(target: &NoteModel, source: &NoteModel) -> bool {
     if target.css != source.css
         || target.kind != source.kind
@@ -962,16 +982,8 @@ fn model_content_differs(target: &NoteModel, source: &NoteModel) -> bool {
     else {
         return false;
     };
-    let target_latex = (
-        raw_string(&target_raw, "latexPre"),
-        raw_string(&target_raw, "latexPost"),
-        raw_bool(&target_raw, "latexSvg") || raw_bool(&target_raw, "latexsvg"),
-    );
-    let source_latex = (
-        raw_string(&source_raw, "latexPre"),
-        raw_string(&source_raw, "latexPost"),
-        raw_bool(&source_raw, "latexSvg") || raw_bool(&source_raw, "latexsvg"),
-    );
+    let target_latex = latex_values(target, &target_raw);
+    let source_latex = latex_values(source, &source_raw);
     if target_latex != source_latex {
         return true;
     }
