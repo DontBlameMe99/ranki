@@ -744,12 +744,8 @@ fn filled_latex(
     key: &str,
     fallback: Option<&str>,
 ) -> Option<String> {
-    match json_string(entry, key) {
-        Some(value) if !value.is_empty() => Some(value),
-        existing => fallback.map(str::to_owned).or(existing),
-    }
+    json_string(entry, key).map_or_else(|| fallback.map(str::to_owned), Some)
 }
-
 // Anki drops _ranki* keys when it rewrites schema 11 JSON, so Ranki preserves them on its side of that layout.
 pub(crate) fn notetype_config_for(model: &NoteModel) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -970,11 +966,8 @@ fn overlay_model(entry: &mut Json, model: &NoteModel) {
             ("latexPre", stock.map_or("", |(pre, _post)| pre)),
             ("latexPost", stock.map_or("", |(_pre, post)| post)),
         ] {
-            let missing_or_empty = object
-                .get(key)
-                .and_then(Json::as_str)
-                .is_none_or(str::is_empty);
-            if missing_or_empty {
+            let missing = object.get(key).is_none_or(Json::is_null);
+            if missing {
                 let _ = object.insert(key.into(), json!(fallback));
             }
         }
@@ -1237,7 +1230,7 @@ mod tests {
     }
 
     #[test]
-    fn stock_models_with_empty_stored_latex_get_defaults() {
+    fn stock_models_with_empty_stored_latex_keep_it() {
         let mut model = StockModelKind::Basic.definition();
         model.id = 43;
         model.raw_json = Some(
@@ -1245,9 +1238,9 @@ mod tests {
                 .to_owned(),
         );
         let json = models_to_json(&[model.clone()]);
-        assert_eq!(json["43"]["latexPre"], json!(STOCK_LATEX_PRE));
-        assert_eq!(json["43"]["latexPost"], json!(STOCK_LATEX_POST));
-        assert!(contains(
+        assert_eq!(json["43"]["latexPre"], json!(""));
+        assert_eq!(json["43"]["latexPost"], json!(""));
+        assert!(!contains(
             &notetype_config_for(&model),
             STOCK_LATEX_PRE.as_bytes()
         ));

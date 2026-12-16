@@ -272,14 +272,10 @@ mod tests {
             StockModelKind::Cloze.definition().css,
             ".card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n.cloze {\n    font-weight: bold;\n    color: blue;\n}\n.nightMode .cloze {\n    color: lightblue;\n}\n"
         );
-        assert!(
-            super::STOCK_LATEX_PRE
-                .starts_with("\\documentclass[12pt]{article}\n")
+        assert_eq!(
+            super::STOCK_LATEX_PRE,
+            "\\documentclass[12pt]{article}\n\\special{papersize=3in,5in}\n\\usepackage[utf8]{inputenc}\n\\usepackage{amssymb,amsmath}\n\\pagestyle{empty}\n\\setlength{\\parindent}{0in}\n\\begin{document}\n"
         );
-        assert!(
-            super::STOCK_LATEX_PRE.contains("\\usepackage{amssymb,amsmath}\n")
-        );
-        assert!(super::STOCK_LATEX_PRE.ends_with("\\begin{document}\n"));
         assert_eq!(super::STOCK_LATEX_POST, "\\end{document}");
     }
 
@@ -287,10 +283,13 @@ mod tests {
     fn image_occlusion_templates_match_anki_builtin() {
         let model = StockModelKind::ImageOcclusion.definition();
         assert_eq!(model.templates.len(), 1);
-        assert!(model.templates[0].question_format.contains(
-            "Error loading image occlusion. Is your Anki version up to date?"
-        ));
-        assert!(model.templates[0].answer_format.contains("Toggle Masks"));
-        assert!(!model.templates[0].answer_format.contains("Toggle masks"));
+        assert_eq!(
+            model.templates[0].question_format,
+            "{{#Header}}<div>{{Header}}</div>{{/Header}}\n<div style=\"display: none\">{{cloze:Occlusion}}</div>\n<div id=\"err\"></div>\n<div id=\"image-occlusion-container\">\n    {{Image}}\n    <canvas id=\"image-occlusion-canvas\"></canvas>\n</div>\n<script>\ntry {\n    anki.imageOcclusion.setup();\n} catch (exc) {\n    document.getElementById(\"err\").innerHTML = `Error loading image occlusion. Is your Anki version up to date?<br><br>${exc}`;\n}\n</script>\n"
+        );
+        assert_eq!(
+            model.templates[0].answer_format,
+            "{{#Header}}<div>{{Header}}</div>{{/Header}}\n<div style=\"display: none\">{{cloze:Occlusion}}</div>\n<div id=\"err\"></div>\n<div id=\"image-occlusion-container\">\n    {{Image}}\n    <canvas id=\"image-occlusion-canvas\"></canvas>\n</div>\n<script>\ntry {\n    anki.imageOcclusion.setup();\n} catch (exc) {\n    document.getElementById(\"err\").innerHTML = `Error loading image occlusion. Is your Anki version up to date?<br><br>${exc}`;\n}\n</script>\n\n<div><button id=\"toggle\">Toggle Masks</button></div>\n{{#Back Extra}}<div>{{Back Extra}}</div>{{/Back Extra}}\n"
+        );
     }
 }

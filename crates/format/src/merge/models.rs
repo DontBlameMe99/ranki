@@ -334,10 +334,12 @@ fn merge_matching_model(
 ) -> Result<(), FormatError> {
     let target_id = destination[position].id;
     let _ = mapping.insert(source.id, target_id);
+    let stock_match =
+        same_stock_identity(&identities[position], source_identity);
     let compatible = templates_match(&destination[position], source)
         && (identities[position].schema == source_identity.schema
             || same_names_identity(&identities[position], source_identity)
-            || same_stock_identity(&identities[position], source_identity));
+            || stock_match);
     let kind_conflict = destination[position].kind != source.kind;
     if kind_conflict || (!compatible && !state.options.merge_notetypes) {
         let id = insert_new_model(
@@ -369,6 +371,7 @@ fn merge_matching_model(
     let (template_map, committed) = if compatible {
         let adopt = will_update
             || (state.options.update_notetypes == UpdateCondition::IfNewer
+                && stock_match
                 && model_content_differs(&destination[position], source));
         if adopt {
             let mut updated = source.clone();
@@ -938,10 +941,12 @@ fn latex_values(model: &NoteModel, raw: &Value) -> (String, String, bool) {
     let mut pre = raw_string(raw, "latexPre");
     let mut post = raw_string(raw, "latexPost");
     if StockModelKind::of(model).is_some() {
-        if pre.is_empty() {
+        let pre_missing = raw.get("latexPre").is_none_or(Value::is_null);
+        let post_missing = raw.get("latexPost").is_none_or(Value::is_null);
+        if pre_missing {
             STOCK_LATEX_PRE.clone_into(&mut pre);
         }
-        if post.is_empty() {
+        if post_missing {
             STOCK_LATEX_POST.clone_into(&mut post);
         }
     }
@@ -1003,8 +1008,6 @@ fn model_content_differs(target: &NoteModel, source: &NoteModel) -> bool {
             "excludeFromSearch",
             "id",
             "preventDeletion",
-            "_rankiOther",
-            "_rankiUnknown",
         ] {
             if entry_value(target_entry, key, field_config_default(key))
                 != entry_value(source_entry, key, field_config_default(key))
@@ -1020,16 +1023,7 @@ fn model_content_differs(target: &NoteModel, source: &NoteModel) -> bool {
             target_templates.and_then(|templates| templates.get(position));
         let source_entry =
             source_templates.and_then(|templates| templates.get(position));
-        for key in [
-            "bqfmt",
-            "bafmt",
-            "did",
-            "bfont",
-            "bsize",
-            "id",
-            "_rankiOther",
-            "_rankiUnknown",
-        ] {
+        for key in ["bqfmt", "bafmt", "did", "bfont", "bsize", "id"] {
             if entry_value(target_entry, key, template_config_default(key))
                 != entry_value(source_entry, key, template_config_default(key))
             {
