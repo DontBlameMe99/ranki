@@ -907,11 +907,67 @@ fn stock_basic_adopts_incoming_content_when_older() {
     );
     drop(connection);
     let (_, second) = fixture.import(&package, "adopt-dest");
-    assert_eq!(second.notetype_outcomes.updated, 1);
-    assert_eq!(second.notetype_outcomes.duplicate, 0);
+    assert_eq!(second.notetype_outcomes.duplicate, 1);
+    assert_eq!(second.notetype_outcomes.updated, 0);
     let connection = Connection::open(fixture.path("adopt-dest")).unwrap();
     let models = col_value(&connection, "models");
     assert_eq!(models.as_object().unwrap().len(), 1);
+}
+
+#[test]
+fn stock_basic_same_id_older_incoming_keeps_local_content() {
+    let fixture = Fixture::new();
+    let decks = entries(&[deck(1, "Default", 1)]);
+    let presets = entries(&[preset(1, "Default", &[1.0, 10.0])]);
+    let mut destination_model = model(1, "Basic", &["Front", "Back"]);
+    customize_model(&mut destination_model, "dest css", 200, "{{Back}}");
+    fixture.collection11(
+        "same-id-dest",
+        entries(&[destination_model]),
+        decks.clone(),
+        presets.clone(),
+        &[],
+        &[],
+        &[],
+    );
+    let mut incoming = model(1, "Basic", &["Front", "Back"]);
+    customize_model(
+        &mut incoming,
+        "sender css",
+        100,
+        "{{FrontSide}}\n\n{{Back}} sender",
+    );
+    let source = fixture.collection11(
+        "same-id-source",
+        entries(&[incoming]),
+        decks,
+        presets,
+        &[note(11, "theirs", 1, 200, "front\u{001f}back")],
+        &[],
+        &[],
+    );
+    let package = fixture.package(&source, "same-id");
+    let (collection, report) = fixture.import(&package, "same-id-dest");
+    assert_eq!(report.notetype_outcomes.duplicate, 1);
+    assert_eq!(report.notetype_outcomes.updated, 0);
+    assert_eq!(report.notetype_outcomes.new, 0);
+    let connection = Connection::open(collection).unwrap();
+    let models = col_value(&connection, "models");
+    assert_eq!(models.as_object().unwrap().len(), 1);
+    let kept = models.get("1").unwrap();
+    assert_eq!(kept.get("css").unwrap(), "dest css");
+    assert_eq!(kept.get("mod").unwrap(), 200);
+    assert_eq!(
+        kept.get("tmpls")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .first()
+            .unwrap()
+            .get("afmt")
+            .unwrap(),
+        "{{Back}}"
+    );
 }
 
 #[test]

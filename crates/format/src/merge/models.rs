@@ -229,6 +229,22 @@ fn same_stock_identity(left: &ModelIdentity, right: &ModelIdentity) -> bool {
         && left.ascii_fields == right.ascii_fields
 }
 
+fn is_pristine_stock(model: &NoteModel) -> bool {
+    let Some(kind) = StockModelKind::of(model) else {
+        return false;
+    };
+    let stock = kind.definition();
+    model.name.eq_ignore_ascii_case(stock.name.as_str())
+        && model.kind == stock.kind
+        && model.css == stock.css
+        && model.fields == stock.fields
+        && model.templates == stock.templates
+        && model.sort_field_index == stock.sort_field_index
+        && model.field_tags == stock.field_tags
+        && model.template_ordinals == stock.template_ordinals
+        && model.original_stock_kind == stock.original_stock_kind
+}
+
 fn find_model_match(
     index: &ModelIndex,
     identities: &[ModelIdentity],
@@ -367,8 +383,14 @@ fn merge_matching_model(
         accepted,
     );
     let (template_map, committed) = if compatible {
+        let foreign_stock = stock_match
+            && source.id != target_id
+            && identities[position].original_id != Some(original);
+        let pristine_stock = stock_match
+            && identities[position].original_id.is_none()
+            && is_pristine_stock(&destination[position]);
         let adopt = will_update
-            || (stock_match
+            || ((foreign_stock || pristine_stock)
                 && state.options.update_notetypes != UpdateCondition::Never);
         if adopt {
             let mut updated = source.clone();
