@@ -8,6 +8,8 @@ use std::rc::Rc;
 use ranki_model::NoteKind;
 use ranki_model::NoteModel;
 use ranki_model::StockModelKind;
+use ranki_model::stock::STOCK_LATEX_POST;
+use ranki_model::stock::STOCK_LATEX_PRE;
 use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
@@ -243,6 +245,25 @@ fn is_pristine_stock(model: &NoteModel) -> bool {
         && model.field_tags == stock.field_tags
         && model.template_ordinals == stock.template_ordinals
         && model.original_stock_kind == stock.original_stock_kind
+        && stock_latex_intact(model)
+}
+fn stock_latex_intact(model: &NoteModel) -> bool {
+    let Some(raw) = model.raw_json.as_deref() else {
+        return true;
+    };
+    let Ok(raw) = serde_json::from_str::<Value>(raw) else {
+        return false;
+    };
+    [
+        ("latexPre", STOCK_LATEX_PRE),
+        ("latexPost", STOCK_LATEX_POST),
+    ]
+    .into_iter()
+    .all(|(key, expected)| match raw.get(key) {
+        None | Some(Value::Null) => true,
+        Some(Value::String(text)) => text.as_str() == expected,
+        Some(_) => false,
+    })
 }
 
 fn find_model_match(

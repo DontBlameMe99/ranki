@@ -17,6 +17,9 @@ use ranki_format::ImportOptions;
 use ranki_format::UpdateCondition;
 use ranki_format::import_apkg_with_options;
 use ranki_model::NoteModel;
+use ranki_model::stock::NORMAL_CSS;
+use ranki_model::stock::STOCK_LATEX_POST;
+use ranki_model::stock::STOCK_LATEX_PRE;
 use rusqlite::Connection;
 use rusqlite::params;
 use serde_json::Value;
@@ -968,6 +971,70 @@ fn stock_basic_same_id_older_incoming_keeps_local_content() {
             .unwrap(),
         "{{Back}}"
     );
+}
+
+#[test]
+fn stock_basic_same_id_older_incoming_keeps_local_latex() {
+    let fixture = Fixture::new();
+    let decks = entries(&[deck(1, "Default", 1)]);
+    let presets = entries(&[preset(1, "Default", &[1.0, 10.0])]);
+    let stock_basic = |modified: i64| {
+        let mut entry = model(1, "Basic", &["Front", "Back"]);
+        let object = entry.as_object_mut().unwrap();
+        let _ = object.insert("mod".to_owned(), json!(modified));
+        let _ = object.insert("css".to_owned(), json!(NORMAL_CSS));
+        let _ = object.insert("originalStockKind".to_owned(), json!(1));
+        let _ = object.insert("latexPre".to_owned(), json!(STOCK_LATEX_PRE));
+        let _ = object.insert("latexPost".to_owned(), json!(STOCK_LATEX_POST));
+        let template = object
+            .get_mut("tmpls")
+            .and_then(Value::as_array_mut)
+            .and_then(|templates| templates.first_mut())
+            .and_then(Value::as_object_mut)
+            .unwrap();
+        let _ = template.insert(
+            "afmt".to_owned(),
+            json!("{{FrontSide}}\n\n<hr id=answer>\n\n{{Back}}"),
+        );
+        entry
+    };
+    let mut destination_model = stock_basic(200);
+    let _ = destination_model
+        .as_object_mut()
+        .unwrap()
+        .insert("latexPre".to_owned(), json!("LOCAL PRE\n"));
+    let _ = destination_model
+        .as_object_mut()
+        .unwrap()
+        .insert("latexPost".to_owned(), json!("LOCAL POST"));
+    fixture.collection11(
+        "latex-dest",
+        entries(&[destination_model]),
+        decks.clone(),
+        presets.clone(),
+        &[],
+        &[],
+        &[],
+    );
+    let source = fixture.collection11(
+        "latex-source",
+        entries(&[stock_basic(100)]),
+        decks,
+        presets,
+        &[note(11, "theirs", 1, 200, "front\u{001f}back")],
+        &[],
+        &[],
+    );
+    let package = fixture.package(&source, "latex");
+    let (collection, report) = fixture.import(&package, "latex-dest");
+    assert_eq!(report.notetype_outcomes.duplicate, 1);
+    assert_eq!(report.notetype_outcomes.updated, 0);
+    let connection = Connection::open(collection).unwrap();
+    let models = col_value(&connection, "models");
+    let kept = models.get("1").unwrap();
+    assert_eq!(kept.get("latexPre").unwrap(), "LOCAL PRE\n");
+    assert_eq!(kept.get("latexPost").unwrap(), "LOCAL POST");
+    assert_eq!(kept.get("mod").unwrap(), 200);
 }
 
 #[test]
