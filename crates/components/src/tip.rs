@@ -1,5 +1,5 @@
 //! Rune anchors a tooltip on the whole box of its element, in the middle of a wide row,
-//! so the app mounts its own anchor at the pointer instead.
+//! so the app mounts its own hover target at the pointer and anchors it below the cursor.
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -54,7 +54,7 @@ fn explain(
         .on_pointer_move_any(|point: PointerEvent, tx: &mut Tx| {
             let at = [
                 (point.window_x - 1.0).max(0.0),
-                (point.window_y + TIP_DROP - 1.0).max(0.0),
+                (point.window_y - 1.0).max(0.0),
             ];
             AT.with(|live| live.set(at));
             tx.live_only();
@@ -69,7 +69,7 @@ pub fn tip_layer() -> El {
         .key("tip")
         .absolute(0.0, 0.0)
         .w(2.0)
-        .h(2.0)
+        .h(TIP_DROP + 2.0)
         .motion(Spring::NONE)
         .live_offset(&at);
     if !pointer::hovers() {
