@@ -247,19 +247,12 @@
               files = "\\.woodpecker/";
             };
 
-            rustfmt = mkHook "rustfmt" "nix build .#checks.${system}.fmt --no-link --print-build-logs";
-            clippy = mkHook "clippy" "nix build .#checks.${system}.clippy --no-link --print-build-logs";
             audit = mkHook "audit" "${pkgs.cargo-audit}/bin/cargo-audit audit";
             deny = mkHook "deny" "${pkgs.writeShellScript "cargo-deny-check" ''
               export PATH="${rustToolchain}/bin:${pkgs.cargo-deny}/bin:$PATH"
               exec ${pkgs.cargo-deny}/bin/cargo-deny check
             ''}";
             tarpaulin = mkHook "tarpaulin" "nix build .#checks.${system}.tarpaulin --no-link --print-build-logs";
-
-            cargo-nextest =
-              mkHook
-              "cargo nextest"
-              "nix build .#checks.${system}.nextest --no-link --print-build-logs";
           };
         };
         binCargoPath = ./crates/bin/Cargo.toml;
