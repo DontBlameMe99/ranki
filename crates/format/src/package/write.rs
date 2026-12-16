@@ -84,7 +84,7 @@ pub fn write_apkg_with_version(
             &mut writer,
             PackageVersion::Legacy1.collection_name(),
             dummy,
-            CompressionMethod::Stored,
+            CompressionMethod::Deflated,
         )?;
     }
     let mut media_mapping = MediaMappingBuilder::new(version);

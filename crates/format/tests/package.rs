@@ -332,6 +332,10 @@ fn schema11_export_has_legacy_envelope_and_referenced_media_only() {
     assert_eq!(zip_bytes(&package, "meta"), vec![0x08, 0x02]);
     assert!(zip_bytes(&package, "collection.anki21").starts_with(b"SQLite"));
     assert!(zip_bytes(&package, "collection.anki2").starts_with(b"SQLite"));
+    assert_eq!(
+        compression(&package, "collection.anki2"),
+        CompressionMethod::Deflated
+    );
     assert_eq!(compression(&package, "0"), CompressionMethod::Stored);
     assert_eq!(
         compression(&package, "collection.anki21"),
@@ -364,6 +368,10 @@ fn schema11_export_has_legacy_envelope_and_referenced_media_only() {
             zip_bytes(&package, "collection.anki21").starts_with(b"SQLite")
         );
         assert!(zip_bytes(&package, "collection.anki2").starts_with(b"SQLite"));
+        assert_eq!(
+            compression(&package, "collection.anki2"),
+            CompressionMethod::Deflated
+        );
         assert_eq!(zip_bytes(&package, "0"), b"image");
         let mapping: serde_json::Value =
             serde_json::from_slice(&zip_bytes(&package, "media")).unwrap();
