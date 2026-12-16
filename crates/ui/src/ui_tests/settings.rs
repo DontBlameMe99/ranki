@@ -1,7 +1,7 @@
-use super::{STEP, create_collection, no_save, seed};
+use super::{Rt, STEP, click_key, create_collection, no_save, seed};
 use crate::{
     SettingsSaver, ThemeChoice,
-    app::{Launch, State},
+    app::{Launch, State, View},
 };
 use ranki_model::Settings;
 use ranki_model::config::apply_ui_settings;
@@ -85,5 +85,58 @@ fn settings_and_the_window_state_survive_a_restart() -> Result<(), String> {
         "the Add Card form keeps the deck it added to"
     );
     drop(dir);
+    Ok(())
+}
+
+fn click_scrolled(rt: &mut Rt, key: &str) -> Result<(), String> {
+    let bottom = rt.state.height - 48.0;
+    for _ in 0..40 {
+        let (_, y) = rt
+            .find(key)
+            .ok_or_else(|| format!("no element with key {key}"))?;
+        if y > 64.0 && y < bottom {
+            break;
+        }
+        let dy = if y >= bottom { -140.0 } else { 140.0 };
+        rt.wheel(rt.state.width * 0.5, rt.state.height * 0.5, dy);
+        rt.frame(0.05);
+    }
+    click_key(rt, key)
+}
+
+#[test]
+fn include_media_switch_saves_the_backup_setting() -> Result<(), String> {
+    let writes: Arc<Mutex<Vec<Settings>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&writes);
+    let saver: SettingsSaver = Arc::new(move |settings| {
+        sink.lock()
+            .map_err(|error| error.to_string())?
+            .push(settings.clone());
+        Ok(())
+    });
+    let mut f = seed(1, saver)?;
+    f.rt.update(|state, tx| state.goto(View::Settings, tx));
+    f.rt.frame(0.0);
+    f.rt.frame(0.5);
+    assert!(!f.rt.state.options.backup.include_media);
+
+    click_scrolled(&mut f.rt, "backup-include-media")?;
+    assert!(f.rt.state.options.backup.include_media);
+    let values = writes.lock().map_err(|error| error.to_string())?;
+    let snapshot = values
+        .last()
+        .cloned()
+        .ok_or_else(|| String::from("no save"))?;
+    assert!(snapshot.backup.include_media);
+    drop(values);
+
+    click_scrolled(&mut f.rt, "backup-include-media")?;
+    assert!(!f.rt.state.options.backup.include_media);
+    let values = writes.lock().map_err(|error| error.to_string())?;
+    let snapshot = values
+        .last()
+        .cloned()
+        .ok_or_else(|| String::from("no save"))?;
+    assert!(!snapshot.backup.include_media);
     Ok(())
 }

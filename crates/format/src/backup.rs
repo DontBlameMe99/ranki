@@ -35,19 +35,22 @@ pub fn latest_backup(data_dir: &Path) -> PathBuf {
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "collection, media, data directory, and retention are separate inputs"
+    reason = "collection, media, data directory, retention, and media choice are separate inputs"
 )]
 pub fn backup(
     collection: &Path,
     media_dir: &Path,
     data_dir: &Path,
     keep: u32,
+    include_media: bool,
 ) -> Result<BackupRun, FormatError> {
     if !collection.is_file() {
         return Ok(BackupRun::Skipped);
     }
     let latest = latest_backup(data_dir);
-    let stamp = collection_stamp(collection).ok();
+    let stamp = collection_stamp(collection)
+        .ok()
+        .map(|value| (value, include_media));
     if latest.is_file()
         && stamp.is_some_and(|value| read_stamp(data_dir) == Some(value))
     {
@@ -57,7 +60,7 @@ pub fn backup(
         .map_err(io_error(format!("cannot create {}", data_dir.display())))?;
     let staging = data_dir.join(STAGING_FILE);
     let options = ExportOptions {
-        with_media: false,
+        with_media: include_media,
         ..ExportOptions::default()
     };
     export_colpkg_with_options(collection, media_dir, &staging, options)?;
@@ -65,8 +68,8 @@ pub fn backup(
     fs::rename(&staging, &latest)
         .map_err(io_error(format!("cannot replace {}", latest.display())))?;
     prune(data_dir, keep)?;
-    if let Some(covered) = stamp {
-        write_stamp(data_dir, covered);
+    if let Some((covered, with_media)) = stamp {
+        write_stamp(data_dir, covered, with_media);
     }
     Ok(BackupRun::Written(latest))
 }
@@ -81,16 +84,21 @@ fn collection_stamp(collection: &Path) -> Result<i64, FormatError> {
         )))
 }
 
-fn read_stamp(data_dir: &Path) -> Option<i64> {
-    fs::read_to_string(data_dir.join(STAMP_FILE))
-        .ok()?
-        .trim()
-        .parse()
-        .ok()
+fn read_stamp(data_dir: &Path) -> Option<(i64, bool)> {
+    let text = fs::read_to_string(data_dir.join(STAMP_FILE)).ok()?;
+    let trimmed = text.trim();
+    let (stamp, include_media) = match trimmed.split_once(':') {
+        Some((stamp, flag)) => (stamp, flag == "true"),
+        None => (trimmed, false),
+    };
+    Some((stamp.parse().ok()?, include_media))
 }
 
-fn write_stamp(data_dir: &Path, stamp: i64) {
-    let _ = fs::write(data_dir.join(STAMP_FILE), stamp.to_string());
+fn write_stamp(data_dir: &Path, stamp: i64, include_media: bool) {
+    let _ = fs::write(
+        data_dir.join(STAMP_FILE),
+        format!("{stamp}:{include_media}"),
+    );
 }
 
 fn rotate(
@@ -221,8 +229,8 @@ mod tests {
         fs::write(latest_backup(root), b"half a package")
             .expect("truncated copy");
 
-        let run =
-            backup(&collection, &media_dir(root), root, 5).expect("backup");
+        let run = backup(&collection, &media_dir(root), root, 5, false)
+            .expect("backup");
 
         assert_eq!(run, BackupRun::Written(latest_backup(root)));
         assert!(
@@ -232,6 +240,40 @@ mod tests {
         let kind = crate::detect_package_kind(&latest_backup(root))
             .expect("read the new copy");
         assert_eq!(kind, crate::PackageKind::Colpkg);
+        assert_eq!(rotated_names(root).len(), 1);
+    }
+
+    #[test]
+    fn include_media_controls_package_media_and_changing_it_rewrites() {
+        let directory = seeded();
+        let root = directory.path();
+        let collection = root.join("collection.anki2");
+        let media = media_dir(root);
+        fs::create_dir_all(&media).expect("create media dir");
+        fs::write(media.join("pic.png"), b"image").expect("media file");
+
+        let run = backup(&collection, &media, root, 5, false).expect("backup");
+        assert_eq!(run, BackupRun::Written(latest_backup(root)));
+        let plain = root.join("plain");
+        crate::import_colpkg(&latest_backup(root), &plain)
+            .expect("extract plain backup");
+        assert!(!plain.join("media").join("pic.png").exists());
+
+        let run = backup(&collection, &media, root, 5, false).expect("backup");
+        assert_eq!(run, BackupRun::Skipped);
+
+        let run = backup(&collection, &media, root, 5, true).expect("backup");
+        assert_eq!(run, BackupRun::Written(latest_backup(root)));
+        let with_media = root.join("with-media");
+        crate::import_colpkg(&latest_backup(root), &with_media)
+            .expect("extract media backup");
+        assert_eq!(
+            fs::read(with_media.join("media").join("pic.png")).expect("media"),
+            b"image"
+        );
+
+        let run = backup(&collection, &media, root, 5, true).expect("backup");
+        assert_eq!(run, BackupRun::Skipped);
         assert_eq!(rotated_names(root).len(), 1);
     }
 }

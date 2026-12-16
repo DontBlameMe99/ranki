@@ -66,7 +66,7 @@ const STUDY_KEYS: &[&str] = &["leech_enabled"];
 const MOVED_STUDY_KEYS: &[&str] =
     &["again", "hard", "good", "easy", "suspend", "bury"];
 
-const BACKUP_KEYS: &[&str] = &["enabled", "keep"];
+const BACKUP_KEYS: &[&str] = &["enabled", "include_media", "keep"];
 
 const DEFAULTS_KEYS: &[&str] = &["rollover", "new_per_day", "reviews_per_day"];
 
