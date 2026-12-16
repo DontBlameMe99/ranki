@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::slice;
 
 use ranki_format::ImportOptions;
+use ranki_format::UpdateCondition;
 use ranki_format::import_apkg_with_options;
 use ranki_model::NoteModel;
 use rusqlite::Connection;
@@ -313,6 +314,19 @@ fn model(id: i64, name: &str, fields: &[&str]) -> Value {
         "css": "",
         "req": [],
     })
+}
+
+fn customize_model(model: &mut Value, css: &str, modified: i64, answer: &str) {
+    let object = model.as_object_mut().unwrap();
+    let _ = object.insert("css".to_owned(), json!(css));
+    let _ = object.insert("mod".to_owned(), json!(modified));
+    let template = object
+        .get_mut("tmpls")
+        .and_then(Value::as_array_mut)
+        .and_then(|templates| templates.first_mut())
+        .and_then(Value::as_object_mut)
+        .unwrap();
+    let _ = template.insert("afmt".to_owned(), json!(answer));
 }
 
 fn deck(id: i64, name: &str, conf: i64) -> Value {
@@ -747,11 +761,25 @@ fn foreign_basic_merges_into_stock_basic() {
     );
     let package = fixture.package(&source, "stock-basic");
     let (collection, report) = fixture.import(&package, "stock-basic-dest");
-    assert_eq!(report.notetype_outcomes.duplicate, 1);
+    assert_eq!(report.notetype_outcomes.updated, 1);
     assert_eq!(report.notetype_outcomes.new, 0);
     let connection = Connection::open(collection).unwrap();
     let models = col_value(&connection, "models");
     assert_eq!(models.as_object().unwrap().len(), 1);
+    let adopted = models.get("1").unwrap();
+    assert_eq!(adopted.get("css").unwrap(), "sender css");
+    assert_eq!(
+        adopted
+            .get("tmpls")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .first()
+            .unwrap()
+            .get("afmt")
+            .unwrap(),
+        "{{FrontSide}}\n\n{{Back}} sender"
+    );
     assert_eq!(
         number(&connection, "SELECT mid FROM notes WHERE guid = 'theirs'"),
         1
@@ -809,6 +837,278 @@ fn foreign_basic_with_extra_field_stays_separate() {
         .collect();
     assert!(names.contains(&"Basic+"), "{names:?}");
     assert_ne!(
+        number(&connection, "SELECT mid FROM notes WHERE guid = 'theirs'"),
+        1
+    );
+}
+#[test]
+fn stock_basic_adopts_incoming_content_when_older() {
+    let fixture = Fixture::new();
+    let decks = entries(&[deck(1, "Default", 1)]);
+    let presets = entries(&[preset(1, "Default", &[1.0, 10.0])]);
+    let mut destination_model = model(1, "Basic", &["Front", "Back"]);
+    customize_model(&mut destination_model, "dest css", 200, "{{Back}}");
+    fixture.collection11(
+        "adopt-dest",
+        entries(&[destination_model]),
+        decks.clone(),
+        presets.clone(),
+        &[],
+        &[],
+        &[],
+    );
+    let mut incoming = model(1_607_392_324_130, "Basic", &["Front", "Back"]);
+    customize_model(
+        &mut incoming,
+        "sender css",
+        100,
+        "{{FrontSide}}\n\n{{Back}} sender",
+    );
+    let source = fixture.collection11(
+        "adopt-source",
+        entries(&[incoming]),
+        decks,
+        presets,
+        &[note(
+            11,
+            "theirs",
+            1_607_392_324_130,
+            200,
+            "front\u{001f}back",
+        )],
+        &[],
+        &[],
+    );
+    let package = fixture.package(&source, "adopt");
+    let (collection, report) = fixture.import(&package, "adopt-dest");
+    assert_eq!(report.notetype_outcomes.updated, 1);
+    assert_eq!(report.notetype_outcomes.new, 0);
+    let connection = Connection::open(collection).unwrap();
+    let models = col_value(&connection, "models");
+    assert_eq!(models.as_object().unwrap().len(), 1);
+    let adopted = models.get("1").unwrap();
+    assert_eq!(adopted.get("name").unwrap(), "Basic");
+    assert_eq!(adopted.get("css").unwrap(), "sender css");
+    let template = adopted
+        .get("tmpls")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .first()
+        .unwrap();
+    assert_eq!(template.get("qfmt").unwrap(), "{{Front}}");
+    assert_eq!(
+        template.get("afmt").unwrap(),
+        "{{FrontSide}}\n\n{{Back}} sender"
+    );
+    assert_eq!(
+        number(&connection, "SELECT mid FROM notes WHERE guid = 'theirs'"),
+        1
+    );
+    drop(connection);
+    let (_, second) = fixture.import(&package, "adopt-dest");
+    assert_eq!(second.notetype_outcomes.duplicate, 1);
+    assert_eq!(second.notetype_outcomes.updated, 0);
+    let connection = Connection::open(fixture.path("adopt-dest")).unwrap();
+    let models = col_value(&connection, "models");
+    assert_eq!(models.as_object().unwrap().len(), 1);
+}
+
+#[test]
+fn stock_basic_keeps_destination_content_when_update_never() {
+    let fixture = Fixture::new();
+    let decks = entries(&[deck(1, "Default", 1)]);
+    let presets = entries(&[preset(1, "Default", &[1.0, 10.0])]);
+    let mut destination_model = model(1, "Basic", &["Front", "Back"]);
+    customize_model(&mut destination_model, "dest css", 200, "{{Back}}");
+    fixture.collection11(
+        "never-dest",
+        entries(&[destination_model]),
+        decks.clone(),
+        presets.clone(),
+        &[],
+        &[],
+        &[],
+    );
+    let mut incoming = model(1_607_392_324_130, "Basic", &["Front", "Back"]);
+    customize_model(
+        &mut incoming,
+        "sender css",
+        100,
+        "{{FrontSide}}\n\n{{Back}} sender",
+    );
+    let source = fixture.collection11(
+        "never-source",
+        entries(&[incoming]),
+        decks,
+        presets,
+        &[note(
+            11,
+            "theirs",
+            1_607_392_324_130,
+            200,
+            "front\u{001f}back",
+        )],
+        &[],
+        &[],
+    );
+    let package = fixture.package(&source, "never");
+    let (collection, report) = fixture.import_with(
+        &package,
+        "never-dest",
+        ImportOptions {
+            update_notetypes: UpdateCondition::Never,
+            ..ImportOptions::default()
+        },
+    );
+    assert_eq!(report.notetype_outcomes.duplicate, 1);
+    assert_eq!(report.notetype_outcomes.updated, 0);
+    assert_eq!(report.notetype_outcomes.new, 0);
+    let connection = Connection::open(collection).unwrap();
+    let models = col_value(&connection, "models");
+    assert_eq!(models.as_object().unwrap().len(), 1);
+    let kept = models.get("1").unwrap();
+    assert_eq!(kept.get("css").unwrap(), "dest css");
+    assert_eq!(
+        kept.get("tmpls")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .first()
+            .unwrap()
+            .get("afmt")
+            .unwrap(),
+        "{{Back}}"
+    );
+    assert_eq!(
+        number(&connection, "SELECT mid FROM notes WHERE guid = 'theirs'"),
+        1
+    );
+}
+
+#[test]
+fn stock_basic_with_extra_field_clones_and_keeps_destination() {
+    let fixture = Fixture::new();
+    let decks = entries(&[deck(1, "Default", 1)]);
+    let presets = entries(&[preset(1, "Default", &[1.0, 10.0])]);
+    let mut destination_model = model(1, "Basic", &["Front", "Back"]);
+    customize_model(&mut destination_model, "dest css", 200, "{{Back}}");
+    fixture.collection11(
+        "extra-field-dest",
+        entries(&[destination_model]),
+        decks.clone(),
+        presets.clone(),
+        &[],
+        &[],
+        &[],
+    );
+    let mut incoming =
+        model(1_607_392_324_130, "Basic", &["Front", "Back", "Extra"]);
+    customize_model(
+        &mut incoming,
+        "sender css",
+        100,
+        "{{FrontSide}}\n\n{{Back}} sender",
+    );
+    let source = fixture.collection11(
+        "extra-field-source",
+        entries(&[incoming]),
+        decks,
+        presets,
+        &[note(
+            11,
+            "theirs",
+            1_607_392_324_130,
+            200,
+            "front\u{001f}back\u{001f}extra",
+        )],
+        &[],
+        &[],
+    );
+    let package = fixture.package(&source, "extra-field");
+    let (collection, report) = fixture.import(&package, "extra-field-dest");
+    assert_eq!(report.notetype_outcomes.new, 1);
+    let connection = Connection::open(collection).unwrap();
+    let models = col_value(&connection, "models");
+    assert_eq!(models.as_object().unwrap().len(), 2);
+    let destination = models.get("1").unwrap();
+    assert_eq!(destination.get("name").unwrap(), "Basic");
+    assert_eq!(destination.get("css").unwrap(), "dest css");
+    let destination_fields: Vec<&str> = destination
+        .get("flds")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|field| field.get("name").unwrap().as_str().unwrap())
+        .collect();
+    assert_eq!(destination_fields, ["Front", "Back"]);
+    let clone_id = models
+        .as_object()
+        .unwrap()
+        .iter()
+        .find(|(_, model)| model.get("name").unwrap() == "Basic+")
+        .map(|(id, _)| id.parse::<i64>().unwrap())
+        .unwrap();
+    let clone = models.get(&clone_id.to_string()).unwrap();
+    assert_eq!(clone.get("css").unwrap(), "sender css");
+    let clone_fields: Vec<&str> = clone
+        .get("flds")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|field| field.get("name").unwrap().as_str().unwrap())
+        .collect();
+    assert_eq!(clone_fields, ["Front", "Back", "Extra"]);
+    assert_eq!(
+        number(&connection, "SELECT mid FROM notes WHERE guid = 'theirs'"),
+        clone_id
+    );
+}
+
+#[test]
+fn byte_identical_stock_basic_creates_no_clone() {
+    let fixture = Fixture::new();
+    let decks = entries(&[deck(1, "Default", 1)]);
+    let presets = entries(&[preset(1, "Default", &[1.0, 10.0])]);
+    let mut destination_model = model(1, "Basic", &["Front", "Back"]);
+    customize_model(&mut destination_model, "", 200, "{{Back}}");
+    fixture.collection11(
+        "identical-dest",
+        entries(&[destination_model]),
+        decks.clone(),
+        presets.clone(),
+        &[],
+        &[],
+        &[],
+    );
+    let mut incoming = model(1_607_392_324_130, "Basic", &["Front", "Back"]);
+    customize_model(&mut incoming, "", 100, "{{Back}}");
+    let source = fixture.collection11(
+        "identical-source",
+        entries(&[incoming]),
+        decks,
+        presets,
+        &[note(
+            11,
+            "theirs",
+            1_607_392_324_130,
+            200,
+            "front\u{001f}back",
+        )],
+        &[],
+        &[],
+    );
+    let package = fixture.package(&source, "identical");
+    let (collection, report) = fixture.import(&package, "identical-dest");
+    assert_eq!(report.notetype_outcomes.duplicate, 1);
+    assert_eq!(report.notetype_outcomes.new, 0);
+    assert_eq!(report.notetype_outcomes.updated, 0);
+    let connection = Connection::open(collection).unwrap();
+    let models = col_value(&connection, "models");
+    assert_eq!(models.as_object().unwrap().len(), 1);
+    assert_eq!(
         number(&connection, "SELECT mid FROM notes WHERE guid = 'theirs'"),
         1
     );
