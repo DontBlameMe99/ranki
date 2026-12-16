@@ -310,7 +310,7 @@ impl<S: 'static> Modal<S> {
             let tailwrap = col()
                 .gap_by(Space::GROUP)
                 .children(tail)
-                .margin_t(Space::GROUP);
+                .margin_t(Space::SECTION);
             card_items.push(tailwrap);
         }
         let card_body =
