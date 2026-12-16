@@ -28,9 +28,12 @@ use ranki_model::NoteKind;
 use ranki_model::NoteModel;
 use ranki_model::RevLog;
 use ranki_model::RevLogKind;
+use ranki_model::StockModelKind;
 use ranki_model::StoreError;
 use ranki_model::decode_hex;
 use ranki_model::encode_hex;
+use ranki_model::stock::STOCK_LATEX_POST;
+use ranki_model::stock::STOCK_LATEX_PRE;
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
 use rusqlite::Result as SqlResult;
@@ -732,6 +735,21 @@ fn put_reqs(bytes: &mut Vec<u8>, model: &NoteModel) {
     }
 }
 
+fn stock_latex(model: &NoteModel) -> Option<(&'static str, &'static str)> {
+    StockModelKind::of(model).map(|_| (STOCK_LATEX_PRE, STOCK_LATEX_POST))
+}
+
+fn filled_latex(
+    entry: &Json,
+    key: &str,
+    fallback: Option<&str>,
+) -> Option<String> {
+    match json_string(entry, key) {
+        Some(value) if !value.is_empty() => Some(value),
+        existing => fallback.map(str::to_owned).or(existing),
+    }
+}
+
 // Anki drops _ranki* keys when it rewrites schema 11 JSON, so Ranki preserves them on its side of that layout.
 pub(crate) fn notetype_config_for(model: &NoteModel) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -743,8 +761,17 @@ pub(crate) fn notetype_config_for(model: &NoteModel) -> Vec<u8> {
     anki::put_varint(&mut bytes, 2, u64::from(model.sort_field_index));
     anki::put_bytes(&mut bytes, 3, model.css.as_bytes());
     if let Some(entry) = parsed_raw_entry(model) {
-        put_string(&mut bytes, 5, json_string(&entry, "latexPre"));
-        put_string(&mut bytes, 6, json_string(&entry, "latexPost"));
+        let stock = stock_latex(model);
+        put_string(
+            &mut bytes,
+            5,
+            filled_latex(&entry, "latexPre", stock.map(|value| value.0)),
+        );
+        put_string(
+            &mut bytes,
+            6,
+            filled_latex(&entry, "latexPost", stock.map(|value| value.1)),
+        );
         if json_bool(&entry, "latexSvg") || json_bool(&entry, "latexsvg") {
             anki::put_varint(&mut bytes, 7, 1);
         }
@@ -755,8 +782,14 @@ pub(crate) fn notetype_config_for(model: &NoteModel) -> Vec<u8> {
         if let Some(original) = json_u64(&entry, "originalId") {
             anki::put_varint(&mut bytes, 10, original);
         }
-    } else if let Some(stock) = model.original_stock_kind {
-        anki::put_varint(&mut bytes, 9, u64::try_from(stock).unwrap_or(0));
+    } else {
+        if let Some((pre, post)) = stock_latex(model) {
+            put_string(&mut bytes, 5, Some(pre.to_owned()));
+            put_string(&mut bytes, 6, Some(post.to_owned()));
+        }
+        if let Some(stock) = model.original_stock_kind {
+            anki::put_varint(&mut bytes, 9, u64::try_from(stock).unwrap_or(0));
+        }
     }
     if let Some(raw) = &model.raw_config {
         if !raw.is_empty() {
@@ -904,8 +937,8 @@ fn model_entry(model: &NoteModel) -> Json {
         "flds": fields,
         "tmpls": templates,
         "css": model.css,
-        "latexPre": "",
-        "latexPost": "\\end{document}",
+        "latexPre": stock_latex(model).map_or("", |(pre, _post)| pre),
+        "latexPost": stock_latex(model).map_or("\\end{document}", |(_pre, post)| post),
         "latexsvg": false,
         "req": [],
     })
@@ -932,8 +965,19 @@ fn overlay_model(entry: &mut Json, model: &NoteModel) {
         let _ = object.insert("css".into(), json!(model.css));
         let _ = object.entry("mod").or_insert(json!(0));
         let _ = object.entry("usn").or_insert(json!(0));
-        let _ = object.entry("latexPre").or_insert(json!(""));
-        let _ = object.entry("latexPost").or_insert(json!(""));
+        let stock = stock_latex(model);
+        for (key, fallback) in [
+            ("latexPre", stock.map_or("", |(pre, _post)| pre)),
+            ("latexPost", stock.map_or("", |(_pre, post)| post)),
+        ] {
+            let missing_or_empty = object
+                .get(key)
+                .and_then(Json::as_str)
+                .is_none_or(str::is_empty);
+            if missing_or_empty {
+                let _ = object.insert(key.into(), json!(fallback));
+            }
+        }
         let _ = object.entry("req").or_insert(json!([]));
         if let Some(kind) = model.original_stock_kind {
             let _ = object.insert("originalStockKind".into(), json!(kind));
@@ -1175,5 +1219,56 @@ mod tests {
             &template_config_for(&restored[0], 0, "q", "a"),
             b"template-other"
         ));
+    }
+
+    #[test]
+    fn stock_models_get_default_latex_in_json_and_proto() {
+        for kind in StockModelKind::ALL {
+            let mut model = kind.definition();
+            model.id = 42;
+            let json = models_to_json(&[model.clone()]);
+            let entry = &json["42"];
+            assert_eq!(entry["latexPre"], json!(STOCK_LATEX_PRE), "{kind:?}");
+            assert_eq!(entry["latexPost"], json!(STOCK_LATEX_POST), "{kind:?}");
+            let proto = notetype_config_for(&model);
+            assert!(contains(&proto, STOCK_LATEX_PRE.as_bytes()), "{kind:?}");
+            assert!(contains(&proto, STOCK_LATEX_POST.as_bytes()), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn stock_models_with_empty_stored_latex_get_defaults() {
+        let mut model = StockModelKind::Basic.definition();
+        model.id = 43;
+        model.raw_json = Some(
+            r#"{"id":43,"name":"Basic","type":0,"css":"","latexPre":"","latexPost":"","flds":[],"tmpls":[]}"#
+                .to_owned(),
+        );
+        let json = models_to_json(&[model.clone()]);
+        assert_eq!(json["43"]["latexPre"], json!(STOCK_LATEX_PRE));
+        assert_eq!(json["43"]["latexPost"], json!(STOCK_LATEX_POST));
+        assert!(contains(
+            &notetype_config_for(&model),
+            STOCK_LATEX_PRE.as_bytes()
+        ));
+    }
+
+    #[test]
+    fn custom_latex_round_trips_unchanged() {
+        let mut model = StockModelKind::Basic.definition();
+        model.id = 44;
+        model.name = "Custom".to_owned();
+        model.original_stock_kind = None;
+        model.raw_json = Some(
+            r#"{"id":44,"name":"Custom","type":0,"css":"","latexPre":"CUSTOMPRE\n","latexPost":"CUSTOMPOST","flds":[],"tmpls":[]}"#
+                .to_owned(),
+        );
+        let json = models_to_json(&[model.clone()]);
+        assert_eq!(json["44"]["latexPre"], json!("CUSTOMPRE\n"));
+        assert_eq!(json["44"]["latexPost"], json!("CUSTOMPOST"));
+        let proto = notetype_config_for(&model);
+        assert!(contains(&proto, b"CUSTOMPRE\n"));
+        assert!(contains(&proto, b"CUSTOMPOST"));
+        assert!(!contains(&proto, STOCK_LATEX_PRE.as_bytes()));
     }
 }

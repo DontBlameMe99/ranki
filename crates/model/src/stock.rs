@@ -9,11 +9,13 @@ pub const ORIGINAL_STOCK_KIND_BASIC_TYPING: i32 = 4;
 pub const ORIGINAL_STOCK_KIND_CLOZE: i32 = 5;
 pub const ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION: i32 = 6;
 
-const NORMAL_CSS: &str = ".card {\n    font-family: arial;\n    font-size: 20px;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n";
+pub const NORMAL_CSS: &str = ".card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n";
+pub const STOCK_LATEX_PRE: &str = "\\documentclass[12pt]{article}\n\\special{papersize=3in,5in}\n\\usepackage[utf8]{inputenc}\n\\usepackage{amssymb,amsmath}\n\\pagestyle{empty}\n\\setlength{\\parindent}{0in}\n\\begin{document}\n";
+pub const STOCK_LATEX_POST: &str = "\\end{document}";
 const CLOZE_CSS: &str = ".cloze {\n    font-weight: bold;\n    color: blue;\n}\n.nightMode .cloze {\n    color: lightblue;\n}\n";
 const IMAGE_OCCLUSION_CSS: &str = "#image-occlusion-canvas {\n    --inactive-shape-color: #ffeba2;\n    --active-shape-color: #ff8e8e;\n    --inactive-shape-border: 1px #212121;\n    --active-shape-border: 1px #212121;\n    --highlight-shape-color: #ff8e8e00;\n    --highlight-shape-border: 1px #ff8e8e;\n}\n\n.card {\n    font-family: arial;\n    font-size: 20px;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n";
-const IMAGE_OCCLUSION_QFMT: &str = "{{#Header}}<div>{{Header}}</div>{{/Header}}\n<div style=\"display: none\">{{cloze:Occlusion}}</div>\n<div id=\"err\"></div>\n<div id=\"image-occlusion-container\">\n    {{Image}}\n    <canvas id=\"image-occlusion-canvas\"></canvas>\n</div>\n<script>\ntry { anki.imageOcclusion.setup(); }\ncatch (exc) { document.getElementById(\"err\").innerHTML = `<error><br><br>${exc}`; }\n</script>\n";
-const IMAGE_OCCLUSION_AFMT: &str = "{{#Header}}<div>{{Header}}</div>{{/Header}}\n<div style=\"display: none\">{{cloze:Occlusion}}</div>\n<div id=\"err\"></div>\n<div id=\"image-occlusion-container\">\n    {{Image}}\n    <canvas id=\"image-occlusion-canvas\"></canvas>\n</div>\n<script>\ntry { anki.imageOcclusion.setup(); }\ncatch (exc) { document.getElementById(\"err\").innerHTML = `<error><br><br>${exc}`; }\n</script>\n\n<div><button id=\"toggle\">Toggle masks</button></div>\n{{#Back Extra}}<div>{{Back Extra}}</div>{{/Back Extra}}\n";
+const IMAGE_OCCLUSION_QFMT: &str = "{{#Header}}<div>{{Header}}</div>{{/Header}}\n<div style=\"display: none\">{{cloze:Occlusion}}</div>\n<div id=\"err\"></div>\n<div id=\"image-occlusion-container\">\n    {{Image}}\n    <canvas id=\"image-occlusion-canvas\"></canvas>\n</div>\n<script>\ntry {\n    anki.imageOcclusion.setup();\n} catch (exc) {\n    document.getElementById(\"err\").innerHTML = `Error loading image occlusion. Is your Anki version up to date?<br><br>${exc}`;\n}\n</script>\n";
+const IMAGE_OCCLUSION_AFMT: &str = "{{#Header}}<div>{{Header}}</div>{{/Header}}\n<div style=\"display: none\">{{cloze:Occlusion}}</div>\n<div id=\"err\"></div>\n<div id=\"image-occlusion-container\">\n    {{Image}}\n    <canvas id=\"image-occlusion-canvas\"></canvas>\n</div>\n<script>\ntry {\n    anki.imageOcclusion.setup();\n} catch (exc) {\n    document.getElementById(\"err\").innerHTML = `Error loading image occlusion. Is your Anki version up to date?<br><br>${exc}`;\n}\n</script>\n\n<div><button id=\"toggle\">Toggle Masks</button></div>\n{{#Back Extra}}<div>{{Back Extra}}</div>{{/Back Extra}}\n";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StockModelKind {
@@ -182,7 +184,7 @@ fn basic_typing() -> NoteModel {
         0,
         "Card 1",
         "{{Front}}\n\n{{type:Back}}",
-        "{{FrontSide}}\n\n<hr id=answer>\n\n{{type:Back}}",
+        "{{Front}}\n\n<hr id=answer>\n\n{{type:Back}}",
     ));
     model
 }
@@ -240,4 +242,55 @@ fn image_occlusion() -> NoteModel {
 #[must_use]
 pub fn stock_models() -> Vec<NoteModel> {
     StockModelKind::ALL.map(StockModelKind::definition).to_vec()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StockModelKind;
+
+    #[test]
+    fn typing_answer_uses_front_not_front_side() {
+        let model = StockModelKind::BasicTyping.definition();
+        assert_eq!(model.templates.len(), 1);
+        assert_eq!(
+            model.templates[0].question_format,
+            "{{Front}}\n\n{{type:Back}}"
+        );
+        assert_eq!(
+            model.templates[0].answer_format,
+            "{{Front}}\n\n<hr id=answer>\n\n{{type:Back}}"
+        );
+    }
+
+    #[test]
+    fn stock_css_and_latex_match_anki_builtins() {
+        assert_eq!(
+            StockModelKind::Basic.definition().css,
+            ".card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n"
+        );
+        assert_eq!(
+            StockModelKind::Cloze.definition().css,
+            ".card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n.cloze {\n    font-weight: bold;\n    color: blue;\n}\n.nightMode .cloze {\n    color: lightblue;\n}\n"
+        );
+        assert!(
+            super::STOCK_LATEX_PRE
+                .starts_with("\\documentclass[12pt]{article}\n")
+        );
+        assert!(
+            super::STOCK_LATEX_PRE.contains("\\usepackage{amssymb,amsmath}\n")
+        );
+        assert!(super::STOCK_LATEX_PRE.ends_with("\\begin{document}\n"));
+        assert_eq!(super::STOCK_LATEX_POST, "\\end{document}");
+    }
+
+    #[test]
+    fn image_occlusion_templates_match_anki_builtin() {
+        let model = StockModelKind::ImageOcclusion.definition();
+        assert_eq!(model.templates.len(), 1);
+        assert!(model.templates[0].question_format.contains(
+            "Error loading image occlusion. Is your Anki version up to date?"
+        ));
+        assert!(model.templates[0].answer_format.contains("Toggle Masks"));
+        assert!(!model.templates[0].answer_format.contains("Toggle masks"));
+    }
 }
