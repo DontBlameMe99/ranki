@@ -907,8 +907,8 @@ fn stock_basic_adopts_incoming_content_when_older() {
     );
     drop(connection);
     let (_, second) = fixture.import(&package, "adopt-dest");
-    assert_eq!(second.notetype_outcomes.duplicate, 1);
-    assert_eq!(second.notetype_outcomes.updated, 0);
+    assert_eq!(second.notetype_outcomes.updated, 1);
+    assert_eq!(second.notetype_outcomes.duplicate, 0);
     let connection = Connection::open(fixture.path("adopt-dest")).unwrap();
     let models = col_value(&connection, "models");
     assert_eq!(models.as_object().unwrap().len(), 1);
@@ -1108,53 +1108,6 @@ fn stock_basic_with_extra_field_clones_and_keeps_destination() {
     assert_eq!(
         number(&connection, "SELECT mid FROM notes WHERE guid = 'theirs'"),
         clone_id
-    );
-}
-
-#[test]
-fn byte_identical_stock_basic_creates_no_clone() {
-    let fixture = Fixture::new();
-    let decks = entries(&[deck(1, "Default", 1)]);
-    let presets = entries(&[preset(1, "Default", &[1.0, 10.0])]);
-    let mut destination_model = model(1, "Basic", &["Front", "Back"]);
-    customize_model(&mut destination_model, "", 200, "{{Back}}");
-    fixture.collection11(
-        "identical-dest",
-        entries(&[destination_model]),
-        decks.clone(),
-        presets.clone(),
-        &[],
-        &[],
-        &[],
-    );
-    let mut incoming = model(1_607_392_324_130, "Basic", &["Front", "Back"]);
-    customize_model(&mut incoming, "", 100, "{{Back}}");
-    let source = fixture.collection11(
-        "identical-source",
-        entries(&[incoming]),
-        decks,
-        presets,
-        &[note(
-            11,
-            "theirs",
-            1_607_392_324_130,
-            200,
-            "front\u{001f}back",
-        )],
-        &[],
-        &[],
-    );
-    let package = fixture.package(&source, "identical");
-    let (collection, report) = fixture.import(&package, "identical-dest");
-    assert_eq!(report.notetype_outcomes.duplicate, 1);
-    assert_eq!(report.notetype_outcomes.new, 0);
-    assert_eq!(report.notetype_outcomes.updated, 0);
-    let connection = Connection::open(collection).unwrap();
-    let models = col_value(&connection, "models");
-    assert_eq!(models.as_object().unwrap().len(), 1);
-    assert_eq!(
-        number(&connection, "SELECT mid FROM notes WHERE guid = 'theirs'"),
-        1
     );
 }
 

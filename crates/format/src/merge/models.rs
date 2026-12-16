@@ -8,8 +8,6 @@ use std::rc::Rc;
 use ranki_model::NoteKind;
 use ranki_model::NoteModel;
 use ranki_model::StockModelKind;
-use ranki_model::stock::STOCK_LATEX_POST;
-use ranki_model::stock::STOCK_LATEX_PRE;
 use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
@@ -370,9 +368,8 @@ fn merge_matching_model(
     );
     let (template_map, committed) = if compatible {
         let adopt = will_update
-            || (state.options.update_notetypes == UpdateCondition::IfNewer
-                && stock_match
-                && model_content_differs(&destination[position], source));
+            || (stock_match
+                && state.options.update_notetypes != UpdateCondition::Never);
         if adopt {
             let mut updated = source.clone();
             updated.id = target_id;
@@ -883,155 +880,6 @@ fn set_field_tags(model: &mut NoteModel) {
                 .and_then(|tag| u32::try_from(tag).ok())
         })
         .collect();
-}
-
-fn normalized_raw_config(model: &NoteModel) -> Option<&[u8]> {
-    model
-        .raw_config
-        .as_deref()
-        .filter(|bytes| !bytes.is_empty())
-}
-
-fn parsed_raw(model: &NoteModel) -> Option<Value> {
-    model
-        .raw_json
-        .as_deref()
-        .and_then(|text| serde_json::from_str(text).ok())
-}
-
-fn raw_string(entry: &Value, key: &str) -> String {
-    entry
-        .get(key)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned()
-}
-
-fn raw_bool(entry: &Value, key: &str) -> bool {
-    entry.get(key).and_then(Value::as_bool).unwrap_or_default()
-}
-
-fn entry_value(entry: Option<&Value>, key: &str, default: Value) -> Value {
-    entry
-        .and_then(|value| value.get(key))
-        .filter(|value| !value.is_null())
-        .cloned()
-        .unwrap_or(default)
-}
-
-fn field_config_default(key: &str) -> Value {
-    match key {
-        "font" => json!("Arial"),
-        "size" => json!(20),
-        "id" => json!(0),
-        "description" | "_rankiOther" | "_rankiUnknown" => json!(""),
-        _ => json!(false),
-    }
-}
-
-fn template_config_default(key: &str) -> Value {
-    match key {
-        "did" => Value::Null,
-        "bsize" | "id" => json!(0),
-        _ => json!(""),
-    }
-}
-
-fn latex_values(model: &NoteModel, raw: &Value) -> (String, String, bool) {
-    let mut pre = raw_string(raw, "latexPre");
-    let mut post = raw_string(raw, "latexPost");
-    if StockModelKind::of(model).is_some() {
-        let pre_missing = raw.get("latexPre").is_none_or(Value::is_null);
-        let post_missing = raw.get("latexPost").is_none_or(Value::is_null);
-        if pre_missing {
-            STOCK_LATEX_PRE.clone_into(&mut pre);
-        }
-        if post_missing {
-            STOCK_LATEX_POST.clone_into(&mut post);
-        }
-    }
-    (
-        pre,
-        post,
-        raw_bool(raw, "latexSvg") || raw_bool(raw, "latexsvg"),
-    )
-}
-
-fn model_content_differs(target: &NoteModel, source: &NoteModel) -> bool {
-    if target.css != source.css
-        || target.kind != source.kind
-        || target.sort_field_index != source.sort_field_index
-        || target.field_tags != source.field_tags
-        || target.fields != source.fields
-        || normalized_raw_config(target) != normalized_raw_config(source)
-    {
-        return true;
-    }
-    if target.templates.len() != source.templates.len() {
-        return true;
-    }
-    for (target_template, source_template) in
-        target.templates.iter().zip(source.templates.iter())
-    {
-        if target_template.name != source_template.name
-            || target_template.ord != source_template.ord
-            || target_template.question_format
-                != source_template.question_format
-            || target_template.answer_format != source_template.answer_format
-        {
-            return true;
-        }
-    }
-    let (Some(target_raw), Some(source_raw)) =
-        (parsed_raw(target), parsed_raw(source))
-    else {
-        return false;
-    };
-    let target_latex = latex_values(target, &target_raw);
-    let source_latex = latex_values(source, &source_raw);
-    if target_latex != source_latex {
-        return true;
-    }
-    let target_fields = target_raw.get("flds").and_then(Value::as_array);
-    let source_fields = source_raw.get("flds").and_then(Value::as_array);
-    for ord in 0..target.fields.len() {
-        let target_entry = target_fields.and_then(|fields| fields.get(ord));
-        let source_entry = source_fields.and_then(|fields| fields.get(ord));
-        for key in [
-            "sticky",
-            "rtl",
-            "font",
-            "size",
-            "description",
-            "plainText",
-            "collapsed",
-            "excludeFromSearch",
-            "id",
-            "preventDeletion",
-        ] {
-            if entry_value(target_entry, key, field_config_default(key))
-                != entry_value(source_entry, key, field_config_default(key))
-            {
-                return true;
-            }
-        }
-    }
-    let target_templates = target_raw.get("tmpls").and_then(Value::as_array);
-    let source_templates = source_raw.get("tmpls").and_then(Value::as_array);
-    for position in 0..target.templates.len() {
-        let target_entry =
-            target_templates.and_then(|templates| templates.get(position));
-        let source_entry =
-            source_templates.and_then(|templates| templates.get(position));
-        for key in ["bqfmt", "bafmt", "did", "bfont", "bsize", "id"] {
-            if entry_value(target_entry, key, template_config_default(key))
-                != entry_value(source_entry, key, template_config_default(key))
-            {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 fn templates_match(target: &NoteModel, source: &NoteModel) -> bool {
