@@ -35,6 +35,7 @@ pub(super) fn backup_card(
             .build(&kit)
             .cursor(Cursor::Pointer)
             .key("backup-enabled");
+        let include_media = state.options.backup.include_media;
         let keep_control =
             components::land(keep_field(state, &kit)).key("backup-keep");
         let copy = [
@@ -56,6 +57,7 @@ pub(super) fn backup_card(
             })
             .tip_rows(copy.clone()),
         );
+        rows.push(include_media_row(state, &kit, compact, colors));
         rows.push(components::text_field(setting_row(
             compact,
             "Keep backups",
@@ -69,7 +71,11 @@ pub(super) fn backup_card(
             setting_row(
                 compact,
                 "Back up now",
-                Some("Writes a copy of the collection."),
+                Some(if include_media {
+                    "Writes a copy of the collection and its media."
+                } else {
+                    "Writes a copy of the collection."
+                }),
                 button(
                     "backup-now",
                     &icons::ARCHIVE,
@@ -87,6 +93,38 @@ pub(super) fn backup_card(
     }
     rows.push(export::export_row(state, compact, colors));
     card(colors, "settings-backup", "Export data", rows)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a row is its state, kit, wrapping mode, and palette"
+)]
+fn include_media_row(
+    state: &AppState,
+    kit: &kit::Kit,
+    compact: bool,
+    colors: Palette,
+) -> El {
+    let include_media = state.options.backup.include_media;
+    let control = kit::Switch::new(include_media)
+        .label("Include media")
+        .hide_label()
+        .on_toggle(move |s: &mut AppState| set_include_media(s, !include_media))
+        .build(kit)
+        .cursor(Cursor::Pointer)
+        .key("backup-include-media");
+    setting_row(
+        compact,
+        "Include media",
+        Some(
+            "Include media in automatic backups. May result in lots of storage used.",
+        ),
+        control,
+        colors,
+    )
+    .on_press_tx(move |s: &mut AppState, _tx| {
+        set_include_media(s, !include_media);
+    })
 }
 
 fn keep_field(state: &AppState, kit: &kit::Kit) -> El {
@@ -122,6 +160,14 @@ pub fn set_enabled(state: &mut AppState, enabled: bool) {
     state.save_toast("Could not save backup settings");
 }
 
+pub fn set_include_media(state: &mut AppState, include_media: bool) {
+    if state.options.backup.include_media == include_media {
+        return;
+    }
+    state.options.backup.include_media = include_media;
+    state.save_toast("Could not save backup settings");
+}
+
 pub fn set_keep(state: &mut AppState, keep: u32) {
     let bounded = keep.min(MAX_BACKUP_KEEP);
     if state.options.backup.keep == bounded {
@@ -152,6 +198,7 @@ fn write_now(state: &AppState) -> Result<BackupRun, String> {
         &paths.media_dir,
         data_dir(&paths.collection),
         state.options.backup.keep,
+        state.options.backup.include_media,
     )
     .map_err(|error| error.to_string())
 }

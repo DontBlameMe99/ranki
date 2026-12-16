@@ -115,9 +115,9 @@ Pass `--data-dir <DIR>` or set `RANKI_DATA_DIR` to use another location.
 
 Before a launch changes the collection, Ranki copies it to `ranki_latest.colpkg`
 beside it and keeps the older `ranki_backup_<timestamp>.colpkg` copies. Backup is
-on by default, in the Export data card in Settings. Android has no folder to
-rotate copies into, so the card there only exports, to a file the system file
-picker names.
+on by default, in the Export data card in Settings. `Include media` adds the
+collection's media files to those copies. Android has no folder to rotate copies
+into, so the card there only exports, to a file the system file picker names.
 
 Settings live in `config.toml` in the config directory, `~/.config/ranki` on
 Linux. The window writes this file when you change a setting, and you can edit it
@@ -137,6 +137,7 @@ reviews_per_day = 200
 
 [backup]
 enabled = true
+include_media = false
 keep = 10
 ```
 
