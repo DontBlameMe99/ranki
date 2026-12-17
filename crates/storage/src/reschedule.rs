@@ -1,4 +1,4 @@
-use crate::records::insert_revlog_row;
+use crate::records::RevlogRow;
 use ranki_model::Id;
 use ranki_model::Settings;
 use ranki_model::Store as _;
@@ -6,6 +6,7 @@ use ranki_model::StoreError;
 
 use crate::Collection;
 use crate::anki;
+use crate::answers::CardStamp;
 use crate::answers::write_card_row;
 use crate::col::update_col;
 use crate::conn::backend;
@@ -21,14 +22,11 @@ impl Collection {
         let timing = self.timing(now)?;
         let cards = self.deck_cards(deck_id)?;
         let base = ranki_core::from_settings(settings);
-        let mut decisions = Vec::new();
-        for card in &cards {
-            if let Some(decision) =
-                ranki_core::reschedule_card(&base, self, card, &timing)
-            {
-                decisions.push(decision);
-            }
-        }
+        let scheduler = ranki_core::StoreScheduler::new(&base, self);
+        let decisions: Vec<_> = cards
+            .iter()
+            .filter_map(|card| scheduler.reschedule(card, &timing))
+            .collect();
         if decisions.is_empty() {
             return Ok(0);
         }
@@ -37,12 +35,11 @@ impl Collection {
             write_card_row(
                 &transaction,
                 &decision.card,
-                decision.card.modified,
-                -1,
+                CardStamp::new(decision.card.modified, -1),
             )?;
             let log = &decision.revlog;
             let log_id = fresh_revlog_id(&transaction, log.id)?;
-            insert_revlog_row(&transaction, log_id, log.card_id, log.usn, log)?;
+            RevlogRow::new(log_id, log.usn, log).insert(&transaction)?;
         }
         let _ = update_col(&transaction, false)?;
         transaction.commit().map_err(backend)?;

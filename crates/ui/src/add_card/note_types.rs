@@ -13,6 +13,7 @@ use super::open::refresh_with;
 use super::preview::update_preview;
 use super::style as s;
 use crate::theme::Pad;
+use ranki_model::num::f32_from_usize;
 
 use crate::theme::Space;
 const fn short_name(kind: StockModelKind) -> &'static str {
@@ -116,12 +117,8 @@ fn note_icon(kind: StockModelKind) -> &'static Icon {
     }
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "the column count divides the row width"
-)]
 fn wide_columns(tabs: usize) -> f32 {
-    tabs.clamp(1, 6) as f32
+    f32_from_usize(tabs.clamp(1, 6))
 }
 
 pub(super) fn note_cards(

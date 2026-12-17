@@ -115,8 +115,10 @@ pub(super) fn set_deck_config(
         .reviews_per_day
         .map(validate_daily_limit)
         .transpose()?;
-    let settings =
-        update_deck_limits(&mut store, deck_id, new_limit, reviews_limit)?;
+    let mut settings = get_deck_limits(&store, deck_id)?;
+    if update_deck_limits(&mut settings, new_limit, reviews_limit) {
+        store.write_deck_settings(deck_id, &settings)?;
+    }
     let name = deck_name(&store, deck_id)?;
     Ok(Json(DeckConfigView::from_settings(
         deck_id, name, &settings,

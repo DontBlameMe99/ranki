@@ -103,39 +103,42 @@ impl Iterator for Fields<'_> {
         };
         let (field, wire) = (tag >> 3, tag & 7);
         let payload_start = self.pos;
-        let (start, end) = match wire {
-            0 => {
-                let Some(_) = read_varint(self.bytes, &mut self.pos) else {
-                    return self.stop();
-                };
-                (payload_start, self.pos)
-            }
-            1 => match self.pos.checked_add(8) {
-                Some(end) => (payload_start, end),
-                None => return self.stop(),
-            },
-            2 => {
-                let length = match read_varint(self.bytes, &mut self.pos) {
-                    Some(length) => match usize::try_from(length) {
-                        Ok(converted) => converted,
-                        Err(_) => return self.stop(),
-                    },
-                    None => return self.stop(),
-                };
-                let length_start = self.pos;
-                match self.pos.checked_add(length) {
-                    Some(end) => (length_start, end),
-                    None => return self.stop(),
-                }
-            }
-            5 => match self.pos.checked_add(4) {
-                Some(end) => (payload_start, end),
-                None => return self.stop(),
-            },
-            _ => return self.stop(),
+        let Some(range) = self.payload(wire, payload_start) else {
+            return self.stop();
         };
-        self.pos = end;
-        Some((field, wire, start..end))
+        self.pos = range.end;
+        Some((field, wire, range))
+    }
+}
+
+impl Fields<'_> {
+    fn payload(
+        &mut self,
+        wire: u64,
+        payload_start: usize,
+    ) -> Option<Range<usize>> {
+        match wire {
+            0 => {
+                read_varint(self.bytes, &mut self.pos)?;
+                Some(payload_start..self.pos)
+            }
+            1 => {
+                let end = self.pos.checked_add(8)?;
+                Some(payload_start..end)
+            }
+            2 => {
+                let raw_length = read_varint(self.bytes, &mut self.pos)?;
+                let length = usize::try_from(raw_length).ok()?;
+                let start = self.pos;
+                let end = self.pos.checked_add(length)?;
+                Some(start..end)
+            }
+            5 => {
+                let end = self.pos.checked_add(4)?;
+                Some(payload_start..end)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -171,12 +174,13 @@ pub fn protobuf_floats(bytes: &[u8], wanted: u32) -> Vec<f32> {
     let wanted_field = u64::from(wanted);
     let mut result = Vec::new();
     for (field, wire, range) in Fields::new(bytes) {
-        if field == wanted_field && matches!(wire, 2 | 5) {
-            let Some(slice) = bytes.get(range) else {
-                break;
-            };
-            push_floats(&mut result, slice);
+        if field != wanted_field || !matches!(wire, 2 | 5) {
+            continue;
         }
+        let Some(slice) = bytes.get(range) else {
+            break;
+        };
+        push_floats(&mut result, slice);
     }
     result
 }
@@ -207,12 +211,13 @@ pub fn protobuf_messages(bytes: &[u8], wanted: u32) -> Vec<Vec<u8>> {
     let wanted_field = u64::from(wanted);
     let mut messages = Vec::new();
     for (field, wire, range) in Fields::new(bytes) {
-        if field == wanted_field && wire == 2 {
-            let Some(message) = bytes.get(range) else {
-                break;
-            };
-            messages.push(message.to_vec());
+        if field != wanted_field || wire != 2 {
+            continue;
         }
+        let Some(message) = bytes.get(range) else {
+            break;
+        };
+        messages.push(message.to_vec());
     }
     messages
 }
@@ -222,36 +227,42 @@ pub fn protobuf_varints(bytes: &[u8], wanted: u32) -> Vec<u64> {
     let wanted_field = u64::from(wanted);
     let mut values = Vec::new();
     for (field, wire, range) in Fields::new(bytes) {
-        if field != wanted_field {
+        if field != wanted_field || !matches!(wire, 0 | 2) {
             continue;
         }
-        match wire {
-            0 => {
-                let Some(payload) = bytes.get(range) else {
-                    break;
-                };
-                let mut offset = 0usize;
-                let Some(value) = read_varint(payload, &mut offset) else {
-                    break;
-                };
-                values.push(value);
-            }
-            2 => {
-                let Some(raw) = bytes.get(range) else {
-                    break;
-                };
-                let mut offset = 0usize;
-                while offset < raw.len() {
-                    let Some(value) = read_varint(raw, &mut offset) else {
-                        break;
-                    };
-                    values.push(value);
-                }
-            }
-            _ => {}
+        let Some(raw) = bytes.get(range) else {
+            break;
+        };
+        let ok = if wire == 0 {
+            push_single_varint(&mut values, raw)
+        } else {
+            push_packed_varints(&mut values, raw)
+        };
+        if !ok {
+            break;
         }
     }
     values
+}
+
+fn push_single_varint(values: &mut Vec<u64>, payload: &[u8]) -> bool {
+    let mut offset = 0usize;
+    let Some(value) = read_varint(payload, &mut offset) else {
+        return false;
+    };
+    values.push(value);
+    true
+}
+
+fn push_packed_varints(values: &mut Vec<u64>, raw: &[u8]) -> bool {
+    let mut offset = 0usize;
+    while offset < raw.len() {
+        let Some(value) = read_varint(raw, &mut offset) else {
+            return false;
+        };
+        values.push(value);
+    }
+    true
 }
 
 #[must_use]
@@ -272,44 +283,48 @@ pub fn protobuf_f32s(bytes: &[u8], wanted: u32) -> Vec<f32> {
     let wanted_field = u64::from(wanted);
     let mut values = Vec::new();
     for (field, wire, range) in Fields::new(bytes) {
-        if field != wanted_field {
+        if field != wanted_field || !matches!(wire, 0 | 2 | 5) {
             continue;
         }
-        match wire {
-            5 => {
-                let Some(raw) = bytes.get(range) else {
-                    break;
-                };
-                if let Ok(array) = raw.try_into() {
-                    values.push(f32::from_le_bytes(array));
-                }
-            }
-            2 => {
-                let Some(raw) = bytes.get(range) else {
-                    break;
-                };
-                values.extend(
-                    raw.as_chunks::<4>()
-                        .0
-                        .iter()
-                        .map(|chunk| f32::from_le_bytes(*chunk)),
-                );
-            }
-            _ => {}
+        if !matches!(wire, 2 | 5) {
+            continue;
+        }
+        let Some(raw) = bytes.get(range) else {
+            break;
+        };
+        if wire == 5 {
+            push_single_f32(&mut values, raw);
+        } else {
+            push_packed_f32s(&mut values, raw);
         }
     }
     values
 }
 
-pub(crate) fn put_varint(bytes: &mut Vec<u8>, field: u32, value: u64) {
+fn push_single_f32(values: &mut Vec<f32>, raw: &[u8]) {
+    if let Ok(array) = raw.try_into() {
+        values.push(f32::from_le_bytes(array));
+    }
+}
+
+fn push_packed_f32s(values: &mut Vec<f32>, raw: &[u8]) {
+    values.extend(
+        raw.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|chunk| f32::from_le_bytes(*chunk)),
+    );
+}
+
+pub fn put_varint(bytes: &mut Vec<u8>, field: u32, value: u64) {
     varint_field(bytes, field, value);
 }
 
-pub(crate) fn put_bytes(bytes: &mut Vec<u8>, field: u32, value: &[u8]) {
+pub fn put_bytes(bytes: &mut Vec<u8>, field: u32, value: &[u8]) {
     bytes_field(bytes, field, value);
 }
 
-pub(crate) fn put_f32(bytes: &mut Vec<u8>, field: u32, value: f32) {
+pub fn put_f32(bytes: &mut Vec<u8>, field: u32, value: f32) {
     let tag = u64::from(field)
         .checked_shl(3)
         .unwrap_or(0)
@@ -319,7 +334,7 @@ pub(crate) fn put_f32(bytes: &mut Vec<u8>, field: u32, value: f32) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
 
-pub(crate) fn put_f32s(bytes: &mut Vec<u8>, field: u32, values: &[f32]) {
+pub fn put_f32s(bytes: &mut Vec<u8>, field: u32, values: &[f32]) {
     if values.is_empty() {
         return;
     }

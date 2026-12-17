@@ -22,7 +22,7 @@ pub(super) fn input(state: &AppState, width: f32) -> El {
             .caret(colors.mauve, kit.selection())
             .on_edit(|app: &mut AppState| &mut app.review.typed)
             .on_submit(|app: &mut AppState, tx: &mut Tx| {
-                dispatch(app, UiAction::Reveal, tx);
+                dispatch(app, &UiAction::Reveal, tx);
             });
     card_view::typing_box(state, width, editor)
 }

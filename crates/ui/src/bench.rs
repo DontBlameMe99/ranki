@@ -1,11 +1,8 @@
 use ranki_model::{Settings, Store};
 
-use std::{
-    collections::HashSet,
-    sync::{Arc, Mutex},
-};
+use std::{collections::HashSet, sync::Arc};
 
-use crate::app::{self, Launch, State, View};
+use crate::app::{self, Startup, State, View};
 
 use crate::decks;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,10 +20,6 @@ pub struct BenchApp {
 
 impl BenchApp {
     #[must_use]
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "seeding roots and their children is a nested loop"
-    )]
     pub fn new(store: Box<dyn Store>, settings: &Settings) -> Self {
         let mut store = store;
         let roots = (0..DECK_PARENTS)
@@ -34,20 +27,20 @@ impl BenchApp {
             .collect::<Vec<_>>();
         for root in &roots {
             let _ = store.create_deck(root);
-            for index in 0..DECK_CHILDREN {
-                let _ = store.create_deck(&format!("{root}::Deck {index}"));
-            }
+        }
+        let children = roots.iter().flat_map(|root| {
+            (0..DECK_CHILDREN).map(move |index| format!("{root}::Deck {index}"))
+        });
+        for child in children {
+            let _ = store.create_deck(&child);
         }
         let mut local_settings = settings.clone();
         local_settings.reduce_motion = Some(true);
-        let mut state = State::launch(Launch {
+        let mut state = State::launch(Startup::new(
             store,
-            options: local_settings,
-            save_settings: Arc::new(|_| Ok(())),
-            sync_at_startup: false,
-            startup_sync_result: Arc::new(Mutex::new(None)),
-            shared_update: None,
-        });
+            local_settings,
+            Arc::new(|_| Ok(())),
+        ));
         let mut expanded = HashSet::new();
         for root in &roots {
             expanded.insert(root.clone());

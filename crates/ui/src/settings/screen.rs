@@ -11,11 +11,7 @@ use crate::theme::Pad;
 use crate::theme::Space;
 
 impl State {
-    #[expect(
-        clippy::unused_self,
-        reason = "the screen contract keeps view on State and reads only state"
-    )]
-    pub fn view(&self, state: &AppState, cx: &mut Cx<AppState>) -> El {
+    pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         let colors = state.colors();
         let kit = state.kit();
         let compact = state.width <= 860.0;

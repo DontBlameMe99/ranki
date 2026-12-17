@@ -1,3 +1,5 @@
+use std::mem;
+
 use crate::card_view::content::{MathKind, MathSegment};
 
 const MATH_DELIMITERS: [(&str, &str, MathKind); 5] = [
@@ -8,6 +10,14 @@ const MATH_DELIMITERS: [(&str, &str, MathKind); 5] = [
     ("[$$]", "[/$$]", MathKind::Block),
 ];
 
+struct Delimiter<'a> {
+    at: usize,
+    index: usize,
+    open: &'a str,
+    close: &'a str,
+    kind: MathKind,
+}
+
 #[must_use]
 pub fn math_segments(input: &str) -> Vec<MathSegment> {
     let lower_input = input.to_ascii_lowercase();
@@ -16,30 +26,17 @@ pub fn math_segments(input: &str) -> Vec<MathSegment> {
     let mut cursor = 0usize;
     while input.get(cursor..).is_some() {
         let lower = lower_input.get(cursor..).unwrap_or("");
-        let mut found: Option<(usize, usize, &str, &str, MathKind)> = None;
-        for (index, (open, close, kind)) in MATH_DELIMITERS.iter().enumerate() {
-            if exhausted.get(index).copied().unwrap_or(false) {
-                continue;
-            }
-            if let Some(at) = lower.find(open)
-                && found.is_none_or(|(earliest, ..)| at < earliest)
-            {
-                found = Some((at, index, open, close, *kind));
-            }
-        }
-        let Some((at, index, open, close, kind)) = found else {
+        let Some(found) = next_delimiter(lower, &exhausted) else {
             break;
         };
-        let start = cursor.saturating_add(at);
-        let body_start = start.saturating_add(open.len());
+        let start = cursor.saturating_add(found.at);
+        let body_start = start.saturating_add(found.open.len());
         let Some(body) = input.get(body_start..) else {
             break;
         };
         let lower_body = lower_input.get(body_start..).unwrap_or("");
-        let Some(end) = lower_body.find(close) else {
-            if let Some(slot) = exhausted.get_mut(index) {
-                *slot = true;
-            }
+        let Some(end) = lower_body.find(found.close) else {
+            exhaust(&mut exhausted, found.index);
             push_plain_segment(
                 &mut segments,
                 input.get(cursor..body_start).unwrap_or(""),
@@ -55,12 +52,40 @@ pub fn math_segments(input: &str) -> Vec<MathSegment> {
         segments.push(MathSegment {
             text: display_math(expression),
             source: expression.to_owned(),
-            kind,
+            kind: found.kind,
         });
-        cursor = body_start.saturating_add(end).saturating_add(close.len());
+        cursor = body_start
+            .saturating_add(end)
+            .saturating_add(found.close.len());
     }
     push_plain_segment(&mut segments, input.get(cursor..).unwrap_or(""));
     segments
+}
+
+fn next_delimiter<'a>(
+    lower: &str,
+    exhausted: &[bool],
+) -> Option<Delimiter<'a>> {
+    MATH_DELIMITERS
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !exhausted.get(*index).copied().unwrap_or(false))
+        .filter_map(|(index, (open, close, kind))| {
+            lower.find(open).map(|at| Delimiter {
+                at,
+                index,
+                open,
+                close,
+                kind: *kind,
+            })
+        })
+        .min_by_key(|found| found.at)
+}
+
+fn exhaust(exhausted: &mut [bool], index: usize) {
+    if let Some(slot) = exhausted.get_mut(index) {
+        *slot = true;
+    }
 }
 
 fn push_plain_segment(segments: &mut Vec<MathSegment>, text: &str) {
@@ -72,114 +97,172 @@ fn push_plain_segment(segments: &mut Vec<MathSegment>, text: &str) {
         });
     }
 }
+fn starts_space(rest: &str) -> bool {
+    rest.starts_with(char::is_whitespace)
+}
 
 fn display_math(expression: &str) -> String {
-    let mut output = String::with_capacity(expression.len());
-    let mut cursor = 0usize;
-    while let Some(rest) = expression.get(cursor..) {
+    let mut writer = MathWriter::new(expression);
+    writer.run()
+}
+
+struct MathWriter<'a> {
+    expression: &'a str,
+    cursor: usize,
+    output: String,
+}
+
+impl<'a> MathWriter<'a> {
+    fn new(expression: &'a str) -> Self {
+        Self {
+            expression,
+            cursor: 0,
+            output: String::with_capacity(expression.len()),
+        }
+    }
+
+    fn run(&mut self) -> String {
+        while self.step() {}
+        mem::take(&mut self.output)
+    }
+
+    fn step(&mut self) -> bool {
+        let Some(rest) = self.expression.get(self.cursor..) else {
+            return false;
+        };
         if rest.is_empty() {
-            break;
+            return false;
         }
         if rest.starts_with('\\') {
-            if let Some((length, glyph)) = math_symbol(rest) {
-                output.extend(glyph);
-                cursor = cursor.saturating_add(length);
-                while expression.get(cursor..).is_some_and(|tail| {
-                    tail.starts_with(|character: char| {
-                        character.is_ascii_whitespace()
-                    })
-                }) {
-                    cursor = cursor.saturating_add(1);
-                }
-                continue;
-            }
-            let fraction = ["\\dfrac", "\\tfrac", "\\frac"]
-                .into_iter()
-                .find(|command| rest.starts_with(command));
-            if let Some(command) = fraction {
-                cursor = cursor.saturating_add(command.len());
-                let (numerator, next) = math_argument(expression, cursor);
-                cursor = next;
-                let (denominator, next) = math_argument(expression, cursor);
-                cursor = next;
-                output.push('(');
-                output.push_str(&group_part(&numerator));
-                output.push('/');
-                output.push_str(&group_part(&denominator));
-                output.push(')');
-                continue;
-            }
-            if rest.starts_with("\\sqrt") {
-                cursor = cursor.saturating_add("\\sqrt".len());
-                let (radicand, next) = math_argument(expression, cursor);
-                cursor = next;
-                output.push('√');
-                output.push_str(&group_part(&radicand));
-                continue;
-            }
-            let name = rest
-                .get(1..)
-                .unwrap_or("")
-                .chars()
-                .take_while(char::is_ascii_alphabetic)
-                .count();
-            if styled_command(rest.get(1..name.saturating_add(1)).unwrap_or(""))
-            {
-                cursor = cursor.saturating_add(name.saturating_add(1));
-                let (body, next) = math_argument(expression, cursor);
-                cursor = next;
-                output.push_str(&body);
-                continue;
-            }
-            let unknown = rest.get(..name.saturating_add(1)).unwrap_or(rest);
-            output.push_str(unknown);
-            cursor = cursor.saturating_add(unknown.len());
-            if expression
-                .get(cursor..)
-                .is_some_and(|tail| tail.starts_with('{'))
-            {
-                let (group, next) = raw_group(expression, cursor);
-                output.push_str(&group);
-                cursor = next;
-            }
-            continue;
+            self.write_command(rest);
+            return true;
         }
-        if rest.starts_with('{') {
-            let (group, next) =
-                math_group(expression, cursor.saturating_add(1));
-            cursor = next;
-            output.push_str(&group);
-            continue;
+        if self.write_braced(rest) {
+            return true;
         }
-        if rest.starts_with('^') || rest.starts_with('_') {
-            let superscript = rest.starts_with('^');
-            let after = cursor.saturating_add(1);
-            let grouped = expression
-                .get(after..)
-                .is_some_and(|tail| tail.starts_with('{'));
-            let (token, next) = math_argument(expression, after);
-            cursor = next;
-            if let Some(script) = script_glyph(&token, superscript) {
-                output.push_str(&script);
-            } else {
-                output.push(if superscript { '^' } else { '_' });
-                if grouped {
-                    output.push('(');
-                    output.push_str(&token);
-                    output.push(')');
-                } else {
-                    output.push_str(&token);
-                }
-            }
-            continue;
+        if self.write_script(rest) {
+            return true;
         }
         let Some(character) = rest.chars().next() else {
-            break;
+            return false;
         };
-        output.push(character);
-        cursor = cursor.saturating_add(character.len_utf8());
+        self.output.push(character);
+        self.advance(character.len_utf8());
+        true
     }
-    output
+
+    const fn advance(&mut self, length: usize) {
+        self.cursor = self.cursor.saturating_add(length);
+    }
+
+    fn skip_whitespace(&mut self) {
+        while self.expression.get(self.cursor..).is_some_and(starts_space) {
+            self.advance(1);
+        }
+    }
+
+    fn write_command(&mut self, rest: &'a str) {
+        let expression = self.expression;
+        if let Some((length, glyph)) = math_symbol(rest) {
+            self.output.extend(glyph);
+            self.advance(length);
+            self.skip_whitespace();
+            return;
+        }
+        if self.write_fraction(rest) {
+            return;
+        }
+        if rest.starts_with("\\sqrt") {
+            self.advance("\\sqrt".len());
+            let (radicand, next) = math_argument(expression, self.cursor);
+            self.cursor = next;
+            self.output.push('√');
+            self.output.push_str(&group_part(&radicand));
+            return;
+        }
+        let name = rest
+            .get(1..)
+            .unwrap_or("")
+            .chars()
+            .take_while(char::is_ascii_alphabetic)
+            .count();
+        if styled_command(rest.get(1..name.saturating_add(1)).unwrap_or("")) {
+            self.advance(name.saturating_add(1));
+            let (body, next) = math_argument(expression, self.cursor);
+            self.cursor = next;
+            self.output.push_str(&body);
+            return;
+        }
+        let unknown = rest.get(..name.saturating_add(1)).unwrap_or(rest);
+        self.output.push_str(unknown);
+        self.advance(unknown.len());
+        if expression
+            .get(self.cursor..)
+            .is_some_and(|tail| tail.starts_with('{'))
+        {
+            let (group, next) = raw_group(expression, self.cursor);
+            self.output.push_str(&group);
+            self.cursor = next;
+        }
+    }
+
+    fn write_fraction(&mut self, rest: &str) -> bool {
+        let fraction = ["\\dfrac", "\\tfrac", "\\frac"]
+            .into_iter()
+            .find(|command| rest.starts_with(command));
+        let Some(command) = fraction else {
+            return false;
+        };
+        self.advance(command.len());
+        let (numerator, next) = math_argument(self.expression, self.cursor);
+        self.cursor = next;
+        let (denominator, next) = math_argument(self.expression, self.cursor);
+        self.cursor = next;
+        self.output.push('(');
+        self.output.push_str(&group_part(&numerator));
+        self.output.push('/');
+        self.output.push_str(&group_part(&denominator));
+        self.output.push(')');
+        true
+    }
+
+    fn write_braced(&mut self, rest: &str) -> bool {
+        if !rest.starts_with('{') {
+            return false;
+        }
+        let (group, next) =
+            math_group(self.expression, self.cursor.saturating_add(1));
+        self.cursor = next;
+        self.output.push_str(&group);
+        true
+    }
+
+    fn write_script(&mut self, rest: &str) -> bool {
+        if !(rest.starts_with('^') || rest.starts_with('_')) {
+            return false;
+        }
+        let superscript = rest.starts_with('^');
+        let after = self.cursor.saturating_add(1);
+        let grouped = self
+            .expression
+            .get(after..)
+            .is_some_and(|tail| tail.starts_with('{'));
+        let (token, next) = math_argument(self.expression, after);
+        self.cursor = next;
+        if let Some(script) = script_glyph(&token, superscript) {
+            self.output.push_str(&script);
+            return true;
+        }
+        self.output.push(if superscript { '^' } else { '_' });
+        if grouped {
+            self.output.push('(');
+            self.output.push_str(&token);
+            self.output.push(')');
+        } else {
+            self.output.push_str(&token);
+        }
+        true
+    }
 }
 
 fn group_part(text: &str) -> String {
@@ -224,12 +307,14 @@ fn raw_group(input: &str, start: usize) -> (String, usize) {
         }
         if rest.starts_with('{') {
             depth = depth.saturating_add(1);
-        } else if rest.starts_with('}') {
+        }
+        let closes = rest.starts_with('}');
+        if closes {
             depth = depth.saturating_sub(1);
-            if depth == 0 {
-                let end = cursor.saturating_add(1);
-                return (input.get(start..end).unwrap_or("").to_owned(), end);
-            }
+        }
+        if closes && depth == 0 {
+            let end = cursor.saturating_add(1);
+            return (input.get(start..end).unwrap_or("").to_owned(), end);
         }
         let Some(character) = rest.chars().next() else {
             break;
@@ -252,11 +337,13 @@ fn math_group(input: &str, start: usize) -> (String, usize) {
         }
         if rest.starts_with('{') {
             depth = depth.saturating_add(1);
-        } else if rest.starts_with('}') {
-            if depth == 0 {
-                let group = input.get(start..cursor).unwrap_or("");
-                return (display_math(group), cursor.saturating_add(1));
-            }
+        }
+        let closes = rest.starts_with('}');
+        if closes && depth == 0 {
+            let group = input.get(start..cursor).unwrap_or("");
+            return (display_math(group), cursor.saturating_add(1));
+        }
+        if closes {
             depth = depth.saturating_sub(1);
         }
         let Some(character) = rest.chars().next() else {

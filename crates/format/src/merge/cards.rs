@@ -8,8 +8,9 @@ use rusqlite::types::Value as SqlValue;
 
 use crate::FormatError;
 use crate::ImportCounts;
+use crate::error::Query;
+use crate::error::QueryExt as _;
 use crate::error::db_error;
-use crate::error::query_all;
 
 use super::CardRow;
 use super::MergeState;
@@ -26,7 +27,7 @@ fn read_cards(
                 lapses, left, odue, odid, flags, data
          FROM {prefix}.cards ORDER BY id"
     );
-    query_all(connection, &sql, "cannot read package cards", |row| {
+    connection.query_all(Query::new(&sql, "cannot read package cards"), |row| {
         Ok(CardRow {
             id: row.get(0)?,
             note_id: row.get(1)?,
@@ -66,196 +67,269 @@ pub(super) fn merge_cards(
     transaction: &Transaction<'_>,
     state: &mut MergeState,
 ) -> Result<(), FormatError> {
-    let mut existing_ords = BTreeSet::new();
-    let mut used: HashSet<i64> = HashSet::new();
-    let rows = query_all(
-        transaction,
-        "SELECT id, nid, ord FROM main.cards",
-        "cannot read existing cards",
-        |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, i64>(2)?,
-            ))
-        },
-    )?;
-    for (id, nid, ord) in rows {
-        let _ = existing_ords.insert((nid, ord));
-        let _ = used.insert(id);
+    CardImporter::new(transaction, state)?.run()
+}
+
+struct CardImporter<'a, 'conn> {
+    transaction: &'a Transaction<'conn>,
+    state: &'a mut MergeState,
+    existing_ords: BTreeSet<(i64, i64)>,
+    used: HashSet<i64>,
+    pending: Vec<CardInsert>,
+}
+
+impl<'a, 'conn> CardImporter<'a, 'conn> {
+    fn new(
+        transaction: &'a Transaction<'conn>,
+        state: &'a mut MergeState,
+    ) -> Result<Self, FormatError> {
+        let rows = transaction.query_all(
+            Query::new(
+                "SELECT id, nid, ord FROM main.cards",
+                "cannot read existing cards",
+            ),
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
+        )?;
+        let mut existing_ords = BTreeSet::new();
+        let mut used = HashSet::new();
+        for (id, nid, ord) in rows {
+            let _ = existing_ords.insert((nid, ord));
+            let _ = used.insert(id);
+        }
+        Ok(Self {
+            transaction,
+            state,
+            existing_ords,
+            used,
+            pending: Vec::new(),
+        })
     }
-    let rows = read_cards(transaction, "incoming")?;
-    let mut pending: Vec<CardInsert> = Vec::new();
-    for row in rows {
+
+    fn run(mut self) -> Result<(), FormatError> {
+        let rows = read_cards(self.transaction, "incoming")?;
+        for row in rows {
+            self.import_card(row)?;
+        }
+        self.flush()
+    }
+
+    fn import_card(&mut self, row: CardRow) -> Result<(), FormatError> {
         if row.id <= 0 || row.note_id <= 0 || row.ordinal < 0 {
             return Err(FormatError::new("invalid card record in package"));
         }
-        let Some(note_id) = state.note_map.get(&row.note_id).copied().flatten()
+        let Some(note_id) =
+            self.state.note_map.get(&row.note_id).copied().flatten()
         else {
-            let _ = state.card_map.insert(row.id, None);
-            let _ = ImportCounts::increment(&mut state.report.cards_missing);
-            continue;
+            let _ = self.state.card_map.insert(row.id, None);
+            let _ =
+                ImportCounts::increment(&mut self.state.report.cards_missing);
+            return Ok(());
         };
-        let source_mid = state.note_model.get(&row.note_id).copied();
-        let restricted = source_mid
-            .is_some_and(|mid| state.restricted_templates.contains(&mid))
-            && !source_mid.is_some_and(|mid| state.cloze_models.contains(&mid));
-        let template_map =
-            source_mid.and_then(|mid| state.template_maps.get(&mid));
-        let ordinal = match template_map {
-            Some(map) => match map.get(&row.ordinal).copied() {
-                Some(ordinal) => ordinal,
-                None if restricted => {
-                    let _ = state.card_map.insert(row.id, None);
-                    continue;
-                }
-                None => row.ordinal,
-            },
-            None => row.ordinal,
+        let Some(ordinal) = mapped_card_ordinal(self.state, &row) else {
+            let _ = self.state.card_map.insert(row.id, None);
+            return Ok(());
         };
-        if existing_ords.contains(&(note_id, ordinal)) {
-            let _ = state.card_map.insert(row.id, None);
-            continue;
+        if self.existing_ords.contains(&(note_id, ordinal)) {
+            let _ = self.state.card_map.insert(row.id, None);
+            return Ok(());
         }
-        let deck_id = state
-            .deck_map
-            .get(&row.deck_id)
-            .copied()
-            .unwrap_or(row.deck_id);
-        let original_deck_id = if row.original_deck_id == 0 {
-            0
-        } else {
-            state
-                .deck_map
-                .get(&row.original_deck_id)
-                .copied()
-                .unwrap_or(row.original_deck_id)
-        };
-        let card_deck_id =
-            if state.options.with_scheduling || original_deck_id == 0 {
-                deck_id
-            } else {
-                original_deck_id
-            };
-        let stored_original_deck_id = if state.options.with_scheduling {
-            original_deck_id
-        } else {
-            0
-        };
-        let id = claim_id(state, &mut used, row.id)?;
-        let (
-            kind,
-            queue,
-            due,
-            interval,
-            factor,
-            reps,
-            lapses,
-            left,
-            original_due,
-        ) = if state.options.with_scheduling {
-            (
-                row.kind,
-                row.queue,
-                shifted_due(row.due, &row, state.source_day_delta)?,
-                row.interval,
-                row.factor,
-                row.reps,
-                row.lapses,
-                row.left,
-                if row.original_due == 0 {
-                    0
-                } else {
-                    shifted_due(row.original_due, &row, state.source_day_delta)?
-                },
-            )
-        } else {
-            (
-                0,
-                0,
-                i64::try_from(state.report.cards).unwrap_or(i64::MAX),
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-            )
-        };
-        pending.push((
+        let decks = card_decks(self.state, &row);
+        let schedule = card_schedule(self.state, &row)?;
+        let id = claim_id(self.state, &mut self.used, row.id)?;
+        self.pending.push(CardInsert {
             id,
             note_id,
-            card_deck_id,
+            deck_id: decks.deck_id,
             ordinal,
-            row.modified,
-            state.usn,
-            kind,
-            queue,
-            due,
-            interval,
-            factor,
-            reps,
-            lapses,
-            left,
-            original_due,
-            stored_original_deck_id,
-            row.flags,
-            row.data,
-        ));
-        if pending.len() >= 32 {
-            flush_card_inserts(transaction, &mut pending)?;
+            modified: row.modified,
+            usn: self.state.usn,
+            kind: schedule.kind,
+            queue: schedule.queue,
+            due: schedule.due,
+            interval: schedule.interval,
+            factor: schedule.factor,
+            reps: schedule.reps,
+            lapses: schedule.lapses,
+            left: schedule.left,
+            original_due: schedule.original_due,
+            original_deck_id: decks.original_deck_id,
+            flags: row.flags,
+            data: row.data,
+        });
+        if self.pending.len() >= 32 {
+            self.flush()?;
         }
-        let _ = state.card_map.insert(row.id, Some(id));
-        let _ = existing_ords.insert((note_id, ordinal));
-        ImportCounts::increment(&mut state.report.cards)?;
+        let _ = self.state.card_map.insert(row.id, Some(id));
+        let _ = self.existing_ords.insert((note_id, ordinal));
+        ImportCounts::increment(&mut self.state.report.cards)?;
+        Ok(())
     }
-    flush_card_inserts(transaction, &mut pending)?;
-    Ok(())
+
+    fn flush(&mut self) -> Result<(), FormatError> {
+        let mut insert = self
+            .transaction
+            .prepare_cached(
+                "INSERT INTO main.cards (id, nid, did, ord, mod, usn, type, queue, due, ivl,
+                     factor, reps, lapses, left, odue, odid, flags, data)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .map_err(db_error("cannot insert imported card"))?;
+        for row in &self.pending {
+            insert
+                .execute(params![
+                    row.id,
+                    row.note_id,
+                    row.deck_id,
+                    row.ordinal,
+                    row.modified,
+                    row.usn,
+                    row.kind,
+                    row.queue,
+                    row.due,
+                    row.interval,
+                    row.factor,
+                    row.reps,
+                    row.lapses,
+                    row.left,
+                    row.original_due,
+                    row.original_deck_id,
+                    row.flags,
+                    row.data,
+                ])
+                .map_err(db_error("cannot insert imported card"))?;
+        }
+        self.pending.clear();
+        Ok(())
+    }
 }
 
-type CardInsert = (
-    i64,
-    i64,
-    i64,
-    i64,
-    i64,
-    i32,
-    i32,
-    i32,
-    i64,
-    i32,
-    i32,
-    i32,
-    i32,
-    i32,
-    i64,
-    i64,
-    i32,
-    String,
-);
+struct CardInsert {
+    id: i64,
+    note_id: i64,
+    deck_id: i64,
+    ordinal: i64,
+    modified: i64,
+    usn: i32,
+    kind: i32,
+    queue: i32,
+    due: i64,
+    interval: i32,
+    factor: i32,
+    reps: i32,
+    lapses: i32,
+    left: i32,
+    original_due: i64,
+    original_deck_id: i64,
+    flags: i32,
+    data: String,
+}
 
-fn flush_card_inserts(
-    transaction: &Transaction<'_>,
-    pending: &mut Vec<CardInsert>,
-) -> Result<(), FormatError> {
-    let mut insert = transaction
-        .prepare_cached(
-            "INSERT INTO main.cards (id, nid, did, ord, mod, usn, type, queue, due, ivl,
-                 factor, reps, lapses, left, odue, odid, flags, data)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .map_err(db_error("cannot insert imported card"))?;
-    for row in pending.iter() {
-        insert
-            .execute(params![
-                row.0, row.1, row.2, row.3, row.4, row.5, row.6, row.7, row.8,
-                row.9, row.10, row.11, row.12, row.13, row.14, row.15, row.16,
-                row.17,
-            ])
-            .map_err(db_error("cannot insert imported card"))?;
+struct CardDeckLocation {
+    deck_id: i64,
+    original_deck_id: i64,
+}
+
+struct CardSchedule {
+    kind: i32,
+    queue: i32,
+    due: i64,
+    interval: i32,
+    factor: i32,
+    reps: i32,
+    lapses: i32,
+    left: i32,
+    original_due: i64,
+}
+
+fn mapped_card_ordinal(state: &MergeState, row: &CardRow) -> Option<i64> {
+    let Some(source_mid) = state.note_model.get(&row.note_id).copied() else {
+        return Some(row.ordinal);
+    };
+    let restricted = state.restricted_templates.contains(&source_mid)
+        && !state.cloze_models.contains(&source_mid);
+    let Some(template_map) = state.template_maps.get(&source_mid) else {
+        return Some(row.ordinal);
+    };
+    match template_map.get(&row.ordinal).copied() {
+        Some(ordinal) => Some(ordinal),
+        None if restricted => None,
+        None => Some(row.ordinal),
     }
-    pending.clear();
-    Ok(())
+}
+
+fn card_decks(state: &MergeState, row: &CardRow) -> CardDeckLocation {
+    let deck_id = state
+        .deck_map
+        .get(&row.deck_id)
+        .copied()
+        .unwrap_or(row.deck_id);
+    let original_deck_id = if row.original_deck_id == 0 {
+        0
+    } else {
+        state
+            .deck_map
+            .get(&row.original_deck_id)
+            .copied()
+            .unwrap_or(row.original_deck_id)
+    };
+    if state.options.with_scheduling {
+        return CardDeckLocation {
+            deck_id,
+            original_deck_id,
+        };
+    }
+    if original_deck_id == 0 {
+        CardDeckLocation {
+            deck_id,
+            original_deck_id: 0,
+        }
+    } else {
+        CardDeckLocation {
+            deck_id: original_deck_id,
+            original_deck_id: 0,
+        }
+    }
+}
+
+fn card_schedule(
+    state: &MergeState,
+    row: &CardRow,
+) -> Result<CardSchedule, FormatError> {
+    if !state.options.with_scheduling {
+        return Ok(CardSchedule {
+            kind: 0,
+            queue: 0,
+            due: i64::try_from(state.report.cards).unwrap_or(i64::MAX),
+            interval: 0,
+            factor: 0,
+            reps: 0,
+            lapses: 0,
+            left: 0,
+            original_due: 0,
+        });
+    }
+    let original_due = if row.original_due == 0 {
+        0
+    } else {
+        shifted_due(row.original_due, row, state.source_day_delta)?
+    };
+    Ok(CardSchedule {
+        kind: row.kind,
+        queue: row.queue,
+        due: shifted_due(row.due, row, state.source_day_delta)?,
+        interval: row.interval,
+        factor: row.factor,
+        reps: row.reps,
+        lapses: row.lapses,
+        left: row.left,
+        original_due,
+    })
 }
 
 pub(super) fn merge_revlog(
@@ -265,11 +339,12 @@ pub(super) fn merge_revlog(
     if !state.options.with_scheduling {
         return Ok(());
     }
-    let rows = query_all(
-        transaction,
-        "SELECT id, cid, usn, ease, ivl, lastIvl, factor, time, type
+    let rows = transaction.query_all(
+        Query::new(
+            "SELECT id, cid, usn, ease, ivl, lastIvl, factor, time, type
                   FROM incoming.revlog ORDER BY id",
-        "cannot read package review log",
+            "cannot read package review log",
+        ),
         |row| {
             Ok(RevlogRow {
                 id: row.get(0)?,

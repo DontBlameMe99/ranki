@@ -8,6 +8,7 @@ use std::path::Path;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
+use ranki_model::DueCardsQuery;
 use ranki_model::ExamPlan;
 use ranki_model::NewNote;
 use ranki_model::StockModelKind;
@@ -110,7 +111,9 @@ fn a_plan_leaves_scheduling_rows_byte_identical() {
     assert_eq!(rows(&path), before, "a plan is invisible to cards");
     assert_eq!(collection.exam_plans().expect("plans").len(), 1);
     assert!(
-        collection.due_cards(Some(deck), 100, now_secs()).is_ok(),
+        collection
+            .due_cards(DueCardsQuery::deck(deck, 100), now_secs())
+            .is_ok(),
         "the plan does not break gathering"
     );
 }

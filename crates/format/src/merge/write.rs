@@ -156,15 +156,7 @@ fn import_tag_rows(
         }
     } else {
         let tags = read_json_column(transaction, "incoming", "tags")?;
-        if let Some(object) = tags.as_object() {
-            for (name, value) in object {
-                rows.push((
-                    name.clone(),
-                    value.as_i64().unwrap_or_else(|| i64::from(state.usn)),
-                    0,
-                ));
-            }
-        }
+        append_json_tags(&mut rows, &tags, state.usn);
     }
     if rows.is_empty() {
         return Ok(());
@@ -198,6 +190,23 @@ fn import_tag_rows(
             .map_err(db_error("cannot write imported tag rows"))?;
     }
     Ok(())
+}
+
+fn append_json_tags(
+    rows: &mut Vec<(String, i64, i64)>,
+    tags: &serde_json::Value,
+    usn: i32,
+) {
+    let Some(object) = tags.as_object() else {
+        return;
+    };
+    for (name, value) in object {
+        rows.push((
+            name.clone(),
+            value.as_i64().unwrap_or_else(|| i64::from(usn)),
+            0,
+        ));
+    }
 }
 
 fn write_presets(
@@ -278,19 +287,19 @@ fn write_models(
         )
         .map_err(db_error("cannot remap template target deck"))?;
     for model in &metadata.models {
+        let mtime = if state.changed_models.contains(&model.id) {
+            state
+                .accepted_mtimes
+                .get(&model.id)
+                .copied()
+                .unwrap_or(state.now_secs)
+        } else {
+            raw_stamps(model.raw_json.as_deref()).1
+        };
         ranki_storage::insert_model_tables_for_import(
             transaction,
             model,
-            if state.changed_models.contains(&model.id) {
-                state
-                    .accepted_mtimes
-                    .get(&model.id)
-                    .copied()
-                    .unwrap_or(state.now_secs)
-            } else {
-                raw_stamps(model.raw_json.as_deref()).1
-            },
-            state.usn,
+            ranki_storage::ImportStamp::new(mtime, state.usn),
         )
         .map_err(|error| {
             FormatError::with_source("cannot write imported note type", error)

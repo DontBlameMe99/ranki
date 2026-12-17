@@ -1,3 +1,72 @@
+#![cfg_attr(
+    not(test),
+    forbid(
+        unsafe_code,
+        unused_imports,
+        unused_mut,
+        dead_code,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::shadow_reuse,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::dbg_macro,
+        clippy::undocumented_unsafe_blocks,
+        clippy::indexing_slicing,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_possible_wrap,
+        clippy::cast_precision_loss,
+        clippy::arithmetic_side_effects,
+        clippy::multiple_unsafe_ops_per_block,
+        clippy::wildcard_imports,
+        clippy::enum_glob_use,
+        clippy::unused_result_ok,
+        clippy::allow_attributes,
+        clippy::missing_panics_doc,
+        clippy::unsafe_derive_deserialize,
+        clippy::cast_ptr_alignment,
+        clippy::result_unit_err,
+        clippy::or_fun_call,
+        clippy::expect_fun_call,
+        clippy::cast_lossless,
+        clippy::vec_resize_to_zero,
+        clippy::clone_on_ref_ptr,
+        clippy::rc_buffer,
+        clippy::arc_with_non_send_sync,
+        clippy::wildcard_enum_match_arm,
+        clippy::match_same_arms,
+        clippy::single_match_else,
+        clippy::missing_const_for_fn,
+        clippy::redundant_pub_crate,
+        clippy::option_if_let_else,
+        clippy::needless_pass_by_ref_mut,
+        clippy::integer_division,
+        clippy::use_self,
+        clippy::redundant_clone,
+        clippy::collapsible_if,
+        clippy::excessive_nesting,
+        clippy::explicit_auto_deref,
+        clippy::explicit_iter_loop,
+        clippy::float_cmp,
+        clippy::fn_params_excessive_bools,
+        clippy::manual_pattern_char_comparison,
+        clippy::needless_borrow,
+        clippy::needless_pass_by_value,
+        clippy::redundant_closure,
+        clippy::semicolon_if_nothing_returned,
+        clippy::struct_excessive_bools,
+        clippy::struct_field_names,
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        clippy::type_complexity,
+        clippy::unnecessary_wraps,
+        clippy::unused_async_trait_impl,
+        clippy::unused_self,
+        clippy::useless_conversion
+    )
+)]
 mod add_card;
 mod app;
 mod bench;
@@ -27,14 +96,13 @@ mod ui_tests;
 
 pub(crate) use ranki_components::{icons, pointer, theme};
 
-use ranki_model::{Settings, Store};
-use ranki_sync::SyncOutcome;
+use ranki_model::Settings;
 use rune::{App, AppSpec};
 use std::env;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-pub use app::SchedulerUpdate;
+pub use app::{SchedulerUpdate, Startup};
 pub use bench::{BenchApp, BenchKey};
 pub use ranki_model::ThemeChoice;
 pub use sync::foreground;
@@ -56,19 +124,8 @@ static FONTS: &[&[u8]] = &[
     include_bytes!("../assets/JetBrainsMono-Regular.ttf"),
     include_bytes!("../assets/JetBrainsMono-Medium.ttf"),
 ];
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the public entry point receives the binary's full window configuration"
-)]
-pub fn run(
-    store: Box<dyn Store>,
-    options: Options,
-    save_settings: SettingsSaver,
-    sync_at_startup: bool,
-    startup_sync_result: Arc<Mutex<Option<SyncOutcome>>>,
-    shared_update: Option<String>,
-    scheduler_update: app::SchedulerUpdate,
-) {
+
+pub fn run(startup: Startup) {
     rune::set_app_id("ranki");
     if let Err(error) = rune::set_app_icon(ICON) {
         eprintln!("ranki: cannot set the app icon: {error}");
@@ -94,20 +151,13 @@ pub fn run(
     #[cfg(not(feature = "frame-hud"))]
     let app = App::new(spec);
     app.init(move || {
-        let launch = app::Launch {
-            store,
-            options,
-            save_settings,
-            sync_at_startup,
-            startup_sync_result,
-            shared_update,
-        };
-        let mut state = if scene_seeded {
-            app::State::launch(launch)
+        let state = if scene_seeded {
+            app::State::launch(startup)
         } else {
-            app::State::launch_loading(launch)
+            app::State::launch_loading(startup)
         };
-        state.scheduler_update = scheduler_update;
+        #[cfg(feature = "frame-hud")]
+        let mut state = state;
         #[cfg(feature = "frame-hud")]
         {
             state.hud = run_hud;

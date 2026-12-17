@@ -13,32 +13,50 @@ use crate::schema;
 use ranki_model::DeckPreset;
 use ranki_model::Id;
 use ranki_model::LeechAction;
+use ranki_model::num::i64_from_f64_saturating;
 use serde_json::Value as Json;
 use serde_json::json;
 
 #[must_use]
 pub fn preset_from_json(id: Id, value: &Json) -> DeckPreset {
+    let defaults = DeckPreset::default();
     let mut preset = DeckPreset {
         id,
         name: text(value.get("name")).unwrap_or_else(|| "Default".into()),
         mtime_secs: value.get("mod").and_then(Json::as_i64).unwrap_or_default(),
         usn: signed(value.get("usn")).unwrap_or_default(),
         raw_json: serde_json::to_string(value).ok(),
-        ..DeckPreset::default()
+        ..defaults.clone()
     };
-    let new = value.get("new");
-    let rev = value.get("rev");
-    let lapse = value.get("lapse");
-    preset.learning_steps = floats(new.and_then(|value| value.get("delays")));
-    if preset.learning_steps.is_empty() {
-        preset.learning_steps = DeckPreset::default().learning_steps;
+    let new_group = value.get("new");
+    let rev_group = value.get("rev");
+    let lapse_group = value.get("lapse");
+    apply_json_new(&mut preset, new_group, &defaults);
+    apply_json_rev(&mut preset, rev_group, &defaults);
+    apply_json_lapse(&mut preset, lapse_group, &defaults);
+    apply_json_behavior(&mut preset, value);
+    preset
+}
+
+fn parse_json_steps(value: Option<&Json>, default: &[f32]) -> Vec<f32> {
+    let steps = floats(value);
+    if steps.is_empty() {
+        default.to_vec()
+    } else {
+        steps
     }
-    preset.relearning_steps =
-        floats(lapse.and_then(|value| value.get("delays")));
-    if preset.relearning_steps.is_empty() {
-        preset.relearning_steps = DeckPreset::default().relearning_steps;
-    }
-    let intervals = new
+}
+
+fn apply_json_new(
+    preset: &mut DeckPreset,
+    group: Option<&Json>,
+    defaults: &DeckPreset,
+) {
+    preset.learning_steps = parse_json_steps(
+        group.and_then(|value| value.get("delays")),
+        &defaults.learning_steps,
+    );
+    let intervals = group
         .and_then(|value| value.get("ints"))
         .and_then(Json::as_array);
     preset.graduating_interval_good = intervals
@@ -50,43 +68,68 @@ pub fn preset_from_json(id: Id, value: &Json) -> DeckPreset {
         .and_then(|item| unsigned(Some(item)))
         .unwrap_or(4);
     if let Some(ease) =
-        unsigned(new.and_then(|value| value.get("initialFactor")))
+        unsigned(group.and_then(|value| value.get("initialFactor")))
     {
         preset.initial_ease =
             f32::from(u16::try_from(ease).unwrap_or(2500)) / 1000.0;
     }
-    preset.hard_multiplier =
-        number(rev.and_then(|value| value.get("hardFactor"))).unwrap_or(1.2);
-    preset.easy_multiplier =
-        number(rev.and_then(|value| value.get("ease4"))).unwrap_or(1.3);
-    preset.interval_multiplier =
-        number(rev.and_then(|value| value.get("ivlFct"))).unwrap_or(1.0);
-    preset.lapse_multiplier =
-        number(lapse.and_then(|value| value.get("mult"))).unwrap_or_default();
-    preset.maximum_interval =
-        unsigned(rev.and_then(|value| value.get("maxIvl"))).unwrap_or(36_500);
-    preset.minimum_lapse_interval =
-        unsigned(lapse.and_then(|value| value.get("minInt"))).unwrap_or(1);
     preset.new_per_day =
-        unsigned(new.and_then(|value| value.get("perDay"))).unwrap_or(20);
-    preset.reviews_per_day =
-        unsigned(rev.and_then(|value| value.get("perDay"))).unwrap_or(200);
-    preset.new_per_day_minimum =
-        unsigned(value.get("newPerDayMinimum")).unwrap_or_default();
-    preset.bury_new = flag(new.and_then(|value| value.get("bury")), false);
-    preset.bury_reviews = flag(rev.and_then(|value| value.get("bury")), false);
-    preset.bury_interday_learning =
-        flag(value.get("buryInterdayLearning"), false);
-    let leech_action =
-        unsigned(lapse.and_then(|value| value.get("leechAction"))).unwrap_or(1);
-    preset.leech_action = LeechAction::from_code(leech_action);
-    preset.leech_threshold =
-        unsigned(lapse.and_then(|value| value.get("leechFails"))).unwrap_or(8);
+        unsigned(group.and_then(|value| value.get("perDay"))).unwrap_or(20);
+    preset.bury_new = flag(group.and_then(|value| value.get("bury")), false);
     preset.new_card_insert_order =
-        match unsigned(new.and_then(|value| value.get("order"))).unwrap_or(1) {
+        match unsigned(group.and_then(|value| value.get("order"))).unwrap_or(1)
+        {
             0 => 1,
             _ => 0,
         };
+}
+
+fn apply_json_rev(
+    preset: &mut DeckPreset,
+    group: Option<&Json>,
+    defaults: &DeckPreset,
+) {
+    preset.hard_multiplier =
+        number(group.and_then(|value| value.get("hardFactor")))
+            .unwrap_or(defaults.hard_multiplier);
+    preset.easy_multiplier = number(group.and_then(|value| value.get("ease4")))
+        .unwrap_or(defaults.easy_multiplier);
+    preset.interval_multiplier =
+        number(group.and_then(|value| value.get("ivlFct")))
+            .unwrap_or(defaults.interval_multiplier);
+    preset.maximum_interval =
+        unsigned(group.and_then(|value| value.get("maxIvl"))).unwrap_or(36_500);
+    preset.reviews_per_day =
+        unsigned(group.and_then(|value| value.get("perDay"))).unwrap_or(200);
+    preset.bury_reviews =
+        flag(group.and_then(|value| value.get("bury")), false);
+}
+
+fn apply_json_lapse(
+    preset: &mut DeckPreset,
+    group: Option<&Json>,
+    defaults: &DeckPreset,
+) {
+    preset.relearning_steps = parse_json_steps(
+        group.and_then(|value| value.get("delays")),
+        &defaults.relearning_steps,
+    );
+    preset.lapse_multiplier =
+        number(group.and_then(|value| value.get("mult"))).unwrap_or_default();
+    preset.minimum_lapse_interval =
+        unsigned(group.and_then(|value| value.get("minInt"))).unwrap_or(1);
+    let leech_action =
+        unsigned(group.and_then(|value| value.get("leechAction"))).unwrap_or(1);
+    preset.leech_action = LeechAction::from_code(leech_action);
+    preset.leech_threshold =
+        unsigned(group.and_then(|value| value.get("leechFails"))).unwrap_or(8);
+}
+
+fn apply_json_behavior(preset: &mut DeckPreset, value: &Json) {
+    preset.new_per_day_minimum =
+        unsigned(value.get("newPerDayMinimum")).unwrap_or_default();
+    preset.bury_interday_learning =
+        flag(value.get("buryInterdayLearning"), false);
     preset.new_card_gather_priority =
         unsigned(value.get("newGatherPriority")).unwrap_or_default();
     preset.new_card_sort_order =
@@ -127,32 +170,50 @@ pub fn preset_from_json(id: Id, value: &Json) -> DeckPreset {
     preset.wait_for_audio = flag(value.get("waitForAudio"), true);
     preset.skip_question_when_replaying_answer =
         !flag(value.get("replayq"), true);
-    preset
+}
+
+pub struct StoredPreset<'a> {
+    pub id: Id,
+    pub name: String,
+    pub mtime_secs: i64,
+    pub usn: i32,
+    pub bytes: &'a [u8],
+}
+
+impl StoredPreset<'_> {
+    #[must_use]
+    pub fn decode(self) -> DeckPreset {
+        let defaults = DeckPreset::default();
+        // Values stay as Anki wrote them: clamping here would write Ranki's defaults over values a newer Anki set.
+        // Range checks belong to the consuming scheduler; non-finite floats fall back because no scheduler can use them.
+        let mut preset = DeckPreset {
+            id: self.id,
+            name: self.name.clone(),
+            mtime_secs: self.mtime_secs,
+            usn: self.usn,
+            raw: anki::protobuf_bytes(self.bytes, 255).unwrap_or_default(),
+            unknown_fields: anki::protobuf_unknown_fields(
+                self.bytes,
+                KNOWN_PRESET_FIELDS,
+            ),
+            ..defaults.clone()
+        };
+        apply_proto_schedule(&mut preset, &defaults, self.bytes);
+        apply_proto_behavior(&mut preset, &defaults, self.bytes);
+        preset
+    }
 }
 
 #[must_use]
-pub fn preset_from_proto(
-    id: Id,
-    name: String,
-    mtime_secs: i64,
-    usn: i32,
+pub fn preset_from_proto(record: StoredPreset<'_>) -> DeckPreset {
+    record.decode()
+}
+
+fn apply_proto_schedule(
+    preset: &mut DeckPreset,
+    defaults: &DeckPreset,
     bytes: &[u8],
-) -> DeckPreset {
-    let defaults = DeckPreset::default();
-    // Values stay as Anki wrote them: clamping here would write Ranki's defaults over values a newer Anki set.
-    // Range checks belong to the consuming scheduler; non-finite floats fall back because no scheduler can use them.
-    let mut preset = DeckPreset {
-        id,
-        name,
-        mtime_secs,
-        usn,
-        raw: anki::protobuf_bytes(bytes, 255).unwrap_or_default(),
-        unknown_fields: anki::protobuf_unknown_fields(
-            bytes,
-            KNOWN_PRESET_FIELDS,
-        ),
-        ..defaults.clone()
-    };
+) {
     preset.learning_steps = protobuf_steps(bytes, 1, &defaults.learning_steps);
     preset.relearning_steps =
         protobuf_steps(bytes, 2, &defaults.relearning_steps);
@@ -203,11 +264,18 @@ pub fn preset_from_proto(
     preset.review_order = proto_u32(bytes, 33).unwrap_or(defaults.review_order);
     preset.interday_learning_mix =
         proto_u32(bytes, 31).unwrap_or(defaults.interday_learning_mix);
-    let leech_action =
-        proto_u32(bytes, 21).unwrap_or(defaults.leech_action.code());
+    let default_leech_code = defaults.leech_action.code();
+    let leech_action = proto_u32(bytes, 21).unwrap_or(default_leech_code);
     preset.leech_action = LeechAction::from_code(leech_action);
     preset.leech_threshold =
         proto_u32(bytes, 22).unwrap_or(defaults.leech_threshold);
+}
+
+fn apply_proto_behavior(
+    preset: &mut DeckPreset,
+    defaults: &DeckPreset,
+    bytes: &[u8],
+) {
     preset.disable_autoplay =
         anki::protobuf_varint(bytes, 23).unwrap_or_default() != 0;
     preset.max_taken_secs =
@@ -244,7 +312,6 @@ pub fn preset_from_proto(
     preset.param_search = anki::protobuf_string(bytes, 45).unwrap_or_default();
     preset.ignore_revlogs_before_date =
         anki::protobuf_string(bytes, 46).unwrap_or_default();
-    preset
 }
 
 const KNOWN_PRESET_FIELDS: &[u32] = &[
@@ -253,7 +320,7 @@ const KNOWN_PRESET_FIELDS: &[u32] = &[
     43, 44, 45, 46,
 ];
 
-fn finite_or(value: f32, default: f32) -> f32 {
+const fn finite_or(value: f32, default: f32) -> f32 {
     if value.is_finite() { value } else { default }
 }
 
@@ -278,6 +345,18 @@ pub fn preset_to_json(preset: &DeckPreset) -> Json {
     let Some(object) = entry.as_object_mut() else {
         return entry;
     };
+    apply_json_identity(object, preset);
+    apply_json_new_group(object, preset);
+    apply_json_rev_group(object, preset);
+    apply_json_lapse_group(object, preset);
+    apply_json_behavior_group(object, preset);
+    entry
+}
+
+fn apply_json_identity(
+    object: &mut serde_json::Map<String, Json>,
+    preset: &DeckPreset,
+) {
     object.insert("id".into(), json!(preset.id));
     object.insert("name".into(), json!(preset.name));
     object.insert("mod".into(), json!(preset.mtime_secs));
@@ -289,15 +368,21 @@ pub fn preset_to_json(preset: &DeckPreset) -> Json {
         "replayq".into(),
         json!(!preset.skip_question_when_replaying_answer),
     );
-    let new = object.entry("new").or_insert_with(|| json!({}));
-    if let Some(new) = new.as_object_mut() {
-        new.insert("bury".into(), json!(preset.bury_new));
-        new.insert("delays".into(), json!(preset.learning_steps));
-        new.insert(
+}
+
+fn apply_json_new_group(
+    object: &mut serde_json::Map<String, Json>,
+    preset: &DeckPreset,
+) {
+    let new_entry = object.entry("new").or_insert_with(|| json!({}));
+    if let Some(new_object) = new_entry.as_object_mut() {
+        new_object.insert("bury".into(), json!(preset.bury_new));
+        new_object.insert("delays".into(), json!(preset.learning_steps));
+        new_object.insert(
             "initialFactor".into(),
             json!(u32::from(f32_to_ease(preset.initial_ease))),
         );
-        new.insert(
+        new_object.insert(
             "ints".into(),
             json!([
                 preset.graduating_interval_good,
@@ -305,29 +390,49 @@ pub fn preset_to_json(preset: &DeckPreset) -> Json {
                 0
             ]),
         );
-        new.insert(
+        new_object.insert(
             "order".into(),
             json!(u32::from(preset.new_card_insert_order == 0)),
         );
-        new.insert("perDay".into(), json!(preset.new_per_day));
+        new_object.insert("perDay".into(), json!(preset.new_per_day));
     }
-    let rev = object.entry("rev").or_insert_with(|| json!({}));
-    if let Some(rev) = rev.as_object_mut() {
-        rev.insert("bury".into(), json!(preset.bury_reviews));
-        rev.insert("ease4".into(), json!(preset.easy_multiplier));
-        rev.insert("hardFactor".into(), json!(preset.hard_multiplier));
-        rev.insert("ivlFct".into(), json!(preset.interval_multiplier));
-        rev.insert("maxIvl".into(), json!(preset.maximum_interval));
-        rev.insert("perDay".into(), json!(preset.reviews_per_day));
+}
+
+fn apply_json_rev_group(
+    object: &mut serde_json::Map<String, Json>,
+    preset: &DeckPreset,
+) {
+    let rev_entry = object.entry("rev").or_insert_with(|| json!({}));
+    if let Some(rev_object) = rev_entry.as_object_mut() {
+        rev_object.insert("bury".into(), json!(preset.bury_reviews));
+        rev_object.insert("ease4".into(), json!(preset.easy_multiplier));
+        rev_object.insert("hardFactor".into(), json!(preset.hard_multiplier));
+        rev_object.insert("ivlFct".into(), json!(preset.interval_multiplier));
+        rev_object.insert("maxIvl".into(), json!(preset.maximum_interval));
+        rev_object.insert("perDay".into(), json!(preset.reviews_per_day));
     }
-    let lapse = object.entry("lapse").or_insert_with(|| json!({}));
-    if let Some(lapse) = lapse.as_object_mut() {
-        lapse.insert("delays".into(), json!(preset.relearning_steps));
-        lapse.insert("leechAction".into(), json!(preset.leech_action.code()));
-        lapse.insert("leechFails".into(), json!(preset.leech_threshold));
-        lapse.insert("minInt".into(), json!(preset.minimum_lapse_interval));
-        lapse.insert("mult".into(), json!(preset.lapse_multiplier));
+}
+
+fn apply_json_lapse_group(
+    object: &mut serde_json::Map<String, Json>,
+    preset: &DeckPreset,
+) {
+    let lapse_entry = object.entry("lapse").or_insert_with(|| json!({}));
+    if let Some(lapse_object) = lapse_entry.as_object_mut() {
+        lapse_object.insert("delays".into(), json!(preset.relearning_steps));
+        lapse_object
+            .insert("leechAction".into(), json!(preset.leech_action.code()));
+        lapse_object.insert("leechFails".into(), json!(preset.leech_threshold));
+        lapse_object
+            .insert("minInt".into(), json!(preset.minimum_lapse_interval));
+        lapse_object.insert("mult".into(), json!(preset.lapse_multiplier));
     }
+}
+
+fn apply_json_behavior_group(
+    object: &mut serde_json::Map<String, Json>,
+    preset: &DeckPreset,
+) {
     object.insert("newMix".into(), json!(preset.new_mix));
     object.insert("newPerDayMinimum".into(), json!(preset.new_per_day_minimum));
     object.insert(
@@ -373,80 +478,75 @@ pub fn preset_to_json(preset: &DeckPreset) -> Json {
         "ignoreRevlogsBeforeDate".into(),
         json!(preset.ignore_revlogs_before_date),
     );
-    entry
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "retention is stored as an integer percentage"
-)]
 pub(super) fn retention_percent(retention: f32) -> i64 {
-    (f64::from(retention) * 100.0).round() as i64
+    i64_from_f64_saturating((f64::from(retention) * 100.0).round())
 }
 
 pub fn f32_to_ease(ease: f32) -> u16 {
     let scaled = f64::from(ease) * 1000.0;
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "initial ease is stored in thousands"
-    )]
-    let rounded = scaled.round() as i64;
+    let rounded = i64_from_f64_saturating(scaled.round());
     u16::try_from(rounded).unwrap_or(2500)
 }
 
 #[must_use]
 pub fn preset_to_proto(preset: &DeckPreset) -> Vec<u8> {
     let mut bytes = Vec::new();
-    anki::put_f32s(&mut bytes, 1, &preset.learning_steps);
-    anki::put_f32s(&mut bytes, 2, &preset.relearning_steps);
-    anki::put_f32s(&mut bytes, 3, &preset.fsrs_params_4);
-    anki::put_f32s(&mut bytes, 4, &preset.easy_days_percentages);
-    anki::put_f32s(&mut bytes, 5, &preset.fsrs_params_5);
-    anki::put_f32s(&mut bytes, 6, &preset.fsrs_params_6);
-    put_u32(&mut bytes, 9, preset.new_per_day);
-    put_u32(&mut bytes, 10, preset.reviews_per_day);
-    anki::put_f32(&mut bytes, 11, preset.initial_ease);
-    anki::put_f32(&mut bytes, 12, preset.easy_multiplier);
-    anki::put_f32(&mut bytes, 13, preset.hard_multiplier);
-    anki::put_f32(&mut bytes, 14, preset.lapse_multiplier);
-    anki::put_f32(&mut bytes, 15, preset.interval_multiplier);
-    put_u32(&mut bytes, 16, preset.maximum_interval);
-    put_u32(&mut bytes, 17, preset.minimum_lapse_interval);
-    put_u32(&mut bytes, 18, preset.graduating_interval_good);
-    put_u32(&mut bytes, 19, preset.graduating_interval_easy);
-    put_u32(&mut bytes, 20, preset.new_card_insert_order);
-    put_u32(&mut bytes, 21, preset.leech_action.code());
-    put_u32(&mut bytes, 22, preset.leech_threshold);
-    put_bool(&mut bytes, 23, preset.disable_autoplay);
-    put_u32(&mut bytes, 24, preset.max_taken_secs);
-    put_bool(&mut bytes, 25, preset.show_timer);
-    put_bool(&mut bytes, 26, preset.skip_question_when_replaying_answer);
-    put_bool(&mut bytes, 27, preset.bury_new);
-    put_bool(&mut bytes, 28, preset.bury_reviews);
-    put_bool(&mut bytes, 29, preset.bury_interday_learning);
-    put_u32(&mut bytes, 30, preset.new_mix);
-    put_u32(&mut bytes, 31, preset.interday_learning_mix);
-    put_u32(&mut bytes, 32, preset.new_card_sort_order);
-    put_u32(&mut bytes, 33, preset.review_order);
-    put_u32(&mut bytes, 34, preset.new_card_gather_priority);
-    put_u32(&mut bytes, 35, preset.new_per_day_minimum);
-    put_u32(&mut bytes, 36, preset.question_action);
-    anki::put_f32(&mut bytes, 37, preset.desired_retention);
-    put_bool(&mut bytes, 38, preset.stop_timer_on_answer);
-    anki::put_f32(&mut bytes, 40, preset.historical_retention);
-    anki::put_f32(&mut bytes, 41, preset.seconds_to_show_question);
-    anki::put_f32(&mut bytes, 42, preset.seconds_to_show_answer);
-    put_u32(&mut bytes, 43, preset.answer_action);
-    put_bool(&mut bytes, 44, preset.wait_for_audio);
-    anki::put_bytes(&mut bytes, 45, preset.param_search.as_bytes());
-    anki::put_bytes(
-        &mut bytes,
-        46,
-        preset.ignore_revlogs_before_date.as_bytes(),
-    );
+    put_proto_schedule(&mut bytes, preset);
+    put_proto_behavior(&mut bytes, preset);
     bytes.extend_from_slice(&preset.unknown_fields);
     if !preset.raw.is_empty() {
         anki::put_bytes(&mut bytes, 255, &preset.raw);
     }
     bytes
+}
+
+fn put_proto_schedule(bytes: &mut Vec<u8>, preset: &DeckPreset) {
+    anki::put_f32s(bytes, 1, &preset.learning_steps);
+    anki::put_f32s(bytes, 2, &preset.relearning_steps);
+    anki::put_f32s(bytes, 3, &preset.fsrs_params_4);
+    anki::put_f32s(bytes, 4, &preset.easy_days_percentages);
+    anki::put_f32s(bytes, 5, &preset.fsrs_params_5);
+    anki::put_f32s(bytes, 6, &preset.fsrs_params_6);
+    put_u32(bytes, 9, preset.new_per_day);
+    put_u32(bytes, 10, preset.reviews_per_day);
+    anki::put_f32(bytes, 11, preset.initial_ease);
+    anki::put_f32(bytes, 12, preset.easy_multiplier);
+    anki::put_f32(bytes, 13, preset.hard_multiplier);
+    anki::put_f32(bytes, 14, preset.lapse_multiplier);
+    anki::put_f32(bytes, 15, preset.interval_multiplier);
+    put_u32(bytes, 16, preset.maximum_interval);
+    put_u32(bytes, 17, preset.minimum_lapse_interval);
+    put_u32(bytes, 18, preset.graduating_interval_good);
+    put_u32(bytes, 19, preset.graduating_interval_easy);
+    put_u32(bytes, 20, preset.new_card_insert_order);
+    put_u32(bytes, 21, preset.leech_action.code());
+    put_u32(bytes, 22, preset.leech_threshold);
+    put_u32(bytes, 30, preset.new_mix);
+    put_u32(bytes, 31, preset.interday_learning_mix);
+    put_u32(bytes, 32, preset.new_card_sort_order);
+    put_u32(bytes, 33, preset.review_order);
+    put_u32(bytes, 34, preset.new_card_gather_priority);
+    put_u32(bytes, 35, preset.new_per_day_minimum);
+    put_u32(bytes, 36, preset.question_action);
+    anki::put_f32(bytes, 37, preset.desired_retention);
+    anki::put_f32(bytes, 40, preset.historical_retention);
+    anki::put_f32(bytes, 41, preset.seconds_to_show_question);
+    anki::put_f32(bytes, 42, preset.seconds_to_show_answer);
+    put_u32(bytes, 43, preset.answer_action);
+}
+
+fn put_proto_behavior(bytes: &mut Vec<u8>, preset: &DeckPreset) {
+    put_bool(bytes, 23, preset.disable_autoplay);
+    put_u32(bytes, 24, preset.max_taken_secs);
+    put_bool(bytes, 25, preset.show_timer);
+    put_bool(bytes, 26, preset.skip_question_when_replaying_answer);
+    put_bool(bytes, 27, preset.bury_new);
+    put_bool(bytes, 28, preset.bury_reviews);
+    put_bool(bytes, 29, preset.bury_interday_learning);
+    put_bool(bytes, 38, preset.stop_timer_on_answer);
+    put_bool(bytes, 44, preset.wait_for_audio);
+    anki::put_bytes(bytes, 45, preset.param_search.as_bytes());
+    anki::put_bytes(bytes, 46, preset.ignore_revlogs_before_date.as_bytes());
 }

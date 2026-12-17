@@ -48,7 +48,7 @@ fn editing_a_note_with_legacy_conditional_cards_preserves_them() {
     let mut note = store.note(note_id).expect("note").expect("exists");
     note.fields[2].clear();
     store
-        .update_note_checked(&note, None, None)
+        .update_note_checked(ranki_storage::NoteUpdate::in_place(&note))
         .expect("edit keeps legacy card rows");
     assert_eq!(ordinals(&store, &ids), [0, 1]);
 }

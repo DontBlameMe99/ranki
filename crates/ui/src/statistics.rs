@@ -179,7 +179,7 @@ fn range_picker(colors: Palette, selected: Range) -> El {
                 })
                 .focus_ring(2.0, 2.0, colors.mauve)
                 .on_press_tx(move |app: &mut AppState, tx: &mut rune::Tx| {
-                    dispatch(app, UiAction::SetStatsRange(range), tx);
+                    dispatch(app, &UiAction::SetStatsRange(range), tx);
                 })
                 .child(
                     text(range.label())
@@ -202,17 +202,20 @@ fn range_picker(colors: Palette, selected: Range) -> El {
         .child(pills)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a card owns its key, heading, subtitle, and header side"
-)]
-fn card(
-    colors: Palette,
+pub struct StatCard<'a> {
     key: &'static str,
-    title: &str,
+    title: &'a str,
     subtitle: Option<String>,
     side: Option<El>,
-) -> El {
+}
+
+fn card(colors: Palette, spec: StatCard<'_>) -> El {
+    let StatCard {
+        key,
+        title,
+        subtitle,
+        side,
+    } = spec;
     let mut heading = col().gap_by(Space::GROUP).child(
         text(title)
             .font(theme::text_style(18.0, 600.0))

@@ -63,8 +63,9 @@ pub(super) fn estimate(ui: &State, colors: Palette, width: f32) -> El {
         .h(CHART_HEIGHT)
         .gap_by(gap)
         .items_end();
+    let chart_bars = ChartBars { colors, peak };
     for (index, count) in counts.iter().enumerate() {
-        bars = bars.child(bar(colors, index, *count, peak));
+        bars = bars.child(chart_bars.bar(index, *count));
     }
     chart.child(bars).child(
         row()
@@ -82,26 +83,32 @@ fn axis_label(label: String, colors: Palette) -> El {
         .color(colors.overlay)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one bar needs its day, count, peak and palette"
-)]
-fn bar(colors: Palette, index: usize, count: usize, peak: usize) -> El {
-    col()
-        .key(format!("deck-options-estimate-bar-{index}"))
-        .grow(1.0)
-        .min_w(0.0)
-        .h(CHART_HEIGHT)
-        .justify_end()
-        .rounded(Rounding::Mark)
-        .fill(colors.surface0)
-        .tip(bar_help(index, count))
-        .child(
-            el().w_full()
-                .h(theme::bar_height(count, peak, CHART_HEIGHT, BAR_MIN_HEIGHT))
-                .rounded(Rounding::Mark)
-                .fill(hue(count, colors)),
-        )
+#[derive(Clone, Copy)]
+struct ChartBars {
+    colors: Palette,
+    peak: usize,
+}
+
+impl ChartBars {
+    fn bar(&self, index: usize, count: usize) -> El {
+        let colors = self.colors;
+        col()
+            .key(format!("deck-options-estimate-bar-{index}"))
+            .grow(1.0)
+            .min_w(0.0)
+            .h(CHART_HEIGHT)
+            .justify_end()
+            .rounded(Rounding::Mark)
+            .fill(colors.surface0)
+            .tip(bar_help(index, count))
+            .child(
+                el().w_full()
+                    .h(theme::BarScale::new(CHART_HEIGHT, BAR_MIN_HEIGHT)
+                        .height(count, self.peak))
+                    .rounded(Rounding::Mark)
+                    .fill(hue(count, colors)),
+            )
+    }
 }
 
 fn bar_help(index: usize, count: usize) -> String {

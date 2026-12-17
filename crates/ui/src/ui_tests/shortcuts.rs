@@ -3,7 +3,7 @@ use crate::app::View;
 use rune::{ElementInfo, Key, Mods};
 
 fn open_help(f: &mut Fixture) {
-    f.rt.update(|state, _| state.help_open = true);
+    f.rt.update(|state, _| state.set_help_open(true));
     f.rt.frame(STEP);
 }
 
@@ -52,13 +52,13 @@ fn pressing_a_key_binds_it_to_the_listening_row() -> Result<(), String> {
     open_help(&mut f);
     click_row(&mut f.rt, "help-key-again")?;
     assert!(
-        f.rt.state.nav.help_capture.is_some(),
+        f.rt.state.nav.help.capture.is_some(),
         "the row listens after a press"
     );
     press(&mut f.rt, Key::Text(String::from("q")), Mods::default());
     assert_eq!(f.rt.state.options.shortcuts.get("again"), Some("q"));
     assert!(
-        f.rt.state.nav.help_capture.is_none(),
+        f.rt.state.nav.help.capture.is_none(),
         "the row stops listening"
     );
     let cap = by_key(&f.rt, "help-key-again");

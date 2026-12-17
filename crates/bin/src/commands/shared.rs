@@ -14,7 +14,7 @@ use serde_json::json;
 
 use crate::CliError;
 use crate::CliResult;
-use crate::output::emit_status;
+use crate::output::OutputFormat;
 use crate::output::write_json;
 use crate::output::write_line;
 
@@ -65,14 +65,13 @@ pub enum SharedAction {
 pub fn run_shared(
     settings: &Settings,
     action: SharedAction,
-    json: bool,
+    output: OutputFormat,
 ) -> CliResult<()> {
     let collection = settings.paths.collection.as_path();
     match action {
         SharedAction::Forget => {
             forget_links(collection)?;
-            emit_status(
-                json,
+            output.emit_status(
                 &json!({"action": "shared", "forgot": true}),
                 "forgot every linked package",
             )
@@ -84,7 +83,7 @@ pub fn run_shared(
                 )));
             }
             let summary = update_linked(collection, &settings.paths.media_dir)?;
-            if json {
+            if matches!(output, OutputFormat::Json) {
                 return write_json(&summary_json(&summary));
             }
             for line in summary_lines(&summary) {
@@ -97,7 +96,7 @@ pub fn run_shared(
         }
         SharedAction::List => {
             let links = load_links(collection)?;
-            if json {
+            if matches!(output, OutputFormat::Json) {
                 return write_json(&links_json(&links));
             }
             if links.is_empty() {

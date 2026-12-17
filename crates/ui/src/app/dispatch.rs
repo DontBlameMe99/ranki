@@ -3,11 +3,7 @@ use rune::Tx;
 use super::{State, ToastKind, UiAction, View};
 use crate::{add_card, browse, decks, nav, review, statistics, sync};
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one table lists every action the shell routes"
-)]
-pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
+pub fn dispatch(state: &mut State, action: &UiAction, tx: &mut Tx) {
     if state.sync.conflict.is_some() {
         return;
     }
@@ -62,38 +58,50 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
             state.statistics.heatmap_aligned_width = 0.0;
             state.goto(View::Statistics, tx);
         }
-        UiAction::SetTheme(choice) => {
-            state.options.theme = choice;
-            state.land_theme_change(tx);
-            state.save_toast("");
-        }
+        UiAction::SetTheme(choice) => apply_theme(state, *choice, tx),
         UiAction::SetAmoled(amoled) => {
-            state.options.amoled = amoled;
-            state.land_theme_change(tx);
-            state.save_toast("");
+            apply_amoled(state, *amoled, tx);
         }
         UiAction::SetReduceMotion(motion) => {
-            state.options.reduce_motion = motion;
+            state.options.reduce_motion = *motion;
             state.save_toast("");
         }
         UiAction::SetMathSyntax(syntax) => {
-            state.options.math_syntax = syntax;
-            if let Err(error) = (state.save_settings)(&state.options) {
-                state.toast(ToastKind::Error, error);
-            }
+            state.options.math_syntax = *syntax;
+            save_math_syntax(state);
         }
-        UiAction::ToggleHelp => {
-            if state.help_open {
-                nav::close_help(state);
-            } else {
-                state.help_open = true;
-            }
-        }
+        UiAction::ToggleHelp => toggle_help(state),
         UiAction::Confirm => nav::confirm(state, tx),
         UiAction::CancelDialog => {
             state.confirmation = None;
             nav::close_help(state);
         }
+    }
+}
+
+fn apply_theme(state: &mut State, choice: crate::ThemeChoice, tx: &mut Tx) {
+    state.options.theme = choice;
+    state.land_theme_change(tx);
+    state.save_toast("");
+}
+
+fn apply_amoled(state: &mut State, amoled: bool, tx: &mut Tx) {
+    state.options.amoled = amoled;
+    state.land_theme_change(tx);
+    state.save_toast("");
+}
+
+fn save_math_syntax(state: &mut State) {
+    if let Err(error) = (state.save_settings)(&state.options) {
+        state.toast(ToastKind::Error, error);
+    }
+}
+
+fn toggle_help(state: &mut State) {
+    if state.help_open() {
+        nav::close_help(state);
+    } else {
+        state.set_help_open(true);
     }
 }
 

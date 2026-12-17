@@ -1,10 +1,9 @@
 use std::fs;
-use std::sync::{Arc, Mutex};
 
 use crate::app::{SCENES, State};
 use rune::{ElementInfo, Runtime};
 
-use super::{Launch, Options, no_save, runtime_in};
+use super::{Options, Startup, no_save, runtime_in};
 
 const SLACK: f32 = 0.5;
 
@@ -51,14 +50,8 @@ fn state() -> Result<(tempfile::TempDir, State), String> {
     options.paths.collection = path;
     options.paths.media_dir = media;
 
-    let state = State::launch(Launch {
-        store: Box::new(store),
-        options,
-        save_settings: no_save(),
-        sync_at_startup: false,
-        startup_sync_result: Arc::new(Mutex::new(None)),
-        shared_update: None,
-    });
+    let state =
+        State::launch(Startup::new(Box::new(store), options, no_save()));
     Ok((dir, state))
 }
 

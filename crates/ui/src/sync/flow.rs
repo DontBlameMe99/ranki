@@ -6,10 +6,14 @@ use rune::Tx;
 
 use crate::app::{State as AppState, ToastKind};
 
-use super::job::{Job, JobResult, POLL_SECONDS, shared, spawn_job};
+use super::job::{
+    Job, JobResult, OutcomeMode, POLL_SECONDS, shared, spawn_job,
+};
 use super::keyfile::{initialize, reject_key};
-use super::outcome::{apply_outcome, media_sync_error, sync_error};
-use super::{read_state, should_auto_sync};
+use super::outcome::{
+    OutcomeReport, apply_outcome, media_sync_error, sync_error,
+};
+use super::read_state;
 
 const MEDIA_RETRIES: u8 = 3;
 
@@ -47,44 +51,43 @@ fn return_to_app(state: &mut AppState, returned: f64, tx: &mut Tx) -> bool {
     {
         return false;
     }
-    if state.sync.busy() || state.import_running {
-        state.sync.owed = true;
+    if state.sync.busy() || state.import_running() {
+        state.sync.set_owed(true);
         return false;
     }
     start(state, tx)
 }
 
 fn owed_sync(state: &mut AppState, tx: &mut Tx) -> bool {
-    if !state.sync.owed || state.sync.busy() || state.import_running {
+    if !state.sync.owed() || state.sync.busy() || state.import_running() {
         return false;
     }
-    state.sync.owed = false;
+    state.sync.set_owed(false);
     start(state, tx)
 }
 
 pub fn start(state: &mut AppState, tx: &mut Tx) -> bool {
     initialize(state);
-    if state.sync.auto_disabled
-        || !should_auto_sync(
-            state.options.sync.enabled,
-            state.options.sync.auto,
-            state.sync.signed_in,
-            state.sync.busy(),
-            state.sync.conflict.is_some(),
-        )
-    {
+    if state.sync.auto_disabled() || !auto_sync_ready(state) {
         return false;
     }
     spawn_job(
         state,
         Job::Sync {
-            signed_in: false,
-            quiet: true,
+            mode: OutcomeMode::LocalQuiet,
             fallback_conflict: None,
         },
         tx,
     );
     true
+}
+
+const fn auto_sync_ready(state: &AppState) -> bool {
+    state.options.sync.enabled
+        && state.options.sync.auto
+        && state.sync.signed_in()
+        && !state.sync.busy()
+        && state.sync.conflict.is_none()
 }
 
 pub fn adopt_startup(state: &mut AppState) {
@@ -154,7 +157,7 @@ pub fn poll(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     if let Some(job) = result {
         state.sync.completed_at = Some(now);
         state.sync.deadline = None;
-        if state.sync.cancelling {
+        if state.sync.cancelling() {
             finish_cancelled(state, &job);
         } else {
             let result = install(job, staged);
@@ -176,7 +179,7 @@ fn retry_media(state: &mut AppState, tx: &mut Tx) -> bool {
     let Some(due) = state.sync.media_retry else {
         return false;
     };
-    if !state.sync.signed_in {
+    if !state.sync.signed_in() {
         clear_media_retry(state);
         return false;
     }
@@ -210,8 +213,8 @@ fn install(result: JobResult, staged: Option<StagedCollection>) -> JobResult {
 fn finish_cancelled(state: &mut AppState, result: &JobResult) {
     state.sync.running = None;
     state.sync.media = None;
-    state.sync.cancelling = false;
-    state.sync.owed = false;
+    state.sync.set_cancelling(false);
+    state.sync.set_owed(false);
     state.sync.error = None;
     if let JobResult::Outcome {
         result,
@@ -230,8 +233,8 @@ fn finish_cancelled(state: &mut AppState, result: &JobResult) {
         ..
     } = result
     {
-        state.sync.signed_in = true;
-        state.sync.auto_disabled = false;
+        state.sync.set_signed_in(true);
+        state.sync.set_auto_disabled(false);
         state.options.sync.enabled = true;
         state.options.sync.username = Some(username.clone());
         state.sync.password.clear();
@@ -254,27 +257,36 @@ fn finish(state: &mut AppState, result: JobResult, tx: &mut Tx) {
                 state.toast(ToastKind::Error, message);
                 return;
             }
-            state.sync.signed_in = true;
-            state.sync.auto_disabled = false;
+            state.sync.set_signed_in(true);
+            state.sync.set_auto_disabled(false);
             state.options.sync.enabled = true;
             state.options.sync.username = Some(username);
             state.sync.password.clear();
-            apply_outcome(state, &result, true, false, None, media_usn, tx);
+            apply_outcome(
+                state,
+                &OutcomeReport {
+                    result: &result,
+                    mode: OutcomeMode::SignedIn,
+                    fallback_conflict: None,
+                    media_usn,
+                },
+                tx,
+            );
             state.save_toast("Could not save sync setting");
         }
         JobResult::Outcome {
             result,
             media_usn,
-            signed_in,
-            quiet,
+            mode,
             fallback_conflict,
         } => apply_outcome(
             state,
-            &result,
-            signed_in,
-            quiet,
-            fallback_conflict,
-            media_usn,
+            &OutcomeReport {
+                result: &result,
+                mode,
+                fallback_conflict,
+                media_usn,
+            },
             tx,
         ),
         JobResult::Media { result } => match result {
@@ -352,7 +364,7 @@ mod tests {
         .expect("stored key");
         let calls = Arc::new(Mutex::new(0_u32));
         let counter = Arc::clone(&calls);
-        let idle: Arc<SyncRun> = Arc::new(move |_, _, _, _, _, _| {
+        let idle: Arc<SyncRun> = Arc::new(move |_| {
             let mut guard =
                 counter.lock().unwrap_or_else(PoisonError::into_inner);
             *guard = guard.saturating_add(1);
@@ -363,7 +375,7 @@ mod tests {
             })
         });
         state.sync.sync_run = idle;
-        state.sync.media_run = Arc::new(|_, _, _, _, _, _, _, _| Ok(()));
+        state.sync.media_run = Arc::new(|_, _, _| Ok(()));
         (state, calls)
     }
 
@@ -404,21 +416,20 @@ mod tests {
         choices: &Arc<Mutex<Vec<bool>>>,
     ) -> AppState {
         let (mut state, _calls) = window_with_idle_runs(root);
-        state.sync.signed_in = true;
+        state.sync.set_signed_in(true);
         state.sync.conflict = Some(String::from("both copies changed"));
         let recorded = Arc::clone(choices);
-        state.sync.conflict_run =
-            Arc::new(move |_, _, _, _, _, keep_local, _| {
-                recorded
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(keep_local);
-                Ok(SyncedCollection {
-                    outcome: outcome_for(keep_local),
-                    media_usn: 0,
-                    staged: None,
-                })
-            });
+        state.sync.conflict_run = Arc::new(move |_, keep_local| {
+            recorded
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(keep_local);
+            Ok(SyncedCollection {
+                outcome: outcome_for(keep_local),
+                media_usn: 0,
+                staged: None,
+            })
+        });
         state
     }
 
@@ -445,24 +456,23 @@ mod tests {
         }
         let directory = tempfile::tempdir().expect("temp dir");
         let (mut state, _calls) = window_with_idle_runs(directory.path());
-        state.sync.signed_in = true;
+        state.sync.set_signed_in(true);
         state.sync.conflict = Some(String::from("both copies changed"));
-        state.sync.conflict_run =
-            Arc::new(|_, _, _, _, _, _, cancel: &Arc<AtomicBool>| {
-                wait_for_cancel(cancel);
-                Ok(SyncedCollection {
-                    outcome: SyncOutcome::Downloaded,
-                    media_usn: 0,
-                    staged: None,
-                })
-            });
+        state.sync.conflict_run = Arc::new(|context, _| {
+            wait_for_cancel(context.cancel);
+            Ok(SyncedCollection {
+                outcome: SyncOutcome::Downloaded,
+                media_usn: 0,
+                staged: None,
+            })
+        });
         let mut tx = Tx::default();
         resolve_conflict(&mut state, false, &mut tx);
         thread::sleep(Duration::from_millis(50));
         cancel_sync(&mut state);
         settle(&mut state, &mut tx);
         assert!(!state.sync.busy());
-        assert!(!state.sync.cancelling);
+        assert!(!state.sync.cancelling());
         assert_eq!(state.sync.conflict.as_deref(), Some("both copies changed"));
         assert_eq!(state.sync.error, None);
         assert!(
@@ -474,10 +484,10 @@ mod tests {
         );
         let directory = tempfile::tempdir().expect("temp dir");
         let (mut state, _calls) = window_with_idle_runs(directory.path());
-        state.sync.signed_in = true;
+        state.sync.set_signed_in(true);
         state.sync.conflict = Some(String::from("both copies changed"));
         let mut tx = Tx::default();
-        dispatch(&mut state, UiAction::OpenBrowse, &mut tx);
+        dispatch(&mut state, &UiAction::OpenBrowse, &mut tx);
         assert_eq!(state.view, View::Decks);
     }
 

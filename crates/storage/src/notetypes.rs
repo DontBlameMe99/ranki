@@ -19,9 +19,9 @@ use crate::col::Graves;
 use crate::col::col_stamp;
 use crate::col::write_col_metadata;
 use crate::col::write_graves;
+use crate::conn::Query;
 use crate::conn::backend;
 use crate::conn::invalid;
-use crate::conn::query_all;
 use crate::decks::delete_cards;
 use crate::ids::delete_model_tables;
 use crate::ids::fresh_id;
@@ -79,10 +79,6 @@ impl Collection {
         Ok(stored)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the field, card and row writes share one transaction"
-    )]
     pub(crate) fn save_model(
         &mut self,
         model: &NoteModel,
@@ -106,25 +102,7 @@ impl Collection {
             || sort_changed
             || !templates.added.is_empty()
             || !templates.removed.is_empty();
-        let edited = NoteModel {
-            templates: stored
-                .templates
-                .iter()
-                .map(|template| CardTemplate {
-                    name: template.name.clone(),
-                    question_format: rewrite_template(
-                        &template.question_format,
-                        &fields,
-                    ),
-                    answer_format: rewrite_template(
-                        &template.answer_format,
-                        &fields,
-                    ),
-                    ord: template.ord,
-                })
-                .collect(),
-            ..stored
-        };
+        let edited = edited_model(stored, &fields);
         let transaction = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -136,17 +114,26 @@ impl Collection {
             let normalize_text = normalize_note_text(&transaction)?;
             rewrite_note_fields(
                 &transaction,
-                &edited,
-                &fields,
-                &stamp,
-                normalize_text,
+                &FieldRewrite {
+                    model: &edited,
+                    plan: &fields,
+                    stamp: &stamp,
+                    normalize_text,
+                },
             )?;
         }
         let mut removed_cards = Vec::new();
         if !templates.removed.is_empty() || !templates.added.is_empty() {
             removed_cards =
                 remove_model_cards(&transaction, old.id, &templates)?;
-            fill_model_cards(&transaction, &edited, &templates, &stamp)?;
+            fill_model_cards(
+                &transaction,
+                &CardFill {
+                    model: &edited,
+                    plan: &templates,
+                    stamp: &stamp,
+                },
+            )?;
         }
         let json = if tables { None } else { Some(col.models) };
         let row = ModelRow {
@@ -186,19 +173,14 @@ impl Collection {
         let col = records::read_col(&transaction)?;
         let stamp = col_stamp(&col)?;
         let tables = models_in_tables(&transaction, &col)?;
-        let card_ids = query_all(
-            &transaction,
+        let card_ids = Query::new(
             "SELECT id FROM cards WHERE nid IN \
              (SELECT id FROM notes WHERE mid = ?1)",
             [id],
-            |row| row.get(0),
-        )?;
-        let note_ids = query_all(
-            &transaction,
-            "SELECT id FROM notes WHERE mid = ?1",
-            [id],
-            |row| row.get(0),
-        )?;
+        )
+        .fetch_all(&transaction, |row| row.get(0))?;
+        let note_ids = Query::new("SELECT id FROM notes WHERE mid = ?1", [id])
+            .fetch_all(&transaction, |row| row.get(0))?;
         delete_cards(&transaction, &card_ids)?;
         transaction
             .execute("DELETE FROM notes WHERE mid = ?1", params![id])
@@ -229,12 +211,11 @@ impl Collection {
 }
 
 pub fn models_with_cards(conn: &Connection) -> Result<Vec<Id>, StoreError> {
-    query_all(
-        conn,
+    Query::new(
         "SELECT DISTINCT n.mid FROM cards c JOIN notes n ON n.id = c.nid",
         [],
-        |row| row.get(0),
     )
+    .fetch_all(conn, |row| row.get(0))
 }
 
 struct ModelRow<'a> {
@@ -368,23 +349,23 @@ fn template_ordinals(model: &NoteModel) -> Vec<u16> {
         .collect()
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the plan, the model and their stamps travel together"
-)]
+struct FieldRewrite<'a> {
+    model: &'a NoteModel,
+    plan: &'a FieldPlan,
+    stamp: &'a ColStamp,
+    normalize_text: bool,
+}
+
 fn rewrite_note_fields(
     conn: &Connection,
-    model: &NoteModel,
-    plan: &FieldPlan,
-    stamp: &ColStamp,
-    normalize_text: bool,
+    rewrite: &FieldRewrite<'_>,
 ) -> Result<(), StoreError> {
-    let sort_index = usize::from(model.sort_field_index);
+    let sort_index = usize::from(rewrite.model.sort_field_index);
     let mut statement = conn
         .prepare("SELECT id, flds FROM notes WHERE mid = ?1")
         .map_err(backend)?;
     let rows = statement
-        .query_map([model.id], |row| {
+        .query_map([rewrite.model.id], |row| {
             Ok((row.get::<_, Id>(0)?, row.get::<_, Value>(1)?))
         })
         .map_err(backend)?;
@@ -392,7 +373,8 @@ fn rewrite_note_fields(
     for row in rows {
         let (id, flds) = row.map_err(backend)?;
         let stored = anki::decode_fields(&records::text(flds));
-        let fields: Vec<String> = plan
+        let fields: Vec<String> = rewrite
+            .plan
             .slots
             .iter()
             .map(|slot| {
@@ -401,9 +383,9 @@ fn rewrite_note_fields(
             })
             .collect();
         let sort_field =
-            anki::sort_field_with(&fields, sort_index, normalize_text);
+            anki::sort_field_with(&fields, sort_index, rewrite.normalize_text);
         let first = fields.first().map_or("", String::as_str);
-        let checksum = anki::checksum_with(first, normalize_text);
+        let checksum = anki::checksum_with(first, rewrite.normalize_text);
         updates.push((
             id,
             anki::encode_fields(&fields),
@@ -416,7 +398,14 @@ fn rewrite_note_fields(
         conn.execute(
             "UPDATE notes SET flds = ?1, sfld = ?2, csum = ?3, mod = ?4, \
              usn = ?5 WHERE id = ?6",
-            params![flds, sort_field, checksum, stamp.now_secs, stamp.usn, id],
+            params![
+                flds,
+                sort_field,
+                checksum,
+                rewrite.stamp.now_secs,
+                rewrite.stamp.usn,
+                id
+            ],
         )
         .map_err(backend)?;
     }
@@ -453,22 +442,22 @@ fn remove_model_cards(
     Ok(removed)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the plan, the model and their stamps travel together"
-)]
+struct CardFill<'a> {
+    model: &'a NoteModel,
+    plan: &'a TemplatePlan,
+    stamp: &'a ColStamp,
+}
+
 fn fill_model_cards(
     transaction: &Transaction<'_>,
-    model: &NoteModel,
-    plan: &TemplatePlan,
-    stamp: &ColStamp,
+    fill: &CardFill<'_>,
 ) -> Result<(), StoreError> {
     let mut next = next_position(transaction)?;
     let mut statement = transaction
         .prepare("SELECT id, flds FROM notes WHERE mid = ?1 ORDER BY id")
         .map_err(backend)?;
     let rows = statement
-        .query_map([model.id], |row| {
+        .query_map([fill.model.id], |row| {
             Ok((row.get::<_, Id>(0)?, row.get::<_, Value>(1)?))
         })
         .map_err(backend)?;
@@ -476,14 +465,14 @@ fn fill_model_cards(
     for row in rows {
         let (note_id, flds) = row.map_err(backend)?;
         let fields = anki::decode_fields(&records::text(flds));
-        let wanted = model.card_ordinals(&fields);
+        let wanted = fill.model.card_ordinals(&fields);
         let mut ords: Vec<u16> = wanted
             .iter()
             .copied()
-            .filter(|ord| plan.added.contains(ord))
+            .filter(|ord| fill.plan.added.contains(ord))
             .collect();
         if ords.is_empty() && !has_cards(transaction, note_id)? {
-            ords.push(fallback_ordinal(model));
+            ords.push(fallback_ordinal(fill.model));
         }
         if !ords.is_empty() {
             missing.push((note_id, ords));
@@ -495,16 +484,16 @@ fn fill_model_cards(
         for ord in ords {
             let due = next;
             let card_id = fresh_id(transaction, "cards")?;
-            records::insert_new_card(
-                transaction,
+            records::NewCardRow {
                 card_id,
                 note_id,
                 deck_id,
-                i64::from(ord),
-                stamp.now_secs,
-                stamp.usn,
+                ordinal: i64::from(ord),
+                modified: fill.stamp.now_secs,
+                usn: fill.stamp.usn,
                 due,
-            )?;
+            }
+            .insert(transaction)?;
             next = next.saturating_add(1);
         }
     }
@@ -542,61 +531,98 @@ fn fallback_ordinal(model: &NoteModel) -> u16 {
         .unwrap_or_default()
 }
 
+struct DropPlan<'a> {
+    plan: &'a FieldPlan,
+    flags: Vec<bool>,
+    stack: Vec<(usize, String)>,
+}
+
+impl<'a> DropPlan<'a> {
+    fn new(references: &[Reference], plan: &'a FieldPlan) -> Self {
+        Self {
+            plan,
+            flags: vec![false; references.len()],
+            stack: Vec::new(),
+        }
+    }
+
+    fn scan(&mut self, references: &[Reference]) {
+        for (index, reference) in references.iter().enumerate() {
+            self.visit(index, reference);
+        }
+    }
+
+    fn visit(&mut self, index: usize, reference: &Reference) {
+        match reference.kind {
+            RefKind::Open => self.open(index, reference),
+            RefKind::Close => self.close(index, reference),
+            RefKind::Value => self.value(index, reference),
+        }
+    }
+
+    fn open(&mut self, index: usize, reference: &Reference) {
+        if self.is_removed(reference) {
+            self.mark(index);
+            self.stack.push((index, reference.key.clone()));
+        }
+    }
+
+    fn close(&mut self, index: usize, reference: &Reference) {
+        let found = self
+            .stack
+            .iter()
+            .rposition(|(_, key)| key == &reference.key);
+        if let Some(position) = found {
+            let open = self.stack.remove(position).0;
+            self.mark(index);
+            self.mark(open);
+        }
+    }
+
+    fn value(&mut self, index: usize, reference: &Reference) {
+        if self.is_removed(reference) {
+            self.mark(index);
+        }
+    }
+
+    fn is_removed(&self, reference: &Reference) -> bool {
+        self.plan.removed.iter().any(|name| name == &reference.key)
+    }
+
+    fn mark(&mut self, index: usize) {
+        if let Some(flag) = self.flags.get_mut(index) {
+            *flag = true;
+        }
+    }
+}
+
+fn render_reference(plan: &FieldPlan, reference: &Reference) -> String {
+    plan.renames
+        .iter()
+        .find_map(|(before, after)| {
+            (before == &reference.key).then(|| reference.renamed(after))
+        })
+        .unwrap_or_else(|| reference.raw.clone())
+}
+
 fn rewrite_template(text: &str, plan: &FieldPlan) -> String {
     if plan.renames.is_empty() && plan.removed.is_empty() {
         return text.to_owned();
     }
     let references = references(text);
-    let mut drop = vec![false; references.len()];
-    let mut stack: Vec<(usize, String)> = Vec::new();
-    for (index, reference) in references.iter().enumerate() {
-        match reference.kind {
-            RefKind::Open => {
-                if plan.removed.iter().any(|name| name == &reference.key) {
-                    mark(&mut drop, index);
-                    stack.push((index, reference.key.clone()));
-                }
-            }
-            RefKind::Close => {
-                let found =
-                    stack.iter().rposition(|(_, key)| key == &reference.key);
-                if let Some(position) = found {
-                    let open = stack.remove(position).0;
-                    mark(&mut drop, index);
-                    mark(&mut drop, open);
-                }
-            }
-            RefKind::Value => {
-                if plan.removed.iter().any(|name| name == &reference.key) {
-                    mark(&mut drop, index);
-                }
-            }
-        }
-    }
+    let mut drop = DropPlan::new(&references, plan);
+    drop.scan(&references);
     let mut out = String::with_capacity(text.len());
     let mut cursor = 0;
     for (index, reference) in references.iter().enumerate() {
         out.push_str(text.get(cursor..reference.start).unwrap_or_default());
-        if !drop.get(index).copied().unwrap_or(true) {
-            match plan
-                .renames
-                .iter()
-                .find(|(before, _)| before == &reference.key)
-            {
-                Some((_, after)) => out.push_str(&reference.renamed(after)),
-                None => out.push_str(&reference.raw),
-            }
+        if !drop.flags.get(index).copied().unwrap_or(true) {
+            out.push_str(&render_reference(plan, reference));
         }
         cursor = reference.end;
     }
     out.push_str(text.get(cursor..).unwrap_or_default());
     out
-}
-
-fn mark(flags: &mut [bool], index: usize) {
-    if let Some(flag) = flags.get_mut(index) {
-        *flag = true;
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -622,21 +648,16 @@ impl Reference {
 }
 
 fn marker_of(inner: &str) -> (RefKind, &str, &str) {
-    inner.strip_prefix('#').map_or_else(
-        || {
-            inner.strip_prefix('^').map_or_else(
-                || {
-                    inner
-                        .strip_prefix('/')
-                        .map_or((RefKind::Value, "", inner), |rest| {
-                            (RefKind::Close, "/", rest)
-                        })
-                },
-                |rest| (RefKind::Open, "^", rest),
-            )
-        },
-        |rest| (RefKind::Open, "#", rest),
-    )
+    if let Some(rest) = inner.strip_prefix('#') {
+        return (RefKind::Open, "#", rest);
+    }
+    if let Some(rest) = inner.strip_prefix('^') {
+        return (RefKind::Open, "^", rest);
+    }
+    if let Some(rest) = inner.strip_prefix('/') {
+        return (RefKind::Close, "/", rest);
+    }
+    (RefKind::Value, "", inner)
 }
 
 fn references(text: &str) -> Vec<Reference> {
@@ -676,6 +697,28 @@ fn references(text: &str) -> Vec<Reference> {
         });
     }
     found
+}
+
+fn edited_model(stored: NoteModel, fields: &FieldPlan) -> NoteModel {
+    NoteModel {
+        templates: stored
+            .templates
+            .iter()
+            .map(|template| CardTemplate {
+                name: template.name.clone(),
+                question_format: rewrite_template(
+                    &template.question_format,
+                    fields,
+                ),
+                answer_format: rewrite_template(
+                    &template.answer_format,
+                    fields,
+                ),
+                ord: template.ord,
+            })
+            .collect(),
+        ..stored
+    }
 }
 
 fn normalize_model(model: &mut NoteModel) -> Result<(), StoreError> {

@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::iter::repeat_n;
 use std::ops::Range;
 
 use unicode_normalization::UnicodeNormalization;
@@ -9,10 +11,56 @@ const MAX_ALIGNED_CELLS: usize = 1_000_000;
 
 const TAG_WINDOW: usize = 16;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Normalization {
+    #[default]
+    Decomposed,
+    Combined,
+}
+
+impl Normalization {
+    #[must_use]
+    pub const fn from_combining(combining: bool) -> Self {
+        if combining {
+            Self::Combined
+        } else {
+            Self::Decomposed
+        }
+    }
+
+    #[must_use]
+    pub const fn combines(self) -> bool {
+        matches!(self, Self::Combined)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CaseMatching {
+    #[default]
+    Sensitive,
+    Insensitive,
+}
+
+impl CaseMatching {
+    #[must_use]
+    pub const fn from_ignore_case(ignore_case: bool) -> Self {
+        if ignore_case {
+            Self::Insensitive
+        } else {
+            Self::Sensitive
+        }
+    }
+
+    #[must_use]
+    pub const fn ignores_case(self) -> bool {
+        matches!(self, Self::Insensitive)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Typing {
-    pub combining: bool,
-    pub ignore_case: bool,
+    pub normalization: Normalization,
+    pub case_matching: CaseMatching,
     pub expected: String,
 }
 
@@ -37,7 +85,7 @@ pub struct Comparison {
 }
 
 impl Token {
-    fn new(kind: TokenKind, text: String) -> Self {
+    const fn new(kind: TokenKind, text: String) -> Self {
         Self { kind, text }
     }
 
@@ -45,15 +93,15 @@ impl Token {
         Self::new(TokenKind::Plain, text.to_owned())
     }
 
-    fn good(text: String) -> Self {
+    const fn good(text: String) -> Self {
         Self::new(TokenKind::Good, text)
     }
 
-    fn bad(text: String) -> Self {
+    const fn bad(text: String) -> Self {
         Self::new(TokenKind::Bad, text)
     }
 
-    fn missed(text: String) -> Self {
+    const fn missed(text: String) -> Self {
         Self::new(TokenKind::Missed, text)
     }
 }
@@ -104,13 +152,9 @@ fn line_break_len(rest: &str) -> Option<usize> {
 pub fn compare(typing: &Typing, typed: &str) -> Comparison {
     let expected = typing.expected.as_str();
     if typed.is_empty() {
-        return Comparison {
-            typed: None,
-            expected: vec![Token::plain(expected)],
-        };
+        return plain_comparison(expected);
     }
-    let normalized =
-        Normalized::new(typed, expected, typing.combining, typing.ignore_case);
+    let normalized = Normalized::new(typed, expected, typing);
     if normalized.typed == normalized.expected {
         return Comparison {
             typed: None,
@@ -124,18 +168,25 @@ pub fn compare(typing: &Typing, typed: &str) -> Comparison {
     }
 }
 
+fn plain_comparison(expected: &str) -> Comparison {
+    Comparison {
+        typed: None,
+        expected: vec![Token::plain(expected)],
+    }
+}
+
 fn without_media_tags(field: &str) -> String {
     const OPENERS: [&str; 2] = ["[sound:", "[anki:play:"];
     let mut output = String::with_capacity(field.len());
     let mut rest = field;
     loop {
-        let start = OPENERS.iter().filter_map(|tag| rest.find(tag)).min();
-        let Some(start) = start else {
+        let earliest = OPENERS.iter().filter_map(|tag| rest.find(tag)).min();
+        let Some(start_at) = earliest else {
             output.push_str(rest);
             return output;
         };
-        output.push_str(rest.get(..start).unwrap_or(""));
-        let tail = rest.get(start..).unwrap_or("");
+        output.push_str(rest.get(..start_at).unwrap_or(""));
+        let tail = rest.get(start_at..).unwrap_or("");
         if let Some(end) = tail.find(']') {
             rest = tail.get(end.saturating_add(1)..).unwrap_or("");
         } else {
@@ -152,8 +203,8 @@ struct Normalized {
     expected: Vec<char>,
     display: Vec<String>,
     expected_map: Vec<usize>,
-    typed_shown: std::cell::RefCell<Vec<bool>>,
-    expected_shown: std::cell::RefCell<Vec<bool>>,
+    typed_shown: RefCell<Vec<bool>>,
+    expected_shown: RefCell<Vec<bool>>,
 }
 
 struct Run {
@@ -179,9 +230,9 @@ enum Step {
 
 fn fold_compare(
     original: &[char],
-    ignore_case: bool,
+    matching: CaseMatching,
 ) -> (Vec<char>, Vec<usize>) {
-    if !ignore_case {
+    if !matching.ignores_case() {
         return (original.to_vec(), (0..original.len()).collect());
     }
     // Case folding maps both sigma forms to one letter; whole-string lowercasing keeps the final form apart.
@@ -194,10 +245,7 @@ fn fold_compare(
         .collect();
     let mut map = Vec::with_capacity(folded.len());
     for (index, character) in original.iter().enumerate() {
-        map.extend(std::iter::repeat_n(
-            index,
-            character.to_lowercase().count(),
-        ));
+        map.extend(repeat_n(index, character.to_lowercase().count()));
     }
     map.truncate(folded.len());
     while map.len() < folded.len() {
@@ -209,7 +257,7 @@ fn fold_compare(
 fn shown_indices(
     map: &[usize],
     range: &Range<usize>,
-    shown: &std::cell::RefCell<Vec<bool>>,
+    shown: &RefCell<Vec<bool>>,
 ) -> Vec<usize> {
     let mut seen = shown.borrow_mut();
     let mut indices = Vec::new();
@@ -223,49 +271,61 @@ fn shown_indices(
     }
     indices
 }
-#[expect(
-    clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    reason = "the comparison walks indices of its own character arrays"
-)]
+fn push_decomposed(
+    stripped: &mut Vec<char>,
+    display: &mut Vec<String>,
+    character: char,
+) {
+    if !is_combining_mark(character) {
+        stripped.push(character);
+        display.push(character.to_string());
+        return;
+    }
+    if let Some(last) = display.last_mut() {
+        last.push(character);
+    }
+}
+
+#[derive(Default)]
+struct TokenPair {
+    typed: Vec<Token>,
+    expected: Vec<Token>,
+}
+
 impl Normalized {
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "combining and ignore_case are the two typing modifiers"
-    )]
-    fn new(
-        typed: &str,
-        expected: &str,
-        combining: bool,
-        ignore_case: bool,
-    ) -> Self {
-        if combining {
-            let typed_original = typed.nfc().collect::<Vec<_>>();
-            let expected_original = expected.nfc().collect::<Vec<_>>();
-            let display = expected_original
-                .iter()
-                .map(char::to_string)
-                .collect::<Vec<_>>();
-            let typed_len = typed_original.len();
-            let expected_len = display.len();
-            let (typed_chars, typed_map) =
-                fold_compare(&typed_original, ignore_case);
-            let (expected_chars, expected_map) =
-                fold_compare(&expected_original, ignore_case);
-            return Self {
-                typed: typed_chars,
-                typed_display: typed_original,
-                typed_map,
-                expected: expected_chars,
-                display,
-                expected_map,
-                typed_shown: std::cell::RefCell::new(vec![false; typed_len]),
-                expected_shown: std::cell::RefCell::new(vec![
-                    false;
-                    expected_len
-                ]),
-            };
+    fn new(typed: &str, expected: &str, typing: &Typing) -> Self {
+        if typing.normalization.combines() {
+            Self::combined(typed, expected, typing.case_matching)
+        } else {
+            Self::decomposed(typed, expected, typing.case_matching)
         }
+    }
+
+    fn combined(typed: &str, expected: &str, matching: CaseMatching) -> Self {
+        let typed_original = typed.nfc().collect::<Vec<_>>();
+        let expected_original = expected.nfc().collect::<Vec<_>>();
+        let display = expected_original
+            .iter()
+            .map(char::to_string)
+            .collect::<Vec<_>>();
+        let (typed_folded, typed_map) = fold_compare(&typed_original, matching);
+        let (expected_folded, expected_map) =
+            fold_compare(&expected_original, matching);
+        let typed_len = typed_original.len();
+        let expected_len = display.len();
+        Self {
+            typed: typed_folded,
+            typed_display: typed_original,
+            typed_map,
+            expected: expected_folded,
+            display,
+            expected_map,
+            typed_shown: RefCell::new(vec![false; typed_len]),
+            expected_shown: RefCell::new(vec![false; expected_len]),
+        }
+    }
+
+    fn decomposed(typed: &str, expected: &str, matching: CaseMatching) -> Self {
         let typed_original = typed
             .nfkd()
             .filter(|character| !is_combining_mark(*character))
@@ -273,30 +333,21 @@ impl Normalized {
         let mut stripped = Vec::new();
         let mut display: Vec<String> = Vec::new();
         for character in expected.nfkd() {
-            if is_combining_mark(character) {
-                if let Some(last) = display.last_mut() {
-                    last.push(character);
-                }
-            } else {
-                stripped.push(character);
-                display.push(character.to_string());
-            }
+            push_decomposed(&mut stripped, &mut display, character);
         }
+        let (typed_folded, typed_map) = fold_compare(&typed_original, matching);
+        let (expected_folded, expected_map) = fold_compare(&stripped, matching);
         let typed_len = typed_original.len();
         let expected_len = display.len();
-        let (typed_chars, typed_map) =
-            fold_compare(&typed_original, ignore_case);
-        let (expected_chars, expected_map) =
-            fold_compare(&stripped, ignore_case);
         Self {
-            typed: typed_chars,
+            typed: typed_folded,
             typed_display: typed_original,
             typed_map,
-            expected: expected_chars,
+            expected: expected_folded,
             display,
             expected_map,
-            typed_shown: std::cell::RefCell::new(vec![false; typed_len]),
-            expected_shown: std::cell::RefCell::new(vec![false; expected_len]),
+            typed_shown: RefCell::new(vec![false; typed_len]),
+            expected_shown: RefCell::new(vec![false; expected_len]),
         }
     }
 
@@ -318,32 +369,45 @@ impl Normalized {
     }
 
     fn tokens(&self) -> (Vec<Token>, Vec<Token>) {
-        let mut typed_tokens = Vec::new();
-        let mut expected_tokens = Vec::new();
+        let mut pair = TokenPair::default();
         for run in self.runs() {
-            match run.kind {
-                RunKind::Same => {
-                    typed_tokens.push(Token::good(self.typed_text(run.typed)));
-                    expected_tokens
-                        .push(Token::good(self.expected_text(run.expected)));
-                }
-                RunKind::TypedOnly => {
-                    typed_tokens.push(Token::bad(self.typed_text(run.typed)));
-                }
-                RunKind::ExpectedOnly => {
-                    let missing = run.expected.len();
-                    typed_tokens.push(Token::missed("-".repeat(missing)));
-                    expected_tokens
-                        .push(Token::missed(self.expected_text(run.expected)));
-                }
-                RunKind::Changed => {
-                    typed_tokens.push(Token::bad(self.typed_text(run.typed)));
-                    expected_tokens
-                        .push(Token::missed(self.expected_text(run.expected)));
-                }
+            self.push_run(&mut pair, &run);
+        }
+        (pair.typed, pair.expected)
+    }
+
+    fn push_run(&self, pair: &mut TokenPair, run: &Run) {
+        match run.kind {
+            RunKind::Same => self.push_same(pair, run),
+            RunKind::TypedOnly => {
+                pair.typed
+                    .push(Token::bad(self.typed_text(run.typed.clone())));
+            }
+            RunKind::ExpectedOnly => {
+                self.push_expected_only(pair, run);
+            }
+            RunKind::Changed => {
+                pair.typed
+                    .push(Token::bad(self.typed_text(run.typed.clone())));
+                pair.expected.push(Token::missed(
+                    self.expected_text(run.expected.clone()),
+                ));
             }
         }
-        (typed_tokens, expected_tokens)
+    }
+
+    fn push_same(&self, pair: &mut TokenPair, run: &Run) {
+        pair.typed
+            .push(Token::good(self.typed_text(run.typed.clone())));
+        pair.expected
+            .push(Token::good(self.expected_text(run.expected.clone())));
+    }
+
+    fn push_expected_only(&self, pair: &mut TokenPair, run: &Run) {
+        let missing = run.expected.len();
+        pair.typed.push(Token::missed("-".repeat(missing)));
+        pair.expected
+            .push(Token::missed(self.expected_text(run.expected.clone())));
     }
 
     fn runs(&self) -> Vec<Run> {
@@ -390,53 +454,121 @@ impl Normalized {
     }
 
     fn steps(&self) -> Vec<Step> {
-        let typed = &self.typed;
-        let expected = &self.expected;
-        let width = expected.len().saturating_add(1);
-        let mut table = vec![0u32; typed.len().saturating_add(1) * width];
-        for i in 0..typed.len() {
-            for j in 0..expected.len() {
-                let here = i * width + j;
-                let value = if typed[i] == expected[j] {
-                    table[here].saturating_add(1)
-                } else {
-                    table[(i + 1) * width + j].max(table[i * width + j + 1])
-                };
-                table[(i + 1) * width + j + 1] = value;
-            }
-        }
-        let mut steps =
-            Vec::with_capacity(typed.len().saturating_add(expected.len()));
-        let (mut i, mut j) = (typed.len(), expected.len());
+        let alignment = Alignment::new(&self.typed, &self.expected);
+        let mut steps = Vec::with_capacity(
+            self.typed.len().saturating_add(self.expected.len()),
+        );
+        let (mut i, mut j) = (self.typed.len(), self.expected.len());
         while i > 0 || j > 0 {
-            if i > 0 && j > 0 && typed[i - 1] == expected[j - 1] {
-                steps.push(Step::Same);
-                i -= 1;
-                j -= 1;
-            } else if j > 0
-                && (i == 0
-                    || table[(i - 1) * width + j] <= table[i * width + j - 1])
-            {
-                steps.push(Step::Expected);
-                j -= 1;
-            } else {
-                steps.push(Step::Typed);
-                i -= 1;
-            }
+            let (step, next_i, next_j) = alignment.step(i, j);
+            steps.push(step);
+            i = next_i;
+            j = next_j;
         }
         steps.reverse();
         steps
     }
 }
 
+struct Alignment<'a> {
+    typed: &'a [char],
+    expected: &'a [char],
+    widths: usize,
+    table: Vec<u32>,
+}
+
+impl<'a> Alignment<'a> {
+    fn new(typed: &'a [char], expected: &'a [char]) -> Self {
+        let widths = expected.len().saturating_add(1);
+        let mut alignment = Self {
+            typed,
+            expected,
+            widths,
+            table: vec![
+                0u32;
+                typed.len().saturating_add(1).saturating_mul(widths)
+            ],
+        };
+        for (row, typed_char) in typed.iter().enumerate() {
+            alignment.fill_row(row, *typed_char);
+        }
+        alignment
+    }
+
+    fn cell(&self, row: usize, column: usize) -> u32 {
+        let index = row.saturating_mul(self.widths).saturating_add(column);
+        self.table.get(index).copied().unwrap_or(0)
+    }
+
+    fn fill_row(&mut self, row: usize, typed_char: char) {
+        let values = row_values(self, row, typed_char);
+        let widths = self.widths;
+        let start = row
+            .saturating_add(1)
+            .saturating_mul(widths)
+            .saturating_add(1);
+        self.table
+            .iter_mut()
+            .skip(start)
+            .take(values.len())
+            .zip(values)
+            .for_each(|(slot, value)| *slot = value);
+    }
+
+    fn step(&self, i: usize, j: usize) -> (Step, usize, usize) {
+        let previous_typed = i.checked_sub(1);
+        let previous_expected = j.checked_sub(1);
+        if let (Some(last_typed), Some(last_expected)) =
+            (previous_typed, previous_expected)
+            && self.typed.get(last_typed) == self.expected.get(last_expected)
+        {
+            return (Step::Same, last_typed, last_expected);
+        }
+        match previous_expected {
+            Some(last_expected)
+                if previous_typed.is_none_or(|last_typed| {
+                    self.cell(last_typed, j) <= self.cell(i, last_expected)
+                }) =>
+            {
+                (Step::Expected, i, last_expected)
+            }
+            _ => (Step::Typed, previous_typed.unwrap_or(0), j),
+        }
+    }
+}
+
+fn row_values(
+    alignment: &Alignment<'_>,
+    row: usize,
+    typed_char: char,
+) -> Vec<u32> {
+    alignment
+        .expected
+        .iter()
+        .enumerate()
+        .map(|(column, expected_char)| {
+            if typed_char == *expected_char {
+                alignment.cell(row, column).saturating_add(1)
+            } else {
+                let below = alignment.cell(row.saturating_add(1), column);
+                let right = alignment.cell(row, column.saturating_add(1));
+                below.max(right)
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Token, TokenKind, Typing, compare, strip_expected};
+    use super::{
+        CaseMatching, Normalization, Token, TokenKind, Typing, compare,
+        strip_expected,
+    };
 
     fn typing(expected: &str) -> Typing {
         Typing {
-            combining: true,
-            ignore_case: false,
+            normalization: Normalization::Combined,
+            case_matching: CaseMatching::Sensitive,
             expected: strip_expected(expected),
         }
     }
@@ -465,7 +597,7 @@ mod tests {
             ])
         );
         let mut prompt = typing("Paris");
-        prompt.ignore_case = true;
+        prompt.case_matching = CaseMatching::Insensitive;
         assert_eq!(compare(&prompt, "paris").typed, None);
     }
 }

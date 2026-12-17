@@ -1,3 +1,72 @@
+#![cfg_attr(
+    not(test),
+    forbid(
+        unsafe_code,
+        unused_imports,
+        unused_mut,
+        dead_code,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::shadow_reuse,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::dbg_macro,
+        clippy::undocumented_unsafe_blocks,
+        clippy::indexing_slicing,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_possible_wrap,
+        clippy::cast_precision_loss,
+        clippy::arithmetic_side_effects,
+        clippy::multiple_unsafe_ops_per_block,
+        clippy::wildcard_imports,
+        clippy::enum_glob_use,
+        clippy::unused_result_ok,
+        clippy::allow_attributes,
+        clippy::missing_panics_doc,
+        clippy::unsafe_derive_deserialize,
+        clippy::cast_ptr_alignment,
+        clippy::result_unit_err,
+        clippy::or_fun_call,
+        clippy::expect_fun_call,
+        clippy::cast_lossless,
+        clippy::vec_resize_to_zero,
+        clippy::clone_on_ref_ptr,
+        clippy::rc_buffer,
+        clippy::arc_with_non_send_sync,
+        clippy::wildcard_enum_match_arm,
+        clippy::match_same_arms,
+        clippy::single_match_else,
+        clippy::missing_const_for_fn,
+        clippy::redundant_pub_crate,
+        clippy::option_if_let_else,
+        clippy::needless_pass_by_ref_mut,
+        clippy::integer_division,
+        clippy::use_self,
+        clippy::redundant_clone,
+        clippy::collapsible_if,
+        clippy::excessive_nesting,
+        clippy::explicit_auto_deref,
+        clippy::explicit_iter_loop,
+        clippy::float_cmp,
+        clippy::fn_params_excessive_bools,
+        clippy::manual_pattern_char_comparison,
+        clippy::needless_borrow,
+        clippy::needless_pass_by_value,
+        clippy::redundant_closure,
+        clippy::semicolon_if_nothing_returned,
+        clippy::struct_excessive_bools,
+        clippy::struct_field_names,
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        clippy::type_complexity,
+        clippy::unnecessary_wraps,
+        clippy::unused_async_trait_impl,
+        clippy::unused_self,
+        clippy::useless_conversion
+    )
+)]
 pub mod backup;
 pub mod csv;
 
@@ -21,6 +90,9 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use ranki_model::Id;
+use ranki_model::Note;
+use ranki_model::NoteModel;
+use ranki_model::Store as _;
 use ranki_storage::Collection;
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
@@ -29,6 +101,7 @@ use rusqlite::params_from_iter;
 use serde_json::Value;
 
 pub use crate::media::MediaCheck;
+use crate::media::MediaCopy;
 use crate::media::MediaEntry;
 pub use crate::media::PrunedMedia;
 pub use crate::media::check_media;
@@ -38,6 +111,8 @@ pub use crate::media::purge_unused_media;
 pub use crate::media::remove_unused_media;
 pub use crate::media::restore_media;
 use crate::media_db::media_db_path;
+use crate::package::Normalization;
+use crate::package::PackageWriter;
 use crate::package::choose_version;
 use crate::package::collection_reference_index;
 use crate::package::rewrite_note_media;
@@ -52,10 +127,6 @@ pub enum UpdateCondition {
     Never,
 }
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "the four export choices map directly onto CLI flags"
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExportOptions {
     pub with_scheduling: bool,
@@ -77,6 +148,80 @@ impl Default for ExportOptions {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeckExportOptions {
+    pub options: ExportOptions,
+    pub deck_id: Id,
+}
+
+impl DeckExportOptions {
+    #[must_use]
+    pub const fn new(options: ExportOptions, deck_id: Id) -> Self {
+        Self { options, deck_id }
+    }
+
+    pub fn export(
+        self,
+        source: &CollectionFiles<'_>,
+        destination: &Path,
+    ) -> Result<(), FormatError> {
+        PackageExport {
+            options: self.options,
+            deck_id: Some(self.deck_id),
+        }
+        .export(source, destination)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CsvExportOptions {
+    pub delimiter: char,
+    pub overwrite: bool,
+}
+
+impl CsvExportOptions {
+    #[must_use]
+    pub const fn new(delimiter: char, overwrite: bool) -> Self {
+        Self {
+            delimiter,
+            overwrite,
+        }
+    }
+
+    pub fn export(
+        self,
+        collection: &Path,
+        destination: &Path,
+    ) -> Result<(), FormatError> {
+        if !self.overwrite && destination.exists() {
+            return Err(FormatError::new(format!(
+                "export destination already exists: {}",
+                destination.display()
+            )));
+        }
+        let store = Collection::open(collection).map_err(|error| {
+            FormatError::with_source("cannot read collection", error)
+        })?;
+        let models = store.models().map_err(|error| {
+            FormatError::with_source("cannot read collection", error)
+        })?;
+        let notes = load_export_notes(&store)?;
+        let field_names = export_field_names(&models, &notes);
+        let mut text = String::new();
+        let mut header = field_names.clone();
+        header.push(String::from("tags"));
+        push_csv_row(&mut text, &header, self.delimiter);
+        for note in &notes {
+            let model = models.iter().find(|model| model.id == note.model_id);
+            let row = note_csv_row(model, note, &field_names);
+            push_csv_row(&mut text, &row, self.delimiter);
+        }
+        fs::write(destination, text)
+            .map_err(error::io_error("cannot write csv export"))?;
+        Ok(())
+    }
+}
+
 impl FromStr for UpdateCondition {
     type Err = String;
 
@@ -89,6 +234,45 @@ impl FromStr for UpdateCondition {
                 "invalid update condition '{value}', expected if-newer, always, or never"
             )),
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CollectionFiles<'a> {
+    collection: &'a Path,
+    media_dir: &'a Path,
+}
+
+impl<'a> CollectionFiles<'a> {
+    #[must_use]
+    pub const fn new(collection: &'a Path, media_dir: &'a Path) -> Self {
+        Self {
+            collection,
+            media_dir,
+        }
+    }
+
+    #[must_use]
+    pub const fn collection(self) -> &'a Path {
+        self.collection
+    }
+
+    #[must_use]
+    pub const fn media_dir(self) -> &'a Path {
+        self.media_dir
+    }
+
+    #[must_use]
+    pub fn scratch_dir(self) -> &'a Path {
+        self.collection
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+    }
+
+    #[must_use]
+    pub fn media_db_path(self) -> PathBuf {
+        media_db_path(self.media_dir)
     }
 }
 
@@ -130,10 +314,6 @@ pub struct ImportReport {
     pub revlogs: usize,
 }
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "import switches map directly onto CLI flags"
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ImportOptions {
     pub update_notes: UpdateCondition,
@@ -156,80 +336,62 @@ impl Default for ImportOptions {
         }
     }
 }
+
+impl ImportOptions {
+    pub fn import_apkg(
+        self,
+        imported_package: &Path,
+        target: &CollectionFiles<'_>,
+    ) -> Result<ImportReport, FormatError> {
+        let collection = target.collection();
+        let scratch_dir = target.scratch_dir();
+        schema::ensure_parent(collection)?;
+        let mut contents =
+            package::read_apkg(imported_package, scratch_dir, self.with_media)?;
+        if contents.kind() == PackageKind::Colpkg {
+            return Err(FormatError::new(format!(
+                "package {} is a colpkg backup of a whole collection; importing it would replace {} instead of merging",
+                imported_package.display(),
+                collection.display()
+            )));
+        }
+        let source_crt = package_creation_time(contents.path())?;
+        let (copied, media_count) = if self.with_media {
+            let contents_path = contents.path().to_path_buf();
+            stage_import_media(&mut contents.media, &contents_path, target)?
+        } else {
+            (None, 0)
+        };
+        let mut connection =
+            schema::open_or_create_for_import(collection, Some(source_crt))?;
+        let incoming = contents.path().to_string_lossy().into_owned();
+        connection
+            .execute("ATTACH DATABASE ? AS incoming", params![incoming])
+            .map_err(error::db_error("cannot open package collection"))?;
+
+        let result = merge::ImportRequest::new(&[], media_count, self)
+            .merge(&mut connection);
+        let indexes = schema::ensure_standard_indexes(&connection);
+        let detach = connection
+            .execute_batch("DETACH DATABASE incoming")
+            .map_err(error::db_error("cannot close package collection"));
+        let report = result?;
+        indexes?;
+        if let Some(staged) = copied {
+            staged.keep();
+        }
+        detach?;
+        Ok(report)
+    }
+}
+
 pub fn import_apkg(
     imported_package: &Path,
     collection: &Path,
     media_dir: &Path,
 ) -> Result<ImportReport, FormatError> {
-    import_apkg_with_options(
-        imported_package,
-        collection,
-        media_dir,
-        ImportOptions::default(),
-    )
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "paths and options are passed separately to the wrapper"
-)]
-pub fn import_apkg_with_options(
-    imported_package: &Path,
-    collection: &Path,
-    media_dir: &Path,
-    options: ImportOptions,
-) -> Result<ImportReport, FormatError> {
-    let scratch_dir = collection
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    schema::ensure_parent(collection)?;
-    let mut contents =
-        package::read_apkg(imported_package, scratch_dir, options.with_media)?;
-    if contents.kind() == PackageKind::Colpkg {
-        return Err(FormatError::new(format!(
-            "package {} is a colpkg backup of a whole collection; importing it would replace {} instead of merging",
-            imported_package.display(),
-            collection.display()
-        )));
-    }
-    let source_crt = package_creation_time(contents.path())?;
-    let (copied, media_count) = if options.with_media {
-        let contents_path = contents.path().to_path_buf();
-        retain_referenced_media(&mut contents.media, &contents_path)?;
-        let copied = copy_media_with_db(
-            media_dir,
-            &media_db_path(media_dir),
-            &contents.media,
-        )?;
-        if !copied.renames().is_empty() {
-            let connection = schema::open_collection(contents.path())?;
-            rewrite_note_media(&connection, copied.renames())?;
-        }
-        (Some(copied), contents.media.len())
-    } else {
-        (None, 0)
-    };
-    let mut connection =
-        schema::open_or_create_for_import(collection, Some(source_crt))?;
-    let incoming = contents.path().to_string_lossy().into_owned();
-    connection
-        .execute("ATTACH DATABASE ? AS incoming", params![incoming])
-        .map_err(error::db_error("cannot open package collection"))?;
-
-    let result =
-        merge::merge_collection(&mut connection, &[], media_count, options);
-    let indexes = schema::ensure_standard_indexes(&connection);
-    let detach = connection
-        .execute_batch("DETACH DATABASE incoming")
-        .map_err(error::db_error("cannot close package collection"));
-    let report = result?;
-    indexes?;
-    if let Some(staged) = copied {
-        staged.keep();
-    }
-    detach?;
-    Ok(report)
+    let target = CollectionFiles::new(collection, media_dir);
+    ImportOptions::default().import_apkg(imported_package, &target)
 }
 
 fn package_creation_time(path: &Path) -> Result<i64, FormatError> {
@@ -257,61 +419,70 @@ fn retain_referenced_media(
     Ok(())
 }
 
+impl ExportOptions {
+    pub fn export_apkg(
+        self,
+        source: &CollectionFiles<'_>,
+        destination: &Path,
+    ) -> Result<(), FormatError> {
+        PackageExport {
+            options: self,
+            deck_id: None,
+        }
+        .export(source, destination)
+    }
+
+    pub fn export_colpkg(
+        self,
+        source: &CollectionFiles<'_>,
+        destination: &Path,
+    ) -> Result<(), FormatError> {
+        let collection = source.collection();
+        let media_dir = source.media_dir();
+        let snapshot = package::snapshot_collection(collection)?;
+        let connection = schema::open_snapshot_collection(snapshot.path())?;
+        let version = choose_version(
+            package::schema_version_of(&connection)?,
+            self.legacy,
+        )?;
+        validate_collection_ids(&connection)?;
+        if !self.with_scheduling || !self.with_deck_configs {
+            Normalization::for_colpkg(self).apply(&connection)?;
+        }
+        let media = if self.with_media {
+            media::collect_media_files(media_dir)?
+        } else {
+            Vec::new()
+        };
+        drop(connection);
+        let content = package::PackageContent::new(snapshot.path(), &media);
+        PackageWriter::new(version, PackageKind::Colpkg, self.overwrite)?
+            .write(&content, destination)
+    }
+}
+
 pub fn export_apkg(
     collection: &Path,
     media_dir: &Path,
     destination: &Path,
 ) -> Result<(), FormatError> {
-    export_apkg_with_options(
-        collection,
-        media_dir,
-        destination,
-        ExportOptions::default(),
-    )
+    let source = CollectionFiles::new(collection, media_dir);
+    ExportOptions::default().export_apkg(&source, destination)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "collection, media, destination, and options are separate inputs"
-)]
-pub fn export_apkg_with_options(
-    collection: &Path,
-    media_dir: &Path,
-    destination: &Path,
-    options: ExportOptions,
-) -> Result<(), FormatError> {
-    export_package(collection, media_dir, destination, options, None)
-}
-
-#[expect(
-    clippy::excessive_nesting,
-    clippy::too_many_arguments,
-    reason = "collection, destination, delimiter, and overwrite are separate inputs"
-)]
 pub fn export_csv(
     collection: &Path,
     destination: &Path,
-    delimiter: char,
-    overwrite: bool,
+    options: CsvExportOptions,
 ) -> Result<(), FormatError> {
-    use ranki_model::Store as _;
+    options.export(collection, destination)
+}
 
-    if !overwrite && destination.exists() {
-        return Err(FormatError::new(format!(
-            "export destination already exists: {}",
-            destination.display()
-        )));
-    }
-    let store = Collection::open(collection).map_err(|error| {
-        FormatError::with_source("cannot read collection", error)
-    })?;
-    let models = store.models().map_err(|error| {
-        FormatError::with_source("cannot read collection", error)
-    })?;
-    let mut note_ids: Vec<Id> = Vec::new();
+fn load_export_notes(store: &Collection) -> Result<Vec<Note>, FormatError> {
     let all_cards = store.find_cards("").map_err(|error| {
         FormatError::with_source("cannot read collection", error)
     })?;
+    let mut note_ids: Vec<Id> = Vec::new();
     for card_id in all_cards {
         let loaded = store.card(card_id).map_err(|error| {
             FormatError::with_source("cannot read collection", error)
@@ -323,48 +494,73 @@ pub fn export_csv(
     note_ids.sort_unstable();
     note_ids.dedup();
     let mut notes = Vec::new();
-    for note_id in &note_ids {
-        let loaded = store.note(*note_id).map_err(|error| {
+    for note_id in note_ids {
+        let loaded = store.note(note_id).map_err(|error| {
             FormatError::with_source("cannot read collection", error)
         })?;
         if let Some(note) = loaded {
             notes.push(note);
         }
     }
-    let mut field_names: Vec<String> = Vec::new();
-    for model in &models {
-        if notes.iter().any(|note| note.model_id == model.id) {
-            for field in &model.fields {
-                if !field_names.contains(field) {
-                    field_names.push(field.clone());
-                }
-            }
+    Ok(notes)
+}
+
+fn export_field_names(models: &[NoteModel], notes: &[Note]) -> Vec<String> {
+    let mut field_names = Vec::new();
+    let fields = models
+        .iter()
+        .filter(|model| notes.iter().any(|note| note.model_id == model.id))
+        .flat_map(|model| &model.fields);
+    for field in fields {
+        if !field_names.contains(field) {
+            field_names.push(field.clone());
         }
     }
-    let mut text = String::new();
-    let mut header = field_names.clone();
-    header.push(String::from("tags"));
-    push_csv_row(&mut text, &header, delimiter);
-    for note in &notes {
-        let found = models.iter().find(|model| model.id == note.model_id);
-        let mut row: Vec<String> =
-            field_names.iter().map(|_| String::new()).collect();
-        if let Some(model) = found {
-            for (name, value) in model.fields.iter().zip(note.fields.iter()) {
-                if let Some(slot) =
-                    field_names.iter().position(|field| field == name)
-                    && let Some(cell) = row.get_mut(slot)
-                {
-                    cell.clone_from(value);
-                }
-            }
+    field_names
+}
+
+struct CsvRowBuilder<'a> {
+    row: Vec<String>,
+    field_names: &'a [String],
+}
+
+impl<'a> CsvRowBuilder<'a> {
+    fn new(field_names: &'a [String]) -> Self {
+        Self {
+            row: field_names.iter().map(|_| String::new()).collect(),
+            field_names,
         }
-        row.push(note.tags.join(" "));
-        push_csv_row(&mut text, &row, delimiter);
     }
-    fs::write(destination, text)
-        .map_err(error::io_error("cannot write csv export"))?;
-    Ok(())
+
+    fn set(&mut self, name: &str, value: &String) {
+        let Some(slot) =
+            self.field_names.iter().position(|field| field == name)
+        else {
+            return;
+        };
+        if let Some(cell) = self.row.get_mut(slot) {
+            cell.clone_from(value);
+        }
+    }
+
+    fn finish(mut self, tags: String) -> Vec<String> {
+        self.row.push(tags);
+        self.row
+    }
+}
+
+fn note_csv_row(
+    note_model: Option<&NoteModel>,
+    note: &Note,
+    field_names: &[String],
+) -> Vec<String> {
+    let mut row = CsvRowBuilder::new(field_names);
+    if let Some(found) = note_model {
+        for (name, value) in found.fields.iter().zip(note.fields.iter()) {
+            row.set(name, value);
+        }
+    }
+    row.finish(note.tags.join(" "))
 }
 
 fn push_csv_row(text: &mut String, row: &[String], delimiter: char) {
@@ -377,18 +573,70 @@ fn push_csv_row(text: &mut String, row: &[String], delimiter: char) {
     text.push('\n');
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "collection, media, destination, deck id, and options are separate inputs"
-)]
-pub fn export_deck_apkg_with_options(
-    collection: &Path,
-    media_dir: &Path,
-    destination: &Path,
-    deck_id: Id,
+struct PackageExport {
     options: ExportOptions,
+    deck_id: Option<Id>,
+}
+
+impl PackageExport {
+    fn export(
+        self,
+        source: &CollectionFiles<'_>,
+        destination: &Path,
+    ) -> Result<(), FormatError> {
+        let collection = source.collection();
+        let media_dir = source.media_dir();
+        let snapshot = package::snapshot_collection(collection)?;
+        if let Some(id) = self.deck_id {
+            filter_export_subtree(snapshot.path(), id)?;
+        }
+        let connection = schema::open_snapshot_collection(snapshot.path())?;
+        validate_collection_ids(&connection)?;
+        Normalization::for_apkg(self.options).apply(&connection)?;
+        let media = if self.options.with_media {
+            kept_export_media(media_dir, &connection)?
+        } else {
+            Vec::new()
+        };
+        let schema = package::schema_version_of(&connection)?;
+        let version = choose_version(schema, self.options.legacy)?;
+        drop(connection);
+        let content = package::PackageContent::new(snapshot.path(), &media);
+        PackageWriter::new(version, PackageKind::Apkg, self.options.overwrite)?
+            .write(&content, destination)
+    }
+}
+
+fn stage_import_media(
+    media: &mut Vec<MediaEntry>,
+    contents_path: &Path,
+    target: &CollectionFiles<'_>,
+) -> Result<(Option<MediaCopy>, usize), FormatError> {
+    retain_referenced_media(media, contents_path)?;
+    let copied =
+        copy_media_with_db(target.media_dir(), &target.media_db_path(), media)?;
+    if !copied.renames().is_empty() {
+        let connection = schema::open_collection(contents_path)?;
+        rewrite_note_media(&connection, copied.renames())?;
+    }
+    let count = media.len();
+    Ok((Some(copied), count))
+}
+
+fn filter_export_subtree(
+    snapshot_path: &Path,
+    deck_id: Id,
 ) -> Result<(), FormatError> {
-    export_package(collection, media_dir, destination, options, Some(deck_id))
+    let subtree = deck_subtree(snapshot_path, deck_id)?;
+    if subtree.is_empty() {
+        return Err(FormatError::new(format!(
+            "deck does not exist: {deck_id}"
+        )));
+    }
+    let connection = schema::open_snapshot_collection(snapshot_path)?;
+    filter_records(&connection, &subtree)?;
+    filter_deck_metadata(&connection, &subtree)?;
+    Ok(())
 }
 
 fn kept_export_media(
@@ -409,55 +657,6 @@ fn kept_export_media(
         }
     }
     Ok(kept)
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "collection, media, destination, options, and deck id are separate inputs"
-)]
-fn export_package(
-    collection: &Path,
-    media_dir: &Path,
-    destination: &Path,
-    options: ExportOptions,
-    deck_id: Option<Id>,
-) -> Result<(), FormatError> {
-    let snapshot = package::snapshot_collection(collection)?;
-    if let Some(id) = deck_id {
-        let subtree = deck_subtree(snapshot.path(), id)?;
-        if subtree.is_empty() {
-            return Err(FormatError::new(format!("deck does not exist: {id}")));
-        }
-        let connection = schema::open_snapshot_collection(snapshot.path())?;
-        filter_records(&connection, &subtree)?;
-        filter_deck_metadata(&connection, &subtree)?;
-        drop(connection);
-    }
-    let connection = schema::open_snapshot_collection(snapshot.path())?;
-    validate_collection_ids(&connection)?;
-    package::apply_normalization(
-        &connection,
-        options.with_scheduling,
-        options.with_deck_configs,
-        true,
-        false,
-    )?;
-    let media = if options.with_media {
-        kept_export_media(media_dir, &connection)?
-    } else {
-        Vec::new()
-    };
-    let schema = package::schema_version_of(&connection)?;
-    let version = choose_version(schema, options.legacy)?;
-    drop(connection);
-    package::write_apkg_with_version(
-        snapshot.path(),
-        &media,
-        destination,
-        version,
-        options.overwrite,
-        PackageKind::Apkg,
-    )
 }
 
 fn deck_subtree(path: &Path, deck_id: Id) -> Result<Vec<Id>, FormatError> {
@@ -548,54 +747,8 @@ pub fn export_colpkg(
     media_dir: &Path,
     destination: &Path,
 ) -> Result<(), FormatError> {
-    export_colpkg_with_options(
-        collection,
-        media_dir,
-        destination,
-        ExportOptions::default(),
-    )
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "collection, media, destination, and options are separate inputs"
-)]
-pub fn export_colpkg_with_options(
-    collection: &Path,
-    media_dir: &Path,
-    destination: &Path,
-    options: ExportOptions,
-) -> Result<(), FormatError> {
-    let snapshot = package::snapshot_collection(collection)?;
-    let connection = schema::open_snapshot_collection(snapshot.path())?;
-    let version = choose_version(
-        package::schema_version_of(&connection)?,
-        options.legacy,
-    )?;
-    validate_collection_ids(&connection)?;
-    if !options.with_scheduling || !options.with_deck_configs {
-        package::apply_normalization(
-            &connection,
-            options.with_scheduling,
-            options.with_deck_configs,
-            false,
-            options.with_scheduling && !options.with_deck_configs,
-        )?;
-    }
-    let media = if options.with_media {
-        media::collect_media_files(media_dir)?
-    } else {
-        Vec::new()
-    };
-    drop(connection);
-    package::write_apkg_with_version(
-        snapshot.path(),
-        &media,
-        destination,
-        version,
-        options.overwrite,
-        PackageKind::Colpkg,
-    )
+    let source = CollectionFiles::new(collection, media_dir);
+    ExportOptions::default().export_colpkg(&source, destination)
 }
 
 pub fn import_colpkg(
@@ -610,12 +763,9 @@ pub fn restore_colpkg(
     collection: &Path,
     media_dir: &Path,
 ) -> Result<RestoreReport, FormatError> {
+    let target = CollectionFiles::new(collection, media_dir);
     schema::ensure_parent(collection)?;
-    let scratch_dir = collection
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let contents = package::read_apkg(package, scratch_dir, true)?;
+    let contents = package::read_apkg(package, target.scratch_dir(), true)?;
     if contents.kind() == PackageKind::Apkg {
         return Err(FormatError::new(format!(
             "package {} is an apkg; importing it merges its notes instead of replacing the collection",
@@ -625,7 +775,7 @@ pub fn restore_colpkg(
     validate_restored_collection(contents.path())?;
     let copied = copy_media_with_db(
         media_dir,
-        &media_db_path(media_dir),
+        &target.media_db_path(),
         &contents.media,
     )?;
     {

@@ -1,10 +1,11 @@
 use ranki_model::StockModelKind;
 use ranki_model::Store;
-use ranki_storage::Collection;
 use serde_json::Value;
 use serde_json::json;
 
 use crate::CliResult;
+use crate::commands::StoreContext;
+use crate::output::OutputFormat;
 use crate::output::write_json;
 use crate::output::write_stdout;
 
@@ -17,11 +18,11 @@ pub fn model_json(id: &str, model: &ranki_model::NoteModel) -> Value {
     })
 }
 
-pub fn print_models(collection: &Collection, json: bool) -> CliResult<()> {
-    let models = collection.models()?;
+pub fn print_models(ctx: &StoreContext<'_>) -> CliResult<()> {
+    let models = ctx.collection.models()?;
     let mut rows = Vec::new();
     for model in &models {
-        if json {
+        if matches!(ctx.output, OutputFormat::Json) {
             rows.push(model_json(&model.id.to_string(), model));
         } else {
             print_model_line(&model.id.to_string(), model)?;
@@ -43,13 +44,13 @@ pub fn print_models(collection: &Collection, json: bool) -> CliResult<()> {
             continue;
         }
         let model = kind.definition();
-        if json {
+        if matches!(ctx.output, OutputFormat::Json) {
             rows.push(model_json("stock", &model));
         } else {
             print_model_line("stock", &model)?;
         }
     }
-    if json {
+    if matches!(ctx.output, OutputFormat::Json) {
         return write_json(&json!({"models": rows}));
     }
     Ok(())

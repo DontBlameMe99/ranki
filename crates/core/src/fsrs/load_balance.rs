@@ -5,8 +5,11 @@ use rand::rngs::StdRng;
 use ranki_model::LoadBalance;
 use ranki_model::LoadBalanceDay;
 
-use crate::shared::as_f32_u32;
+use std::cmp::Ordering;
+
+use crate::shared::IntervalBounds;
 use crate::shared::fuzz_window;
+use ranki_model::num::f32_from_u32;
 
 const MAX_LOAD_BALANCE_INTERVAL: u32 = 90;
 
@@ -31,60 +34,75 @@ impl EasyDay {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "balancing one interval needs its day bounds and seed"
-)]
-pub fn balanced_interval(
-    load: &LoadBalance,
+pub struct DayBalancer<'a> {
+    load: &'a LoadBalance,
     seed: u64,
-    interval: f32,
-    minimum: u32,
-    maximum: u32,
-) -> Option<u32> {
-    let reach = MAX_LOAD_BALANCE_INTERVAL.saturating_add(1);
-    if interval >= as_f32_u32(reach) || minimum >= reach {
-        return None;
-    }
-    let (before, after) = fuzz_window(interval, minimum, maximum);
-    let days = load
-        .days
-        .get(usize::try_from(before).ok()?..=usize::try_from(after).ok()?)?;
-    let counts: Vec<u32> = days.iter().map(|day| day.cards).collect();
-    let easy_weights = easy_day_weights(load, days, &counts);
-    let sibling_weights = sibling_weights(&load.days, before, after);
-    let weights = counts
-        .iter()
-        .zip(easy_weights)
-        .zip(sibling_weights)
-        .enumerate()
-        .map(|(index, ((&cards, easy), sibling))| {
-            let target = before.saturating_add(u32::try_from(index).ok()?);
-            Some(interval_weight(cards, target, easy, sibling))
-        })
-        .collect::<Option<Vec<f32>>>()?;
-    let weighted = WeightedIndex::new(&weights).ok()?;
-    let mut rng = StdRng::seed_from_u64(seed);
-    let picked = weighted.sample(&mut rng);
-    before.checked_add(u32::try_from(picked).ok()?)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one day's weight needs its count, day and both modifiers"
-)]
-fn interval_weight(
-    cards: u32,
-    target: u32,
-    easy_weight: f32,
-    sibling_weight: f32,
-) -> f32 {
-    if cards == 0 {
-        return sibling_weight * easy_weight;
+impl<'a> DayBalancer<'a> {
+    #[must_use]
+    pub const fn new(load: &'a LoadBalance, seed: u64) -> Self {
+        Self { load, seed }
     }
-    let count_weight = (1.0 / as_f32_u32(cards)).powf(2.15);
-    let target_weight = (1.0 / as_f32_u32(target)).powi(3);
-    count_weight * target_weight * sibling_weight * easy_weight
+
+    pub fn balanced_interval(
+        &self,
+        interval: f32,
+        bounds: IntervalBounds,
+    ) -> Option<u32> {
+        let reach = MAX_LOAD_BALANCE_INTERVAL.saturating_add(1);
+        if interval >= f32_from_u32(reach) || bounds.minimum() >= reach {
+            return None;
+        }
+        let (before, after) =
+            fuzz_window(interval, bounds.minimum(), bounds.maximum());
+        let days = self.load.days.get(
+            usize::try_from(before).ok()?..=usize::try_from(after).ok()?,
+        )?;
+        let counts: Vec<u32> = days.iter().map(|day| day.cards).collect();
+        let easy_weights = easy_day_weights(self.load, days, &counts);
+        let sibling_weights = sibling_weights(&self.load.days, before, after);
+        let weights = counts
+            .iter()
+            .zip(easy_weights)
+            .zip(sibling_weights)
+            .enumerate()
+            .map(|(index, ((&cards, easy), sibling))| {
+                let target = before.saturating_add(u32::try_from(index).ok()?);
+                Some(
+                    CandidateDay {
+                        target,
+                        cards,
+                        easy,
+                        sibling,
+                    }
+                    .weight(),
+                )
+            })
+            .collect::<Option<Vec<f32>>>()?;
+        let weighted = WeightedIndex::new(&weights).ok()?;
+        let mut rng = StdRng::seed_from_u64(self.seed);
+        let picked = weighted.sample(&mut rng);
+        before.checked_add(u32::try_from(picked).ok()?)
+    }
+}
+
+struct CandidateDay {
+    target: u32,
+    cards: u32,
+    easy: f32,
+    sibling: f32,
+}
+
+impl CandidateDay {
+    fn weight(self) -> f32 {
+        if self.cards == 0 {
+            return self.sibling * self.easy;
+        }
+        let count_weight = (1.0 / f32_from_u32(self.cards)).powf(2.15);
+        let target_weight = (1.0 / f32_from_u32(self.target)).powi(3);
+        count_weight * target_weight * self.sibling * self.easy
+    }
 }
 
 fn easy_day_weights(
@@ -114,9 +132,9 @@ fn easy_day_weights(
 
 fn reduced_day_is_full(total_cards: u32, cards: u32, total_share: f32) -> bool {
     let reduced = EasyDay::Reduced.weight();
-    let other_cards = as_f32_u32(total_cards.saturating_sub(cards));
+    let other_cards = f32_from_u32(total_cards.saturating_sub(cards));
     let other_share = total_share - reduced;
-    as_f32_u32(cards) / reduced > other_cards / other_share
+    f32_from_u32(cards) / reduced > other_cards / other_share
 }
 
 fn sibling_weights(
@@ -149,17 +167,13 @@ fn nudge_around_sibling(weights: &mut [f32], index: usize, start: i32) {
     }
 }
 
-#[expect(
-    clippy::float_cmp,
-    reason = "Anki matches the stored percentage exactly"
-)]
 fn easy_day(load: &LoadBalance, weekday: u8) -> EasyDay {
     let Some(percentage) = load.easy_days.get(usize::from(weekday)) else {
         return EasyDay::Normal;
     };
-    if *percentage == 1.0 {
+    if percentage.partial_cmp(&1.0) == Some(Ordering::Equal) {
         EasyDay::Normal
-    } else if *percentage == 0.0 {
+    } else if percentage.partial_cmp(&0.0) == Some(Ordering::Equal) {
         EasyDay::Minimum
     } else {
         EasyDay::Reduced

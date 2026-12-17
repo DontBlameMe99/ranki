@@ -8,26 +8,15 @@ use super::fields::normalize_field;
 use crate::entities;
 
 #[must_use]
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "Anki's text helper exposes both independent flags"
-)]
-pub fn html_to_text_line(
-    html: &str,
-    preserve_media_filenames: bool,
-    normalize_text: bool,
-) -> String {
+pub fn html_to_text_line(html: &str) -> String {
     let mut field = html.to_owned();
-    normalize_field(&mut field, normalize_text);
+    normalize_field(&mut field, true);
     let spaced = replace_persistent_spacers(&field);
     let plain = remove_type_tags(&spaced);
-    let with_sound = replace_sound_tags(&plain, preserve_media_filenames);
-    let stripped = if preserve_media_filenames {
-        strip_html_preserving_media_filenames(&with_sound)
-    } else {
-        strip_html(&with_sound)
-    };
-    stripped.trim().to_owned()
+    let with_sound = replace_sound_tags(&plain, true);
+    strip_html_preserving_media_filenames(&with_sound)
+        .trim()
+        .to_owned()
 }
 
 /// Printable ASCII with no markup, entity, or media marker: the
@@ -36,11 +25,6 @@ fn is_plain_ascii(html: &str) -> bool {
     html.bytes().all(|byte| {
         (b' '..=b'~').contains(&byte) && !matches!(byte, b'<' | b'&')
     })
-}
-
-#[must_use]
-pub fn strip_html(input: &str) -> String {
-    decode_entities(&remove_tags(input)).replace('\u{a0}', " ")
 }
 
 #[must_use]
@@ -70,27 +54,22 @@ fn replace_persistent_spacers(input: &str) -> String {
     let mut output = String::with_capacity(input.len());
     let mut rest = input;
     while let Some(character) = rest.chars().next() {
-        if character == '\n' {
+        if let Some(length) = spacer_length(rest) {
             output.push(' ');
-            rest = rest.get(1..).unwrap_or("");
+            rest = rest.get(length..).unwrap_or("");
             continue;
-        }
-        if character == '<' {
-            if let Some(length) = br_spacer_len(rest) {
-                output.push(' ');
-                rest = rest.get(length..).unwrap_or("");
-                continue;
-            }
-            if starts_with_ci(rest, "<div>") {
-                output.push(' ');
-                rest = rest.get(5..).unwrap_or("");
-                continue;
-            }
         }
         output.push(character);
         rest = rest.get(character.len_utf8()..).unwrap_or("");
     }
     output
+}
+
+fn spacer_length(rest: &str) -> Option<usize> {
+    if rest.starts_with('\n') {
+        return Some(1);
+    }
+    br_spacer_len(rest).or_else(|| starts_with_ci(rest, "<div>").then_some(5))
 }
 
 fn br_spacer_len(rest: &str) -> Option<usize> {
@@ -148,19 +127,26 @@ fn replace_sound_tags(input: &str, preserve_filename: bool) -> String {
         let (prefix, tail) = rest.split_at(start);
         output.push_str(prefix);
         let after_open = tail.get(needle.len()..).unwrap_or("");
-        if let Some(end) = after_open.find(']') {
-            let (filename, after) = after_open.split_at(end);
-            if preserve_filename {
-                output.push_str(filename);
-            }
-            rest = after.get(1..).unwrap_or("");
-        } else {
+        let Some(end) = after_open.find(']') else {
             output.push_str(tail);
             return output;
-        }
+        };
+        let (filename, after) = after_open.split_at(end);
+        push_sound_filename(&mut output, filename, preserve_filename);
+        rest = after.get(1..).unwrap_or("");
     }
     output.push_str(rest);
     output
+}
+
+fn push_sound_filename(
+    output: &mut String,
+    filename: &str,
+    preserve_filename: bool,
+) {
+    if preserve_filename {
+        output.push_str(filename);
+    }
 }
 
 const MEDIA_TAGS: [&[u8]; 5] =
@@ -204,37 +190,16 @@ impl MediaRewrite<'_> {
     fn handle(&mut self, event: &CallbackEvent<'_>, span: Span<usize>) {
         match event {
             CallbackEvent::OpenStartTag { name } => {
-                self.accepting = false;
-                self.tag = MEDIA_TAGS.contains(name).then_some(MediaTag {
-                    start: span.start,
-                    reference: false,
-                    value: None,
-                });
+                self.open_start_tag(name, span);
             }
             CallbackEvent::AttributeName { name } => {
-                self.accepting = false;
-                if let Some(tag) = self.tag.as_mut()
-                    && (name == b"src" || name == b"data")
-                    && !tag.reference
-                    && assigned(self.html, span.end)
-                {
-                    tag.reference = true;
-                    self.accepting = true;
-                }
+                self.attribute_name(name, span);
             }
             CallbackEvent::AttributeValue { .. } => {
-                if let Some(tag) = self.tag.as_mut()
-                    && self.accepting
-                    && tag.value.is_none()
-                {
-                    tag.value = Some(span);
-                }
-                self.accepting = false;
+                self.attribute_value(span);
             }
             CallbackEvent::CloseStartTag { .. } => {
-                if let Some(tag) = self.tag.take() {
-                    self.push(tag, span.end);
-                }
+                self.close_start_tag(span);
             }
             CallbackEvent::EndTag { .. }
             | CallbackEvent::String { .. }
@@ -245,6 +210,42 @@ impl MediaRewrite<'_> {
         }
     }
 
+    fn open_start_tag(&mut self, name: &[u8], span: Span<usize>) {
+        self.accepting = false;
+        self.tag = MEDIA_TAGS.contains(&name).then_some(MediaTag {
+            start: span.start,
+            reference: false,
+            value: None,
+        });
+    }
+
+    fn attribute_name(&mut self, name: &[u8], span: Span<usize>) {
+        self.accepting = false;
+        let Some(tag) = self.tag.as_mut() else {
+            return;
+        };
+        let is_reference = name == b"src" || name == b"data";
+        if is_reference && !tag.reference && assigned(self.html, span.end) {
+            tag.reference = true;
+            self.accepting = true;
+        }
+    }
+
+    const fn attribute_value(&mut self, span: Span<usize>) {
+        if let Some(tag) = self.tag.as_mut()
+            && self.accepting
+            && tag.value.is_none()
+        {
+            tag.value = Some(span);
+        }
+        self.accepting = false;
+    }
+
+    fn close_start_tag(&mut self, span: Span<usize>) {
+        if let Some(tag) = self.tag.take() {
+            self.push(tag, span.end);
+        }
+    }
     fn push(&mut self, tag: MediaTag, end: usize) {
         self.output
             .push_str(self.html.get(self.copied..tag.start).unwrap_or(""));
@@ -291,20 +292,7 @@ pub(super) fn remove_tags(input: &str) -> String {
         let (prefix, tail) = rest.split_at(start);
         output.push_str(prefix);
         let lowered = tail.to_ascii_lowercase();
-        let mut skipped = None;
-        for (open, close) in [
-            ("<!--", "-->"),
-            ("<style", "</style>"),
-            ("<script", "</script>"),
-        ] {
-            if lowered.starts_with(open) {
-                if let Some(end) = lowered.find(close) {
-                    skipped = Some(end.saturating_add(close.len()));
-                }
-                break;
-            }
-        }
-        if let Some(length) = skipped {
+        if let Some(length) = raw_text_skip_len(&lowered) {
             rest = tail.get(length..).unwrap_or("");
             continue;
         }
@@ -318,6 +306,21 @@ pub(super) fn remove_tags(input: &str) -> String {
     }
     output.push_str(rest);
     output
+}
+
+fn raw_text_skip_len(lowered: &str) -> Option<usize> {
+    for (open, close) in [
+        ("<!--", "-->"),
+        ("<style", "</style>"),
+        ("<script", "</script>"),
+    ] {
+        if lowered.starts_with(open) {
+            return lowered
+                .find(close)
+                .map(|end| end.saturating_add(close.len()));
+        }
+    }
+    None
 }
 
 pub(super) fn decode_entities(input: &str) -> String {
@@ -341,11 +344,7 @@ pub(super) fn decode_entities(input: &str) -> String {
             continue;
         }
         if let Some(decoded) = decode_entity(entity) {
-            if decoded == '\u{a0}' {
-                output.push(' ');
-            } else {
-                output.push(decoded);
-            }
+            output.push(decoded);
             rest = after.get(end.saturating_add(1)..).unwrap_or("");
         } else {
             output.push('&');
@@ -365,7 +364,15 @@ fn decode_entity(entity: &str) -> Option<char> {
         let code = u32::from_str_radix(numeric, radix).ok()?;
         return char::from_u32(code);
     }
-    entities::named(entity).and_then(|value| value.chars().next())
+    entities::named(entity)
+        .and_then(|value| value.chars().next())
+        .map(|character| {
+            if character == '\u{a0}' {
+                ' '
+            } else {
+                character
+            }
+        })
 }
 
 #[cfg(test)]
@@ -610,7 +617,7 @@ mod recorded {
                 "field text for {input:?}"
             );
             assert_eq!(
-                html_to_text_line(input, true, true),
+                html_to_text_line(input),
                 *display_text,
                 "display text for {input:?}"
             );

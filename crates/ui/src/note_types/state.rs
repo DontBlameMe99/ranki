@@ -210,11 +210,7 @@ pub struct State {
 }
 
 impl State {
-    #[expect(
-        clippy::missing_const_for_fn,
-        reason = "clippy misses the mutable borrow the setter needs"
-    )]
-    pub fn set_shape(&mut self, index: usize) {
+    pub const fn set_shape(&mut self, index: usize) {
         if let Some(create) = self.create.as_mut() {
             create.shape = Shape::at(index);
         }

@@ -2,11 +2,11 @@ use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
 
+use crate::CollectionFiles;
 use crate::ExportOptions;
 use crate::FormatError;
 use crate::error::db_error;
 use crate::error::io_error;
-use crate::export_colpkg_with_options;
 use crate::schema;
 
 pub const LATEST_BACKUP: &str = "ranki_latest.colpkg";
@@ -33,45 +33,65 @@ pub fn latest_backup(data_dir: &Path) -> PathBuf {
     data_dir.join(LATEST_BACKUP)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "collection, media, data directory, retention, and media choice are separate inputs"
-)]
-pub fn backup(
-    collection: &Path,
-    media_dir: &Path,
-    data_dir: &Path,
+pub struct BackupStore<'a> {
+    data_dir: &'a Path,
     keep: u32,
     include_media: bool,
-) -> Result<BackupRun, FormatError> {
-    if !collection.is_file() {
-        return Ok(BackupRun::Skipped);
+}
+
+impl<'a> BackupStore<'a> {
+    #[must_use]
+    pub const fn new(
+        data_dir: &'a Path,
+        keep: u32,
+        include_media: bool,
+    ) -> Self {
+        Self {
+            data_dir,
+            keep,
+            include_media,
+        }
     }
-    let latest = latest_backup(data_dir);
-    let stamp = collection_stamp(collection)
-        .ok()
-        .map(|value| (value, include_media));
-    if latest.is_file()
-        && stamp.is_some_and(|value| read_stamp(data_dir) == Some(value))
-    {
-        return Ok(BackupRun::Skipped);
+
+    pub fn run(
+        &self,
+        source: &CollectionFiles<'_>,
+    ) -> Result<BackupRun, FormatError> {
+        let collection = source.collection();
+        if !collection.is_file() {
+            return Ok(BackupRun::Skipped);
+        }
+        let latest = latest_backup(self.data_dir);
+        let stamp = collection_stamp(collection)
+            .ok()
+            .map(|value| (value, self.include_media));
+        if latest.is_file()
+            && stamp
+                .is_some_and(|value| read_stamp(self.data_dir) == Some(value))
+        {
+            return Ok(BackupRun::Skipped);
+        }
+        fs::create_dir_all(self.data_dir).map_err(io_error(format!(
+            "cannot create {}",
+            self.data_dir.display()
+        )))?;
+        let staging = self.data_dir.join(STAGING_FILE);
+        let options = ExportOptions {
+            with_media: self.include_media,
+            ..ExportOptions::default()
+        };
+        options.export_colpkg(source, &staging)?;
+        rotate(&latest, self.data_dir)?;
+        fs::rename(&staging, &latest).map_err(io_error(format!(
+            "cannot replace {}",
+            latest.display()
+        )))?;
+        prune(self.data_dir, self.keep)?;
+        if let Some((covered, with_media)) = stamp {
+            write_stamp(self.data_dir, covered, with_media);
+        }
+        Ok(BackupRun::Written(latest))
     }
-    fs::create_dir_all(data_dir)
-        .map_err(io_error(format!("cannot create {}", data_dir.display())))?;
-    let staging = data_dir.join(STAGING_FILE);
-    let options = ExportOptions {
-        with_media: include_media,
-        ..ExportOptions::default()
-    };
-    export_colpkg_with_options(collection, media_dir, &staging, options)?;
-    rotate(&latest, data_dir)?;
-    fs::rename(&staging, &latest)
-        .map_err(io_error(format!("cannot replace {}", latest.display())))?;
-    prune(data_dir, keep)?;
-    if let Some((covered, with_media)) = stamp {
-        write_stamp(data_dir, covered, with_media);
-    }
-    Ok(BackupRun::Written(latest))
 }
 
 fn collection_stamp(collection: &Path) -> Result<i64, FormatError> {
@@ -186,7 +206,7 @@ mod tests {
     use ranki_model::Store as _;
 
     use super::{
-        BackupRun, STAGING_FILE, backup, latest_backup, rotated_copies,
+        BackupRun, BackupStore, STAGING_FILE, latest_backup, rotated_copies,
     };
     use crate::schema::open_or_create;
 
@@ -229,7 +249,10 @@ mod tests {
         fs::write(latest_backup(root), b"half a package")
             .expect("truncated copy");
 
-        let run = backup(&collection, &media_dir(root), root, 5, false)
+        let media_dir = media_dir(root);
+        let source = crate::CollectionFiles::new(&collection, &media_dir);
+        let run = BackupStore::new(root, 5, false)
+            .run(&source)
             .expect("backup");
 
         assert_eq!(run, BackupRun::Written(latest_backup(root)));
@@ -252,17 +275,24 @@ mod tests {
         fs::create_dir_all(&media).expect("create media dir");
         fs::write(media.join("pic.png"), b"image").expect("media file");
 
-        let run = backup(&collection, &media, root, 5, false).expect("backup");
+        let source = crate::CollectionFiles::new(&collection, &media);
+        let run = BackupStore::new(root, 5, false)
+            .run(&source)
+            .expect("backup");
         assert_eq!(run, BackupRun::Written(latest_backup(root)));
         let plain = root.join("plain");
         crate::import_colpkg(&latest_backup(root), &plain)
             .expect("extract plain backup");
         assert!(!plain.join("media").join("pic.png").exists());
 
-        let run = backup(&collection, &media, root, 5, false).expect("backup");
+        let run = BackupStore::new(root, 5, false)
+            .run(&source)
+            .expect("backup");
         assert_eq!(run, BackupRun::Skipped);
 
-        let run = backup(&collection, &media, root, 5, true).expect("backup");
+        let run = BackupStore::new(root, 5, true)
+            .run(&source)
+            .expect("backup");
         assert_eq!(run, BackupRun::Written(latest_backup(root)));
         let with_media = root.join("with-media");
         crate::import_colpkg(&latest_backup(root), &with_media)
@@ -272,7 +302,9 @@ mod tests {
             b"image"
         );
 
-        let run = backup(&collection, &media, root, 5, true).expect("backup");
+        let run = BackupStore::new(root, 5, true)
+            .run(&source)
+            .expect("backup");
         assert_eq!(run, BackupRun::Skipped);
         assert_eq!(rotated_names(root).len(), 1);
     }

@@ -32,12 +32,14 @@ fn tag_query(tag: &str) -> String {
 
 pub fn click_tag(state: &mut AppState, tag: &str, tx: &Tx) {
     let mods = tx.mods();
-    let order = if mods.shift {
-        state.tags.visible_names()
+    if mods.shift {
+        let order = state.tags.visible_names();
+        state.tags.selection.extend(tag.to_owned(), &order);
+    } else if mods.cmd || mods.ctrl {
+        state.tags.selection.toggle(tag.to_owned());
     } else {
-        Vec::new()
-    };
-    state.tags.selection.click(tag.to_owned(), &order, mods);
+        state.tags.selection.select(tag.to_owned());
+    }
 }
 
 pub fn open_menu(state: &mut AppState, tag: &str, at: PointerPress) {

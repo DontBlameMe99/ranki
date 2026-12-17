@@ -7,11 +7,12 @@ use ranki_model::{Card, Note, NoteModel};
 
 use crate::card_view::{
     content::{CardBlock, Side, TextRun},
+    css::CardCss,
     math,
     media::{MediaKind, MediaRef, media_refs},
     occlusion::{MaskOverlay, occlusion_overlays},
-    runs::parse_content,
-    typing::{Typing, strip_expected},
+    runs::ContentParser,
+    typing::{CaseMatching, Normalization, Typing, strip_expected},
 };
 
 #[derive(Clone, Debug, Default)]
@@ -26,7 +27,7 @@ pub struct Rendered {
     pub typing: Option<Typing>,
     pub side: Side,
     pub text_size: f32,
-    pub css: crate::card_view::css::CardCss,
+    pub css: CardCss,
 }
 
 impl Rendered {
@@ -41,15 +42,202 @@ impl Rendered {
     }
 
     #[must_use]
-    pub fn with_size(mut self, size_px: f32) -> Self {
+    pub const fn with_size(mut self, size_px: f32) -> Self {
         self.text_size = size_px;
         self
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct CardView<'a> {
+    model: &'a NoteModel,
+    note: &'a Note,
+    ordinal: u16,
+    side: Side,
+}
+
+impl<'a> CardView<'a> {
+    #[must_use]
+    pub const fn new(model: &'a NoteModel, note: &'a Note) -> Self {
+        Self {
+            model,
+            note,
+            ordinal: 0,
+            side: Side::Question,
+        }
+    }
+
+    #[must_use]
+    pub const fn page(mut self, ordinal: u16, side: Side) -> Self {
+        self.ordinal = ordinal;
+        self.side = side;
+        self
+    }
+
+    #[must_use]
+    pub const fn card(self, card: &Card, side: Side) -> Self {
+        self.page(card.ordinal, side)
+    }
+
+    #[must_use]
+    pub fn build(self) -> Rendered {
+        let Some(output) = self.template_output() else {
+            return Rendered {
+                text: String::from("This note has no template."),
+                side: self.side,
+                ..Rendered::default()
+            };
+        };
+        let typing = output
+            .prompt
+            .and_then(|type_prompt| self.typing_answer(&type_prompt));
+        let mut preparer = math::MathPreparer::default();
+        let (text, runs, blocks) = ContentParser::new(&output.source)
+            .cloze(self.model.is_cloze())
+            .page(self.ordinal, self.side)
+            .parse(Some(&mut preparer));
+        let masks = self.masks();
+        let media = media_refs(&output.source);
+        let occlusion = self.occlusion();
+        let css = CardCss::parse(&self.model.css);
+        // Stock CSS sizes cards at 20px, so other sizes scale against the stage size the view would otherwise choose.
+        let text_size = css
+            .font_size
+            .map_or(0.0, |size| text_size_for(size, self.side));
+        Rendered {
+            text,
+            runs,
+            blocks,
+            math: preparer.finish(),
+            media,
+            masks,
+            occlusion,
+            typing,
+            side: self.side,
+            text_size,
+            css,
+        }
+    }
+
+    fn masks(&self) -> Vec<MaskOverlay> {
+        if !self.is_occlusion() {
+            return Vec::new();
+        }
+        self.note
+            .fields
+            .iter()
+            .find(|field| occlusion_field(field))
+            .map(|field| occlusion_overlays(field, self.ordinal, self.side))
+            .unwrap_or_default()
+    }
+
+    fn occlusion(&self) -> Option<MediaRef> {
+        if !self.is_occlusion() {
+            return None;
+        }
+        let image_field = find_field(
+            FieldValues::new(&self.model.fields, &self.note.fields),
+            "Image",
+        )
+        .or_else(|| self.note.fields.get(1).map(String::as_str));
+        image_field.and_then(|field| {
+            media_refs(field)
+                .into_iter()
+                .find(|media| media.kind == MediaKind::Image)
+        })
+    }
+
+    fn typing_answer(&self, prompt: &TypePrompt) -> Option<Typing> {
+        let fields = FieldValues::new(&self.model.fields, &self.note.fields);
+        let value = find_field(fields, &prompt.field)?;
+        (!value.is_empty()).then(|| Typing {
+            normalization: Normalization::from_combining(prompt.combining()),
+            case_matching: CaseMatching::from_ignore_case(prompt.ignore_case()),
+            expected: strip_expected(value),
+        })
+    }
+
+    fn template_output(&self) -> Option<TemplateOutput> {
+        let template = self.model.template_for(self.ordinal)?;
+        let format = match self.side {
+            Side::Question => template.question_format.as_str(),
+            Side::Answer => template.answer_format.as_str(),
+        };
+        let source = if self.is_occlusion() {
+            format.replace("{{cloze:Occlusion}}", "")
+        } else {
+            format.to_owned()
+        };
+        let fields = FieldValues::new(&self.model.fields, &self.note.fields);
+        let front = self.front_template(template, fields);
+        let (rendered, prompt) = render_template(&source, fields, &front);
+        Some(TemplateOutput {
+            source: rendered,
+            prompt,
+        })
+    }
+
+    fn front_template(
+        &self,
+        template: &ranki_model::CardTemplate,
+        fields: FieldValues<'_>,
+    ) -> String {
+        if self.side != Side::Question {
+            return String::new();
+        }
+        let question = if self.is_occlusion() {
+            template.question_format.replace("{{cloze:Occlusion}}", "")
+        } else {
+            template.question_format.clone()
+        };
+        render_template(&question, fields, "").0
+    }
+
+    fn is_occlusion(&self) -> bool {
+        self.model.is_image_occlusion()
+            || self.note.fields.iter().any(|field| occlusion_field(field))
+    }
+}
+
+struct TemplateOutput {
+    source: String,
+    prompt: Option<TypePrompt>,
+}
+
+fn occlusion_field(field: &str) -> bool {
+    field.contains("image-occlusion:")
+        && !ranki_model::parse_image_occlusion_field(field)
+            .shapes
+            .is_empty()
+}
+
+fn text_size_for(font_px: f32, side: Side) -> f32 {
+    let base_size = if side == Side::Question { 48.0 } else { 32.0 };
+    (base_size * font_px / 20.0).clamp(10.0, 120.0)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CacheKey {
+    note_id: i64,
+    modified: i64,
+    ordinal: u16,
+    side: Side,
+}
+
+impl CacheKey {
+    const fn of(view: CardView<'_>) -> Self {
+        Self {
+            note_id: view.note.id,
+            modified: view.note.modified,
+            ordinal: view.ordinal,
+            side: view.side,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Cache {
-    rendered: Vec<(i64, i64, u16, Side, Rendered)>,
+    rendered: Vec<(CacheKey, Rendered)>,
 }
 
 impl Cache {
@@ -59,162 +247,27 @@ impl Cache {
             rendered: Vec::new(),
         }
     }
-}
 
-#[must_use]
-pub fn render(
-    cache: &mut Cache,
-    model: &NoteModel,
-    note: &Note,
-    card: &Card,
-    side: Side,
-) -> Rendered {
-    let key = (note.id, note.modified, card.ordinal, side);
-    if let Some((_, _, _, _, rendered)) =
-        cache
-            .rendered
-            .iter()
-            .find(|(id, modified, ordinal, entry_side, _)| {
-                (*id, *modified, *ordinal, *entry_side) == key
-            })
-    {
-        return rendered.clone();
+    #[must_use]
+    pub fn render(&mut self, view: CardView<'_>) -> Rendered {
+        let key = CacheKey::of(view);
+        if let Some((_, rendered)) =
+            self.rendered.iter().find(|(entry, _)| *entry == key)
+        {
+            return rendered.clone();
+        }
+        let rendered = view.build();
+        self.rendered.push((key, rendered.clone()));
+        if self.rendered.len() > 64 {
+            let _ = self.rendered.remove(0);
+        }
+        rendered
     }
-    let rendered = build(model, note, card.ordinal, side);
-    cache
-        .rendered
-        .push((key.0, key.1, key.2, key.3, rendered.clone()));
-    if cache.rendered.len() > 64 {
-        let _ = cache.rendered.remove(0);
-    }
-    rendered
-}
-
-#[must_use]
-pub fn build(
-    model: &NoteModel,
-    note: &Note,
-    ordinal: u16,
-    side: Side,
-) -> Rendered {
-    let Some((rendered_source, prompt)) =
-        template_output(model, note, ordinal, side)
-    else {
-        return Rendered {
-            text: String::from("This note has no template."),
-            side,
-            ..Rendered::default()
-        };
-    };
-    let typing = prompt.and_then(|prompt| typing_answer(model, note, &prompt));
-    let mut preparer = math::MathPreparer::default();
-    let (text, runs, blocks) = parse_content(
-        &rendered_source,
-        model.is_cloze(),
-        ordinal,
-        side,
-        Some(&mut preparer),
-    );
-    let masks = if is_occlusion(model, note) {
-        note.fields
-            .iter()
-            .find(|field| occlusion_field(field))
-            .map_or_default(|field| occlusion_overlays(field, ordinal, side))
-    } else {
-        Vec::new()
-    };
-    let media = media_refs(&rendered_source);
-    let occlusion = if is_occlusion(model, note) {
-        let image_field =
-            find_field(FieldValues::new(&model.fields, &note.fields), "Image")
-                .or_else(|| note.fields.get(1).map(String::as_str));
-        image_field.and_then(|field| {
-            media_refs(field)
-                .into_iter()
-                .find(|media| media.kind == MediaKind::Image)
-        })
-    } else {
-        None
-    };
-    let css = crate::card_view::css::CardCss::parse(&model.css);
-    // Stock CSS sizes cards at 20px, so other sizes scale against the stage size the view would otherwise choose.
-    let text_size = css.font_size.map_or(0.0, |size| {
-        let stage = if side == Side::Question { 48.0 } else { 32.0 };
-        (stage * size / 20.0).clamp(10.0, 120.0)
-    });
-    Rendered {
-        text,
-        runs,
-        blocks,
-        math: preparer.finish(),
-        media,
-        masks,
-        occlusion,
-        typing,
-        side,
-        text_size,
-        css,
-    }
-}
-fn occlusion_field(field: &str) -> bool {
-    field.contains("image-occlusion:")
-        && !ranki_model::parse_image_occlusion_field(field)
-            .shapes
-            .is_empty()
-}
-fn is_occlusion(model: &NoteModel, note: &Note) -> bool {
-    model.is_image_occlusion()
-        || note.fields.iter().any(|field| occlusion_field(field))
-}
-
-fn typing_answer(
-    model: &NoteModel,
-    note: &Note,
-    prompt: &TypePrompt,
-) -> Option<Typing> {
-    let fields = FieldValues::new(&model.fields, &note.fields);
-    let value = find_field(fields, &prompt.field)?;
-    (!value.is_empty()).then(|| Typing {
-        combining: prompt.combining,
-        ignore_case: prompt.ignore_case,
-        expected: strip_expected(value),
-    })
-}
-
-fn template_output(
-    model: &NoteModel,
-    note: &Note,
-    ordinal: u16,
-    side: Side,
-) -> Option<(String, Option<TypePrompt>)> {
-    let template = model.template_for(ordinal)?;
-    let source = match side {
-        Side::Question => template.question_format.as_str(),
-        Side::Answer => template.answer_format.as_str(),
-    };
-    let source = if is_occlusion(model, note) {
-        source.replace("{{cloze:Occlusion}}", "")
-    } else {
-        source.to_owned()
-    };
-    let fields = FieldValues::new(&model.fields, &note.fields);
-    let front = if side == Side::Question {
-        let question = if is_occlusion(model, note) {
-            template.question_format.replace("{{cloze:Occlusion}}", "")
-        } else {
-            template.question_format.clone()
-        };
-        render_template(&question, fields, "").0
-    } else {
-        String::new()
-    };
-    Some(render_template(&source, fields, &front))
 }
 
 #[cfg(test)]
 mod tests {
-
-    use super::{Cache, render};
+    use super::{Cache, CardView};
     use crate::card_view::{
         content::{CardBlock, Side},
         fixtures::{card, model, note},
@@ -224,17 +277,16 @@ mod tests {
     fn renders_cloze_conditional_and_code_blocks() {
         let cloze_model = model(
             &["Text", "Extra"],
-            "{{Text}}{{#Extra}}<pre><code class=\"language-rust\">let x = 1;</code></pre>{{/Extra}}",
-            "{{Text}}",
+            (
+                "{{Text}}{{#Extra}}<pre><code class=\"language-rust\">let x = 1;</code></pre>{{/Extra}}",
+                "{{Text}}",
+            ),
             true,
         );
         let cloze_card = card(0);
-        let rendered = render(
-            &mut Cache::new(),
-            &cloze_model,
-            &note(&["{{c1::hidden}}", "yes"]),
-            &cloze_card,
-            Side::Question,
+        let rendered = Cache::new().render(
+            CardView::new(&cloze_model, &note(&["{{c1::hidden}}", "yes"]))
+                .card(&cloze_card, Side::Question),
         );
         assert!(rendered.text.contains("[…]"), "cloze must be masked");
         assert!(
@@ -250,20 +302,22 @@ mod tests {
         );
         let occlusion_model = model(
             &["Occlusion", "Image", "Header"],
-            "<div style=\"display: none\">{{cloze:Occlusion}}</div>{{Image}}",
-            "{{Image}}",
+            (
+                "<div style=\"display: none\">{{cloze:Occlusion}}</div>{{Image}}",
+                "{{Image}}",
+            ),
             true,
         );
-        let rendered = render(
-            &mut Cache::new(),
-            &occlusion_model,
-            &note(&[
-                "{{c1::image-occlusion:rect:left=0.1:top=0.1:width=0.2:height=0.2}}",
-                "<img src=\"pic.png\">",
-                "",
-            ]),
-            &card(0),
-            Side::Question,
+        let rendered = Cache::new().render(
+            CardView::new(
+                &occlusion_model,
+                &note(&[
+                    "{{c1::image-occlusion:rect:left=0.1:top=0.1:width=0.2:height=0.2}}",
+                    "<img src=\"pic.png\">",
+                    "",
+                ]),
+            )
+            .card(&card(0), Side::Question),
         );
         assert_eq!(rendered.masks.len(), 1);
         assert!(!rendered.text.contains("image-occlusion:"));

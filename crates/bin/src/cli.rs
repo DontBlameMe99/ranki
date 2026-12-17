@@ -4,7 +4,6 @@ use clap::Subcommand;
 use clap_complete::CompleteEnv;
 use clap_complete::aot::Shell;
 use clap_complete::aot::generate;
-use ranki_format::UpdateCondition;
 use ranki_model::FilteredOrder;
 use ranki_model::Id;
 use ranki_model::Rating;
@@ -17,8 +16,22 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::str::FromStr;
 
-use crate::commands::occlusion::MaskRect;
-use crate::commands::occlusion::parse_rect;
+use crate::commands::cards::DueArgs;
+use crate::commands::decks::CreateDeckArgs;
+use crate::commands::decks::FilteredCommand;
+use crate::commands::decks::RemoveDeckArgs;
+use crate::commands::decks::RenameDeckArgs;
+use crate::commands::limits::DeckLimitsArgs;
+use crate::commands::limits::RolloverArgs;
+use crate::commands::notes::AddNoteArgs;
+use crate::commands::notes::NoteEditArgs;
+use crate::commands::occlusion::AddImageOcclusionArgs;
+use crate::commands::package::CsvExportArgs;
+use crate::commands::package::ImportArgs;
+use crate::commands::package::PackageExportArgs;
+use crate::commands::review::AnswerArgs;
+use crate::commands::search::SearchArgs;
+use crate::output::OutputFormat;
 use crate::store::validate_daily_limit;
 use crate::store::validate_rollover;
 
@@ -90,10 +103,6 @@ impl Display for DeckRef {
     version,
     propagate_version = true,
     about = "Anki-compatible flashcard app"
-)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "mutually exclusive sync flags map directly onto CLI switches"
 )]
 pub struct Cli {
     /// Use this directory for the collection and sync state instead of the
@@ -179,64 +188,35 @@ pub struct Cli {
     pub command: Option<Command>,
 }
 
-#[derive(Debug, Subcommand)]
-pub enum FilteredCommand {
-    /// Create a filtered deck and fill it from its search.
-    Create {
-        /// Deck name; use `::` for subdecks.
-        #[arg(long)]
-        name: String,
-        /// Anki search that selects the cards. Empty means every card.
-        #[arg(long, default_value = "", allow_hyphen_values = true)]
-        search: String,
-        /// How many matching cards to gather.
-        #[arg(long, default_value = "100", value_parser = parse_gather_limit)]
-        limit: usize,
-        /// The order cards are gathered and reviewed in.
-        #[arg(long, default_value = "due", value_parser = parse_order)]
-        order: FilteredOrder,
-        /// A second search, gathered after the first one.
-        #[arg(long, allow_hyphen_values = true)]
-        second_search: Option<String>,
-        /// How many cards the second search gathers.
-        #[arg(long, default_value = "100", value_parser = parse_gather_limit)]
-        second_limit: usize,
-        /// Order for the second search; defaults to the first order.
-        #[arg(long, value_parser = parse_order)]
-        second_order: Option<FilteredOrder>,
-        /// Show cards without changing their real scheduling.
-        #[arg(long)]
-        no_reschedule: bool,
-        /// Delay before a failed card returns in preview mode, in seconds.
-        #[arg(long, default_value = "60")]
-        preview_again: u32,
-        /// Delay before a hard card returns in preview mode, in seconds.
-        #[arg(long, default_value = "600")]
-        preview_hard: u32,
-        /// Delay before a good card returns in preview mode, in seconds.
-        #[arg(long, default_value = "0")]
-        preview_good: u32,
-        /// Keep the deck even when the search matches no cards.
-        #[arg(long)]
-        allow_empty: bool,
-    },
-    /// Refill a filtered deck from its saved searches.
-    Rebuild {
-        #[arg(value_name = "ID_OR_NAME")]
-        deck: DeckRef,
-    },
-    /// Put every card back in its home deck.
-    Empty {
-        #[arg(value_name = "ID_OR_NAME")]
-        deck: DeckRef,
-    },
-    /// Show a filtered deck's definition.
-    Show {
-        #[arg(value_name = "ID_OR_NAME")]
-        deck: DeckRef,
-    },
-}
+impl Cli {
+    pub const fn sync_enabled(&self) -> Option<bool> {
+        if self.sync {
+            Some(true)
+        } else if self.no_sync {
+            Some(false)
+        } else {
+            None
+        }
+    }
 
+    pub const fn auto_sync(&self) -> Option<bool> {
+        if self.sync_auto {
+            Some(true)
+        } else if self.no_sync_auto {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    pub const fn output(&self) -> OutputFormat {
+        if self.json {
+            OutputFormat::Json
+        } else {
+            OutputFormat::Text
+        }
+    }
+}
 #[derive(Debug, Subcommand)]
 pub enum Command {
     #[cfg(feature = "desktop")]
@@ -250,84 +230,29 @@ pub enum Command {
     /// List decks in the collection.
     Decks,
     /// Create a deck.
-    DeckCreate {
-        /// Deck name; use `::` for subdecks.
-        name: String,
-    },
+    DeckCreate(CreateDeckArgs),
     /// Rename a deck and its subdecks.
-    DeckRename {
-        #[arg(value_name = "ID_OR_NAME")]
-        deck: DeckRef,
-        name: String,
-    },
+    DeckRename(RenameDeckArgs),
     /// Create, edit, refill or empty a filtered deck.
     DeckFilter {
         #[command(subcommand)]
         command: FilteredCommand,
     },
     /// Remove a deck and its subdecks.
-    DeckRemove {
-        #[arg(value_name = "ID_OR_NAME")]
-        deck: DeckRef,
-        /// Remove decks that contain cards.
-        #[arg(long)]
-        force: bool,
-    },
+    DeckRemove(RemoveDeckArgs),
     /// Show a deck's daily new and review limits, or set them.
-    DeckLimits {
-        #[arg(value_name = "ID_OR_NAME")]
-        deck: DeckRef,
-        /// New cards per day, 0 to 9999.
-        #[arg(long, value_name = "N", value_parser = parse_daily_limit)]
-        new: Option<u32>,
-        /// Reviews per day, 0 to 9999.
-        #[arg(long, value_name = "N", value_parser = parse_daily_limit)]
-        reviews: Option<u32>,
-    },
+    DeckLimits(DeckLimitsArgs),
     /// Show the hour a new Anki day starts, or set it.
-    Rollover {
-        /// Hour from 0 to 23; omit to print the current hour.
-        #[arg(long, value_name = "HOUR", value_parser = parse_rollover)]
-        set: Option<u8>,
-    },
+    Rollover(RolloverArgs),
     /// Show cards that are due.
     ///
     /// Text lines are `card_id`, `deck_id`, and due, tab separated. Due is
     /// the new-card queue position for new cards, Unix seconds for
     /// learning and preview cards, and the day number for review and
     /// day-learning cards. JSON output also carries the card queue.
-    Due {
-        /// Deck id or name; omit to show all decks.
-        #[arg(long, value_name = "ID_OR_NAME")]
-        deck: Option<DeckRef>,
-        /// Maximum number of cards to show (default: 20).
-        #[arg(long, value_name = "N", value_parser = parse_limit)]
-        limit: Option<usize>,
-        /// Include each card's note fields.
-        #[arg(long)]
-        long: bool,
-    },
+    Due(DueArgs),
     /// Find cards with an Anki-style query.
-    Search {
-        /// Supports `deck:`, `tag:`, `note:`, `is:`, `prop:due`, `prop:ivl`,
-        /// `prop:reps`, `prop:lapses`, `prop:secs`, `added:`, `edited:`,
-        /// `rated:`, `cid:`, `nid:`, field searches, quoted text, `*`, `OR`,
-        /// `-` negation, and parentheses.
-        ///
-        /// Prints one card id per line in search order. Use `--limit` and
-        /// `--offset` to page through results, and `--long` to include fields.
-        #[arg(allow_hyphen_values = true)]
-        query: String,
-        /// Maximum number of cards to return when paging.
-        #[arg(long, value_name = "N", value_parser = parse_limit)]
-        limit: Option<usize>,
-        /// Number of matching cards to skip.
-        #[arg(long, value_name = "N")]
-        offset: Option<usize>,
-        /// Include each card's note fields.
-        #[arg(long)]
-        long: bool,
-    },
+    Search(SearchArgs),
     /// Inspect a card, its note, and its field values.
     #[command(visible_alias = "card-info")]
     Show {
@@ -386,106 +311,15 @@ pub enum Command {
         note_id: Id,
     },
     /// Add a note and its cards.
-    AddNote {
-        /// Note model id or name.
-        #[arg(
-            long = "model",
-            visible_alias = "model-id",
-            value_name = "ID_OR_NAME"
-        )]
-        model: ModelRef,
-        /// Deck id or name for the new cards.
-        #[arg(
-            long = "deck",
-            visible_alias = "deck-id",
-            value_name = "ID_OR_NAME"
-        )]
-        deck: DeckRef,
-        /// Note fields in the model's field order; repeat once per field.
-        #[arg(long = "field", value_name = "TEXT", allow_hyphen_values = true)]
-        fields: Vec<String>,
-        /// Tag to add; repeat once per tag.
-        #[arg(long = "tag", value_name = "TAG", allow_hyphen_values = true)]
-        tags: Vec<String>,
-    },
-
+    AddNote(AddNoteArgs),
     /// Edit a note's fields, tags, and deck in place.
-    #[command(group(
-        clap::ArgGroup::new("note_edit")
-            .required(true)
-            .multiple(true)
-            .args(["fields", "tags", "clear_tags", "deck"])
-    ))]
-    NoteEdit {
-        /// Note id to edit.
-        note_id: Id,
-        /// Note fields in the model's field order; repeat once per field.
-        #[arg(long = "field", value_name = "TEXT", allow_hyphen_values = true)]
-        fields: Vec<String>,
-        /// Replace all tags; repeat once per tag.
-        #[arg(
-            long = "tag",
-            value_name = "TAG",
-            conflicts_with = "clear_tags",
-            allow_hyphen_values = true
-        )]
-        tags: Vec<String>,
-        /// Remove all tags.
-        #[arg(long)]
-        clear_tags: bool,
-        /// Move the note's cards to this deck.
-        #[arg(long, visible_alias = "deck-id", value_name = "ID_OR_NAME")]
-        deck: Option<DeckRef>,
-        /// Reject the edit if the note changed since this modification time.
-        #[arg(long, value_name = "SECONDS")]
-        expected_modified: Option<i64>,
-    },
+    NoteEdit(NoteEditArgs),
     /// Add a built-in Image Occlusion note from an image and cloze markers.
-    AddImageOcclusion {
-        #[arg(long = "deck", value_name = "ID_OR_NAME")]
-        deck: DeckRef,
-        /// Image file to read.
-        #[arg(long, value_name = "PATH")]
-        image: PathBuf,
-        #[arg(
-            long = "occlusion",
-            value_name = "MARKER",
-            required_unless_present_any = ["rects", "ellipses"],
-            conflicts_with_all = ["rects", "ellipses"],
-        )]
-        occlusions: Vec<String>,
-        #[arg(
-            long = "rect",
-            value_name = "LEFT,TOP,WIDTH,HEIGHT",
-            value_parser = parse_rect
-        )]
-        rects: Vec<MaskRect>,
-        #[arg(
-            long = "ellipse",
-            value_name = "LEFT,TOP,WIDTH,HEIGHT",
-            value_parser = parse_rect
-        )]
-        ellipses: Vec<MaskRect>,
-        #[arg(long, value_name = "TEXT")]
-        header: Option<String>,
-        #[arg(long = "back-extra", value_name = "TEXT")]
-        back_extra: Option<String>,
-        #[arg(long, value_name = "TEXT")]
-        comments: Option<String>,
-        /// Tag to add; repeat once per tag.
-        #[arg(long = "tag", value_name = "TAG")]
-        tags: Vec<String>,
-    },
+    AddImageOcclusion(AddImageOcclusionArgs),
     /// List note models available in the collection, including stock types.
     Models,
     /// Answer a card with 1-4 or again, hard, good, or easy.
-    Answer {
-        /// Card id to answer.
-        card_id: Id,
-        /// Rating as 1-4 or again, hard, good, easy.
-        #[arg(value_parser = parse_rating)]
-        rating: Rating,
-    },
+    Answer(AnswerArgs),
     /// Show due card counts for a deck.
     ///
     /// New, learning, and review are capped by today's remaining daily
@@ -496,89 +330,13 @@ pub enum Command {
         deck: Option<DeckRef>,
     },
     /// Import an Anki package into the collection.
-    Import {
-        /// Anki `.apkg` or `.colpkg` package to read.
-        package: PathBuf,
-        /// Confirm a colpkg restore; the previous collection is backed up automatically.
-        #[arg(long)]
-        yes: bool,
-        /// Update matching notes: if-newer, always, or never.
-        #[arg(
-            long,
-            value_name = "WHEN",
-            default_value = "if-newer",
-            value_parser = parse_update_condition
-        )]
-        update_notes: UpdateCondition,
-        /// Update matching note types: if-newer, always, or never.
-        #[arg(
-            long,
-            value_name = "WHEN",
-            default_value = "if-newer",
-            value_parser = parse_update_condition
-        )]
-        update_notetypes: UpdateCondition,
-        /// Merge fields and templates of incompatible same-id note types.
-        #[arg(long)]
-        merge_notetypes: bool,
-        /// Skip imported card scheduling and review history.
-        #[arg(long)]
-        no_scheduling: bool,
-        /// Keep the target's deck presets instead of importing new ones.
-        #[arg(long)]
-        no_deck_configs: bool,
-        /// Do not copy the package's media files.
-        #[arg(long)]
-        no_media: bool,
-    },
+    Import(ImportArgs),
     /// Export the collection as an Anki package.
-    Export {
-        /// Destination `.apkg` path.
-        package: PathBuf,
-        /// Write a legacy package instead of the latest format.
-        #[arg(long)]
-        legacy: bool,
-        /// Do not include scheduling information.
-        #[arg(long)]
-        no_scheduling: bool,
-        /// Do not include deck configurations.
-        #[arg(long)]
-        no_deck_configs: bool,
-        /// Do not include media files.
-        #[arg(long)]
-        no_media: bool,
-        /// Overwrite an existing package.
-        #[arg(long)]
-        force: bool,
-    },
+    Export(PackageExportArgs),
     /// Export the collection as an Anki colpkg.
-    ExportColpkg {
-        /// Destination `.colpkg` path.
-        package: PathBuf,
-        /// Write a legacy package instead of the latest format.
-        #[arg(long)]
-        legacy: bool,
-        /// Do not include scheduling information.
-        #[arg(long)]
-        no_scheduling: bool,
-        /// Do not include deck configurations.
-        #[arg(long)]
-        no_deck_configs: bool,
-        /// Do not include media files.
-        #[arg(long)]
-        no_media: bool,
-        /// Overwrite an existing package.
-        #[arg(long)]
-        force: bool,
-    },
+    ExportColpkg(PackageExportArgs),
     /// Export the collection as delimited text.
-    ExportCsv {
-        /// Destination `.csv`, `.tsv`, or `.txt` path.
-        package: PathBuf,
-        /// Overwrite an existing file.
-        #[arg(long)]
-        force: bool,
-    },
+    ExportCsv(CsvExportArgs),
     /// Check that the collection can be read.
     Check {
         /// Delete orphan revlog rows and empty cards, then report what is left.
@@ -641,10 +399,6 @@ pub enum Command {
     },
 }
 
-fn parse_update_condition(value: &str) -> Result<UpdateCondition, String> {
-    value.parse()
-}
-
 pub fn parse_rating(value: &str) -> Result<Rating, String> {
     match value.trim().to_ascii_lowercase().as_str() {
         "again" => return Ok(Rating::Again),
@@ -663,25 +417,25 @@ fn invalid_rating(value: &str) -> String {
     )
 }
 
-fn parse_gather_limit(value: &str) -> Result<usize, String> {
+pub fn parse_gather_limit(value: &str) -> Result<usize, String> {
     value
         .parse::<usize>()
         .map_err(|_| format!("invalid limit '{value}'"))
 }
 
-fn parse_order(value: &str) -> Result<FilteredOrder, String> {
+pub fn parse_order(value: &str) -> Result<FilteredOrder, String> {
     FilteredOrder::parse(value)
         .ok_or_else(|| format!("unknown order '{value}'"))
 }
 
-fn parse_daily_limit(value: &str) -> Result<u32, String> {
+pub fn parse_daily_limit(value: &str) -> Result<u32, String> {
     let limit = value
         .parse::<u32>()
         .map_err(|_| format!("invalid limit '{value}'"))?;
     validate_daily_limit(limit)
 }
 
-fn parse_rollover(value: &str) -> Result<u8, String> {
+pub fn parse_rollover(value: &str) -> Result<u8, String> {
     let hour = value
         .parse::<u8>()
         .map_err(|_| format!("invalid rollover hour '{value}'"))?;
@@ -698,7 +452,7 @@ fn parse_interval_days(value: &str) -> Result<i32, String> {
     Ok(days)
 }
 
-fn parse_limit(value: &str) -> Result<usize, String> {
+pub fn parse_limit(value: &str) -> Result<usize, String> {
     let limit = value
         .parse::<usize>()
         .map_err(|_| format!("invalid limit '{value}'"))?;

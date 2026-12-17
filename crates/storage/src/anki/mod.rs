@@ -1,9 +1,3 @@
-#![expect(
-    clippy::excessive_nesting,
-    clippy::redundant_pub_crate,
-    reason = "protobuf decoding walks nested Anki messages"
-)]
-
 mod deck;
 mod fields;
 mod html;

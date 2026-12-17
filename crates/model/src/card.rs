@@ -104,6 +104,14 @@ pub struct Card {
 }
 
 impl Card {
+    #[must_use]
+    pub const fn home_deck_id(&self) -> Id {
+        if self.original_deck_id == 0 {
+            self.deck_id
+        } else {
+            self.original_deck_id
+        }
+    }
     pub fn move_out_of_filtered_deck(&mut self, deck_id: Id) {
         if self.original_deck_id == 0 {
             self.deck_id = deck_id;

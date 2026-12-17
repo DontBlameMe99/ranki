@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use ranki_motion::{animations, land};
-use rune::{Cursor, El, Tx, el, row, text};
+use rune::{Color, Cursor, El, Spring, Tx, el, row, text};
 
 use crate::pointer;
 use crate::theme::Pad;
@@ -24,16 +24,11 @@ pub struct Segmented<S: 'static> {
 }
 
 impl<S: 'static> Segmented<S> {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "a group is its key, name, labels, and pick"
-    )]
     #[must_use]
     pub fn new<N: AsRef<str>>(
         key: &'static str,
         name: &'static str,
         labels: &[N],
-        selected: Option<usize>,
     ) -> Self {
         Self {
             key,
@@ -42,9 +37,15 @@ impl<S: 'static> Segmented<S> {
                 .iter()
                 .map(|label| label.as_ref().to_owned())
                 .collect(),
-            selected,
+            selected: None,
             pick: None,
         }
+    }
+
+    #[must_use]
+    pub const fn selected(mut self, selected: Option<usize>) -> Self {
+        self.selected = selected;
+        self
     }
 
     #[must_use]
@@ -56,10 +57,6 @@ impl<S: 'static> Segmented<S> {
         self
     }
 
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "a segment is its row, its ink, and its states in one chain"
-    )]
     #[must_use]
     pub fn build(self, colors: Palette) -> El {
         let spring = land(animations().settle, pointer::animations());
@@ -78,68 +75,111 @@ impl<S: 'static> Segmented<S> {
             .gap_by(Space::NONE)
             .equal_columns(count);
         if let Some(selected) = self.selected {
-            track = track.child(
-                el().key("indicator")
-                    .grid_cell(selected)
-                    .h_full()
-                    .rounded(Rounding::Control)
-                    .fill(colors.surface0)
-                    .motion(spring)
-                    .a11y_hidden(),
-            );
+            track = track.child(indicator(selected, colors, spring));
         }
         for (index, label) in self.labels.iter().enumerate() {
-            let picked = self.selected == Some(index);
-            let ink = if picked {
-                colors.text
-            } else {
-                muted_ink(colors)
+            let segment = Segment {
+                index,
+                count,
+                label,
+                colors,
+                picked: self.selected == Some(index),
+                pick: self.pick.clone(),
             };
-            let mut segment = row()
-                .key(format!("segment{index}"))
-                .role("radio")
-                .label(label.clone())
-                .focusable(true)
-                .focus_selected(picked)
-                .position_in_set(index.saturating_add(1), count)
-                .grid_cell(index)
-                .shrink()
-                .h_full()
-                .pad_x(PADDING_X)
-                .center()
-                .rounded(Rounding::Control)
-                .cursor(Cursor::Pointer)
-                .focus_ring(2.0, -2.0, colors.mauve)
-                .child(
-                    text(label)
-                        .font(TEXT_CAPTION)
-                        .color(ink)
-                        .truncate()
-                        .help_when_truncated(label.clone())
-                        .a11y_hidden(),
-                );
-            if !picked {
-                let hover = blend(colors.mantle, colors.surface0, 0.5);
-                segment = pointer::land_press(
-                    pointer::watch::<S>(segment).press_fill(
-                        pointer::press_fill(
-                            hover,
-                            blend(colors.mantle, colors.surface1, 0.5),
-                        ),
-                    ),
-                );
-                if pointer::hovers() {
-                    segment = segment.hover_fill(hover);
-                }
-            }
-            if let Some(callback) = self.pick.clone() {
-                segment =
-                    segment.on_press_tx(move |state: &mut S, tx: &mut Tx| {
-                        callback(state, index, tx);
-                    });
-            }
-            track = track.child(segment);
+            track = track.child(segment.build());
         }
         track
     }
+}
+
+fn indicator(selected: usize, colors: Palette, spring: Spring) -> El {
+    el().key("indicator")
+        .grid_cell(selected)
+        .h_full()
+        .rounded(Rounding::Control)
+        .fill(colors.surface0)
+        .motion(spring)
+        .a11y_hidden()
+}
+
+struct Segment<'a, S: 'static> {
+    index: usize,
+    count: usize,
+    label: &'a str,
+    colors: Palette,
+    picked: bool,
+    pick: Option<Arc<Pick<S>>>,
+}
+
+impl<S: 'static> Segment<'_, S> {
+    fn build(self) -> El {
+        let base = self.frame();
+        let styled = if self.picked { base } else { self.hover(base) };
+        self.bind(styled)
+    }
+
+    fn ink(&self) -> Color {
+        if self.picked {
+            self.colors.text
+        } else {
+            muted_ink(self.colors)
+        }
+    }
+
+    fn frame(&self) -> El {
+        row()
+            .key(format!("segment{}", self.index))
+            .role("radio")
+            .label(self.label.to_owned())
+            .focusable(true)
+            .focus_selected(self.picked)
+            .position_in_set(self.index.saturating_add(1), self.count)
+            .grid_cell(self.index)
+            .shrink()
+            .h_full()
+            .pad_x(PADDING_X)
+            .center()
+            .rounded(Rounding::Control)
+            .cursor(Cursor::Pointer)
+            .focus_ring(2.0, -2.0, self.colors.mauve)
+            .child(
+                text(self.label.to_owned())
+                    .font(TEXT_CAPTION)
+                    .color(self.ink())
+                    .truncate()
+                    .help_when_truncated(self.label.to_owned())
+                    .a11y_hidden(),
+            )
+    }
+
+    fn hover(&self, element: El) -> El {
+        let hover = blend(self.colors.mantle, self.colors.surface0, 0.5);
+        let watched = pointer::land_press(
+            pointer::watch::<S>(element).press_fill(pointer::press_fill(
+                hover,
+                blend(self.colors.mantle, self.colors.surface1, 0.5),
+            )),
+        );
+        if pointer::hovers() {
+            watched.hover_fill(hover)
+        } else {
+            watched
+        }
+    }
+
+    fn bind(self, segment: El) -> El {
+        match self.pick {
+            Some(callback) => {
+                segment.on_press_tx(pick_handler(callback, self.index))
+            }
+            None => segment,
+        }
+    }
+}
+
+fn pick_handler<S: 'static>(
+    callback: Arc<Pick<S>>,
+    index: usize,
+) -> impl Fn(&mut S, &mut Tx) + 'static {
+    move |state, tx| callback(state, index, tx)
 }

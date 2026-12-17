@@ -15,13 +15,13 @@ mod tags;
 
 use crate::{
     Options, SettingsSaver,
-    app::{Launch, State, on_key, poll, view},
+    app::{Startup, State, on_key, poll, view},
     browse::Queue,
     review::start,
 };
 use ranki_model::{Id, NewNote, StockModelKind, Store};
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 type Rt = Runtime<State>;
 
@@ -67,14 +67,8 @@ fn seed(count: usize, save_settings: SettingsSaver) -> Result<Fixture, String> {
     let (dir, store, deck, cards) = create_collection(count)?;
     let mut options = Options::default();
     options.paths.collection = dir.path().join("collection.anki2");
-    let state = State::launch(Launch {
-        store: Box::new(store),
-        options,
-        save_settings,
-        sync_at_startup: false,
-        startup_sync_result: Arc::new(Mutex::new(None)),
-        shared_update: None,
-    });
+    let state =
+        State::launch(Startup::new(Box::new(store), options, save_settings));
     let rt = runtime(state);
     Ok(Fixture {
         dir,
@@ -105,14 +99,8 @@ fn typing_seed() -> Result<Fixture, String> {
         .map_err(|error| error.to_string())?;
     let mut options = Options::default();
     options.paths.collection = path;
-    let state = State::launch(Launch {
-        store: Box::new(store),
-        options,
-        save_settings: no_save(),
-        sync_at_startup: false,
-        startup_sync_result: Arc::new(Mutex::new(None)),
-        shared_update: None,
-    });
+    let state =
+        State::launch(Startup::new(Box::new(store), options, no_save()));
     let rt = runtime(state);
     Ok(Fixture {
         dir,
@@ -152,14 +140,8 @@ fn fields_seed(notes: &[(&str, &str)]) -> Result<Fixture, String> {
     }
     let mut options = Options::default();
     options.paths.collection = path;
-    let state = State::launch(Launch {
-        store: Box::new(store),
-        options,
-        save_settings: no_save(),
-        sync_at_startup: false,
-        startup_sync_result: Arc::new(Mutex::new(None)),
-        shared_update: None,
-    });
+    let state =
+        State::launch(Startup::new(Box::new(store), options, no_save()));
     let rt = runtime(state);
     Ok(Fixture {
         dir,

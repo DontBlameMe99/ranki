@@ -54,9 +54,13 @@ fn mcp_server_with_syntax(syntax: MathSyntax) -> (TempDir, RankiMcp) {
     let directory = tempfile::tempdir().unwrap();
     let paths = ranki_model::DataPaths::new(directory.path());
     let collection = Collection::create(&paths.collection).unwrap();
-    let scheduler =
-        ranki_core::from_settings(&ranki_model::Settings::default());
-    let server = RankiMcp::new(collection, paths, scheduler, syntax);
+    let settings = ranki_model::Settings {
+        paths,
+        math_syntax: syntax,
+        ..ranki_model::Settings::default()
+    };
+    let scheduler = ranki_core::from_settings(&settings);
+    let server = RankiMcp::new(collection, &settings, scheduler);
     (directory, server)
 }
 

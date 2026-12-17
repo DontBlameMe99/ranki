@@ -1,6 +1,3 @@
-use ranki_core::FsrsScheduler;
-use ranki_model::Deck;
-use ranki_model::Id;
 use ranki_model::Note;
 use ranki_model::NoteModel;
 use ranki_model::Rating;
@@ -9,24 +6,24 @@ use ranki_model::cloze::ClozeMarker;
 use ranki_model::cloze_markers;
 use ranki_model::template::FieldValues;
 use ranki_model::template::render_template;
-use ranki_storage::Collection;
 use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
 
+use crate::connect::dispatch::ActionContext;
 use crate::connect::params::member;
 use crate::connect::params::param_ids;
 use crate::connect::params::param_str;
 use crate::connect::rpc::RpcError;
 use crate::store;
-use crate::store::answer_card;
+use crate::store::CardAnswer;
 use crate::store::now_secs;
 
 pub fn find_cards(
-    store: &Collection,
+    ctx: &ActionContext<'_>,
     params: &Value,
 ) -> Result<Value, RpcError> {
-    Ok(json!(store.find_cards(param_str(params, "query")?)?))
+    Ok(json!(ctx.store.find_cards(param_str(params, "query")?)?))
 }
 
 pub(super) fn field_values(
@@ -84,56 +81,41 @@ fn rendered_sides(
 
 fn cloze_side(text: &str, ordinal: u16, answer: bool) -> String {
     let markers = cloze_markers(text);
-    render_cloze_range(text, &markers, 0, text.len(), ordinal, answer)
-}
-
-#[expect(
-    clippy::excessive_nesting,
-    clippy::too_many_arguments,
-    reason = "the range walk shares text, markers, and bounds"
-)]
-fn render_cloze_range(
-    text: &str,
-    markers: &[ClozeMarker<'_>],
-    start: usize,
-    end: usize,
-    ordinal: u16,
-    answer: bool,
-) -> String {
     let target = u32::from(ordinal).saturating_add(1);
-    let mut output = String::with_capacity(end.saturating_sub(start));
-    let mut cursor = start;
-    for marker in markers {
-        if marker.start < start || marker.start >= end || marker.start < cursor
-        {
+    let mut output = String::with_capacity(text.len());
+    let mut ranges = vec![(0usize, text.len())];
+    while let Some((start, end)) = ranges.pop() {
+        let Some(marker) = markers
+            .iter()
+            .find(|marker| marker.start >= start && marker.start < end)
+        else {
+            output.push_str(text.get(start..end).unwrap_or_default());
             continue;
+        };
+        output.push_str(text.get(start..marker.start).unwrap_or_default());
+        if marker.end < end {
+            ranges.push((marker.end, end));
         }
-        output.push_str(text.get(cursor..marker.start).unwrap_or_default());
-        let (body, hint) = split_cloze_body(marker.body);
         if !answer && marker.numbers.contains(&target) {
-            if hint.is_empty() {
-                output.push_str("[…]");
-            } else {
-                output.push('[');
-                output.push_str(hint);
-                output.push(']');
-            }
+            output.push_str(&hidden_cloze_text(marker));
         } else {
+            let (body, ..) = split_cloze_body(marker.body);
             let body_start = (marker.body.as_ptr() as usize)
                 .wrapping_sub(text.as_ptr() as usize);
-            output.push_str(&render_cloze_range(
-                text,
-                markers,
-                body_start,
-                body_start.saturating_add(body.len()),
-                ordinal,
-                answer,
-            ));
+            let body_end = body_start.saturating_add(body.len());
+            ranges.push((body_start, body_end));
         }
-        cursor = marker.end;
     }
-    output.push_str(text.get(cursor..end).unwrap_or_default());
     output
+}
+
+fn hidden_cloze_text(marker: &ClozeMarker<'_>) -> String {
+    let (_, hint) = split_cloze_body(marker.body);
+    if hint.is_empty() {
+        String::from("[…]")
+    } else {
+        format!("[{hint}]")
+    }
 }
 
 fn split_cloze_body(body: &str) -> (&str, &str) {
@@ -164,49 +146,52 @@ fn split_cloze_body(body: &str) -> (&str, &str) {
 }
 
 pub fn bury_cards(
-    store: &mut Collection,
+    ctx: &mut ActionContext<'_>,
     params: &Value,
 ) -> Result<Value, RpcError> {
     let ids = param_ids(params, "cards")?;
     for id in &ids {
-        if store.card(*id)?.is_none() {
+        if ctx.store.card(*id)?.is_none() {
             return Err(format!("card not found: {id}").into());
         }
     }
-    store.bury_cards(&ids)?;
+    ctx.store.bury_cards(&ids)?;
     Ok(Value::Null)
 }
 
 pub fn get_num_cards_reviewed_today(
-    store: &Collection,
+    ctx: &ActionContext<'_>,
 ) -> Result<Value, RpcError> {
     let now = now_secs()?;
-    let timing = store.timing(now)?;
+    let timing = ctx.store.timing(now)?;
     let day_start = timing.next_day_at.saturating_sub(86_400);
-    let count = store.review_count_since(day_start.saturating_mul(1_000))?;
+    let count = ctx
+        .store
+        .review_count_since(day_start.saturating_mul(1_000))?;
     Ok(json!(count))
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "card info needs the store, id and cached lookups"
-)]
-fn card_info(
-    store: &Collection,
-    id: Id,
-    decks: &[Deck],
-    models: &[NoteModel],
+pub fn cards_info(
+    ctx: &ActionContext<'_>,
+    params: &Value,
 ) -> Result<Value, RpcError> {
-    let Some(card) = store.card(id)? else {
-        return Ok(json!({}));
-    };
-    let note = store.note(card.note_id)?;
-    let model = note
-        .as_ref()
-        .and_then(|entry| store::find_model_by_id(models, entry.model_id));
-    let deck = store::find_deck_by_id(decks, card.deck_id);
-    let (question, answer) =
-        if let (Some(found_model), Some(found_note)) = (model, note.as_ref()) {
+    let ids = param_ids(params, "cards")?;
+    let decks = ctx.store.decks()?;
+    let models = ctx.store.models()?;
+    let mut result = Vec::with_capacity(ids.len());
+    for id in ids {
+        let Some(card) = ctx.store.card(id)? else {
+            result.push(json!({}));
+            continue;
+        };
+        let note = ctx.store.note(card.note_id)?;
+        let model = note
+            .as_ref()
+            .and_then(|entry| store::find_model_by_id(&models, entry.model_id));
+        let deck = store::find_deck_by_id(&decks, card.deck_id);
+        let (question, answer) = if let (Some(found_model), Some(found_note)) =
+            (model, note.as_ref())
+        {
             rendered_sides(found_model, found_note, card.ordinal)
         } else {
             let question = note
@@ -219,48 +204,35 @@ fn card_info(
                 .map_or(String::new(), |entry| entry.fields.join(" / "));
             (question, answer)
         };
-    Ok(json!({
-        "cardId": card.id,
-        "fields": field_values(model, note.as_ref()),
-        "fieldOrder": model.map_or_else(Vec::new, |entry| entry.fields.clone()),
-        "question": question,
-        "answer": answer,
-        "modelName": model.map_or(String::new(), |entry| entry.name.clone()),
-        "ord": card.ordinal,
-        "deckName": deck.map_or(String::new(), |entry| entry.name.clone()),
-        "css": model.map_or(String::new(), |entry| entry.css.clone()),
-        "factor": card.factor,
-        "interval": card.interval,
-        "note": card.note_id,
-        "type": card.card_type.code(),
-        "queue": card.queue.code(),
-        "due": card.due,
-        "reps": card.reps,
-        "lapses": card.lapses,
-        "left": card.left,
-        "mod": card.modified,
-        "flags": card.flags,
-    }))
-}
-
-pub fn cards_info(
-    store: &Collection,
-    params: &Value,
-) -> Result<Value, RpcError> {
-    let ids = param_ids(params, "cards")?;
-    let decks = store.decks()?;
-    let models = store.models()?;
-    let mut result = Vec::with_capacity(ids.len());
-    for id in ids {
-        result.push(card_info(store, id, &decks, &models)?);
+        result.push(json!({
+            "cardId": card.id,
+            "fields": field_values(model, note.as_ref()),
+            "fieldOrder": model.map_or_else(Vec::new, |entry| entry.fields.clone()),
+            "question": question,
+            "answer": answer,
+            "modelName": model.map_or(String::new(), |entry| entry.name.clone()),
+            "ord": card.ordinal,
+            "deckName": deck.map_or(String::new(), |entry| entry.name.clone()),
+            "css": model.map_or(String::new(), |entry| entry.css.clone()),
+            "factor": card.factor,
+            "interval": card.interval,
+            "note": card.note_id,
+            "type": card.card_type.code(),
+            "queue": card.queue.code(),
+            "due": card.due,
+            "reps": card.reps,
+            "lapses": card.lapses,
+            "left": card.left,
+            "mod": card.modified,
+            "flags": card.flags,
+        }));
     }
     Ok(json!(result))
 }
 
 pub fn answer_cards(
-    store: &mut Collection,
+    ctx: &mut ActionContext<'_>,
     params: &Value,
-    scheduler: &FsrsScheduler,
 ) -> Result<Value, RpcError> {
     let answers = member(params, "answers")?
         .as_array()
@@ -277,15 +249,21 @@ pub fn answer_cards(
             .ok_or("invalid parameter: ease")?;
         pending.push((card_id, ease));
     }
-    let now = store::now_secs()?;
+    let now = now_secs()?;
     let mut result = Vec::with_capacity(pending.len());
     for (card_id, ease) in pending {
-        let card = store.card(card_id)?;
+        let card = ctx.store.card(card_id)?;
         if card.is_none_or(|entry| !entry.queue.is_due()) {
             result.push(false);
             continue;
         }
-        answer_card(store, card_id, ease, now, scheduler, 0)?;
+        CardAnswer {
+            card_id,
+            rating: ease,
+            now,
+            answer_ms: 0,
+        }
+        .submit(ctx.store, ctx.scheduler)?;
         result.push(true);
     }
     Ok(json!(result))
@@ -297,7 +275,8 @@ mod tests {
     use ranki_model::Store;
     use serde_json::json;
 
-    use crate::connect::dispatch::dispatch;
+    use crate::connect::dispatch::ActionContext;
+    use crate::connect::rpc::RpcRequest;
     use crate::connect::test_support::add_card;
     use crate::connect::test_support::call;
     use crate::connect::test_support::fixture;
@@ -326,16 +305,20 @@ mod tests {
             ]}),
         ];
         for params in invalid {
-            let error = dispatch(
-                &mut store,
-                media(),
-                "answerCards",
-                &params,
-                &scheduler(),
-                MathSyntax::Latex,
-            )
-            .unwrap_err();
-            assert!(error.to_string().contains("invalid parameter"), "{error}");
+            let scheduler = scheduler();
+            let mut context = ActionContext {
+                store: &mut store,
+                media_dir: media(),
+                scheduler: &scheduler,
+                math_syntax: MathSyntax::Latex,
+            };
+            let response = context.dispatch_request(&RpcRequest {
+                action: String::from("answerCards"),
+                version: None,
+                params: Some(params),
+            });
+            let error = response.error.unwrap_or_default();
+            assert!(error.contains("invalid parameter"), "{error}");
             assert_eq!(store.card(first).unwrap().unwrap().reps, 0);
             assert_eq!(store.card(second_id).unwrap().unwrap().reps, 0);
         }

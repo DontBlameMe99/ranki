@@ -95,7 +95,6 @@ fn build_moves_cards_and_emptying_restores_them() {
         .create_filtered_deck(
             "Cram",
             &definition(vec![term("", 10, FilteredOrder::Added)]),
-            false,
         )
         .expect("create");
     assert_eq!(count, 1);
@@ -181,11 +180,7 @@ fn ordered_ids(order: FilteredOrder) -> Vec<usize> {
     drop(conn);
     let mut store = Collection::open(&path).expect("reopen");
     store
-        .create_filtered_deck(
-            "Cram",
-            &definition(vec![term("", 10, order)]),
-            false,
-        )
+        .create_filtered_deck("Cram", &definition(vec![term("", 10, order)]))
         .expect("create filtered deck");
     let creation = cards.clone();
     cards.sort_by_key(|card_id| card_state(&path, *card_id).due);
@@ -227,7 +222,6 @@ fn removing_a_home_deck_removes_its_filtered_guests() {
         .create_filtered_deck(
             "Cram",
             &definition(vec![term("", 10, FilteredOrder::Added)]),
-            false,
         )
         .expect("create");
     assert_eq!(count, 1);
@@ -245,10 +239,9 @@ fn adding_a_note_to_a_filtered_deck_is_rejected() {
     let (_directory, path) = fixture();
     let mut store = Collection::open(&path).expect("open");
     let (filtered_id, _) = store
-        .create_filtered_deck(
+        .create_filtered_deck_allowing_empty(
             "Cram",
             &definition(vec![term("", 10, FilteredOrder::Added)]),
-            true,
         )
         .expect("create");
     let note = NewNote {

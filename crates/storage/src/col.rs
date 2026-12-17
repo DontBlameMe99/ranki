@@ -24,10 +24,6 @@ pub fn col_mod(conn: &Connection) -> Result<i64, StoreError> {
     statement.query_row([], |row| row.get(0)).map_err(backend)
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "SQLite may store conf as text or blob"
-)]
 pub fn conf_text(conn: &Connection) -> Result<String, StoreError> {
     let value: SqlValue = conn
         .query_row("SELECT conf FROM col WHERE id = 1", [], |row| row.get(0))
@@ -35,7 +31,9 @@ pub fn conf_text(conn: &Connection) -> Result<String, StoreError> {
     Ok(match value {
         SqlValue::Text(text) => text,
         SqlValue::Blob(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-        _ => String::new(),
+        SqlValue::Null | SqlValue::Integer(_) | SqlValue::Real(_) => {
+            String::new()
+        }
     })
 }
 
@@ -150,25 +148,7 @@ pub fn upgrade_scheduler_v2(conn: &mut Connection) -> Result<bool, StoreError> {
             [],
         )
         .map_err(backend)?;
-    let mut conf_json: Json =
-        serde_json::from_str(&conf_text(&transaction)?).unwrap_or(Json::Null);
-    if let Some(object) = conf_json.as_object_mut() {
-        let _ = object.insert(String::from("schedVer"), json!(2));
-        let _ = object.insert(String::from("sched2021"), json!(true));
-        if object.get("creationOffset").is_none() {
-            let created: i64 = transaction
-                .query_row("SELECT crt FROM col WHERE id = 1", [], |row| {
-                    row.get(0)
-                })
-                .map_err(backend)?;
-            let offset = anki::local_minutes_west(created)?;
-            let _ =
-                object.insert(String::from("creationOffset"), json!(offset));
-        }
-        if object.get("rollover").is_none() {
-            let _ = object.insert(String::from("rollover"), json!(4));
-        }
-    }
+    let conf_json = upgraded_conf(&transaction)?;
     let conf_value = serde_json::to_string(&conf_json).map_err(backend)?;
     let current_scm: i64 = transaction
         .query_row("SELECT scm FROM col WHERE id = 1", [], |row| row.get(0))
@@ -181,6 +161,27 @@ pub fn upgrade_scheduler_v2(conn: &mut Connection) -> Result<bool, StoreError> {
         .map_err(backend)?;
     transaction.commit().map_err(backend)?;
     Ok(true)
+}
+
+fn upgraded_conf(conn: &Connection) -> Result<Json, StoreError> {
+    let mut conf_json: Json =
+        serde_json::from_str(&conf_text(conn)?).unwrap_or(Json::Null);
+    let Some(object) = conf_json.as_object_mut() else {
+        return Ok(conf_json);
+    };
+    let _ = object.insert(String::from("schedVer"), json!(2));
+    let _ = object.insert(String::from("sched2021"), json!(true));
+    if object.get("creationOffset").is_none() {
+        let created: i64 = conn
+            .query_row("SELECT crt FROM col WHERE id = 1", [], |row| row.get(0))
+            .map_err(backend)?;
+        let offset = anki::local_minutes_west(created)?;
+        let _ = object.insert(String::from("creationOffset"), json!(offset));
+    }
+    if object.get("rollover").is_none() {
+        let _ = object.insert(String::from("rollover"), json!(4));
+    }
+    Ok(conf_json)
 }
 
 pub struct ColStamp {
@@ -395,20 +396,41 @@ pub fn config_table_value(
     })
 }
 
-#[expect(
-    clippy::fn_params_excessive_bools,
-    clippy::too_many_arguments,
-    reason = "the two flags preserve two different writers' conflict and legacy-object behavior"
-)]
-pub fn set_config_value(
-    conn: &Connection,
-    key: &str,
-    value: &Json,
-    update_usn: bool,
-    require_object: bool,
-) -> Result<(), StoreError> {
-    if records::table_exists(conn, "config")? {
-        let sql = if update_usn {
+pub struct ConfigEntry<'a> {
+    key: &'a str,
+    value: &'a Json,
+    synced: bool,
+}
+
+impl<'a> ConfigEntry<'a> {
+    #[must_use]
+    pub const fn synced(key: &'a str, value: &'a Json) -> Self {
+        Self {
+            key,
+            value,
+            synced: true,
+        }
+    }
+
+    #[must_use]
+    pub const fn local(key: &'a str, value: &'a Json) -> Self {
+        Self {
+            key,
+            value,
+            synced: false,
+        }
+    }
+
+    pub fn write(self, conn: &Connection) -> Result<(), StoreError> {
+        if records::table_exists(conn, "config")? {
+            self.write_table(conn)
+        } else {
+            self.write_legacy(conn)
+        }
+    }
+
+    fn write_table(&self, conn: &Connection) -> Result<(), StoreError> {
+        let sql = if self.synced {
             "INSERT INTO config (key, usn, mtime_secs, val) VALUES (?1, -1, ?2, ?3) \
              ON CONFLICT(key) DO UPDATE SET val = excluded.val, \
              mtime_secs = excluded.mtime_secs, usn = excluded.usn"
@@ -419,24 +441,30 @@ pub fn set_config_value(
         };
         conn.execute(
             sql,
-            params![key, anki::now_secs()?, value.to_string().into_bytes()],
+            params![
+                self.key,
+                anki::now_secs()?,
+                self.value.to_string().into_bytes()
+            ],
         )
         .map(|_| ())
-        .map_err(backend)?;
-        return Ok(());
-    }
-    let col = records::read_col(conn)?;
-    let mut config = parse_conf(&col.conf)?;
-    if require_object {
-        let object = config
-            .as_object_mut()
-            .ok_or_else(|| invalid("conf is not an object"))?;
-        let _ = object.insert(key.to_owned(), value.clone());
-    } else if let Some(object) = config.as_object_mut() {
-        let _ = object.insert(key.to_owned(), value.clone());
-    }
-    let text = serde_json::to_string(&config).map_err(backend)?;
-    conn.execute("UPDATE col SET conf = ?1 WHERE id = 1", [text])
-        .map(|_| ())
         .map_err(backend)
+    }
+
+    fn write_legacy(&self, conn: &Connection) -> Result<(), StoreError> {
+        let col = records::read_col(conn)?;
+        let mut config = parse_conf(&col.conf)?;
+        if self.synced {
+            let object = config
+                .as_object_mut()
+                .ok_or_else(|| invalid("conf is not an object"))?;
+            let _ = object.insert(self.key.to_owned(), self.value.clone());
+        } else if let Some(object) = config.as_object_mut() {
+            let _ = object.insert(self.key.to_owned(), self.value.clone());
+        }
+        let text = serde_json::to_string(&config).map_err(backend)?;
+        conn.execute("UPDATE col SET conf = ?1 WHERE id = 1", [text])
+            .map(|_| ())
+            .map_err(backend)
+    }
 }

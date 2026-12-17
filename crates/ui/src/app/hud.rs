@@ -10,10 +10,12 @@ use rune::{
 
 use crate::app::State;
 use crate::theme::{Pad, Palette, Space, alpha};
+use ranki_model::num::u32_from_f64_saturating;
 
 const WINDOW: f64 = 0.5;
 const REST: f64 = 0.5;
 const FACE: TextStyle = TextStyle::new(11.0, 500.0).mono();
+
 const STAGES: [(FrameStage, &str); 6] = [
     (FrameStage::Paint, "paint"),
     (FrameStage::GlyphAtlas, "glyph"),
@@ -122,11 +124,8 @@ impl Tally {
         Some(at.saturating_duration_since(previous).as_secs_f64() * 1000.0)
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "a boundary is its stage, its time, and which edge it is"
-    )]
-    fn stage(&mut self, stage: FrameStage, at: Instant, begin: bool) {
+    fn stage(&mut self, event: &FrameStageEvent) {
+        let stage = event.stage();
         let Some(slot) = STAGES.iter().position(|(named, _)| *named == stage)
         else {
             return;
@@ -134,7 +133,8 @@ impl Tally {
         let Some(time) = self.stages.get_mut(slot) else {
             return;
         };
-        if begin {
+        let at = event.at();
+        if event.boundary() == StageBoundary::Begin {
             time.opened = Some(at);
             return;
         }
@@ -231,13 +231,8 @@ fn period(hz: f64) -> Option<f64> {
     (hz.is_finite() && hz > 0.0).then(|| 1.0 / hz)
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "a gap under a second is far inside u32 when divided by a refresh period"
-)]
 fn misses(gap: f64, period: f64) -> u32 {
-    ((gap / period).round() - 1.0).max(0.0) as u32
+    u32_from_f64_saturating(((gap / period).round() - 1.0).max(0.0))
 }
 
 #[derive(Default)]
@@ -352,9 +347,5 @@ pub fn shown(tally: &RefCell<Tally>, frame: &FramePresented) {
 }
 
 pub fn stage(tally: &RefCell<Tally>, event: &FrameStageEvent) {
-    tally.borrow_mut().stage(
-        event.stage(),
-        event.at(),
-        event.boundary() == StageBoundary::Begin,
-    );
+    tally.borrow_mut().stage(event);
 }

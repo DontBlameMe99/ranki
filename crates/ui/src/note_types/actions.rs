@@ -67,7 +67,13 @@ pub fn click(state: &mut AppState, id: Id, mods: Mods) {
         .iter()
         .map(|model| model.id)
         .collect::<Vec<_>>();
-    state.note_types.selection.click(id, &order, mods);
+    if mods.shift {
+        state.note_types.selection.extend(id, &order);
+    } else if mods.cmd || mods.ctrl {
+        state.note_types.selection.toggle(id);
+    } else {
+        state.note_types.selection.select(id);
+    }
     if state.note_types.selection.is_empty() {
         state.note_types.selection.select(id);
     }

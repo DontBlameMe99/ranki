@@ -1,4 +1,7 @@
 use ranki_core::FsrsScheduler;
+use ranki_core::ReviewAnswer;
+use ranki_core::ReviewTime;
+use ranki_core::StoreScheduler;
 use ranki_math::FieldError;
 use ranki_model::Deck;
 use ranki_model::DeckSettings;
@@ -241,27 +244,21 @@ pub fn get_deck_limits(
     Ok(collection.deck_settings(deck_id)?.unwrap_or_default())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "updating limits takes the deck and both optional limits"
-)]
-pub fn update_deck_limits(
-    collection: &mut Collection,
-    deck_id: Id,
-    new_limit: Option<u32>,
-    reviews_limit: Option<u32>,
-) -> CliResult<DeckSettings> {
-    let mut settings = get_deck_limits(collection, deck_id)?;
-    if let Some(limit) = new_limit {
+pub const fn update_deck_limits(
+    settings: &mut DeckSettings,
+    new_per_day: Option<u32>,
+    reviews_per_day: Option<u32>,
+) -> bool {
+    let mut changed = false;
+    if let Some(limit) = new_per_day {
         settings.new_per_day = limit;
+        changed = true;
     }
-    if let Some(limit) = reviews_limit {
+    if let Some(limit) = reviews_per_day {
         settings.reviews_per_day = limit;
+        changed = true;
     }
-    if new_limit.is_some() || reviews_limit.is_some() {
-        collection.write_deck_settings(deck_id, &settings)?;
-    }
-    Ok(settings)
+    changed
 }
 
 pub fn get_rollover(collection: &Collection) -> CliResult<u8> {
@@ -274,30 +271,38 @@ pub fn set_rollover(collection: &mut Collection, hour: u8) -> CliResult<u8> {
     get_rollover(collection)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the shared answer helper needs store, card, rating, time, and scheduler"
-)]
-pub fn answer_card<S: Store>(
-    store: &mut S,
-    card_id: Id,
-    rating: Rating,
-    now: i64,
-    scheduler: &FsrsScheduler,
-    answer_ms: u32,
-) -> CliResult<ReviewDecision> {
-    let card = store.card(card_id)?.ok_or_else(|| {
-        CliError::Message(format!("card not found: {card_id}"))
-    })?;
-    let timing = store.timing(now)?;
-    let last_review_secs = store.last_review_secs(card_id)?;
-    let deck_scheduler =
-        ranki_core::scheduler_for_card(scheduler, store, &card, &timing);
-    let decision = deck_scheduler
-        .schedule_timed(&card, rating, &timing, last_review_secs, answer_ms)
-        .ok_or_else(|| {
-            CliError::Message(format!("card {card_id} is not due"))
+pub struct CardAnswer {
+    pub card_id: Id,
+    pub rating: Rating,
+    pub now: i64,
+    pub answer_ms: u32,
+}
+
+impl CardAnswer {
+    pub fn submit<S: Store>(
+        self,
+        store: &mut S,
+        scheduler: &FsrsScheduler,
+    ) -> CliResult<ReviewDecision> {
+        let card = store.card(self.card_id)?.ok_or_else(|| {
+            CliError::Message(format!("card not found: {}", self.card_id))
         })?;
-    store.apply_review(&decision)?;
-    Ok(decision)
+        let timing = store.timing(self.now)?;
+        let last_review_secs = store.last_review_secs(self.card_id)?;
+        let answer = ReviewAnswer::new(
+            self.rating,
+            ReviewTime::new(timing, last_review_secs),
+        )
+        .with_answer_ms(self.answer_ms);
+        let decision = {
+            let deck_scheduler =
+                StoreScheduler::new(scheduler, store).for_card(&card, &timing);
+            deck_scheduler.schedule_timed(&card, answer)
+        }
+        .ok_or_else(|| {
+            CliError::Message(format!("card {} is not due", self.card_id))
+        })?;
+        store.apply_review(&decision)?;
+        Ok(decision)
+    }
 }

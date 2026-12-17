@@ -1,3 +1,4 @@
+use ranki_storage::PageRequest;
 use rmcp::Json;
 
 use crate::mcp::RankiMcp;
@@ -15,12 +16,14 @@ pub(super) fn find_cards(
     let limit = validate_limit(input.limit)?;
     let offset = input.offset;
     let store = server.store();
-    let mut found =
-        store.find_cards_page(&input.query, limit.saturating_add(1), offset)?;
+    let mut found = store.find_cards_page(
+        &input.query,
+        PageRequest::new(limit.saturating_add(1), offset),
+    )?;
     let has_more = found.len() > limit;
     found.truncate(limit);
     Ok(Json(CardIds {
-        card_ids: found,
+        ids: found,
         next_offset: has_more.then_some(offset.saturating_add(limit)),
         has_more,
     }))

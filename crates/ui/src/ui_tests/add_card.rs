@@ -5,7 +5,7 @@ use crate::{
 };
 use ranki_model::image_occlusion::ShapeKind;
 use ranki_model::occlusion::{
-    NormalizedRect, OcclusionMask, image_occlusion_fields, label_rect,
+    ImageOcclusionDraft, NormalizedRect, OcclusionMask, label_rect,
 };
 use ranki_model::{Id, MathSyntax, NewNote, Note, StockModelKind};
 use rune::{Key, Mods};
@@ -24,7 +24,7 @@ fn field_text(rt: &Rt, label: &str) -> Option<String> {
 )]
 fn ctrl_enter_saves_the_add_card_form() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
-    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.update(|state, tx| dispatch(state, &UiAction::OpenAdd, tx));
     f.rt.frame(STEP);
 
     click_key(&mut f.rt, "add-field-0")?;
@@ -76,7 +76,7 @@ fn ctrl_enter_saves_the_add_card_form() -> Result<(), String> {
     );
     {
         let mut f = seed(1, no_save())?;
-        f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+        f.rt.update(|state, tx| dispatch(state, &UiAction::OpenAdd, tx));
         f.rt.frame(STEP);
         click_key(&mut f.rt, "add-field-0")?;
         text(&mut f.rt, "Question 0?");
@@ -115,11 +115,11 @@ fn ctrl_enter_saves_the_add_card_form() -> Result<(), String> {
     }
     {
         let mut f = math_fixture(0, MathSyntax::Typst)?;
-        f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+        f.rt.update(|state, tx| dispatch(state, &UiAction::OpenAdd, tx));
         f.rt.frame(STEP);
         click_key(&mut f.rt, "add-field-0")?;
         text(&mut f.rt, "$x^2$");
-        f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+        f.rt.update(|state, tx| dispatch(state, &UiAction::SaveNote, tx));
         let note = saved_note(&f, 0)?;
         assert_eq!(
             note.fields.first().map(String::as_str),
@@ -143,11 +143,11 @@ fn ctrl_enter_saves_the_add_card_form() -> Result<(), String> {
                 .find_cards("")
                 .map_err(|error| error.to_string())?
                 .len();
-        f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+        f.rt.update(|state, tx| dispatch(state, &UiAction::OpenAdd, tx));
         f.rt.frame(STEP);
         click_key(&mut f.rt, "add-field-0")?;
         text(&mut f.rt, "$x^2");
-        f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+        f.rt.update(|state, tx| dispatch(state, &UiAction::SaveNote, tx));
         let after =
             f.rt.state
                 .store
@@ -200,7 +200,9 @@ fn reloading_models_during_an_edit_keeps_the_edited_model_selected()
             .ok_or("no card for the new note")?
             .note_id;
     f.rt.update(|state, tx| {
-        add_card::edit_note(state, card_id, note_id, tx);
+        if state.edit_note(card_id, note_id) {
+            tx.instant();
+        }
     });
     f.rt.frame(STEP);
     let recorded_index = f.rt.state.add.model_index;
@@ -305,14 +307,15 @@ fn occlusion_note_seed() -> Result<(Fixture, Id, Id), String> {
             ..OcclusionMask::default()
         },
     ];
-    let fields = image_occlusion_fields(
-        "Header",
-        "Notes",
-        "",
-        "diagram.png",
-        &masks,
-        true,
-    );
+    let fields = ImageOcclusionDraft {
+        header: String::from("Header"),
+        back_extra: String::from("Notes"),
+        comments: String::new(),
+        image: String::from("diagram.png"),
+        masks: masks.to_vec(),
+        hides_inactive: true,
+    }
+    .into_fields();
     let deck = f.deck;
     f.rt.state
         .store
@@ -353,10 +356,12 @@ fn saving_an_edited_occlusion_note_keeps_every_mask_marker()
             .map_err(|error| error.to_string())?
             .ok_or("no seeded note")?;
     f.rt.update(|state, tx| {
-        add_card::edit_note(state, card_id, note_id, tx);
+        if state.edit_note(card_id, note_id) {
+            tx.instant();
+        }
     });
     f.rt.frame(STEP);
-    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+    f.rt.update(|state, tx| dispatch(state, &UiAction::SaveNote, tx));
     f.rt.frame(STEP);
 
     assert_eq!(f.rt.state.view, View::Browse, "the edit returns to Browse");
@@ -383,7 +388,7 @@ fn saving_an_edited_occlusion_note_keeps_every_mask_marker()
 #[test]
 fn deck_combobox_selection_sets_deck_and_clears_error() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
-    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.update(|state, tx| dispatch(state, &UiAction::OpenAdd, tx));
     f.rt.frame(STEP);
     f.rt.update(|state, _tx| {
         state

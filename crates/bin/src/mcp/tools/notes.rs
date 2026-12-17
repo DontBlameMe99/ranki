@@ -1,4 +1,6 @@
+use ranki_model::DuplicateScope;
 use ranki_model::Store;
+use ranki_storage::NoteUpdate;
 use rmcp::Json;
 
 use crate::mcp::RankiMcp;
@@ -58,15 +60,10 @@ pub(super) fn add_note(
         .duplicate_scope
         .unwrap_or(DuplicateScopeInput::Collection)
     {
-        DuplicateScopeInput::Collection => {
-            ranki_model::DuplicateScope::new_collection()
-        }
-        DuplicateScopeInput::Deck => ranki_model::DuplicateScope {
-            use_deck: true,
-            deck_id: Some(deck_id),
-            check_children: input.check_children.unwrap_or(false),
-            check_all_models: input.check_all_models.unwrap_or(false),
-        },
+        DuplicateScopeInput::Collection => DuplicateScope::new_collection(),
+        DuplicateScopeInput::Deck => DuplicateScope::deck(Some(deck_id))
+            .checking_children(input.check_children.unwrap_or(false))
+            .checking_all_models(input.check_all_models.unwrap_or(false)),
     };
     let options = ranki_model::AddNoteOptions {
         allow_duplicate: input.allow_duplicate.unwrap_or(false),
@@ -118,7 +115,11 @@ pub(super) fn update_note(
     }
     let deck_id =
         resolve_deck_id(&store, input.deck_id, input.deck_name.as_deref())?;
-    store.update_note_checked(&note, deck_id, input.expected_modified)?;
+    store.update_note_checked(NoteUpdate::new(
+        &note,
+        deck_id,
+        input.expected_modified,
+    ))?;
     let updated = store.note(input.id)?.ok_or_else(|| {
         ToolError::from(ranki_model::StoreError::NotFound(format!(
             "note {}",

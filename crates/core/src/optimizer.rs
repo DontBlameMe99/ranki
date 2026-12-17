@@ -11,7 +11,8 @@ use rand::seq::SliceRandom as _;
 use ranki_model::{Rating, RevLogKind};
 
 use crate::fsrs::{ANKI_DEFAULT_PARAMS, FsrsParams};
-use crate::shared::f32_from_f64;
+use crate::shared::RatingSlot;
+use ranki_model::num::f32_from_f64;
 
 const EPOCHS: u32 = 8;
 const BATCH_SIZE: usize = 512;
@@ -76,9 +77,8 @@ pub const fn should_auto_optimize(trigger: OptimizationTrigger) -> bool {
 pub fn optimize(input: &OptimizationInput<'_>) -> OptimizationReport {
     let items = training_items(input.records);
     let decay = f64::from(input.current_params.decay());
-    let factor = forgetting_factor(decay);
-    let before =
-        log_loss(&items, input.current_params.weights(), factor, decay);
+    let curve = ForgettingCurve::from_decay(decay);
+    let before = curve.log_loss(&items, input.current_params.weights());
     let can_fit = items.len() >= MIN_TRAINING_ITEMS
         && items.iter().any(|item| item.sequence_length > 1);
     if !can_fit {
@@ -91,8 +91,8 @@ pub fn optimize(input: &OptimizationInput<'_>) -> OptimizationReport {
         };
     }
 
-    let candidate = fit(&items, input.current_params, factor);
-    let after = log_loss(&items, candidate.weights(), factor, decay);
+    let candidate = fit(&items, input.current_params);
+    let after = curve.log_loss(&items, candidate.weights());
     let accepted = after < before;
     let params = if accepted {
         candidate
@@ -146,109 +146,91 @@ fn training_items(records: &[ReviewRecord]) -> Vec<TrainingItem> {
     items
 }
 
-fn stability_index(rating: Rating) -> usize {
-    usize::from(rating.code()).saturating_sub(1).min(3)
+const fn initial_slot(item: &TrainingItem) -> RatingSlot {
+    RatingSlot::from_rating(item.initial_rating)
 }
 
 fn observed(rating: Rating) -> f64 {
     if rating == Rating::Again { 0.0 } else { 1.0 }
 }
 
-fn forgetting_factor(decay: f64) -> f64 {
-    (-0.9_f64.ln() / decay).exp() - 1.0
-}
-
-fn initial_stability(weights: &[f32], rating: Rating) -> f64 {
-    let index = stability_index(rating);
-    f64::from(weights.get(index).copied().unwrap_or(0.001)).max(STABILITY_MIN)
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "clamped retrieval takes the cached factor and decay"
-)]
-fn clamped_retrievability(
-    item: &TrainingItem,
-    weights: &[f32],
+struct ForgettingCurve {
     factor: f64,
     decay: f64,
-) -> f64 {
-    retrievability(item, weights, factor, decay)
-        .clamp(PROBABILITY_EPS, 1.0 - PROBABILITY_EPS)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the cached factor and decay drive every retrievability call"
-)]
-fn retrievability(
-    item: &TrainingItem,
-    weights: &[f32],
-    factor: f64,
-    decay: f64,
-) -> f64 {
-    let stability = initial_stability(weights, item.initial_rating);
-    (1.0 + factor * f64::from(item.elapsed_days) / stability).powf(-decay)
+impl ForgettingCurve {
+    fn from_decay(decay: f64) -> Self {
+        Self {
+            factor: (-0.9_f64.ln() / decay).exp() - 1.0,
+            decay,
+        }
+    }
+
+    fn initial_stability(weights: &[f32], rating: Rating) -> f64 {
+        let slot = RatingSlot::from_rating(rating);
+        f64::from(weights.get(slot.index()).copied().unwrap_or(0.001))
+            .max(STABILITY_MIN)
+    }
+
+    fn retrievability(&self, item: &TrainingItem, weights: &[f32]) -> f64 {
+        let stability = Self::initial_stability(weights, item.initial_rating);
+        (1.0 + self.factor * f64::from(item.elapsed_days) / stability)
+            .powf(-self.decay)
+            .clamp(PROBABILITY_EPS, 1.0 - PROBABILITY_EPS)
+    }
+
+    fn log_loss(&self, items: &[TrainingItem], weights: &[f32]) -> f64 {
+        let mut total = 0.0;
+        for item in items {
+            let predicted = self.retrievability(item, weights);
+            let actual = observed(item.rating);
+            total -= actual * predicted.ln()
+                + (1.0 - actual) * (1.0 - predicted).ln();
+        }
+        total / count(items)
+    }
+
+    fn batch_gradient(
+        &self,
+        items: &[TrainingItem],
+        weights: &[f32],
+    ) -> [f64; 4] {
+        let mut gradient = [0.0_f64; 4];
+        for (index, slot) in gradient.iter_mut().enumerate() {
+            *slot = items
+                .iter()
+                .filter(|item| initial_slot(item).index() == index)
+                .map(|item| self.item_gradient(item, weights))
+                .sum();
+        }
+        let divisor = count(items);
+        for (index, slot) in gradient.iter_mut().enumerate() {
+            let prior = f64::from(
+                ANKI_DEFAULT_PARAMS.get(index).copied().unwrap_or(0.001),
+            )
+            .ln();
+            let current =
+                f64::from(weights.get(index).copied().unwrap_or(0.001)).ln();
+            *slot = *slot / divisor + L2_GAMMA * (current - prior) / divisor;
+        }
+        gradient
+    }
+
+    fn item_gradient(&self, item: &TrainingItem, weights: &[f32]) -> f64 {
+        let stability = Self::initial_stability(weights, item.initial_rating);
+        let predicted = self.retrievability(item, weights);
+        let actual = observed(item.rating);
+        let ratio = self.factor * f64::from(item.elapsed_days) / stability;
+        let loss_slope =
+            -(actual / predicted - (1.0 - actual) / (1.0 - predicted));
+        let curve_slope = self.decay * predicted * ratio / (1.0 + ratio);
+        loss_slope * curve_slope
+    }
 }
 
 fn count(items: &[TrainingItem]) -> f64 {
     f64::from(u32::try_from(items.len()).unwrap_or(u32::MAX)).max(1.0)
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "loss takes the cached factor once instead of recomputing exp"
-)]
-fn log_loss(
-    items: &[TrainingItem],
-    weights: &[f32],
-    factor: f64,
-    decay: f64,
-) -> f64 {
-    let mut total = 0.0;
-    for item in items {
-        let predicted = clamped_retrievability(item, weights, factor, decay);
-        let actual = observed(item.rating);
-        total -=
-            actual * predicted.ln() + (1.0 - actual) * (1.0 - predicted).ln();
-    }
-    total / count(items)
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the gradient reuses the factor computed before training"
-)]
-fn batch_gradient(
-    items: &[TrainingItem],
-    weights: &[f32],
-    factor: f64,
-    decay: f64,
-) -> [f64; 4] {
-    let mut gradient = [0.0_f64; 4];
-    for item in items {
-        let index = stability_index(item.initial_rating);
-        let stability = initial_stability(weights, item.initial_rating);
-        let predicted = clamped_retrievability(item, weights, factor, decay);
-        let actual = observed(item.rating);
-        let ratio = factor * f64::from(item.elapsed_days) / stability;
-        let loss_slope =
-            -(actual / predicted - (1.0 - actual) / (1.0 - predicted));
-        let curve_slope = decay * predicted * ratio / (1.0 + ratio);
-        if let Some(slot) = gradient.get_mut(index) {
-            *slot += loss_slope * curve_slope;
-        }
-    }
-    let divisor = count(items);
-    for (index, slot) in gradient.iter_mut().enumerate() {
-        let prior =
-            f64::from(ANKI_DEFAULT_PARAMS.get(index).copied().unwrap_or(0.001))
-                .ln();
-        let current =
-            f64::from(weights.get(index).copied().unwrap_or(0.001)).ln();
-        *slot = *slot / divisor + L2_GAMMA * (current - prior) / divisor;
-    }
-    gradient
 }
 
 fn update_weights(weights: &mut [f32], gradient: &[f64; 4], rate: f64) {
@@ -268,20 +250,16 @@ fn learning_rate(epoch: u32) -> f64 {
     LEARNING_RATE * 0.5 * (1.0 + (PI * progress).cos())
 }
 
-fn fit(
-    items: &[TrainingItem],
-    current: &FsrsParams,
-    factor: f64,
-) -> FsrsParams {
+fn fit(items: &[TrainingItem], current: &FsrsParams) -> FsrsParams {
     let mut weights = *current.weights();
     let mut order = items.to_vec();
     let mut rng = StdRng::seed_from_u64(RANDOM_SEED);
-    let decay = f64::from(current.decay());
+    let curve = ForgettingCurve::from_decay(f64::from(current.decay()));
     for epoch in 0..EPOCHS {
         order.shuffle(&mut rng);
         let rate = learning_rate(epoch);
         for batch in order.chunks(BATCH_SIZE) {
-            let gradient = batch_gradient(batch, &weights, factor, decay);
+            let gradient = curve.batch_gradient(batch, &weights);
             update_weights(&mut weights, &gradient, rate);
         }
     }
@@ -366,16 +344,15 @@ mod tests {
         .collect::<Vec<_>>();
         let weights = ANKI_DEFAULT_PARAMS;
         let decay = f64::from(weights.get(20).copied().unwrap_or_default());
-        let factor = forgetting_factor(decay);
-        let gradient = batch_gradient(&items, &weights, factor, decay);
+        let curve = ForgettingCurve::from_decay(decay);
+        let gradient = curve.batch_gradient(&items, &weights);
         let step = 1e-5;
         for index in 0..4 {
             let theta =
                 f64::from(weights.get(index).copied().unwrap_or_default()).ln();
-            let finite =
-                (objective(&items, index, theta + step, factor, decay)
-                    - objective(&items, index, theta - step, factor, decay))
-                    / (2.0 * step);
+            let finite = (objective(&items, index, theta + step, &curve)
+                - objective(&items, index, theta - step, &curve))
+                / (2.0 * step);
             let analytic = gradient.get(index).copied().unwrap_or_default();
             assert!(
                 (finite - analytic).abs() < 1e-3,
@@ -392,8 +369,7 @@ mod tests {
         items: &[TrainingItem],
         index: usize,
         theta: f64,
-        factor: f64,
-        decay: f64,
+        curve: &ForgettingCurve,
     ) -> f64 {
         let mut trial = ANKI_DEFAULT_PARAMS;
         if let Some(slot) = trial.get_mut(index) {
@@ -401,7 +377,7 @@ mod tests {
         }
         let prior =
             f64::from(ANKI_DEFAULT_PARAMS.get(index).copied().unwrap_or(0.001));
-        log_loss(items, &trial, factor, decay)
+        curve.log_loss(items, &trial)
             + L2_GAMMA * (theta - prior.ln()).powi(2) / count(items)
     }
 

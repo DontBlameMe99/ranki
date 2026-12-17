@@ -14,6 +14,8 @@ use crate::theme::Pad;
 use crate::theme::Space;
 use crate::theme::{Bordered, Palette, Rounding};
 
+type SizeMap = HashMap<PathBuf, (u32, u32)>;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MediaRef {
     pub kind: MediaKind,
@@ -38,207 +40,263 @@ pub fn media_path(media_dir: &Path, name: &str) -> Option<PathBuf> {
 
 #[must_use]
 pub fn picture_size(path: &Path) -> Option<(u32, u32)> {
-    static SIZES: OnceLock<Mutex<HashMap<PathBuf, (u32, u32)>>> =
-        OnceLock::new();
-    let sizes = SIZES.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(size) =
-        sizes.lock().ok().and_then(|sizes| sizes.get(path).copied())
+    static SIZES: OnceLock<Mutex<SizeMap>> = OnceLock::new();
+    let cache = SIZES.get_or_init(|| Mutex::new(SizeMap::new()));
+    if let Some(size) = cache
+        .lock()
+        .ok()
+        .and_then(|entries| entries.get(path).copied())
     {
         return Some(size);
     }
-    let size = imagesize::size(path).ok()?;
+    let raw = imagesize::size(path).ok()?;
     let size = (
-        u32::try_from(size.width).ok()?,
-        u32::try_from(size.height).ok()?,
+        u32::try_from(raw.width).ok()?,
+        u32::try_from(raw.height).ok()?,
     );
-    if let Ok(mut sizes) = sizes.lock() {
-        let _ = sizes.insert(path.to_path_buf(), size);
+    if let Ok(mut entries) = cache.lock() {
+        let _ = entries.insert(path.to_path_buf(), size);
     }
     Some(size)
 }
 
-fn media_image(
-    images: Option<&rune::ImageCache>,
-    media_dir: &Path,
-    name: &str,
+pub struct MediaView<'a> {
+    state: &'a AppState,
+    colors: Palette,
     height: f32,
     max_width: f32,
-    colors: Palette,
-) -> El {
-    let Some(path) = media_path(media_dir, name) else {
-        return unavailable_media(colors, height);
-    };
-    let Some(images) = images else {
-        return unavailable_media(colors, height);
-    };
-    let pixels = images.file(path, height, 1.0).pixels().clone();
-    el().w(max_width.clamp(0.0, 520.0))
-        .h(height)
-        .pixels_fit(&pixels, SurfaceFit::Fit)
 }
 
-fn unavailable_media(colors: Palette, height: f32) -> El {
-    text("Media unavailable")
-        .font(TextStyle::new(12.0, 400.0))
-        .color(colors.subtext)
-        .h(height)
-        .center()
-}
+impl<'a> MediaView<'a> {
+    #[must_use]
+    pub const fn new(state: &'a AppState, colors: Palette) -> Self {
+        Self {
+            state,
+            colors,
+            height: 0.0,
+            max_width: 0.0,
+        }
+    }
 
-fn sound_row(state: &AppState, name: &str, colors: Palette) -> El {
-    media_row(
-        state,
-        name,
-        colors,
-        "[sound]",
-        "Play sound",
-        "Sound unavailable",
-        "sound",
-    )
-}
+    #[must_use]
+    pub const fn size(mut self, height: f32, max_width: f32) -> Self {
+        self.height = height;
+        self.max_width = max_width;
+        self
+    }
 
-fn video_row(state: &AppState, name: &str, colors: Palette) -> El {
-    media_row(
-        state,
-        name,
-        colors,
-        "[video]",
-        "Play video sound",
-        "Video sound unavailable",
-        "video",
-    )
-}
+    #[must_use]
+    pub fn column(self, refs: &[MediaRef]) -> El {
+        let mut column = col().items_center().gap_by(Space::GROUP);
+        for media in refs {
+            column = column.child(self.entry(media));
+        }
+        column
+    }
 
-fn media_row(
-    state: &AppState,
-    name: &str,
-    colors: Palette,
-    label: &str,
-    help: &str,
-    unavailable: &str,
-    key_prefix: &str,
-) -> El {
-    let player = state.sound.clone();
-    let path = media_path(&state.options.paths.media_dir, name);
-    let mut row_el = row()
-        .items_center()
-        .min_h(44.0)
-        .gap_by(Space::GROUP)
-        .pad_x(Space::RELATED)
-        .pad_y(Space::INLINE)
-        .rounded(Rounding::Pill)
-        .fill(colors.surface0)
-        .cursor(Cursor::Pointer)
-        .help(if path.is_some() {
-            format!("{help}: {name}.")
+    fn entry(&self, media: &MediaRef) -> El {
+        match media.kind {
+            MediaKind::Image => self.image(&media.name),
+            MediaKind::Sound => self.row(&media.name, MediaRow::Sound),
+            MediaKind::Video => self.row(&media.name, MediaRow::Video),
+        }
+    }
+
+    fn image(&self, name: &str) -> El {
+        let Some(path) = media_path(&self.state.options.paths.media_dir, name)
+        else {
+            return self.unavailable();
+        };
+        let Some(images) = self.state.images.as_ref() else {
+            return self.unavailable();
+        };
+        let pixels = images.file(path, self.height, 1.0).pixels().clone();
+        el().w(self.max_width.clamp(0.0, 520.0))
+            .h(self.height)
+            .pixels_fit(&pixels, SurfaceFit::Fit)
+    }
+
+    fn unavailable(&self) -> El {
+        text("Media unavailable")
+            .font(TextStyle::new(12.0, 400.0))
+            .color(self.colors.subtext)
+            .h(self.height)
+            .center()
+    }
+
+    fn row(&self, name: &str, kind: MediaRow) -> El {
+        let path = media_path(&self.state.options.paths.media_dir, name);
+        let help = if path.is_some() {
+            format!("{}: {name}.", kind.help())
         } else {
-            format!("{unavailable}: {name}.")
-        })
-        .key(format!("{key_prefix}-{name}"))
-        .child(components::icon(&icons::PLAY, 14.0, colors.mauve))
-        .child(
-            text(label.to_owned())
-                .font(TextStyle::new(12.0, 400.0))
-                .color(colors.subtext),
-        )
-        .child(
-            text(name.to_owned())
-                .font(TextStyle::new(12.0, 400.0))
-                .color(colors.mauve),
-        );
-    if let Some(path) = path {
-        row_el = row_el.on_press_tx(move |_: &mut AppState, _: &mut Tx| {
-            player.play(&path);
-        });
+            format!("{}: {name}.", kind.unavailable())
+        };
+        let on_press = path.as_deref().map(|resolved| self.press(resolved));
+        let mut row_el = row()
+            .items_center()
+            .min_h(44.0)
+            .gap_by(Space::GROUP)
+            .pad_x(Space::RELATED)
+            .pad_y(Space::INLINE)
+            .rounded(Rounding::Pill)
+            .fill(self.colors.surface0)
+            .cursor(Cursor::Pointer)
+            .help(help)
+            .key(format!("{}-{name}", kind.prefix()))
+            .child(components::icon(&icons::PLAY, 14.0, self.colors.mauve))
+            .child(
+                text(kind.label().to_owned())
+                    .font(TextStyle::new(12.0, 400.0))
+                    .color(self.colors.subtext),
+            )
+            .child(
+                text(name.to_owned())
+                    .font(TextStyle::new(12.0, 400.0))
+                    .color(self.colors.mauve),
+            );
+        if let Some(handler) = on_press {
+            row_el = row_el.on_press_tx(handler);
+        }
+        row_el
     }
-    row_el
+
+    fn press(&self, path: &Path) -> impl Fn(&mut AppState, &mut Tx) + 'static {
+        let player = self.state.sound.clone();
+        let resolved = path.to_path_buf();
+        move |_: &mut AppState, _: &mut Tx| {
+            player.play(&resolved);
+        }
+    }
 }
-#[must_use]
-pub fn media_column(
-    state: &AppState,
-    refs: &[MediaRef],
-    colors: Palette,
-    height: f32,
-    max_width: f32,
-) -> El {
-    let mut column = col().items_center().gap_by(Space::GROUP);
-    for media in refs {
-        column = column.child(match media.kind {
-            MediaKind::Image => media_image(
-                state.images.as_ref(),
-                &state.options.paths.media_dir,
-                &media.name,
-                height,
-                max_width,
-                colors,
-            ),
-            MediaKind::Sound => sound_row(state, &media.name, colors),
-            MediaKind::Video => video_row(state, &media.name, colors),
-        });
+
+#[derive(Clone, Copy)]
+enum MediaRow {
+    Sound,
+    Video,
+}
+
+impl MediaRow {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Sound => "[sound]",
+            Self::Video => "[video]",
+        }
     }
-    column
+
+    const fn help(self) -> &'static str {
+        match self {
+            Self::Sound => "Play sound",
+            Self::Video => "Play video sound",
+        }
+    }
+
+    const fn unavailable(self) -> &'static str {
+        match self {
+            Self::Sound => "Sound unavailable",
+            Self::Video => "Video sound unavailable",
+        }
+    }
+
+    const fn prefix(self) -> &'static str {
+        match self {
+            Self::Sound => "sound",
+            Self::Video => "video",
+        }
+    }
 }
 
 #[must_use]
 pub fn media_refs(source: &str) -> Vec<MediaRef> {
     let cleaned = without_hidden(source);
-    let input = cleaned.as_str();
-    let mut refs = Vec::new();
-    let mut cursor = 0usize;
-    while let Some(rest) = input.get(cursor..) {
-        let mut candidates = Vec::new();
-        for (marker, kind) in [
-            ("<img ", MediaKind::Image),
-            ("<audio", MediaKind::Sound),
-            ("<video", MediaKind::Video),
-            ("[sound:", MediaKind::Sound),
-        ] {
-            if let Some(at) = rest.find(marker) {
-                candidates.push((at, kind));
-            }
-        }
-        let chosen = candidates.into_iter().min_by_key(|(at, _)| *at);
-        let Some((at, kind)) = chosen else {
-            break;
+    let mut scanner = MediaScanner {
+        input: &cleaned,
+        cursor: 0,
+        refs: Vec::new(),
+    };
+    scanner.scan();
+    scanner.refs
+}
+
+struct MediaScanner<'a> {
+    input: &'a str,
+    cursor: usize,
+    refs: Vec<MediaRef>,
+}
+
+impl MediaScanner<'_> {
+    fn scan(&mut self) {
+        while self.advance() {}
+    }
+
+    fn advance(&mut self) -> bool {
+        let Some(rest) = self.input.get(self.cursor..) else {
+            return false;
         };
-        cursor = cursor.saturating_add(at);
-        let rest = input.get(cursor..).unwrap_or("");
-        if kind == MediaKind::Sound && rest.starts_with("[sound:") {
-            let tail = rest.get(7..).unwrap_or("");
-            if let Some(end) = tail.find(']') {
-                let name = tail.get(..end).unwrap_or("");
-                refs.push(MediaRef {
-                    kind,
-                    name: name.to_owned(),
-                });
-                cursor = cursor
-                    .saturating_add(7)
-                    .saturating_add(end)
-                    .saturating_add(1);
-            } else {
-                break;
-            }
-            continue;
+        let Some((at, kind)) = next_media_marker(rest) else {
+            return false;
+        };
+        self.cursor = self.cursor.saturating_add(at);
+        let tag_rest = self.input.get(self.cursor..).unwrap_or("");
+        if kind == MediaKind::Sound && tag_rest.starts_with("[sound:") {
+            return self.push_sound(tag_rest);
         }
-        let tag_end = rest
+        self.push_tag(tag_rest, kind);
+        true
+    }
+
+    fn push_sound(&mut self, tag_rest: &str) -> bool {
+        let tail = tag_rest.get(7..).unwrap_or("");
+        let Some(end) = tail.find(']') else {
+            return false;
+        };
+        let name = tail.get(..end).unwrap_or("");
+        self.refs.push(MediaRef {
+            kind: MediaKind::Sound,
+            name: name.to_owned(),
+        });
+        self.cursor = self
+            .cursor
+            .saturating_add(7)
+            .saturating_add(end)
+            .saturating_add(1);
+        true
+    }
+
+    fn push_tag(&mut self, tag_rest: &str, kind: MediaKind) {
+        let tag_end = tag_rest
             .find('>')
-            .map_or(rest.len(), |end| end.saturating_add(1));
-        let tag = rest.get(..tag_end).unwrap_or(rest);
-        let mut name = src_name(tag);
-        if name.is_none() && kind != MediaKind::Image {
+            .map_or(tag_rest.len(), |end| end.saturating_add(1));
+        let tag = tag_rest.get(..tag_end).unwrap_or(tag_rest);
+        let mut found = src_name(tag);
+        if found.is_none() && kind != MediaKind::Image {
             let lower_tag = tag.to_ascii_lowercase();
             let (element, _) = tag_name(&lower_tag);
-            name = source_name(input, cursor.saturating_add(tag_end), element);
+            found = source_name(
+                self.input,
+                self.cursor.saturating_add(tag_end),
+                element,
+            );
         }
-        if let Some(name) = name {
-            refs.push(MediaRef {
+        if let Some(name) = found {
+            self.refs.push(MediaRef {
                 kind,
                 name: decode_entities(name),
             });
         }
-        cursor = cursor.saturating_add(tag_end);
+        self.cursor = self.cursor.saturating_add(tag_end);
     }
-    refs
+}
+
+fn next_media_marker(rest: &str) -> Option<(usize, MediaKind)> {
+    [
+        ("<img ", MediaKind::Image),
+        ("<audio", MediaKind::Sound),
+        ("<video", MediaKind::Video),
+        ("[sound:", MediaKind::Sound),
+    ]
+    .into_iter()
+    .filter_map(|(marker, kind)| rest.find(marker).map(|at| (at, kind)))
+    .min_by_key(|(at, _)| *at)
 }
 
 fn src_name(tag: &str) -> Option<&str> {
@@ -275,55 +333,17 @@ fn source_name<'a>(
 
 fn without_hidden(input: &str) -> String {
     let mut output = String::with_capacity(input.len());
-    let mut hidden: Option<(String, usize)> = None;
+    let mut filter = HiddenFilter::default();
     let mut cursor = 0usize;
     while let Some(rest) = input.get(cursor..) {
-        if let Some((hidden_name, depth)) = &mut hidden {
-            if rest.starts_with('<')
-                && let Some(end) = rest.find('>')
-            {
-                let tag = rest.get(..end.saturating_add(1)).unwrap_or("");
-                let lower_tag = tag.to_ascii_lowercase();
-                let (name, closing) = tag_name(&lower_tag);
-                if name == hidden_name.as_str() && !tag.ends_with("/>") {
-                    if closing {
-                        *depth = depth.saturating_sub(1);
-                        if *depth == 0 {
-                            hidden = None;
-                        }
-                    } else {
-                        *depth = depth.saturating_add(1);
-                    }
-                }
-                cursor = cursor.saturating_add(end).saturating_add(1);
-            } else {
-                let character = rest.chars().next().unwrap_or_default();
-                cursor = cursor.saturating_add(character.len_utf8().max(1));
-            }
+        if let Some(consumed) = filter.step(rest) {
+            cursor = cursor.saturating_add(consumed);
             continue;
         }
-        if rest.starts_with('<')
-            && let Some(end) = rest.find('>')
-        {
-            let tag = rest.get(..end.saturating_add(1)).unwrap_or("");
-            let lower_tag = tag.to_ascii_lowercase();
-            let (name, closing) = tag_name(&lower_tag);
-            if !closing
-                && hides_element(tag, &lower_tag)
-                && (is_void_element(name) || tag.ends_with("/>"))
-            {
-                cursor = cursor.saturating_add(end).saturating_add(1);
-                continue;
-            }
-            if !closing
-                && !tag.ends_with("/>")
-                && !is_void_element(name)
-                && hides_element(tag, &lower_tag)
-            {
-                hidden = Some((name.to_owned(), 1));
-                cursor = cursor.saturating_add(end).saturating_add(1);
-                continue;
-            }
+        if filter.is_hidden() {
+            let character = rest.chars().next().unwrap_or_default();
+            cursor = cursor.saturating_add(character.len_utf8().max(1));
+            continue;
         }
         let character = rest.chars().next().unwrap_or_default();
         if character == '\0' {
@@ -333,6 +353,67 @@ fn without_hidden(input: &str) -> String {
         cursor = cursor.saturating_add(character.len_utf8());
     }
     output
+}
+
+#[derive(Default)]
+struct HiddenFilter {
+    current: Option<(String, usize)>,
+}
+
+impl HiddenFilter {
+    const fn is_hidden(&self) -> bool {
+        self.current.is_some()
+    }
+
+    fn step(&mut self, rest: &str) -> Option<usize> {
+        let consumed = match &mut self.current {
+            Some((name, depth)) => consume_hidden(rest, name, depth),
+            None => consume_opening(rest, &mut self.current),
+        };
+        if self.current.as_ref().is_some_and(|(_, depth)| *depth == 0) {
+            self.current = None;
+        }
+        consumed
+    }
+}
+
+fn consume_opening(
+    rest: &str,
+    hidden: &mut Option<(String, usize)>,
+) -> Option<usize> {
+    if !rest.starts_with('<') {
+        return None;
+    }
+    let end = rest.find('>')?;
+    let tag = rest.get(..end.saturating_add(1)).unwrap_or("");
+    let lower_tag = tag.to_ascii_lowercase();
+    let (name, closing) = tag_name(&lower_tag);
+    if closing || !hides_element(tag, &lower_tag) {
+        return None;
+    }
+    if is_void_element(name) || tag.ends_with("/>") {
+        return Some(end.saturating_add(1));
+    }
+    *hidden = Some((name.to_owned(), 1));
+    Some(end.saturating_add(1))
+}
+
+fn consume_hidden(rest: &str, name: &str, depth: &mut usize) -> Option<usize> {
+    if !rest.starts_with('<') {
+        return None;
+    }
+    let end = rest.find('>')?;
+    let tag = rest.get(..end.saturating_add(1)).unwrap_or("");
+    let lower_tag = tag.to_ascii_lowercase();
+    let (tag_element, closing) = tag_name(&lower_tag);
+    if tag_element == name && !tag.ends_with("/>") {
+        *depth = if closing {
+            (*depth).saturating_sub(1)
+        } else {
+            (*depth).saturating_add(1)
+        };
+    }
+    Some(end.saturating_add(1))
 }
 
 #[cfg(test)]

@@ -104,31 +104,12 @@ impl StockModelKind {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the four template fields belong together"
-)]
-fn template(
-    ord: u16,
-    name: &str,
-    question: &str,
-    answer: &str,
-) -> CardTemplate {
-    CardTemplate {
-        name: name.to_owned(),
-        question_format: question.to_owned(),
-        answer_format: answer.to_owned(),
-        ord,
-    }
-}
-
 fn basic() -> NoteModel {
     NoteModel {
         id: 0,
         name: "Basic".to_owned(),
         fields: vec!["Front".to_owned(), "Back".to_owned()],
-        templates: vec![template(
-            0,
+        templates: vec![CardTemplate::new(
             "Card 1",
             "{{Front}}",
             "{{FrontSide}}\n\n<hr id=answer>\n\n{{Back}}",
@@ -148,12 +129,14 @@ fn basic_and_reversed() -> NoteModel {
     let mut reversed = basic();
     "Basic (and reversed card)".clone_into(&mut reversed.name);
     reversed.original_stock_kind = Some(ORIGINAL_STOCK_KIND_BASIC_AND_REVERSED);
-    reversed.templates.push(template(
-        1,
-        "Card 2",
-        "{{Back}}",
-        "{{FrontSide}}\n\n<hr id=answer>\n\n{{Front}}",
-    ));
+    reversed.templates.push(CardTemplate {
+        ord: 1,
+        ..CardTemplate::new(
+            "Card 2",
+            "{{Back}}",
+            "{{FrontSide}}\n\n<hr id=answer>\n\n{{Front}}",
+        )
+    });
     reversed.template_ordinals.push(1);
     reversed
 }
@@ -165,12 +148,14 @@ fn basic_optional_reversed() -> NoteModel {
         Some(ORIGINAL_STOCK_KIND_BASIC_OPTIONAL_REVERSED);
     model.fields.push(String::from("Add Reverse"));
     model.field_tags.push(None);
-    model.templates.push(template(
-        1,
-        "Card 2",
-        "{{#Add Reverse}}{{Back}}{{/Add Reverse}}",
-        "{{FrontSide}}\n\n<hr id=answer>\n\n{{Front}}",
-    ));
+    model.templates.push(CardTemplate {
+        ord: 1,
+        ..CardTemplate::new(
+            "Card 2",
+            "{{#Add Reverse}}{{Back}}{{/Add Reverse}}",
+            "{{FrontSide}}\n\n<hr id=answer>\n\n{{Front}}",
+        )
+    });
     model.template_ordinals.push(1);
     model
 }
@@ -180,8 +165,7 @@ fn basic_typing() -> NoteModel {
     model.name = String::from("Basic (type in the answer)");
     model.original_stock_kind = Some(ORIGINAL_STOCK_KIND_BASIC_TYPING);
     model.templates.clear();
-    model.templates.push(template(
-        0,
+    model.templates.push(CardTemplate::new(
         "Card 1",
         "{{Front}}\n\n{{type:Back}}",
         "{{Front}}\n\n<hr id=answer>\n\n{{type:Back}}",
@@ -194,8 +178,7 @@ fn cloze() -> NoteModel {
         id: 0,
         name: "Cloze".to_owned(),
         fields: vec!["Text".to_owned(), "Back Extra".to_owned()],
-        templates: vec![template(
-            0,
+        templates: vec![CardTemplate::new(
             "Cloze",
             "{{cloze:Text}}",
             "{{cloze:Text}}<br>\n{{Back Extra}}",
@@ -222,8 +205,7 @@ fn image_occlusion() -> NoteModel {
             "Back Extra".to_owned(),
             "Comments".to_owned(),
         ],
-        templates: vec![template(
-            0,
+        templates: vec![CardTemplate::new(
             "Image Occlusion",
             IMAGE_OCCLUSION_QFMT,
             IMAGE_OCCLUSION_AFMT,

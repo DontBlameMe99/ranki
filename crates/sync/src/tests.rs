@@ -2,8 +2,8 @@ use crate::media::sha1_hex;
 use crate::transport::ORIGINAL_SIZE_HEADER;
 use crate::{
     Credentials, MockResponse, MockTransport, RetryPolicy, SyncClient,
-    SyncError, SyncMethod, SyncOutcome, SyncResponse, SyncState, SyncTransport,
-    wire,
+    SyncError, SyncMethod, SyncOutcome, SyncPaths, SyncResponse, SyncState,
+    SyncTransport, wire,
 };
 use http::HeaderMap;
 use http::HeaderName;
@@ -87,9 +87,7 @@ impl Fixture {
     ) -> TestResult<SyncClient<T>> {
         SyncClient::new(
             transport,
-            &self.collection,
-            &self.media,
-            &self.state_path,
+            SyncPaths::new(&self.collection, &self.media, &self.state_path),
         )
     }
 }

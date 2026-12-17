@@ -11,8 +11,8 @@ use crate::options;
 use crate::options::f32_to_ease;
 use crate::queue::restore_queue;
 use crate::records::CARD_COLUMNS;
+use crate::records::RevlogRow;
 use crate::records::card_from_row;
-use crate::records::insert_revlog_row;
 use crate::records::read_col_ver;
 use crate::records::table_exists;
 use crate::scheduling::next_position;
@@ -110,15 +110,23 @@ fn check_deck_ids(conn: &Connection, card: &Card) -> Result<(), StoreError> {
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a card write needs its connection, card, stamp and sync revision"
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CardStamp {
+    pub modified: i64,
+    pub usn: i32,
+}
+
+impl CardStamp {
+    #[must_use]
+    pub const fn new(modified: i64, usn: i32) -> Self {
+        Self { modified, usn }
+    }
+}
+
 pub fn write_card_row(
     conn: &Connection,
     card: &Card,
-    modified: i64,
-    usn: i32,
+    stamp: CardStamp,
 ) -> Result<(), StoreError> {
     check_deck_ids(conn, card)?;
     let mut statement = conn
@@ -131,8 +139,8 @@ pub fn write_card_row(
     let updated = statement
         .execute(params![
             card.deck_id,
-            modified,
-            usn,
+            stamp.modified,
+            stamp.usn,
             card.card_type.code(),
             card.queue.code(),
             card.due,
@@ -166,7 +174,7 @@ pub fn write_card(
     let usn = update_col(conn, false)?;
     // Stamp strictly past the loaded revision: two writes in one second would otherwise share the (mod, usn) pair.
     let modified = now_secs.max(card.modified.saturating_add(1));
-    write_card_row(conn, card, modified, usn)?;
+    write_card_row(conn, card, CardStamp::new(modified, usn))?;
     Ok(())
 }
 
@@ -193,21 +201,64 @@ pub fn bury_card(
     write_card(conn, &buried, now_secs)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "counter updates need the deck, day and both signed deltas"
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeckCountDelta {
+    pub deck_id: Id,
+    pub today: u32,
+    pub new_delta: i64,
+    pub review_delta: i64,
+    pub normalized: bool,
+}
+
+impl DeckCountDelta {
+    #[must_use]
+    pub const fn new(deck_id: Id, today: u32, normalized: bool) -> Self {
+        Self {
+            deck_id,
+            today,
+            new_delta: 0,
+            review_delta: 0,
+            normalized,
+        }
+    }
+
+    pub const fn count_queue(&mut self, queue: CardQueue) {
+        match queue {
+            CardQueue::New => self.new_delta = 1,
+            CardQueue::Review | CardQueue::DayLearning => {
+                self.review_delta = 1;
+            }
+            CardQueue::Learning
+            | CardQueue::Suspended
+            | CardQueue::Buried
+            | CardQueue::ManuallyBuried
+            | CardQueue::Preview => {}
+        }
+    }
+
+    pub const fn uncount_queue(&mut self, queue: CardQueue) {
+        match queue {
+            CardQueue::New => self.new_delta = -1,
+            CardQueue::Review | CardQueue::DayLearning => {
+                self.review_delta = -1;
+            }
+            CardQueue::Learning
+            | CardQueue::Suspended
+            | CardQueue::Buried
+            | CardQueue::ManuallyBuried
+            | CardQueue::Preview => {}
+        }
+    }
+}
+
 pub fn adjust_deck_counts(
     conn: &Connection,
     decks: &mut [EffectiveDeck],
-    deck_id: Id,
-    today: u32,
-    new_delta: i64,
-    review_delta: i64,
-    normalized: bool,
+    delta: &DeckCountDelta,
 ) -> Result<(), StoreError> {
     let stamps = read_stamps(conn)?;
-    let Some(root) = decks.iter().find(|deck| deck.id == deck_id).cloned()
+    let Some(root) =
+        decks.iter().find(|deck| deck.id == delta.deck_id).cloned()
     else {
         return Ok(());
     };
@@ -228,25 +279,26 @@ pub fn adjust_deck_counts(
             .and_then(|deck| deck.name.rsplit_once("::"))
             .map(|entry| entry.0);
     }
-    let stamp = stamp_from(&stamps)?;
+    let mut stamp = stamp_from(&stamps)?;
+    stamp.scm = stamps.scm;
     for deck in decks.iter_mut() {
         if !affected.contains(&deck.id) {
             continue;
         }
-        if deck.common.last_day_studied != today {
+        if deck.common.last_day_studied != delta.today {
             deck.common.new_studied = 0;
             deck.common.review_studied = 0;
             deck.common.learning_studied = 0;
             deck.common.milliseconds_studied = 0;
-            deck.common.last_day_studied = today;
+            deck.common.last_day_studied = delta.today;
             deck.overrides.new_today.today = 0;
             deck.overrides.review_today.today = 0;
         }
         let new_count = i64::from(deck.common.new_studied)
-            .saturating_add(new_delta)
+            .saturating_add(delta.new_delta)
             .clamp(0, i64::from(i32::MAX));
         let review_count = i64::from(deck.common.review_studied)
-            .saturating_add(review_delta)
+            .saturating_add(delta.review_delta)
             .clamp(0, i64::from(i32::MAX));
         deck.common.new_studied = i32::try_from(new_count).unwrap_or(i32::MAX);
         deck.common.review_studied =
@@ -254,72 +306,12 @@ pub fn adjust_deck_counts(
         deck.overrides.new_today.today = u32::try_from(new_count).unwrap_or(0);
         deck.overrides.review_today.today =
             u32::try_from(review_count).unwrap_or(0);
-        options::write_deck_stamped(
-            conn, deck, normalized, &stamp, stamps.scm,
-        )?;
-    }
-    Ok(())
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "burial needs the connection, decision, source queue and stamp"
-)]
-pub fn bury_siblings_after_answer(
-    conn: &Connection,
-    decks: &[EffectiveDeck],
-    presets: &[DeckPreset],
-    decision: &ReviewDecision,
-    from_queue: CardQueue,
-    usn: i32,
-) -> Result<(), StoreError> {
-    let home = home_deck(decision.card.deck_id, decision.card.original_deck_id);
-    let home_preset = decks
-        .iter()
-        .find(|deck| deck.id == home)
-        .map(|deck| deck.preset_id);
-    let Some(preset_id) = home_preset else {
-        return Ok(());
-    };
-    let Some(preset) = presets.iter().find(|preset| preset.id == preset_id)
-    else {
-        return Ok(());
-    };
-    let order = match from_queue {
-        CardQueue::Learning | CardQueue::Preview => 0,
-        CardQueue::DayLearning => 1,
-        CardQueue::Review => 2,
-        CardQueue::New => 3,
-        CardQueue::Suspended
-        | CardQueue::Buried
-        | CardQueue::ManuallyBuried => {
-            return Ok(());
-        }
-    };
-    let mut queues = Vec::new();
-    if preset.bury_new {
-        queues.push((0_i64, 0_i64));
-    }
-    if preset.bury_reviews && order <= 2 {
-        queues.push((2, 2));
-    }
-    if preset.bury_interday_learning && order <= 1 {
-        queues.push((1, 3));
-        queues.push((3, 3));
-    }
-    for (card_type, queue) in queues {
-        conn.execute(
-            "UPDATE cards SET queue = -2, mod = ?5, usn = ?6 WHERE nid = ?1 AND id != ?2 AND type = ?3 AND queue = ?4",
-            params![
-                decision.card.note_id,
-                decision.card.id,
-                card_type,
-                queue,
-                decision.card.modified,
-                usn
-            ],
-            )
-        .map_err(backend)?;
+        let target = if delta.normalized {
+            options::DeckWriteTarget::Normalized(&stamp)
+        } else {
+            options::DeckWriteTarget::Legacy(&stamp)
+        };
+        options::write_deck_stamped(conn, deck, target)?;
     }
     Ok(())
 }
@@ -487,32 +479,31 @@ const fn restore_home_deck(card: &mut Card) {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a manual revlog row needs its card and both intervals"
-)]
-fn insert_manual_revlog(
-    conn: &Connection,
+struct ManualRevlog {
     card_id: Id,
     usn: i32,
     interval: i32,
     last_interval: i32,
     factor: u32,
     kind: ranki_model::RevLogKind,
-) -> Result<(), StoreError> {
-    let log_id = fresh_revlog_id(conn, anki::now_ms()?)?;
-    let log = RevLog {
-        id: log_id,
-        card_id,
-        usn,
-        ease: 0,
-        interval,
-        last_interval,
-        factor,
-        time_ms: 0,
-        kind,
-    };
-    insert_revlog_row(conn, log_id, card_id, usn, &log)
+}
+
+impl ManualRevlog {
+    fn insert(self, conn: &Connection) -> Result<(), StoreError> {
+        let log_id = fresh_revlog_id(conn, anki::now_ms()?)?;
+        let log = RevLog {
+            id: log_id,
+            card_id: self.card_id,
+            usn: self.usn,
+            ease: 0,
+            interval: self.interval,
+            last_interval: self.last_interval,
+            factor: self.factor,
+            time_ms: 0,
+            kind: self.kind,
+        };
+        RevlogRow::new(log_id, self.usn, &log).insert(conn)
+    }
 }
 
 pub fn forget_cards(
@@ -549,32 +540,38 @@ pub fn forget_cards(
             card.reps = 0;
             card.lapses = 0;
         }
-        write_card_row(conn, card, advanced_stamp(modified, card), usn)?;
-        insert_manual_revlog(
+        write_card_row(
             conn,
-            card.id,
-            usn,
-            0,
-            last_interval,
-            0,
-            ranki_model::RevLogKind::Manual,
+            card,
+            CardStamp::new(advanced_stamp(modified, card), usn),
         )?;
+        ManualRevlog {
+            card_id: card.id,
+            usn,
+            interval: 0,
+            last_interval,
+            factor: 0,
+            kind: ranki_model::RevLogKind::Manual,
+        }
+        .insert(conn)?;
     }
     set_next_position(transaction, position)?;
     Ok(cards.len())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a reschedule needs its connection, cards, interval, and due day"
-)]
+pub struct ReschedulePlan {
+    pub interval_days: i32,
+    pub due_day: i64,
+}
+
 pub fn reschedule_cards(
     transaction: &Transaction<'_>,
     ids: &[Id],
-    interval_days: i32,
-    due_day: i64,
+    plan: &ReschedulePlan,
 ) -> Result<usize, StoreError> {
     let conn = transaction as &Connection;
+    let interval_days = plan.interval_days;
+    let due_day = plan.due_day;
     if interval_days < 1 {
         return Err(invalid("reschedule interval must be at least 1 day"));
     }
@@ -602,31 +599,37 @@ pub fn reschedule_cards(
         }
         card.interval = interval_days;
         card.due = due_day;
-        write_card_row(conn, card, advanced_stamp(modified, card), usn)?;
-        insert_manual_revlog(
+        write_card_row(
             conn,
-            card.id,
-            usn,
-            interval_days,
-            last_interval,
-            card.factor,
-            ranki_model::RevLogKind::Rescheduled,
+            card,
+            CardStamp::new(advanced_stamp(modified, card), usn),
         )?;
+        ManualRevlog {
+            card_id: card.id,
+            usn,
+            interval: interval_days,
+            last_interval,
+            factor: card.factor,
+            kind: ranki_model::RevLogKind::Rescheduled,
+        }
+        .insert(conn)?;
     }
     Ok(cards.len())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a due date write needs its connection, cards, due day, and today"
-)]
+pub struct DuePlan {
+    pub due_day: i64,
+    pub today: i64,
+}
+
 pub fn set_due_cards(
     transaction: &Transaction<'_>,
     ids: &[Id],
-    due_day: i64,
-    today: i64,
+    plan: &DuePlan,
 ) -> Result<usize, StoreError> {
     let conn = transaction as &Connection;
+    let due_day = plan.due_day;
+    let today = plan.today;
     let unique = dedup_ids(ids);
     let mut cards = Vec::new();
     for id in &unique {
@@ -656,16 +659,20 @@ pub fn set_due_cards(
             card.factor = initial_ease(&eases, card.deck_id);
         }
         card.due = due_day;
-        write_card_row(conn, card, advanced_stamp(modified, card), usn)?;
-        insert_manual_revlog(
+        write_card_row(
             conn,
-            card.id,
-            usn,
-            card.interval,
-            last_interval,
-            card.factor,
-            ranki_model::RevLogKind::Manual,
+            card,
+            CardStamp::new(advanced_stamp(modified, card), usn),
         )?;
+        ManualRevlog {
+            card_id: card.id,
+            usn,
+            interval: card.interval,
+            last_interval,
+            factor: card.factor,
+            kind: ranki_model::RevLogKind::Manual,
+        }
+        .insert(conn)?;
     }
     Ok(cards.len())
 }
@@ -673,7 +680,7 @@ pub fn set_due_cards(
 /// The queue, deck, and stamp a graded card had before this write, taken
 /// from the caller's revision read when it has one.
 fn previous_card_row(
-    transaction: &Transaction<'_>,
+    transaction: &Connection,
     card_id: Id,
     known_previous: Option<(i64, i64, i64, i64)>,
 ) -> Result<Option<PreviousCardRow>, StoreError> {
@@ -690,159 +697,187 @@ fn previous_card_row(
         .optional()
         .map_err(backend)
 }
-#[expect(
-    clippy::too_many_arguments,
-    clippy::fn_params_excessive_bools,
-    reason = "a review write needs the transaction, stamp, decision, day and note effects"
-)]
-pub fn write_review(
-    transaction: &Transaction<'_>,
-    usn: i32,
-    decision: &ReviewDecision,
-    today: u32,
-    leech_enabled: bool,
-    decks: &mut [EffectiveDeck],
-    presets: &[DeckPreset],
-    normalized: bool,
-    known_previous: Option<PreviousCardRow>,
-) -> Result<AppliedReview, StoreError> {
-    let card = &decision.card;
-    let previous = previous_card_row(transaction, card.id, known_previous)?;
-    let (from_queue, home, previous_modified) = previous.map_or(
-        (CardQueue::New, card.deck_id, card.modified),
-        |(queue, did, odid, modified)| {
-            (CardQueue::from_code(queue), home_deck(did, odid), modified)
-        },
-    );
-    // Advance strictly past the stored stamp, as `write_card` does, so a
-    // replayed decision cannot pass the revision check on the next write.
-    let modified = card.modified.max(previous_modified.saturating_add(1));
-    write_card_row(transaction, card, modified, usn)?;
-    let log = &decision.revlog;
-    let log_id = fresh_revlog_id(transaction, log.id)?;
-    insert_revlog_row(transaction, log_id, card.id, usn, log)?;
-    let (new_delta, review_delta) = match from_queue {
-        CardQueue::New => (1_i64, 0_i64),
-        CardQueue::Review | CardQueue::DayLearning => (0, 1),
-        CardQueue::Learning
-        | CardQueue::Suspended
-        | CardQueue::Buried
-        | CardQueue::ManuallyBuried
-        | CardQueue::Preview => (0, 0),
-    };
-    adjust_deck_counts(
-        transaction,
-        decks,
-        home,
-        today,
-        new_delta,
-        review_delta,
-        normalized,
-    )?;
-    bury_siblings_after_answer(
-        transaction,
-        decks,
-        presets,
-        decision,
-        from_queue,
-        usn,
-    )?;
-    let leech_tag_added = mark_leech(
-        transaction,
-        decks,
-        presets,
-        decision,
-        from_queue,
-        home,
-        usn,
-        leech_enabled,
-    )?;
-    Ok(AppliedReview {
-        log_id,
-        leech_tag_added,
-    })
+pub type PreviousCardRow = (i64, i64, i64, i64);
+
+pub struct ReviewWrite<'a> {
+    pub transaction: &'a Connection,
+    pub usn: i32,
+    pub decision: &'a ReviewDecision,
+    pub today: u32,
+    pub leech_enabled: bool,
+    pub normalized: bool,
+    pub decks: &'a mut [EffectiveDeck],
+    pub presets: &'a [DeckPreset],
+    pub known_previous: Option<PreviousCardRow>,
 }
 
-/// Queue, deck, original deck, and stamp of a card before a graded write.
-type PreviousCardRow = (i64, i64, i64, i64);
-#[expect(
-    clippy::too_many_arguments,
-    reason = "leech marking needs the review and deck context"
-)]
-pub fn mark_leech(
-    conn: &Connection,
-    decks: &[EffectiveDeck],
-    presets: &[DeckPreset],
-    decision: &ReviewDecision,
-    from_queue: CardQueue,
-    home: Id,
-    usn: i32,
-    leech_enabled: bool,
-) -> Result<bool, StoreError> {
-    if !leech_enabled
-        || decision.revlog.ease != 1
-        || from_queue != CardQueue::Review
-    {
-        return Ok(false);
+impl ReviewWrite<'_> {
+    pub fn execute(self) -> Result<AppliedReview, StoreError> {
+        let card = &self.decision.card;
+        let previous =
+            previous_card_row(self.transaction, card.id, self.known_previous)?;
+        let (from_queue, home, previous_modified) = previous.map_or(
+            (CardQueue::New, card.deck_id, card.modified),
+            |(queue, did, odid, modified)| {
+                (CardQueue::from_code(queue), home_deck(did, odid), modified)
+            },
+        );
+        // Advance strictly past the stored stamp, as `write_card` does, so a
+        // replayed decision cannot pass the revision check on the next write.
+        let modified = card.modified.max(previous_modified.saturating_add(1));
+        write_card_row(
+            self.transaction,
+            card,
+            CardStamp::new(modified, self.usn),
+        )?;
+        let log = &self.decision.revlog;
+        let log_id = fresh_revlog_id(self.transaction, log.id)?;
+        RevlogRow::new(log_id, self.usn, log).insert(self.transaction)?;
+        let mut delta = DeckCountDelta::new(home, self.today, self.normalized);
+        delta.count_queue(from_queue);
+        adjust_deck_counts(self.transaction, self.decks, &delta)?;
+        self.bury_siblings(from_queue)?;
+        let leech_tag_added = self.mark_leech(from_queue, home)?;
+        Ok(AppliedReview {
+            log_id,
+            leech_tag_added,
+        })
     }
-    let home_preset_id = decks
-        .iter()
-        .find(|deck| deck.id == home)
-        .map(|deck| deck.preset_id);
-    let Some(preset_id) = home_preset_id else {
-        return Ok(false);
-    };
-    let Some(preset) = presets.iter().find(|preset| preset.id == preset_id)
-    else {
-        return Ok(false);
-    };
-    let threshold = preset.leech_threshold;
-    if threshold == 0 {
-        return Ok(false);
+
+    fn bury_siblings(&self, from_queue: CardQueue) -> Result<(), StoreError> {
+        let decision = self.decision;
+        let home =
+            home_deck(decision.card.deck_id, decision.card.original_deck_id);
+        let home_preset = self
+            .decks
+            .iter()
+            .find(|deck| deck.id == home)
+            .map(|deck| deck.preset_id);
+        let Some(preset_id) = home_preset else {
+            return Ok(());
+        };
+        let Some(preset) =
+            self.presets.iter().find(|preset| preset.id == preset_id)
+        else {
+            return Ok(());
+        };
+        let order = match from_queue {
+            CardQueue::Learning | CardQueue::Preview => 0,
+            CardQueue::DayLearning => 1,
+            CardQueue::Review => 2,
+            CardQueue::New => 3,
+            CardQueue::Suspended
+            | CardQueue::Buried
+            | CardQueue::ManuallyBuried => {
+                return Ok(());
+            }
+        };
+        let mut queues: Vec<(i64, i64)> = Vec::new();
+        if preset.bury_new {
+            queues.push((0_i64, 0_i64));
+        }
+        if preset.bury_reviews && order <= 2 {
+            queues.push((2, 2));
+        }
+        if preset.bury_interday_learning && order <= 1 {
+            queues.push((1, 3));
+            queues.push((3, 3));
+        }
+        for (card_type, queue) in queues {
+            self.transaction
+                .execute(
+                    "UPDATE cards SET queue = -2, mod = ?5, usn = ?6 WHERE nid = ?1 AND id != ?2 AND type = ?3 AND queue = ?4",
+                    params![
+                        decision.card.note_id,
+                        decision.card.id,
+                        card_type,
+                        queue,
+                        decision.card.modified,
+                        self.usn
+                    ],
+                )
+                .map_err(backend)?;
+        }
+        Ok(())
     }
-    let half = threshold.div_ceil(2).max(1);
-    let lapses = decision.card.lapses;
-    let extra = lapses.saturating_sub(threshold);
-    if lapses < threshold || !extra.is_multiple_of(half) {
-        return Ok(false);
+
+    fn mark_leech(
+        &self,
+        from_queue: CardQueue,
+        home: Id,
+    ) -> Result<bool, StoreError> {
+        let decision = self.decision;
+        if !self.leech_enabled
+            || decision.revlog.ease != 1
+            || from_queue != CardQueue::Review
+        {
+            return Ok(false);
+        }
+        let home_preset_id = self
+            .decks
+            .iter()
+            .find(|deck| deck.id == home)
+            .map(|deck| deck.preset_id);
+        let Some(preset_id) = home_preset_id else {
+            return Ok(false);
+        };
+        let Some(preset) =
+            self.presets.iter().find(|preset| preset.id == preset_id)
+        else {
+            return Ok(false);
+        };
+        let threshold = preset.leech_threshold;
+        if threshold == 0 {
+            return Ok(false);
+        }
+        let half = threshold.div_ceil(2).max(1);
+        let lapses = decision.card.lapses;
+        let extra = lapses.saturating_sub(threshold);
+        if lapses < threshold || !extra.is_multiple_of(half) {
+            return Ok(false);
+        }
+        let stored: Option<(String, i64)> = self
+            .transaction
+            .query_row(
+                "SELECT tags, mod FROM notes WHERE id = ?1",
+                [decision.card.note_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(backend)?;
+        let mut tags = stored
+            .as_ref()
+            .map_or_else(Vec::new, |(tags, _)| anki::decode_tags(tags));
+        let stored_modified = stored.map_or(0, |(_, modified)| modified);
+        let added = if tags.iter().any(|tag| tag.eq_ignore_ascii_case("leech"))
+        {
+            false
+        } else {
+            tags.push(String::from("leech"));
+            true
+        };
+        if added {
+            let canonified = tags::canonify(&tags, self.transaction, self.usn)?;
+            self.transaction
+                .execute(
+                    "UPDATE notes SET tags = ?1, mod = ?2, usn = ?3 WHERE id = ?4",
+                    params![
+                        anki::encode_tags(&canonified),
+                        next_stamp(stored_modified, anki::now_ms()?),
+                        self.usn,
+                        decision.card.note_id
+                    ],
+                )
+                .map_err(backend)?;
+        }
+        if preset.leech_action == LeechAction::Suspend {
+            self.transaction
+                .execute(
+                    "UPDATE cards SET queue = -1, usn = -1 WHERE id = ?1",
+                    [decision.card.id],
+                )
+                .map_err(backend)?;
+        }
+        Ok(added)
     }
-    let stored: Option<(String, i64)> = conn
-        .query_row(
-            "SELECT tags, mod FROM notes WHERE id = ?1",
-            [decision.card.note_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()
-        .map_err(backend)?;
-    let mut tags = stored
-        .as_ref()
-        .map_or_else(Vec::new, |(tags, _)| anki::decode_tags(tags));
-    let stored_modified = stored.map_or(0, |(_, modified)| modified);
-    let added = if tags.iter().any(|tag| tag.eq_ignore_ascii_case("leech")) {
-        false
-    } else {
-        tags.push(String::from("leech"));
-        true
-    };
-    if added {
-        let canonified = tags::canonify(&tags, conn, usn)?;
-        conn.execute(
-            "UPDATE notes SET tags = ?1, mod = ?2, usn = ?3 WHERE id = ?4",
-            params![
-                anki::encode_tags(&canonified),
-                next_stamp(stored_modified, anki::now_ms()?),
-                usn,
-                decision.card.note_id
-            ],
-        )
-        .map_err(backend)?;
-    }
-    if preset.leech_action == LeechAction::Suspend {
-        conn.execute(
-            "UPDATE cards SET queue = -1, usn = -1 WHERE id = ?1",
-            [decision.card.id],
-        )
-        .map_err(backend)?;
-    }
-    Ok(added)
 }

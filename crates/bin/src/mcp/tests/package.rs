@@ -1,6 +1,5 @@
 use std::fs;
 
-use ranki_model::MathSyntax;
 use ranki_storage::Collection;
 use rmcp::handler::server::wrapper::Parameters;
 
@@ -8,7 +7,6 @@ use crate::mcp::RankiMcp;
 use crate::mcp::error::ToolError;
 use crate::mcp::inputs::PackageInput;
 
-#[cfg(unix)]
 #[cfg(unix)]
 #[test]
 #[expect(
@@ -21,9 +19,12 @@ fn package_paths_reject_a_final_component_symlink() {
     let directory = tempfile::tempdir().unwrap();
     let paths = ranki_model::DataPaths::new(directory.path());
     let collection = Collection::create(&paths.collection).unwrap();
-    let scheduler =
-        ranki_core::from_settings(&ranki_model::Settings::default());
-    let server = RankiMcp::new(collection, paths, scheduler, MathSyntax::Latex);
+    let settings = ranki_model::Settings {
+        paths,
+        ..ranki_model::Settings::default()
+    };
+    let scheduler = ranki_core::from_settings(&settings);
+    let server = RankiMcp::new(collection, &settings, scheduler);
 
     let outside = directory.path().join("outside");
     fs::create_dir_all(&outside).unwrap();
@@ -74,10 +75,12 @@ fn package_paths_reject_a_final_component_symlink() {
             media_dir: directory.path().join("collection.media"),
             sync_state: directory.path().join("ranki-sync.json"),
         };
-        let scheduler =
-            ranki_core::from_settings(&ranki_model::Settings::default());
-        let other =
-            RankiMcp::new(collection, paths, scheduler, MathSyntax::Latex);
+        let other_settings = ranki_model::Settings {
+            paths,
+            ..ranki_model::Settings::default()
+        };
+        let scheduler = ranki_core::from_settings(&other_settings);
+        let other = RankiMcp::new(collection, &other_settings, scheduler);
         let imported = ok(other.import_apkg(Parameters(PackageInput {
             path: String::from("backup.apkg"),
             confirm: true,
@@ -86,7 +89,7 @@ fn package_paths_reject_a_final_component_symlink() {
         assert_eq!(imported.cards_added, 1);
         assert_eq!(imported.media_count, 1);
         let found = ok(other.find_cards(Parameters(find_input("Front"))));
-        assert_eq!(found.card_ids.len(), 1);
+        assert_eq!(found.ids.len(), 1);
 
         let missing = other
             .import_apkg(Parameters(PackageInput {

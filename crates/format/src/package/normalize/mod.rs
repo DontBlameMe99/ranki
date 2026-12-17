@@ -1,3 +1,3 @@
 mod apply;
 
-pub use apply::apply_normalization;
+pub use apply::Normalization;

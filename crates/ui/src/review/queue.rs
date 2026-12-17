@@ -91,10 +91,6 @@ fn take_learning_card(state: &mut AppState, cutoff: i64) -> bool {
     true
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    reason = "queue selection mirrors the old Anki dispatcher"
-)]
 pub(super) fn ensure_current(state: &mut AppState) {
     let now = now_secs();
     while state.review.current.is_none() && take_learning_card(state, now) {}
@@ -120,18 +116,29 @@ pub(super) fn ensure_current(state: &mut AppState) {
     if state.review.current.is_none() {
         clear_stage(state);
         state.review.progress_from = progress_fraction(state);
-        if state.review.load_error.is_none() {
-            let scope = if state.review.scope_all {
-                None
-            } else {
-                state.selected
-            };
-            state.review.more_due = state
-                .store
-                .due_cards(scope, 1, now_secs())
-                .is_ok_and(|cards| !cards.is_empty());
-            state.review.study_ahead = study_ahead::offer(state);
-        }
+        update_offers(state);
         state.decks_ui.mark_stale();
     }
+}
+
+fn update_offers(state: &mut AppState) {
+    if state.review.load_error.is_some() {
+        return;
+    }
+    let scope = if state.review.scope_all() {
+        None
+    } else {
+        state.selected
+    };
+    let query = scope.map_or_else(
+        || ranki_model::DueCardsQuery::all(1),
+        |id| ranki_model::DueCardsQuery::deck(id, 1),
+    );
+    state.review.set_more_due(
+        state
+            .store
+            .due_cards(query, now_secs())
+            .is_ok_and(|cards| !cards.is_empty()),
+    );
+    state.review.study_ahead = study_ahead::offer(state);
 }

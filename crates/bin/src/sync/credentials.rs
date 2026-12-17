@@ -10,24 +10,55 @@ use ranki_model::valid_sync_key;
 use ranki_sync::Credentials;
 use ranki_sync::SyncClient;
 use ranki_sync::SyncError;
+use ranki_sync::SyncPaths;
 use ranki_sync::SyncState;
 use ranki_sync::SyncTransport;
 #[cfg(feature = "desktop")]
 use ranki_sync::set_host_key;
 
-pub(crate) struct SyncAuth {
-    pub(super) host_key: Option<String>,
-    pub(super) login: Option<Credentials>,
+pub struct SyncAuth {
+    pub host_key: Option<String>,
+    pub login: Option<Credentials>,
 }
 
-pub(super) struct SyncEnv {
+pub struct SyncEnv {
     pub username: Option<String>,
     pub password: Option<String>,
     pub hkey: Option<String>,
 }
 
+impl SyncEnv {
+    pub fn auth(
+        &self,
+        settings: &Settings,
+        cli: &CliSyncOverrides,
+    ) -> Option<SyncAuth> {
+        let file_key =
+            settings.sync.hkey_file.as_deref().and_then(read_sync_key);
+        let cli_file_key = cli.hkey_file.as_deref().and_then(read_sync_key);
+        let host_key = cli_file_key.or_else(|| self.hkey.clone()).or(file_key);
+        let username = cli
+            .username
+            .clone()
+            .or_else(|| self.username.clone())
+            .or_else(|| settings.sync.username.clone())
+            .and_then(non_empty);
+        let login = match (username, self.password.clone().and_then(non_empty))
+        {
+            (Some(name), Some(password)) => {
+                Some(Credentials::new(name, password))
+            }
+            _ => None,
+        };
+        if host_key.is_none() && login.is_none() {
+            return None;
+        }
+        Some(SyncAuth { host_key, login })
+    }
+}
+
 #[must_use]
-pub(super) fn read_env() -> SyncEnv {
+pub fn read_env() -> SyncEnv {
     SyncEnv {
         username: env::var("RANKI_SYNC_USERNAME").ok().and_then(non_empty),
         password: env::var("RANKI_SYNC_PASSWORD").ok().and_then(non_empty),
@@ -44,14 +75,14 @@ fn read_state(path: &Path) -> Option<SyncState> {
 }
 
 #[must_use]
-pub(crate) fn has_stored_key(settings: &Settings) -> bool {
+pub fn has_stored_key(settings: &Settings) -> bool {
     read_state(&settings.paths.sync_state)
         .is_some_and(|state| !state.host_key.is_empty())
 }
 
 #[cfg(feature = "desktop")]
 #[must_use]
-pub(crate) fn hand_key_to_window(
+pub fn hand_key_to_window(
     settings: &Settings,
     auth: Option<&SyncAuth>,
 ) -> bool {
@@ -66,13 +97,9 @@ pub(crate) fn hand_key_to_window(
 
 #[cfg(test)]
 #[must_use]
-pub(super) fn load_auth(
-    settings: &Settings,
-    env: &SyncEnv,
-) -> Option<SyncAuth> {
+pub fn load_auth(settings: &Settings, env: &SyncEnv) -> Option<SyncAuth> {
     let overrides = cli_sync_overrides();
-    let file_key = settings.sync.hkey_file.as_deref().and_then(read_sync_key);
-    load_auth_with(settings, env, &overrides, file_key)
+    env.auth(settings, &overrides)
 }
 
 fn effective_key_file<'a>(
@@ -84,7 +111,7 @@ fn effective_key_file<'a>(
         .or(settings.sync.hkey_file.as_deref())
 }
 
-pub(super) fn configured_key_unusable(settings: &Settings) -> bool {
+pub fn configured_key_unusable(settings: &Settings) -> bool {
     let cli = cli_sync_overrides();
     let Some(path) = effective_key_file(settings, &cli) else {
         return false;
@@ -92,60 +119,14 @@ pub(super) fn configured_key_unusable(settings: &Settings) -> bool {
     read_sync_key(path).is_none()
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "settings, environment, CLI overrides and file key stay explicit"
-)]
-fn load_auth_with(
-    settings: &Settings,
-    env: &SyncEnv,
-    cli: &CliSyncOverrides,
-    file_key: Option<String>,
-) -> Option<SyncAuth> {
-    let cli_file_key = cli.hkey_file.as_deref().and_then(read_sync_key);
-    let host_key = cli_file_key.or_else(|| env.hkey.clone()).or(file_key);
-    let username = cli
-        .username
-        .clone()
-        .or_else(|| env.username.clone())
-        .or_else(|| settings.sync.username.clone())
-        .and_then(non_empty);
-    let login = match (username, env.password.clone().and_then(non_empty)) {
-        (Some(name), Some(password)) => Some(Credentials::new(name, password)),
-        _ => None,
-    };
-    if host_key.is_none() && login.is_none() {
-        return None;
-    }
-    Some(SyncAuth { host_key, login })
-}
-
-pub(crate) fn startup_credentials(
+pub fn startup_credentials(
     settings: &Settings,
     manual: bool,
 ) -> (Option<SyncAuth>, bool) {
-    credentials_for(settings, manual, read_env, || has_stored_key(settings))
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "settings, mode and both input seams stay explicit for tests"
-)]
-fn credentials_for<F, G>(
-    settings: &Settings,
-    manual: bool,
-    env: F,
-    stored_key: G,
-) -> (Option<SyncAuth>, bool)
-where
-    F: FnOnce() -> SyncEnv,
-    G: FnOnce() -> bool,
-{
     let cli = cli_sync_overrides();
-    let file_key = settings.sync.hkey_file.as_deref().and_then(read_sync_key);
     let key_file = effective_key_file(settings, &cli);
     let enabled = settings.sync.enabled && settings.sync.auto;
-    let sync_env = (enabled || manual).then(env);
+    let sync_env = (enabled || manual).then(read_env);
     let cli_file_key = cli.hkey_file.as_deref().and_then(read_sync_key);
     let env_key = sync_env
         .as_ref()
@@ -170,31 +151,30 @@ where
     }
     let auth = sync_env
         .as_ref()
-        .and_then(|values| load_auth_with(settings, values, &cli, file_key));
+        .and_then(|values| values.auth(settings, &cli));
     let automatic = auto_enabled
         && !manual
-        && (auth.is_some() || (!key_file_invalid && stored_key()));
+        && (auth.is_some() || (!key_file_invalid && has_stored_key(settings)));
     (auth, automatic)
 }
 
-pub(super) fn build_client<T: SyncTransport>(
+pub fn build_client<T: SyncTransport>(
     transport: T,
     settings: &Settings,
     auth: Option<&SyncAuth>,
 ) -> Result<SyncClient<T>, SyncError> {
-    let state_path = settings.paths.sync_state.clone();
     if let Some(key) =
         auth.and_then(|credentials| credentials.host_key.as_deref())
     {
-        ranki_sync::set_host_key(&state_path, key)
+        ranki_sync::set_host_key(&settings.paths.sync_state, key)
             .map_err(|error| SyncError::State(error.to_string()))?;
     }
-    SyncClient::new(
-        transport,
+    let paths = SyncPaths::new(
         &settings.paths.collection,
         &settings.paths.media_dir,
-        &state_path,
-    )
+        &settings.paths.sync_state,
+    );
+    SyncClient::new(transport, paths)
 }
 
 fn non_empty(value: String) -> Option<String> {
@@ -238,7 +218,7 @@ mod tests {
             password: Some(password.clone()),
             hkey: Some(String::from("env-hkey")),
         };
-        let auth = super::load_auth_with(&settings, &env, &cli, None).unwrap();
+        let auth = env.auth(&settings, &cli).unwrap();
         assert_eq!(auth.host_key.as_deref(), Some("cli-hkey"));
         assert_eq!(auth.login, Some(Credentials::new("cli-user", password)));
     }

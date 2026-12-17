@@ -1,9 +1,15 @@
-#[expect(
-    clippy::too_many_lines,
-    reason = "the entity table is a direct transcription of Anki's decoder"
-)]
 #[must_use]
 pub fn named(name: &str) -> Option<&'static str> {
+    named_part_0(name)
+        .or_else(|| named_part_1(name))
+        .or_else(|| named_part_2(name))
+        .or_else(|| named_part_3(name))
+        .or_else(|| named_part_4(name))
+        .or_else(|| named_part_5(name))
+}
+
+#[must_use]
+fn named_part_0(name: &str) -> Option<&'static str> {
     match name {
         "AElig" => Some("Æ"),
         "Aacute" => Some("Á"),
@@ -55,6 +61,13 @@ pub fn named(name: &str) -> Option<&'static str> {
         "THORN" => Some("Þ"),
         "Tau" => Some("Τ"),
         "Theta" => Some("Θ"),
+        _ => None,
+    }
+}
+
+#[must_use]
+fn named_part_1(name: &str) -> Option<&'static str> {
+    match name {
         "Uacute" => Some("Ú"),
         "Ucirc" => Some("Û"),
         "Ugrave" => Some("Ù"),
@@ -105,6 +118,13 @@ pub fn named(name: &str) -> Option<&'static str> {
         "eacute" => Some("é"),
         "ecirc" => Some("ê"),
         "egrave" => Some("è"),
+        _ => None,
+    }
+}
+
+#[must_use]
+fn named_part_2(name: &str) -> Option<&'static str> {
+    match name {
         "empty" => Some("∅"),
         "emsp" => Some(" "),
         "ensp" => Some(" "),
@@ -155,6 +175,13 @@ pub fn named(name: &str) -> Option<&'static str> {
         "lsaquo" => Some("‹"),
         "lsquo" => Some("‘"),
         "lt" => Some("<"),
+        _ => None,
+    }
+}
+
+#[must_use]
+fn named_part_3(name: &str) -> Option<&'static str> {
+    match name {
         "macr" => Some("¯"),
         "mdash" => Some("—"),
         "micro" => Some("µ"),
@@ -205,6 +232,13 @@ pub fn named(name: &str) -> Option<&'static str> {
         "rang" => Some("\u{232A}"),
         "raquo" => Some("»"),
         "rarr" => Some("→"),
+        _ => None,
+    }
+}
+
+#[must_use]
+fn named_part_4(name: &str) -> Option<&'static str> {
+    match name {
         "rceil" => Some("⌉"),
         "rdquo" => Some("”"),
         "real" => Some("ℜ"),
@@ -255,6 +289,13 @@ pub fn named(name: &str) -> Option<&'static str> {
         "yacute" => Some("ý"),
         "yen" => Some("¥"),
         "yuml" => Some("ÿ"),
+        _ => None,
+    }
+}
+
+#[must_use]
+fn named_part_5(name: &str) -> Option<&'static str> {
+    match name {
         "zeta" => Some("ζ"),
         "zwj" => Some("‍"),
         "zwnj" => Some("‌"),

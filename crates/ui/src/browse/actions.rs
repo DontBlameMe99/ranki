@@ -3,8 +3,7 @@ use std::mem::take;
 use std::path::Path;
 
 use ranki_model::{
-    Card, CardQueue, Id, Note, NoteModel, Rating, RemovedCards, Store,
-    StoreError,
+    Card, CardQueue, Id, Note, NoteModel, Rating, Store, StoreError,
 };
 use ranki_motion::animations;
 use rune::{Key, KeyEvent, PointerPress, Tx};
@@ -16,10 +15,10 @@ use crate::app::{
 use crate::{add_card, decks, note_types, review, tags, theme};
 
 use super::{
-    CardMenu, UndoEntry,
-    data::{BrowseEntry, LEECH_TAG, ensure_card_loaded, load_visible_rows},
+    BuryChoice, CardMenu, SuspendChoice, UndoEntry,
+    data::{BrowseEntry, ensure_card_loaded, load_visible_rows},
     query::{rebuild_browse_entries, refresh_browse, schedule_refresh},
-    writes::{AfterWrite, FailedGrade, Outcome, UndoBack},
+    writes::{AfterWrite, Outcome, UndoBack},
 };
 
 pub fn navigation_keys(
@@ -27,7 +26,7 @@ pub fn navigation_keys(
     event: &KeyEvent,
     tx: &mut Tx,
 ) -> bool {
-    if state.confirmation.is_some() || state.help_open {
+    if state.confirmation.is_some() || state.help_open() {
         return false;
     }
     let action = if event.key == Key::Up {
@@ -37,7 +36,7 @@ pub fn navigation_keys(
     } else {
         return false;
     };
-    handle(state, action, tx);
+    handle(state, &action, tx);
     true
 }
 
@@ -46,39 +45,32 @@ pub(super) fn shortcut_keys(
     event: &KeyEvent,
     tx: &mut Tx,
 ) -> bool {
-    if state.confirmation.is_some() || state.help_open {
+    if state.confirmation.is_some() || state.help_open() {
         return false;
     }
     let Some(action) = set_aside_for_key(state, event) else {
         return false;
     };
-    dispatch(state, action, tx);
+    dispatch(state, &action, tx);
     true
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    clippy::wildcard_enum_match_arm,
-    reason = "the action contract takes ownership and ignores unrelated actions"
-)]
-pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
-    match action {
-        UiAction::ClearBrowseSearch => {
-            state.browse.search.clear();
-            schedule_refresh(state, tx);
-            tx.focus("browse-search", true);
-        }
-        UiAction::BrowseUp | UiAction::BrowseDown
-            if state.view == View::Browse =>
-        {
-            let step = if action == UiAction::BrowseUp { -1 } else { 1 };
-            move_selection(state, step, tx);
-        }
-        UiAction::SetAside(set_aside_action) if state.view == View::Browse => {
-            set_aside(state, set_aside_action);
-        }
-        UiAction::Undo if state.view == View::Browse => undo(state),
-        _ => {}
+pub fn handle(state: &mut AppState, action: &UiAction, tx: &mut Tx) {
+    if action == &UiAction::ClearBrowseSearch {
+        state.browse.search.clear();
+        schedule_refresh(state, tx);
+        tx.focus("browse-search", true);
+    } else if matches!(action, UiAction::BrowseUp | UiAction::BrowseDown)
+        && state.view == View::Browse
+    {
+        let step = if action == &UiAction::BrowseUp { -1 } else { 1 };
+        move_selection(state, step, tx);
+    } else if state.view == View::Browse
+        && let UiAction::SetAside(set_aside_action) = &action
+    {
+        set_aside(state, *set_aside_action);
+    } else if action == &UiAction::Undo && state.view == View::Browse {
+        undo(state);
     }
 }
 
@@ -116,9 +108,28 @@ fn undo(state: &mut AppState) {
             pruned,
         } => {
             queue_write(state, move |store| {
-                restore_removed(store, &removed, session, &pruned)
+                let mut outcome = Outcome::default();
+                match restore_removed_in(store, &removed) {
+                    Ok(()) => outcome.restored = session,
+                    Err(error) => outcome.error = Some(error),
+                }
+                restore_removed_media(&pruned);
+                outcome
             });
         }
+    }
+}
+
+fn restore_removed_in(
+    store: &mut dyn Store,
+    removed: &ranki_model::RemovedCards,
+) -> Result<(), StoreError> {
+    store.restore_removed(removed)
+}
+
+fn restore_removed_media(pruned: &[ranki_format::PrunedMedia]) {
+    if let Err(error) = ranki_format::restore_media(pruned) {
+        eprintln!("ranki: media: {error}");
     }
 }
 
@@ -145,7 +156,7 @@ fn move_selection(state: &mut AppState, step: isize, tx: &mut Tx) {
         if state.browse.selection.primary() != Some(id) {
             state.sound.stop();
         }
-        state.browse.selecting = false;
+        state.browse.set_selecting(false);
         state.browse.selection.select(*id);
         let _ = ensure_card_loaded(state, *id);
         tx.scroll_into_view_in("browse-rows", format!("browse-row-{id}"));
@@ -192,7 +203,7 @@ fn rescue_hidden_selection(state: &mut AppState, before: &[Id], selected: Id) {
         return;
     }
     if let Some(id) = nearest_visible(before, &now_visible, selected) {
-        state.browse.selecting = false;
+        state.browse.set_selecting(false);
         state.browse.selection.select(id);
         let _ = ensure_card_loaded(state, id);
     }
@@ -216,7 +227,14 @@ pub(super) fn toggle_group(state: &mut AppState, path: &str, tx: &mut Tx) {
 pub(super) fn select_card(state: &mut AppState, id: Id, tx: &Tx) {
     state.sound.stop();
     let order = visible_cards(state);
-    state.browse.selection.click(id, &order, tx.mods());
+    let mods = tx.mods();
+    if mods.shift {
+        state.browse.selection.extend(id, &order);
+    } else if mods.cmd || mods.ctrl {
+        state.browse.selection.toggle(id);
+    } else {
+        state.browse.selection.select(id);
+    }
     let _ = ensure_card_loaded(state, id);
     if let Some(anchor) = state.browse.selection.primary() {
         let _ = ensure_card_loaded(state, *anchor);
@@ -227,13 +245,13 @@ pub(super) fn tap_card(state: &mut AppState, id: Id, tx: &Tx) {
     let mods = tx.mods();
     let modified = mods.shift || mods.cmd || mods.ctrl;
     if modified || !theme::is_mobile_width(state.width) {
-        state.browse.selecting = false;
-        state.browse.toggled_tap = false;
+        state.browse.set_selecting(false);
+        state.browse.set_toggled_tap(false);
         select_card(state, id, tx);
         return;
     }
-    if state.browse.selecting {
-        state.browse.toggled_tap = true;
+    if state.browse.selecting() {
+        state.browse.set_toggled_tap(true);
         toggle_card(state, id);
         return;
     }
@@ -244,8 +262,8 @@ pub(super) fn tap_card(state: &mut AppState, id: Id, tx: &Tx) {
 
 pub(super) fn long_press_card(state: &mut AppState, id: Id) {
     state.sound.stop();
-    if !state.browse.selecting && state.browse.selection.contains(&id) {
-        state.browse.selecting = true;
+    if !state.browse.selecting() && state.browse.selection.contains(&id) {
+        state.browse.set_selecting(true);
         let _ = ensure_card_loaded(state, id);
         return;
     }
@@ -254,25 +272,19 @@ pub(super) fn long_press_card(state: &mut AppState, id: Id) {
 
 fn toggle_card(state: &mut AppState, id: Id) {
     state.browse.selection.toggle(id);
-    state.browse.selecting = !state.browse.selection.is_empty();
-    let _ = ensure_card_loaded(state, id);
+    state
+        .browse
+        .set_selecting(!state.browse.selection.is_empty());
     if let Some(anchor) = state.browse.selection.primary() {
         let _ = ensure_card_loaded(state, *anchor);
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a card and its note are both named by the row and the menu"
-)]
-pub(super) fn edit_card(
-    state: &mut AppState,
-    id: Id,
-    note_id: Id,
-    tx: &mut Tx,
-) {
-    state.browse.menu = None;
-    add_card::edit_note(state, id, note_id, tx);
+impl AppState {
+    pub(super) fn edit_card(&mut self, card_id: Id, note_id: Id) -> bool {
+        self.browse.menu = None;
+        self.edit_note(card_id, note_id)
+    }
 }
 
 pub(super) fn press_point(state: &AppState, tx: &Tx) -> PointerPress {
@@ -290,23 +302,25 @@ pub(super) fn press_point(state: &AppState, tx: &Tx) -> PointerPress {
 
 pub(super) fn open_card_menu(state: &mut AppState, id: Id, at: PointerPress) {
     if !state.browse.selection.contains(&id) {
-        state.browse.selecting = false;
+        state.browse.set_selecting(false);
         state.browse.selection.select(id);
     }
     open_selection_menu(state, id, at);
 }
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a menu open is its deck, anchor, and button shade"
-)]
-pub(super) fn open_deck_menu(
-    state: &mut AppState,
-    id: Id,
-    at: Option<PointerPress>,
-    lit: bool,
-) {
-    state.browse.menu = None;
-    decks::open_menu(state, id, at, lit);
+impl AppState {
+    pub(super) fn open_deck_menu(&mut self, id: Id, at: Option<PointerPress>) {
+        self.browse.menu = None;
+        self.open_menu(id, at);
+    }
+
+    pub(super) fn open_lit_deck_menu(
+        &mut self,
+        id: Id,
+        at: Option<PointerPress>,
+    ) {
+        self.browse.menu = None;
+        self.open_lit_menu(id, at);
+    }
 }
 
 pub(super) fn open_selection_menu(
@@ -319,8 +333,8 @@ pub(super) fn open_selection_menu(
         return;
     }
     let queues = selection_queues(state, &ids);
-    let unbury = queues.is_some_and(|q| q.buried && !q.due);
-    let unsuspend = queues.is_some_and(|q| q.suspended && !q.other);
+    let unbury = queues.is_some_and(SelectionQueues::unbury);
+    let unsuspend = queues.is_some_and(SelectionQueues::unsuspend);
     let Some(row) = state.browse.rows.get(&id) else {
         return;
     };
@@ -334,42 +348,80 @@ pub(super) fn open_selection_menu(
         id,
         note_id: row.note.id,
         front,
-        unbury,
-        unsuspend,
+        suspend: if unsuspend {
+            SuspendChoice::Unsuspend
+        } else {
+            SuspendChoice::Suspend
+        },
+        bury: if unbury {
+            BuryChoice::Unbury
+        } else {
+            BuryChoice::Bury
+        },
         ids,
         at,
     });
 }
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each flag is an independent queue kind the selection holds"
-)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum UnburyOffer {
+    #[default]
+    None,
+    Offered,
+    DueSeen,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum UnsuspendOffer {
+    #[default]
+    None,
+    Offered,
+    Blocked,
+}
+
 #[derive(Clone, Copy, Default)]
 struct SelectionQueues {
-    buried: bool,
-    due: bool,
-    suspended: bool,
-    other: bool,
+    unbury: UnburyOffer,
+    unsuspend: UnsuspendOffer,
 }
 
 impl SelectionQueues {
     fn mark(&mut self, queue: CardQueue) {
-        self.buried |= is_buried(queue);
-        self.due |= queue.is_due();
-        self.suspended |= queue == CardQueue::Suspended;
-        self.other |= queue != CardQueue::Suspended;
+        if queue.is_due() {
+            self.unbury = UnburyOffer::DueSeen;
+        } else if is_buried(queue) && self.unbury != UnburyOffer::DueSeen {
+            self.unbury = UnburyOffer::Offered;
+        }
+        if queue == CardQueue::Suspended
+            && self.unsuspend != UnsuspendOffer::Blocked
+        {
+            self.unsuspend = UnsuspendOffer::Offered;
+        } else if queue != CardQueue::Suspended {
+            self.unsuspend = UnsuspendOffer::Blocked;
+        }
     }
 
     const fn settled(self) -> bool {
-        self.due
+        matches!(self.unbury, UnburyOffer::DueSeen)
+    }
+
+    const fn unbury(self) -> bool {
+        matches!(self.unbury, UnburyOffer::Offered)
+    }
+
+    const fn unsuspend(self) -> bool {
+        matches!(self.unsuspend, UnsuspendOffer::Offered)
     }
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    reason = "the scan settles inside the cached loop and the chunk loop"
-)]
+fn mark_queue(
+    queues: &mut SelectionQueues,
+    queue: ranki_model::CardQueue,
+) -> bool {
+    queues.mark(queue);
+    queues.settled()
+}
+
 fn selection_queues(state: &AppState, ids: &[Id]) -> Option<SelectionQueues> {
     let mut queues = SelectionQueues::default();
     let mut missing = Vec::new();
@@ -387,11 +439,11 @@ fn selection_queues(state: &AppState, ids: &[Id]) -> Option<SelectionQueues> {
             Ok(loaded) if loaded.len() == chunk.len() => loaded,
             _ => return None,
         };
-        for (card, _) in loaded {
-            queues.mark(card.queue);
-            if queues.settled() {
-                return Some(queues);
-            }
+        if loaded
+            .iter()
+            .any(|(card, _)| mark_queue(&mut queues, card.queue))
+        {
+            return Some(queues);
         }
     }
     Some(queues)
@@ -840,67 +892,105 @@ pub(super) fn set_sort(state: &mut AppState, sort: super::BrowseSort) {
     );
     rebuild_browse_entries(state);
 }
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a tag write names the selection and both tag lists"
-)]
-pub(super) fn edit_tags(
-    state: &mut AppState,
-    ids: &[Id],
-    add: &[String],
-    remove: &[String],
-) {
-    show_tags(state, ids, add, remove);
-    let targets = ids.to_vec();
-    let added = add.to_vec();
-    let removed = remove.to_vec();
-    queue_write(state, move |store| {
-        edit_tags_in(store, &targets, &added, &removed)
-    });
+#[derive(Clone)]
+pub(super) struct TagEdit {
+    ids: Vec<Id>,
+    add: Vec<String>,
+    remove: Vec<String>,
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a tag write names the selection and both tag lists"
-)]
-fn edit_tags_in(
-    store: &mut dyn Store,
-    ids: &[Id],
-    add: &[String],
-    remove: &[String],
-) -> Outcome {
-    let mut outcome = Outcome::default();
-    let mut notes = Vec::new();
-    let mut seen = HashSet::new();
-    let loaded = match load_notes(store, ids) {
-        Ok(loaded) => loaded,
-        Err(error) => return failed(error),
-    };
-    for (_, note) in loaded {
-        if seen.insert(note.id) {
+impl TagEdit {
+    pub(super) const fn new(
+        ids: Vec<Id>,
+        add: Vec<String>,
+        remove: Vec<String>,
+    ) -> Self {
+        Self { ids, add, remove }
+    }
+
+    pub(super) fn apply(self, state: &mut AppState) {
+        self.preview(state);
+        queue_write(state, move |store| self.write(store));
+    }
+
+    fn preview(&self, state: &mut AppState) {
+        let picked = picked(&self.ids);
+        for (_, row) in state
+            .browse
+            .rows
+            .iter_mut()
+            .filter(|(id, _)| picked.contains(*id))
+        {
+            add_missing(&mut row.note.tags, &self.add);
+            row.note.tags.retain(|tag| !has_tag(&self.remove, tag));
+            row.tags = row
+                .note
+                .tags
+                .iter()
+                .filter(|tag| !tag.trim().is_empty())
+                .cloned()
+                .collect();
+        }
+    }
+
+    fn write(&self, store: &mut dyn Store) -> Outcome {
+        let mut outcome = Outcome::default();
+        let mut notes = Vec::new();
+        let mut seen = HashSet::new();
+        let loaded = match load_notes(store, &self.ids) {
+            Ok(loaded) => loaded,
+            Err(error) => return failed(error),
+        };
+        for (_, note) in
+            loaded.into_iter().filter(|(_, note)| seen.insert(note.id))
+        {
             notes.push(note.id);
             outcome.tags.push((note.id, note.tags));
         }
+        match self.apply_store(store, &notes) {
+            Ok(0) => {
+                outcome.tags.clear();
+                outcome.toast =
+                    Some((ToastKind::Warning, String::from("No tags changed")));
+            }
+            Ok(changed) => {
+                outcome.toast = Some(tags_saved_toast(changed));
+            }
+            Err(error) => {
+                outcome.tags.clear();
+                outcome.error = Some(error);
+            }
+        }
+        outcome
     }
-    match store.edit_note_tags(&notes, add, remove) {
-        Ok(0) => {
-            outcome.tags.clear();
-            outcome.toast =
-                Some((ToastKind::Warning, String::from("No tags changed")));
+
+    fn apply_store(
+        &self,
+        store: &mut dyn Store,
+        notes: &[Id],
+    ) -> Result<usize, StoreError> {
+        let mut changed = 0;
+        if !self.remove.is_empty() {
+            changed = changed.max(store.edit_note_tags(
+                notes,
+                &ranki_model::TagEdit::removing(&self.remove),
+            )?);
         }
-        Ok(changed) => {
-            let noun = if changed == 1 { "note" } else { "notes" };
-            outcome.toast = Some((
-                ToastKind::Success,
-                format!("Tags saved on {changed} {noun}"),
-            ));
+        if !self.add.is_empty() {
+            changed = changed.max(store.edit_note_tags(
+                notes,
+                &ranki_model::TagEdit::adding(&self.add),
+            )?);
         }
-        Err(error) => {
-            outcome.tags.clear();
-            outcome.error = Some(error);
-        }
+        Ok(changed)
     }
-    outcome
+}
+fn tags_saved_toast(changed: usize) -> (ToastKind, String) {
+    let noun = if changed == 1 { "note" } else { "notes" };
+    (
+        ToastKind::Success,
+        format!("Tags saved on {changed} {noun}"),
+    )
 }
 
 fn add_missing(tags: &mut Vec<String>, wanted: &[String]) {
@@ -908,38 +998,6 @@ fn add_missing(tags: &mut Vec<String>, wanted: &[String]) {
         if !has_tag(tags, tag) {
             tags.push(tag.clone());
         }
-    }
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a tag write names the selection and both tag lists"
-)]
-fn show_tags(
-    state: &mut AppState,
-    ids: &[Id],
-    add: &[String],
-    remove: &[String],
-) {
-    let picked = picked(ids);
-    for (id, row) in &mut state.browse.rows {
-        if !picked.contains(id) {
-            continue;
-        }
-        add_missing(&mut row.note.tags, add);
-        row.note.tags.retain(|tag| !has_tag(remove, tag));
-        row.tags = row
-            .note
-            .tags
-            .iter()
-            .filter(|tag| !tag.trim().is_empty())
-            .cloned()
-            .collect();
-        row.leech = row
-            .note
-            .tags
-            .iter()
-            .any(|tag| tag.trim().eq_ignore_ascii_case(LEECH_TAG));
     }
 }
 
@@ -1029,7 +1087,7 @@ fn show_removed(state: &mut AppState, ids: &[Id]) {
         .retain(|hit| !picked.contains(&hit.card_id));
     state.browse.rows.retain(|id, _| !picked.contains(id));
     state.browse.selection.clear();
-    state.browse.selecting = false;
+    state.browse.set_selecting(false);
     state.browse.menu = None;
     rebuild_browse_entries(state);
 }
@@ -1049,76 +1107,35 @@ where
     study
 }
 
-pub(super) fn finish_write(state: &mut AppState, outcome: Outcome) {
-    let Outcome {
-        cards,
-        restored,
-        notes,
-        before,
-        tags,
-        removed: removed_set,
-        pruned,
-        reshaped,
-        log,
-        select_deck,
-        select_model,
-        model_from,
-        study: _,
-        saved,
-        saved_draft,
-        reschedule,
-        undo_back,
-        grade_failed,
-        undo_landed,
-        error: failure,
-        failed,
-        after: _,
-        retry,
-        toast,
-    } = outcome;
-    let session = review::forget_cards(state, &cards, removed_set.is_some());
-    review::restore_cards(state, &restored);
-    review::reload_stage_for(state, &notes);
-    if reshaped {
-        state.browse.undo = None;
-    } else if let Some(removed) = removed_set {
-        state.browse.undo = Some(UndoEntry::Removed {
-            removed,
-            session,
-            pruned,
-        });
-    } else if !tags.is_empty() {
-        state.browse.undo = Some(UndoEntry::Tags { before: tags });
-    } else if !before.is_empty() {
-        state.browse.undo = Some(UndoEntry::Cards { before, session });
+pub(super) fn finish_write(state: &mut AppState, mut outcome: Outcome) {
+    let session =
+        review::forget_cards(state, &outcome.cards, outcome.removed.is_some());
+    review::restore_cards(state, &outcome.restored);
+    review::reload_stage_for(state, &outcome.notes);
+    finish_grade_log(state, outcome.log);
+    let save_failed = outcome.error.is_some()
+        || matches!(outcome.toast, Some((ToastKind::Error, _)));
+    apply_select_targets(state, &outcome);
+    apply_reschedule(state, &outcome, save_failed);
+    apply_saved_draft(state, &outcome, save_failed);
+    if let Some(failed) = &outcome.grade_failed {
+        review::reconcile_failed_grade(state, failed);
     }
-    if let Some((failed_before, failed_session)) = retry {
-        state.browse.undo = Some(UndoEntry::Cards {
-            before: failed_before,
-            session: failed_session,
-        });
+    if outcome.undo_landed {
+        state.review.set_undo_in_flight(false);
     }
-    finish_grade_log(state, log);
-    let save_failed =
-        failure.is_some() || matches!(toast, Some((ToastKind::Error, _)));
-    apply_report(
-        state,
-        select_deck,
-        select_model,
-        model_from.as_ref(),
-        saved,
-        saved_draft.as_ref(),
-        reschedule,
-        undo_back,
-        grade_failed.as_ref(),
-        undo_landed,
-        save_failed,
-    );
-    if let Some(error) = failure {
+    if let Some(back) = outcome.undo_back.take() {
+        give_back_undo(state, back);
+    }
+    apply_browse_undo(state, &mut outcome, session);
+    let save_error = outcome.error.take();
+    let failed = outcome.failed;
+    let toast = outcome.toast.take();
+    if let Some(message) = save_error {
         state.toast(
             ToastKind::Error,
             format!(
-                "Could not {}: {error}",
+                "Could not {}: {message}",
                 failed.unwrap_or("save the change")
             ),
         );
@@ -1126,6 +1143,37 @@ pub(super) fn finish_write(state: &mut AppState, outcome: Outcome) {
     }
     if let Some((kind, text)) = toast {
         state.toast(kind, text);
+    }
+}
+
+fn apply_browse_undo(
+    state: &mut AppState,
+    outcome: &mut Outcome,
+    session: Vec<Card>,
+) {
+    if outcome.reshaped {
+        state.browse.undo = None;
+    } else if let Some(removed) = outcome.removed.take() {
+        state.browse.undo = Some(UndoEntry::Removed {
+            removed,
+            session,
+            pruned: take(&mut outcome.pruned),
+        });
+    } else if !outcome.tags.is_empty() {
+        state.browse.undo = Some(UndoEntry::Tags {
+            before: take(&mut outcome.tags),
+        });
+    } else if !outcome.before.is_empty() {
+        state.browse.undo = Some(UndoEntry::Cards {
+            before: take(&mut outcome.before),
+            session,
+        });
+    }
+    if let Some((failed_before, failed_session)) = outcome.retry.take() {
+        state.browse.undo = Some(UndoEntry::Cards {
+            before: failed_before,
+            session: failed_session,
+        });
     }
 }
 
@@ -1245,27 +1293,6 @@ fn restore_card(
     store.update_card(&card, now_secs())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "an undo needs the rows, the session, and the trashed media"
-)]
-fn restore_removed(
-    store: &mut dyn Store,
-    removed: &RemovedCards,
-    session: Vec<Card>,
-    pruned: &[ranki_format::PrunedMedia],
-) -> Outcome {
-    let mut outcome = Outcome::default();
-    match store.restore_removed(removed) {
-        Ok(()) => outcome.restored = session,
-        Err(error) => outcome.error = Some(error),
-    }
-    if let Err(error) = ranki_format::restore_media(pruned) {
-        eprintln!("ranki: media: {error}");
-    }
-    outcome
-}
-
 fn restore_tags(
     store: &mut dyn Store,
     before: &[(Id, Vec<String>)],
@@ -1306,9 +1333,7 @@ fn restore_tags(
         }
     }
     for group in groups {
-        if let Err(error) =
-            store.edit_note_tags(&group.notes, &group.add, &group.remove)
-        {
+        if let Err(error) = apply_group_tags(store, &group) {
             outcome.error = Some(error);
             return outcome;
         }
@@ -1326,6 +1351,30 @@ impl TagChange {
     const fn is_empty(&self) -> bool {
         self.add.is_empty() && self.remove.is_empty()
     }
+
+    fn apply(&self, store: &mut dyn Store) -> Result<usize, StoreError> {
+        let mut changed = 0;
+        if !self.remove.is_empty() {
+            changed = changed.max(store.edit_note_tags(
+                &self.notes,
+                &ranki_model::TagEdit::removing(&self.remove),
+            )?);
+        }
+        if !self.add.is_empty() {
+            changed = changed.max(store.edit_note_tags(
+                &self.notes,
+                &ranki_model::TagEdit::adding(&self.add),
+            )?);
+        }
+        Ok(changed)
+    }
+}
+
+fn apply_group_tags(
+    store: &mut dyn Store,
+    group: &TagChange,
+) -> Result<usize, StoreError> {
+    group.apply(store)
 }
 
 fn has_tag(tags: &[String], wanted: &str) -> bool {
@@ -1374,32 +1423,15 @@ fn finish_grade_log(state: &mut AppState, log: Option<(Id, Id)>) {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    clippy::fn_params_excessive_bools,
-    reason = "one report carries each fixup it owes the window"
-)]
-fn apply_report(
-    state: &mut AppState,
-    select_deck: Option<Id>,
-    select_model: Option<Id>,
-    model_from: Option<&NoteModel>,
-    saved: Option<Id>,
-    saved_draft: Option<&add_card::SavedDraft>,
-    reschedule: Option<Id>,
-    undo_back: Option<UndoBack>,
-    grade_failed: Option<&FailedGrade>,
-    undo_landed: bool,
-    save_failed: bool,
-) {
+fn apply_select_targets(state: &mut AppState, outcome: &Outcome) {
     if state.view != View::Review
-        && let Some(id) = select_deck
+        && let Some(id) = outcome.select_deck
     {
         state.selected = Some(id);
         state.add.deck_id = Some(id);
     }
-    if let Some(id) = select_model
-        && model_from
+    if let Some(id) = outcome.select_model
+        && outcome.model_from.as_ref()
             == state
                 .note_types
                 .draft
@@ -1409,30 +1441,36 @@ fn apply_report(
     {
         state.note_types.selection.select(id);
     }
-    if !save_failed && let Some(deck) = reschedule {
+}
+
+fn apply_reschedule(
+    state: &mut AppState,
+    outcome: &Outcome,
+    save_failed: bool,
+) {
+    if !save_failed && let Some(deck) = outcome.reschedule {
         state.confirmation = Some(Confirmation::RescheduleDeck { deck });
     }
-    if let Some(note_id) = saved {
-        let untouched = match saved_draft {
-            Some(snapshot) => state.add.matches_snapshot(snapshot),
-            None => state.add.editing_note() == Some(note_id),
-        };
-        match (save_failed, untouched) {
-            (true, _) if state.add.editing_note() == Some(note_id) => {
-                state.view = View::AddCard;
-            }
-            (false, true) => add_card::reset_draft(state),
-            (true, _) | (false, false) => {}
+}
+
+fn apply_saved_draft(
+    state: &mut AppState,
+    outcome: &Outcome,
+    save_failed: bool,
+) {
+    let Some(note_id) = outcome.saved else {
+        return;
+    };
+    let untouched = match outcome.saved_draft.as_ref() {
+        Some(snapshot) => state.add.matches_snapshot(snapshot),
+        None => state.add.editing_note() == Some(note_id),
+    };
+    match (save_failed, untouched) {
+        (true, _) if state.add.editing_note() == Some(note_id) => {
+            state.view = View::AddCard;
         }
-    }
-    if let Some(failed) = grade_failed {
-        review::reconcile_failed_grade(state, failed);
-    }
-    if undo_landed {
-        state.review.undo_in_flight = false;
-    }
-    if let Some(back) = undo_back {
-        give_back_undo(state, back);
+        (false, true) => add_card::reset_draft(state),
+        (true, _) | (false, false) => {}
     }
 }
 
@@ -1444,7 +1482,7 @@ fn give_back_undo(state: &mut AppState, back: UndoBack) {
     if generation != state.review.generation {
         return;
     }
-    state.review.undo_in_flight = false;
+    state.review.set_undo_in_flight(false);
     match back {
         UndoBack::Grade {
             card,

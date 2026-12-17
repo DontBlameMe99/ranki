@@ -13,25 +13,36 @@ use crate::theme::{
     Bordered, MOBILE_NAV_HEIGHT, Palette, Style, alpha, text_style,
 };
 
-use super::badge::icon_button;
+use super::badge::IconButton;
 use super::tone::Tone;
 
-#[must_use]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "popup shell needs colors, key, and anchor geometry"
-)]
-pub fn popup(
-    colors: Palette,
-    key: impl Into<String>,
+const DEFAULT_WIDTH: f32 = 480.0;
+const DEFAULT_HEIGHT: f32 = 368.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PopupPlacement {
     x: f32,
     y: f32,
     width: f32,
+}
+
+impl PopupPlacement {
+    #[must_use]
+    pub const fn new(x: f32, y: f32, width: f32) -> Self {
+        Self { x, y, width }
+    }
+}
+
+#[must_use]
+pub fn popup(
+    colors: Palette,
+    key: impl Into<String>,
+    placement: PopupPlacement,
 ) -> El {
     col()
         .key(key)
-        .absolute(x, y)
-        .w(width)
+        .absolute(placement.x, placement.y)
+        .w(placement.width)
         .rim(colors.surface1)
         .fill(colors.mantle)
 }
@@ -84,16 +95,10 @@ pub fn modal_scrim(key: impl Into<String>, colors: Palette) -> El {
         .fill(alpha(colors.crust, 0.7))
 }
 
-#[must_use]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a modal header is its style, title, close visibility, and handler"
-)]
-pub(crate) fn modal_header<S: 'static>(
+fn modal_header(
     style: Style,
     title: impl Into<String>,
-    show_close: bool,
-    close: impl Fn(&mut S) + 'static,
+    close_control: Option<El>,
 ) -> El {
     let colors = style.colors;
     let heading = title.into();
@@ -111,18 +116,24 @@ pub(crate) fn modal_header<S: 'static>(
                 .font(text_style(20.0, 700.0))
                 .color(colors.text),
         );
-    if show_close {
-        header = header.child(
-            icon_button::<S>(style, Tone::Ghost, &icons::X, "Close")
-                .key("modal-close")
-                .on_press(close),
-        );
+    if let Some(control) = close_control {
+        header = header.child(control);
     }
     header
 }
 
+fn modal_close<S: 'static>(
+    style: Style,
+    handler: impl Fn(&mut S) + Clone + 'static,
+) -> El {
+    IconButton::new(style, Tone::Ghost, &icons::X)
+        .build::<S>("Close")
+        .key("modal-close")
+        .on_press(handler)
+}
+
 type KeyPreview<S> = Box<dyn Fn(&mut S, &KeyEvent, &mut Tx) -> bool>;
-type Close<S> = Box<dyn Fn(&mut S)>;
+type Close<S> = Arc<dyn Fn(&mut S)>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PanelForm {
@@ -130,21 +141,48 @@ enum PanelForm {
     Sheet,
 }
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "fit sizing and the close button are independent modal choices"
-)]
+impl PanelForm {
+    const fn layer_margin(self) -> f32 {
+        match self {
+            Self::Card => 16.0,
+            Self::Sheet => 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum PanelHeight {
+    Fixed(f32),
+    Fit,
+}
+
+impl PanelHeight {
+    fn viewport(self, key: &str, body: El) -> El {
+        let mut viewport = col()
+            .key(format!("{key}-scroll"))
+            .w_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .shrink()
+            .gap_by(Space::BLOCK)
+            .scroll(ScrollSpec::default());
+        if matches!(self, Self::Fixed(_)) {
+            viewport = viewport.grow(1.0);
+        }
+        viewport.child(body)
+    }
+}
+
 pub struct Modal<S: 'static> {
     key: String,
     title: String,
     width: f32,
-    height: f32,
+    height: PanelHeight,
     body: El,
     footer: Option<El>,
     error: Option<String>,
     preview: Option<KeyPreview<S>>,
     inset: Space,
-    fit: bool,
     show_close: bool,
     form: PanelForm,
     close: Close<S>,
@@ -152,33 +190,38 @@ pub struct Modal<S: 'static> {
 
 impl<S: 'static> Modal<S> {
     #[must_use]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "a modal is its key, title, size, body, and close handler"
-    )]
     pub fn new(
         key: impl Into<String>,
         title: impl Into<String>,
-        width: f32,
-        height: f32,
-        body: El,
         close: impl Fn(&mut S) + 'static,
     ) -> Self {
         Self {
             key: key.into(),
             title: title.into(),
-            width,
-            height,
-            body,
+            width: DEFAULT_WIDTH,
+            height: PanelHeight::Fixed(DEFAULT_HEIGHT),
+            body: col(),
             footer: None,
             error: None,
             preview: None,
             inset: Space::NONE,
-            fit: false,
             show_close: true,
             form: PanelForm::Card,
-            close: Box::new(close),
+            close: Arc::new(close),
         }
+    }
+
+    #[must_use]
+    pub const fn size(mut self, width: f32, height: f32) -> Self {
+        self.width = width;
+        self.height = PanelHeight::Fixed(height);
+        self
+    }
+
+    #[must_use]
+    pub fn body(mut self, body: El) -> Self {
+        self.body = body;
+        self
     }
 
     #[must_use]
@@ -207,6 +250,7 @@ impl<S: 'static> Modal<S> {
         self.inset = inset;
         self
     }
+
     #[must_use]
     pub fn inset_if_mobile(mut self, mobile: bool) -> Self {
         if mobile {
@@ -217,7 +261,7 @@ impl<S: 'static> Modal<S> {
 
     #[must_use]
     pub const fn fit(mut self) -> Self {
-        self.fit = true;
+        self.height = PanelHeight::Fit;
         self
     }
 
@@ -237,127 +281,129 @@ impl<S: 'static> Modal<S> {
         self
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "a modal build is its style, kit theme, and output layer"
-    )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the dialog assembly is one linear sequence, as in the deck picker"
-    )]
-    pub fn build(
-        self,
-        style: Style,
-        kit_theme: &kit::Kit,
-        layer: &mut Vec<El>,
-    ) {
+    #[must_use]
+    pub fn build(self, style: Style, kit_theme: &kit::Kit) -> Vec<El> {
         let colors = style.colors;
-        let dismiss = Arc::new(self.close);
-        let sheet = self.form == PanelForm::Sheet;
-        let layer_margin = if sheet { 0.0 } else { 16.0 };
-        let wrapped = modal_scroll(&self.key, self.fit, self.body, kit_theme);
-        let key_preview = self.preview;
-        let scroll = match key_preview {
-            Some(hook) => wrapped.on_key_preview(hook),
-            None => wrapped,
+        let Self {
+            key,
+            title,
+            width,
+            height,
+            body,
+            footer,
+            error,
+            preview,
+            inset,
+            show_close,
+            form,
+            close,
+        } = self;
+        let layer_margin = form.layer_margin();
+        let viewport = height.viewport(&key, body);
+        let previewed = match preview {
+            Some(hook) => viewport.on_key_preview(hook),
+            None => viewport,
         };
-        let error_line = self.error.map(|words| {
-            text(words).font(text_style(13.0, 400.0)).color(colors.red)
-        });
-        let mut tail = Vec::new();
-        if let Some(line) = error_line {
-            tail.push(line);
-        }
-        if let Some(foot) = self.footer {
-            tail.push(foot);
-        }
-        let on_close = {
-            let again = Arc::clone(&dismiss);
-            move |state: &mut S| again(state)
-        };
-        let sheet_close = {
-            let again = Arc::clone(&dismiss);
-            move |state: &mut S| again(state)
-        };
-        let mut dialog = kit::Dialog::new(self.key.clone(), self.title.clone())
+        let scrolled = ScrollBar::scroll_bar(previewed, kit_theme);
+        let tail = modal_tail(error, footer, colors);
+        let dismiss = close_handler(close);
+        let mut dialog = kit::Dialog::new(key, title.clone())
             .open(true)
             .preserve_focus_on_body_press(false)
-            .width(self.width)
-            .layer_margin(layer_margin)
-            .on_close(on_close);
-        dialog = if self.fit {
-            dialog.fit()
-        } else {
-            dialog.height(self.height)
+            .width(width)
+            .layer_margin(layer_margin);
+        dialog = match height {
+            PanelHeight::Fit => dialog.fit(),
+            PanelHeight::Fixed(panel_height) => dialog.height(panel_height),
         };
-        let header = modal_header::<S>(
-            style,
-            self.title.clone(),
-            self.show_close,
-            sheet_close,
-        );
-        let mut sheet_children = vec![header, scroll.clone()];
-        sheet_children.extend(tail.iter().cloned());
-        let sheet_body = col()
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .pad(Space::RELATED)
-            .gap_by(Space::INLINE)
-            .children(sheet_children);
-        let mut card_items = vec![scroll];
-        if !tail.is_empty() {
-            let tailwrap = col()
-                .gap_by(Space::GROUP)
-                .children(tail)
-                .margin_t(Space::SECTION);
-            card_items.push(tailwrap);
-        }
-        let card_body =
-            col().w_full().grow(1.0).min_h(0.0).children(card_items);
-        dialog = if sheet {
-            dialog.header(false).child(sheet_body)
-        } else {
-            dialog
-                .close_button(self.show_close)
+        dialog = match form {
+            PanelForm::Sheet => {
+                let close =
+                    show_close.then(|| modal_close(style, dismiss.clone()));
+                let header = modal_header(style, title, close);
+                dialog
+                    .on_close(dismiss)
+                    .header(false)
+                    .child(sheet_body(header, scrolled, tail))
+            }
+            PanelForm::Card => dialog
+                .on_close(dismiss)
+                .close_button(show_close)
                 .body_padded(true)
-                .child(card_body)
+                .child(card_body(scrolled, tail)),
         };
         let mut built = Vec::new();
         dialog.build(kit_theme, &mut built);
-        let bottom_pad = if self.inset == Space::NONE {
-            0.0
-        } else {
-            layer_margin + self.inset.px()
-        };
-        let adjusted = match (built.pop(), bottom_pad) {
-            (Some(c), pad) if pad > 0.0 => Some(c.pb(pad)),
-            (only, _) => only,
-        };
-        if let Some(container) = adjusted {
-            built.push(container);
-        }
-        layer.extend(built);
+        apply_bottom_pad(built, inset, layer_margin)
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a modal scroll viewport is its key, fit, body, and kit theme"
-)]
-fn modal_scroll(key: &str, fit: bool, body: El, kit_theme: &kit::Kit) -> El {
-    let mut viewport = col()
-        .key(format!("{key}-scroll"))
-        .w_full()
-        .min_w(0.0)
-        .min_h(0.0)
-        .shrink()
-        .gap_by(Space::BLOCK)
-        .scroll(ScrollSpec::default());
-    if !fit {
-        viewport = viewport.grow(1.0);
+fn apply_bottom_pad(
+    mut built: Vec<El>,
+    inset: Space,
+    layer_margin: f32,
+) -> Vec<El> {
+    let Some(container) = built.pop() else {
+        return built;
+    };
+    let padding = if inset == Space::NONE {
+        0.0
+    } else {
+        layer_margin + inset.px()
+    };
+    let padded = if padding > 0.0 {
+        container.pb(padding)
+    } else {
+        container
+    };
+    built.push(padded);
+    built
+}
+
+fn close_handler<S: 'static>(
+    handler: Close<S>,
+) -> impl Fn(&mut S) + Clone + 'static {
+    move |state: &mut S| handler(state)
+}
+
+fn modal_tail(
+    error: Option<String>,
+    footer: Option<El>,
+    colors: Palette,
+) -> Vec<El> {
+    let mut tail = Vec::new();
+    if let Some(words) = error {
+        tail.push(text(words).font(text_style(13.0, 400.0)).color(colors.red));
     }
-    ScrollBar::scroll_bar(viewport.child(body), kit_theme)
+    if let Some(foot) = footer {
+        tail.push(foot);
+    }
+    tail
+}
+
+fn sheet_body(header: El, scroll: El, tail: Vec<El>) -> El {
+    col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .pad(Space::RELATED)
+        .gap_by(Space::INLINE)
+        .child(header)
+        .child(scroll)
+        .children(tail)
+}
+
+fn card_body(scroll: El, tail: Vec<El>) -> El {
+    let mut items = vec![scroll];
+    if !tail.is_empty() {
+        items.push(
+            col()
+                .gap_by(Space::GROUP)
+                .children(tail)
+                .margin_t(Space::SECTION),
+        );
+    }
+    col().w_full().grow(1.0).min_h(0.0).children(items)
 }
 
 #[must_use]
@@ -369,30 +415,32 @@ pub fn modal_actions(actions: Vec<El>) -> El {
         .children(actions)
 }
 
-#[must_use]
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "only dialog keys are consumed; every other key continues"
-)]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a dialog key preview is its state, event, and two handlers"
-)]
-pub fn escape_enter<S: 'static>(
-    state: &mut S,
-    event: &KeyEvent,
-    escape: impl FnOnce(&mut S),
-    enter: impl FnOnce(&mut S),
-) -> bool {
-    match event.key {
-        Key::Escape => {
+pub struct DialogKeys<E, N> {
+    escape: E,
+    enter: N,
+}
+
+impl<E, N> DialogKeys<E, N> {
+    #[must_use]
+    pub const fn new(escape: E, enter: N) -> Self {
+        Self { escape, enter }
+    }
+
+    #[must_use]
+    pub fn handle<S>(self, state: &mut S, event: &KeyEvent) -> bool
+    where
+        E: FnOnce(&mut S),
+        N: FnOnce(&mut S),
+    {
+        let Self { escape, enter } = self;
+        if event.key == Key::Escape {
             escape(state);
             true
-        }
-        Key::Enter => {
+        } else if event.key == Key::Enter {
             enter(state);
             true
+        } else {
+            false
         }
-        _ => false,
     }
 }

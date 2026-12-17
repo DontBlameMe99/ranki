@@ -35,22 +35,16 @@ pub enum PackageKind {
     Unknown,
 }
 
-#[expect(
-    clippy::type_complexity,
-    reason = "one opened package is its archive, entry names, version, and collection entry"
-)]
+pub(super) struct OpenedPackage {
+    pub(super) archive: ZipArchive<File>,
+    pub(super) names: BTreeSet<String>,
+    pub(super) version: PackageVersion,
+}
+
 pub(super) fn open_package(
     package: &Path,
     malformed: &str,
-) -> Result<
-    (
-        ZipArchive<File>,
-        BTreeSet<String>,
-        PackageVersion,
-        &'static str,
-    ),
-    FormatError,
-> {
+) -> Result<OpenedPackage, FormatError> {
     let file = File::open(package).map_err(io_error(format!(
         "cannot open package {}",
         package.display()
@@ -65,11 +59,15 @@ pub(super) fn open_package(
             "package is missing {collection_name}"
         )));
     }
-    Ok((archive, names, version, collection_name))
+    Ok(OpenedPackage {
+        archive,
+        names,
+        version,
+    })
 }
 pub fn detect_package_kind(package: &Path) -> Result<PackageKind, FormatError> {
-    let (_, names, _, _) = open_package(package, "malformed package")?;
-    kind_from_names(&names)
+    let opened = open_package(package, "malformed package")?;
+    kind_from_names(&opened.names)
 }
 
 fn kind_from_names(
@@ -111,20 +109,19 @@ pub fn read_apkg(
     scratch_dir: &Path,
     with_media: bool,
 ) -> Result<ApkgPackage, FormatError> {
-    let (mut archive, names, version, collection_name) =
-        open_package(package, "malformed apkg package")?;
+    let OpenedPackage {
+        mut archive,
+        names,
+        version,
+    } = open_package(package, "malformed apkg package")?;
     let media = if with_media {
         read_media_entries(&mut archive, &names, version)?
     } else {
         Vec::new()
     };
     let kind = kind_from_names(&names)?;
-    let (scratch, collection) = write_temp_collection(
-        &mut archive,
-        collection_name,
-        version.zstd(),
-        scratch_dir,
-    )?;
+    let (scratch, collection) =
+        write_temp_collection(&mut archive, version, scratch_dir)?;
 
     Ok(ApkgPackage {
         _scratch: scratch,
@@ -134,10 +131,6 @@ pub fn read_apkg(
     })
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    reason = "protobuf field handling is clearer inline"
-)]
 pub(super) fn read_version(
     archive: &mut ZipArchive<File>,
     names: &BTreeSet<String>,
@@ -152,44 +145,63 @@ pub(super) fn read_version(
         });
     }
     let bytes = read_bytes(archive, "meta")?;
+    parse_meta_version(&bytes)?
+        .ok_or_else(|| FormatError::new("package meta has no version"))
+}
 
+fn parse_meta_version(
+    bytes: &[u8],
+) -> Result<Option<PackageVersion>, FormatError> {
     let mut offset = 0;
     let mut version = None;
     while offset < bytes.len() {
-        let tag = read_varint(&bytes, &mut offset).ok_or_else(invalid_meta)?;
+        let tag = read_varint(bytes, &mut offset).ok_or_else(invalid_meta)?;
         let field = tag >> 3;
         match tag & 0x07 {
             0 => {
-                let value = read_varint(&bytes, &mut offset)
-                    .ok_or_else(invalid_meta)?;
-                if field == 1 {
-                    version = Some(
-                        PackageVersion::from_byte(value).ok_or_else(|| {
-                            FormatError::new(format!(
-                                "unsupported package version: {value}"
-                            ))
-                        })?,
-                    );
-                }
+                let value =
+                    read_varint(bytes, &mut offset).ok_or_else(invalid_meta)?;
+                read_meta_scalar(field, value, &mut version)?;
             }
-            1 => offset = offset.checked_add(8).ok_or_else(invalid_meta)?,
+            1 => offset = advance_meta(bytes, offset, 8)?,
             2 => {
-                let length = read_varint(&bytes, &mut offset)
-                    .ok_or_else(invalid_meta)?;
-                offset = offset
-                    .checked_add(
-                        usize::try_from(length).map_err(|_| invalid_meta())?,
-                    )
-                    .ok_or_else(invalid_meta)?;
-                if offset > bytes.len() {
-                    return Err(invalid_meta());
-                }
+                let raw_length =
+                    read_varint(bytes, &mut offset).ok_or_else(invalid_meta)?;
+                let length =
+                    usize::try_from(raw_length).map_err(|_| invalid_meta())?;
+                offset = advance_meta(bytes, offset, length)?;
             }
-            5 => offset = offset.checked_add(4).ok_or_else(invalid_meta)?,
+            5 => offset = advance_meta(bytes, offset, 4)?,
             _ => return Err(invalid_meta()),
         }
     }
-    version.ok_or_else(|| FormatError::new("package meta has no version"))
+    Ok(version)
+}
+
+fn read_meta_scalar(
+    field: u64,
+    value: u64,
+    version: &mut Option<PackageVersion>,
+) -> Result<(), FormatError> {
+    if field == 1 {
+        let parsed = PackageVersion::from_byte(value).ok_or_else(|| {
+            FormatError::new(format!("unsupported package version: {value}"))
+        })?;
+        *version = Some(parsed);
+    }
+    Ok(())
+}
+
+fn advance_meta(
+    bytes: &[u8],
+    offset: usize,
+    count: usize,
+) -> Result<usize, FormatError> {
+    let end = offset.checked_add(count).ok_or_else(invalid_meta)?;
+    if end > bytes.len() {
+        return Err(invalid_meta());
+    }
+    Ok(end)
 }
 
 pub(super) fn invalid_meta() -> FormatError {
@@ -241,16 +253,13 @@ pub(super) fn read_bytes(
     Ok(bytes)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "archive, entry, compression and scratch directory are the inputs"
-)]
 pub(super) fn write_temp_collection(
     archive: &mut ZipArchive<File>,
-    name: &str,
-    compressed: bool,
+    version: PackageVersion,
     scratch_dir: &Path,
 ) -> Result<(TempDir, PathBuf), FormatError> {
+    let name = version.collection_name();
+    let compressed = version.zstd();
     let directory = Builder::new()
         .prefix(".ranki-import-")
         .tempdir_in(scratch_dir)

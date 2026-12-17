@@ -30,195 +30,214 @@ const ROW_HEIGHT: f32 = 30.0;
 const GAP: Space = Space::INLINE;
 const WEEKDAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a picker is its state, palette, today and form factor"
-)]
-pub(super) fn calendar(
-    ui: &State,
-    colors: Palette,
-    today: i64,
-    mobile: bool,
-) -> El {
-    let row_height = if mobile {
-        MOBILE_TOUCH_TARGET
-    } else {
-        ROW_HEIGHT
-    };
-    let month = month_of(ui.month);
-    let week_gap = if mobile { Space::NONE } else { GAP };
-    let mut weeks = col().w_full().gap_by(week_gap);
-    let mut day = month.first.saturating_sub(month.lead);
-    for _ in 0..6 {
-        let mut week = row().w_full().gap_by(GAP);
-        for _ in 0..7 {
-            week = week
-                .child(day_cell(ui, colors, today, &month, day, row_height));
-            day = day.saturating_add(1);
+pub(super) struct ExamCalendar<'a> {
+    pub(super) ui: &'a State,
+    pub(super) colors: Palette,
+    pub(super) today: i64,
+    pub(super) mobile: bool,
+}
+
+impl ExamCalendar<'_> {
+    pub(super) fn build(self) -> El {
+        let mobile = self.mobile;
+        let colors = self.colors;
+        let month = month_of(self.ui.month);
+        let week_gap = if mobile { Space::NONE } else { GAP };
+        let days = (0..42)
+            .map(|offset| {
+                month
+                    .first
+                    .saturating_sub(month.lead)
+                    .saturating_add(offset)
+            })
+            .collect::<Vec<_>>();
+        let mut weeks = col().w_full().gap_by(week_gap);
+        for week in days.chunks(7) {
+            weeks = weeks.child(self.week_row(&month, week));
         }
-        weeks = weeks.child(week);
-    }
-    let mut names = row().w_full().items_center().gap_by(GAP);
-    for name in WEEKDAYS {
-        names = names.child(
-            el().grow(1.0).items_center().justify_center().child(
-                text(name)
-                    .font(TextStyle::new(11.0, 500.0))
-                    .color(colors.overlay),
-            ),
-        );
-    }
-    let mut picker = col()
-        .key("exam-calendar")
-        .role("group")
-        .label("Exam date")
-        .w_full()
-        .gap_by(Space::INLINE)
-        .rounded(Rounding::Control)
-        .fill(colors.surface0);
-    picker = if mobile {
-        picker
-            .pad_t(Space::INLINE)
-            .pad_b(Space::INLINE)
-            .pad_x(Space::RELATED)
-    } else {
-        picker.pad(Space::RELATED)
-    };
-    picker = picker
-        .child(month_header(colors, &month, mobile))
-        .child(names)
-        .child(weeks);
-    picker = picker.child(
-        text(date_label(ui.date))
-            .font(TextStyle::new(13.0, 600.0))
-            .color(colors.text)
-            .margin_t(Space::INLINE),
-    );
-    picker
-}
-
-fn month_header(colors: Palette, month: &Month, mobile: bool) -> El {
-    let label = if month.label.is_empty() {
-        String::from("Choose a date")
-    } else {
-        month.label.clone()
-    };
-    row()
-        .w_full()
-        .items_center()
-        .gap_by(GAP)
-        .child(
-            text(label)
-                .font(TextStyle::new(14.0, 700.0))
+        let mut names = row().w_full().items_center().gap_by(GAP);
+        for name in WEEKDAYS {
+            names = names.child(
+                el().grow(1.0).items_center().justify_center().child(
+                    text(name)
+                        .font(TextStyle::new(11.0, 500.0))
+                        .color(colors.overlay),
+                ),
+            );
+        }
+        let mut picker = col()
+            .key("exam-calendar")
+            .role("group")
+            .label("Exam date")
+            .w_full()
+            .gap_by(Space::INLINE)
+            .rounded(Rounding::Control)
+            .fill(colors.surface0);
+        picker = if mobile {
+            picker
+                .pad_t(Space::INLINE)
+                .pad_b(Space::INLINE)
+                .pad_x(Space::RELATED)
+        } else {
+            picker.pad(Space::RELATED)
+        };
+        picker = picker
+            .child(self.month_header(&month))
+            .child(names)
+            .child(weeks);
+        picker = picker.child(
+            text(date_label(self.ui.date))
+                .font(TextStyle::new(13.0, 600.0))
                 .color(colors.text)
-                .grow(1.0)
-                .min_w(0.0),
-        )
-        .child(step_button(
-            colors,
-            "exam-month-prev",
-            &icons::DECK_CHEVRON_LEFT,
-            -1,
-            "Previous month",
-            mobile,
-        ))
-        .child(step_button(
-            colors,
-            "exam-month-next",
-            &icons::DECK_CHEVRON_RIGHT,
-            1,
-            "Next month",
-            mobile,
-        ))
-}
+                .margin_t(Space::INLINE),
+        );
+        picker
+    }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a step button is its colors, key, glyph, direction and label"
-)]
-fn step_button(
-    colors: Palette,
-    key: &'static str,
-    glyph: &'static Icon,
-    step: i32,
-    label: &'static str,
-    mobile: bool,
-) -> El {
-    let (width, height) = if mobile {
-        (MOBILE_TOUCH_TARGET, MOBILE_TOUCH_TARGET)
-    } else {
-        (28.0, ROW_HEIGHT)
-    };
-    row()
-        .key(key)
-        .w(width)
-        .h(height)
-        .items_center()
-        .justify_center()
-        .rounded(Rounding::Chip)
-        .hover_fill(colors.surface1)
-        .cursor(Cursor::Pointer)
-        .role("button")
-        .label(label)
-        .tip(label)
-        .child(components::icon(glyph, 14.0, colors.subtext))
-        .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
-            shift_month(state, step);
-        })
-}
+    fn month_header(&self, month: &Month) -> El {
+        let colors = self.colors;
+        let label = if month.label.is_empty() {
+            String::from("Choose a date")
+        } else {
+            month.label.clone()
+        };
+        row()
+            .w_full()
+            .items_center()
+            .gap_by(GAP)
+            .child(
+                text(label)
+                    .font(TextStyle::new(14.0, 700.0))
+                    .color(colors.text)
+                    .grow(1.0)
+                    .min_w(0.0),
+            )
+            .child(self.step(MonthStep::Previous))
+            .child(self.step(MonthStep::Next))
+    }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a cell takes the picker, the month it belongs to and the day"
-)]
-fn day_cell(
-    ui: &State,
-    colors: Palette,
-    today: i64,
-    month: &Month,
-    day: i64,
-    row_height: f32,
-) -> El {
-    let in_month =
-        day >= month.first && day < month.first.saturating_add(month.len);
-    let selectable = day > today;
-    let selected = day == ui.date;
-    let number =
-        date_of(day).map_or_else(String::new, |date| date.day().to_string());
-    let key = format!(
-        "exam-day-{}",
-        date_of(day).map_or_else(String::new, |date| date
-            .format("%Y-%m-%d")
-            .to_string())
-    );
-    let (fill, ink, weight) = if selected {
-        (colors.mauve, colors.crust, 700.0)
-    } else if in_month && day == today {
-        (alpha(colors.text, 0.0), colors.mauve, 600.0)
-    } else if selectable && in_month {
-        (alpha(colors.text, 0.0), colors.text, 500.0)
-    } else {
-        (alpha(colors.text, 0.0), colors.overlay, 400.0)
-    };
-    let mut cell = row()
-        .key(key)
-        .grow(1.0)
-        .h(row_height)
-        .items_center()
-        .justify_center()
-        .rounded(Rounding::Chip)
-        .fill(fill)
-        .child(text(number).font(TextStyle::new(12.0, weight)).color(ink));
-    if selectable && in_month {
-        let label = date_label(day);
-        cell = cell
+    fn step(&self, direction: MonthStep) -> El {
+        let colors = self.colors;
+        let mobile = self.mobile;
+        let (width, height) = if mobile {
+            (MOBILE_TOUCH_TARGET, MOBILE_TOUCH_TARGET)
+        } else {
+            (28.0, ROW_HEIGHT)
+        };
+        let step = direction.step();
+        row()
+            .key(direction.key())
+            .w(width)
+            .h(height)
+            .items_center()
+            .justify_center()
+            .rounded(Rounding::Chip)
             .hover_fill(colors.surface1)
             .cursor(Cursor::Pointer)
             .role("button")
-            .label(label)
+            .label(direction.label())
+            .tip(direction.label())
+            .child(components::icon(direction.glyph(), 14.0, colors.subtext))
             .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
-                pick(state, day);
-            });
+                shift_month(state, step);
+            })
     }
-    cell
+
+    fn week_row(&self, month: &Month, days: &[i64]) -> El {
+        let mut week = row().w_full().gap_by(GAP);
+        for day in days {
+            week = week.child(self.day_cell(month, *day));
+        }
+        week
+    }
+
+    fn day_cell(&self, month: &Month, day: i64) -> El {
+        let colors = self.colors;
+        let today = self.today;
+        let ui = self.ui;
+        let row_height = if self.mobile {
+            MOBILE_TOUCH_TARGET
+        } else {
+            ROW_HEIGHT
+        };
+        let in_month =
+            day >= month.first && day < month.first.saturating_add(month.len);
+        let selectable = day > today;
+        let selected = day == ui.date;
+        let number = date_of(day)
+            .map_or_else(String::new, |date| date.day().to_string());
+        let key = format!(
+            "exam-day-{}",
+            date_of(day).map_or_else(String::new, |date| date
+                .format("%Y-%m-%d")
+                .to_string())
+        );
+        let (fill, ink, weight) = if selected {
+            (colors.mauve, colors.crust, 700.0)
+        } else if in_month && day == today {
+            (alpha(colors.text, 0.0), colors.mauve, 600.0)
+        } else if selectable && in_month {
+            (alpha(colors.text, 0.0), colors.text, 500.0)
+        } else {
+            (alpha(colors.text, 0.0), colors.overlay, 400.0)
+        };
+        let mut cell = row()
+            .key(key)
+            .grow(1.0)
+            .h(row_height)
+            .items_center()
+            .justify_center()
+            .rounded(Rounding::Chip)
+            .fill(fill)
+            .child(text(number).font(TextStyle::new(12.0, weight)).color(ink));
+        let pick_day = move |state: &mut AppState, _tx: &mut Tx| {
+            pick(state, day);
+        };
+        if selectable && in_month {
+            let label = date_label(day);
+            cell = cell
+                .hover_fill(colors.surface1)
+                .cursor(Cursor::Pointer)
+                .role("button")
+                .label(label)
+                .on_press_tx(pick_day);
+        }
+        cell
+    }
+}
+
+#[derive(Clone, Copy)]
+enum MonthStep {
+    Previous,
+    Next,
+}
+
+impl MonthStep {
+    const fn key(self) -> &'static str {
+        match self {
+            Self::Previous => "exam-month-prev",
+            Self::Next => "exam-month-next",
+        }
+    }
+
+    const fn glyph(self) -> &'static Icon {
+        match self {
+            Self::Previous => &icons::DECK_CHEVRON_LEFT,
+            Self::Next => &icons::DECK_CHEVRON_RIGHT,
+        }
+    }
+
+    const fn step(self) -> i32 {
+        match self {
+            Self::Previous => -1,
+            Self::Next => 1,
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Previous => "Previous month",
+            Self::Next => "Next month",
+        }
+    }
 }

@@ -1,6 +1,6 @@
 use rune::Color;
 
-use crate::card_view::content::TextRun;
+use crate::card_view::content::{TextEffects, TextRun};
 use crate::theme::parse_hex_color;
 
 const HIDDEN_TAGS: [(&str, &str); 2] =
@@ -30,12 +30,12 @@ fn anchor_tag(tag: &str) -> Option<bool> {
 }
 
 fn openable(href: &str) -> Option<String> {
-    let href = decode_entities(href.trim());
-    let lower = href.to_ascii_lowercase();
+    let decoded = decode_entities(href.trim());
+    let lower = decoded.to_ascii_lowercase();
     ["http://", "https://", "mailto:"]
         .iter()
         .any(|scheme| lower.starts_with(scheme))
-        .then_some(href)
+        .then_some(decoded)
 }
 
 fn hidden_closing_at_start(rest: &str) -> Option<&'static str> {
@@ -46,166 +46,7 @@ fn hidden_closing_at_start(rest: &str) -> Option<&'static str> {
 
 #[must_use]
 pub fn styled_text(input: &str) -> Vec<TextRun> {
-    let mut runs = Vec::new();
-    let mut style = Style::default();
-    let mut stack = Vec::new();
-    let mut hidden: Option<(String, usize)> = None;
-    let mut cursor = 0usize;
-    while let Some(rest) = input.get(cursor..) {
-        if let Some(closing) = hidden_closing_at_start(rest) {
-            if let Some(end) = rest.find(closing) {
-                cursor =
-                    cursor.saturating_add(end).saturating_add(closing.len());
-            } else {
-                break;
-            }
-            continue;
-        }
-        if hidden.is_some() {
-            if rest.starts_with('<')
-                && let Some(end) = rest.find('>')
-            {
-                let tag = rest.get(..end.saturating_add(1)).unwrap_or("");
-                let lower_tag = tag.to_ascii_lowercase();
-                let (name, closing) = tag_name(&lower_tag);
-                if let Some((hidden_name, depth)) = &mut hidden
-                    && name == hidden_name.as_str()
-                    && !tag.ends_with("/>")
-                {
-                    if closing {
-                        *depth = depth.saturating_sub(1);
-                        if *depth == 0 {
-                            hidden = None;
-                        }
-                    } else {
-                        *depth = depth.saturating_add(1);
-                    }
-                }
-                cursor = cursor.saturating_add(end).saturating_add(1);
-            } else {
-                let character = rest.chars().next().unwrap_or_default();
-                cursor = cursor.saturating_add(character.len_utf8().max(1));
-            }
-            continue;
-        }
-        if rest.starts_with("[sound:")
-            && let Some(end) = rest.find(']')
-        {
-            cursor = cursor.saturating_add(end).saturating_add(1);
-            continue;
-        }
-        if rest.starts_with("<code")
-            && let Some(tag_end) = rest.find('>')
-        {
-            let body_start = tag_end.saturating_add(1);
-            if let Some(end) =
-                rest.get(body_start..).and_then(|tail| tail.find("</code>"))
-            {
-                let body = rest
-                    .get(body_start..body_start.saturating_add(end))
-                    .unwrap_or("");
-                push_text(&mut runs, body, &style, true);
-                cursor = cursor
-                    .saturating_add(body_start)
-                    .saturating_add(end)
-                    .saturating_add("</code>".len());
-                continue;
-            }
-        }
-        if rest.starts_with('`')
-            && let Some(end) = rest.get(1..).and_then(|tail| tail.find('`'))
-        {
-            push_text(
-                &mut runs,
-                rest.get(1..end.saturating_add(1)).unwrap_or(""),
-                &style,
-                true,
-            );
-            cursor = cursor.saturating_add(end).saturating_add(2);
-            continue;
-        }
-        if rest.starts_with('<')
-            && rest
-                .get(1..)
-                .and_then(|tail| tail.chars().next())
-                .is_some_and(|character| {
-                    character.is_ascii_alphabetic()
-                        || matches!(character, '/' | '!' | '?')
-                })
-            && let Some(end) = rest.find('>')
-        {
-            let tag_end = end.saturating_add(1);
-            let tag = rest.get(..tag_end).unwrap_or("");
-            let lower_tag = tag.to_ascii_lowercase();
-            let (tag_element, tag_closing) = tag_name(&lower_tag);
-            if !tag_closing
-                && !is_void_element(tag_element)
-                && !tag.ends_with("/>")
-                && hides_element(tag, &lower_tag)
-            {
-                hidden = Some((tag_element.to_owned(), 1));
-                cursor = cursor.saturating_add(tag_end);
-                continue;
-            }
-            if tag.starts_with("<br")
-                || tag.starts_with("<hr")
-                || tag.starts_with("</div")
-                || tag.starts_with("</p")
-            {
-                push_text(&mut runs, "\n", &style, false);
-            }
-            let lower = tag.to_ascii_lowercase();
-            let anchor = anchor_tag(&lower);
-            let formatting = matches!(
-                tag_element,
-                "b" | "strong" | "i" | "em" | "u" | "s" | "del" | "strike"
-            );
-            if lower.starts_with("</span")
-                || lower.starts_with("</font")
-                || anchor == Some(true)
-                || (tag_closing && formatting)
-            {
-                if let Some(previous) = stack.pop() {
-                    style = previous;
-                }
-            } else if lower.starts_with("<span")
-                || lower.starts_with("<font")
-                || anchor == Some(false)
-                || formatting
-            {
-                stack.push(style.clone());
-                style = style_from_tag(tag, &lower, &style);
-                match tag_element {
-                    "b" | "strong" => style.bold = true,
-                    "i" | "em" => style.italic = true,
-                    "u" => style.underline = true,
-                    "s" | "del" | "strike" => style.strikethrough = true,
-                    _ => {}
-                }
-                if anchor == Some(false) {
-                    style.link =
-                        attribute(tag, &lower, "href").and_then(openable);
-                }
-            }
-            cursor = cursor.saturating_add(tag_end);
-            continue;
-        }
-        let Some(character) = rest.chars().next() else {
-            break;
-        };
-        let mut encoded = [0u8; 4];
-        push_text(
-            &mut runs,
-            character.encode_utf8(&mut encoded),
-            &style,
-            false,
-        );
-        cursor = cursor.saturating_add(character.len_utf8());
-    }
-    for run in &mut runs {
-        run.text = decode_entities(&run.text);
-    }
-    runs
+    StyledParser::new(input).run()
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -213,88 +54,348 @@ struct Style {
     foreground: Option<Color>,
     background: Option<Color>,
     link: Option<String>,
-    bold: bool,
-    italic: bool,
-    underline: bool,
-    strikethrough: bool,
-    cloze_active: bool,
+    effects: TextEffects,
 }
 
-fn push_text(runs: &mut Vec<TextRun>, text: &str, style: &Style, code: bool) {
-    if text.is_empty() {
-        return;
+struct StyledParser<'a> {
+    input: &'a str,
+    runs: Vec<TextRun>,
+    style: Style,
+    stack: Vec<Style>,
+    hidden: Option<(String, usize)>,
+    cursor: usize,
+}
+
+impl<'a> StyledParser<'a> {
+    fn new(input: &'a str) -> Self {
+        Self {
+            input,
+            runs: Vec::new(),
+            style: Style::default(),
+            stack: Vec::new(),
+            hidden: None,
+            cursor: 0,
+        }
     }
-    if let Some(last) = runs.last_mut()
-        && last.foreground == style.foreground
-        && last.background == style.background
-        && last.link == style.link
-        && last.code == code
-        && last.bold == style.bold
-        && last.italic == style.italic
-        && last.underline == style.underline
-        && last.strikethrough == style.strikethrough
-        && last.cloze_active == style.cloze_active
-    {
-        last.text.push_str(text);
-    } else {
-        runs.push(TextRun {
+
+    fn run(mut self) -> Vec<TextRun> {
+        while self.step() {}
+        for run in &mut self.runs {
+            run.text = decode_entities(&run.text);
+        }
+        self.runs
+    }
+
+    fn step(&mut self) -> bool {
+        let Some(rest) = self.input.get(self.cursor..) else {
+            return false;
+        };
+        if rest.is_empty() {
+            return false;
+        }
+        if let Some(consumed) = self.skip_hidden_block(rest) {
+            return consumed;
+        }
+        if self.hidden.is_some() {
+            return self.step_hidden(rest);
+        }
+        if self.take_sound(rest) {
+            return true;
+        }
+        if self.take_code_tag(rest) {
+            return true;
+        }
+        if self.take_backtick(rest) {
+            return true;
+        }
+        if self.take_markup(rest) {
+            return true;
+        }
+        let Some(character) = rest.chars().next() else {
+            return false;
+        };
+        let mut encoded = [0u8; 4];
+        self.push_text(character.encode_utf8(&mut encoded));
+        self.cursor = self.cursor.saturating_add(character.len_utf8());
+        true
+    }
+
+    fn skip_hidden_block(&mut self, rest: &str) -> Option<bool> {
+        let closing = hidden_closing_at_start(rest)?;
+        let Some(end) = rest.find(closing) else {
+            return Some(false);
+        };
+        self.cursor = self
+            .cursor
+            .saturating_add(end)
+            .saturating_add(closing.len());
+        Some(true)
+    }
+
+    fn step_hidden(&mut self, rest: &str) -> bool {
+        if !rest.starts_with('<') {
+            return self.skip_hidden_character(rest);
+        }
+        let Some(end) = rest.find('>') else {
+            return self.skip_hidden_character(rest);
+        };
+        let tag_end = end.saturating_add(1);
+        let tag = rest.get(..tag_end).unwrap_or("");
+        let lower_tag = tag.to_ascii_lowercase();
+        update_hidden(&mut self.hidden, tag, &lower_tag);
+        self.cursor = self.cursor.saturating_add(tag_end);
+        true
+    }
+
+    fn skip_hidden_character(&mut self, rest: &str) -> bool {
+        let character = rest.chars().next().unwrap_or_default();
+        self.cursor = self.cursor.saturating_add(character.len_utf8().max(1));
+        true
+    }
+
+    fn take_sound(&mut self, rest: &str) -> bool {
+        if !rest.starts_with("[sound:") {
+            return false;
+        }
+        let Some(end) = rest.find(']') else {
+            return false;
+        };
+        self.cursor = self.cursor.saturating_add(end).saturating_add(1);
+        true
+    }
+
+    fn take_code_tag(&mut self, rest: &str) -> bool {
+        if !rest.starts_with("<code") {
+            return false;
+        }
+        let Some(tag_end) = rest.find('>') else {
+            return false;
+        };
+        let body_start = tag_end.saturating_add(1);
+        let Some(end) =
+            rest.get(body_start..).and_then(|tail| tail.find("</code>"))
+        else {
+            return false;
+        };
+        let body = rest
+            .get(body_start..body_start.saturating_add(end))
+            .unwrap_or("");
+        self.push_code(body);
+        self.cursor = self
+            .cursor
+            .saturating_add(body_start)
+            .saturating_add(end)
+            .saturating_add("</code>".len());
+        true
+    }
+
+    fn take_backtick(&mut self, rest: &str) -> bool {
+        if !rest.starts_with('`') {
+            return false;
+        }
+        let Some(end) = rest.get(1..).and_then(|tail| tail.find('`')) else {
+            return false;
+        };
+        self.push_code(rest.get(1..end.saturating_add(1)).unwrap_or(""));
+        self.cursor = self.cursor.saturating_add(end).saturating_add(2);
+        true
+    }
+
+    fn take_markup(&mut self, rest: &str) -> bool {
+        if !tag_start(rest) {
+            return false;
+        }
+        let Some(end) = rest.find('>') else {
+            return false;
+        };
+        let tag_end = end.saturating_add(1);
+        let tag = rest.get(..tag_end).unwrap_or("");
+        let lower_tag = tag.to_ascii_lowercase();
+        let (element, closing) = tag_name(&lower_tag);
+        if !closing
+            && !is_void_element(element)
+            && !tag.ends_with("/>")
+            && hides_element(tag, &lower_tag)
+        {
+            self.hidden = Some((element.to_owned(), 1));
+            self.cursor = self.cursor.saturating_add(tag_end);
+            return true;
+        }
+        if line_break_tag(tag) {
+            self.push_text("\n");
+        }
+        self.apply_tag(tag, &lower_tag);
+        self.cursor = self.cursor.saturating_add(tag_end);
+        true
+    }
+
+    fn apply_tag(&mut self, tag: &str, lower_tag: &str) {
+        let (element, closing) = tag_name(lower_tag);
+        let anchor = anchor_tag(lower_tag);
+        let formatting = formatting_tag(element);
+        let closes = lower_tag.starts_with("</span")
+            || lower_tag.starts_with("</font")
+            || anchor == Some(true)
+            || (closing && formatting);
+        if closes {
+            self.style = self.stack.pop().unwrap_or_else(|| self.style.clone());
+            return;
+        }
+        let opens = lower_tag.starts_with("<span")
+            || lower_tag.starts_with("<font")
+            || anchor == Some(false)
+            || formatting;
+        if !opens {
+            return;
+        }
+        self.stack.push(self.style.clone());
+        self.style = style_from_tag(tag, lower_tag, &self.style);
+        apply_element_style(&mut self.style, element);
+        if anchor == Some(false) {
+            self.style.link =
+                attribute(tag, lower_tag, "href").and_then(openable);
+        }
+    }
+
+    fn push_text(&mut self, text: &str) {
+        self.push_styled(text, false);
+    }
+
+    fn push_code(&mut self, text: &str) {
+        self.push_styled(text, true);
+    }
+
+    fn push_styled(&mut self, text: &str, code: bool) {
+        if text.is_empty() {
+            return;
+        }
+        let mut effects = self.style.effects;
+        effects.code |= code;
+        let merges = self.runs.last().is_some_and(|last| {
+            last.foreground == self.style.foreground
+                && last.background == self.style.background
+                && last.link == self.style.link
+                && last.effects == effects
+        });
+        if merges && let Some(last) = self.runs.last_mut() {
+            last.text.push_str(text);
+            return;
+        }
+        self.runs.push(TextRun {
             text: text.to_owned(),
-            foreground: style.foreground,
-            background: style.background,
-            math: false,
-            code,
-            bold: style.bold,
-            italic: style.italic,
-            underline: style.underline,
-            strikethrough: style.strikethrough,
-            cloze_active: style.cloze_active,
-            link: style.link.clone(),
+            foreground: self.style.foreground,
+            background: self.style.background,
+            effects,
+            link: self.style.link.clone(),
             ..Default::default()
         });
     }
 }
 
-fn style_from_tag(tag: &str, lower: &str, parent: &Style) -> Style {
+fn tag_start(rest: &str) -> bool {
+    rest.starts_with('<')
+        && rest
+            .get(1..)
+            .and_then(|tail| tail.chars().next())
+            .is_some_and(|character| {
+                character.is_ascii_alphabetic()
+                    || matches!(character, '/' | '!' | '?')
+            })
+}
+
+fn line_break_tag(tag: &str) -> bool {
+    tag.starts_with("<br")
+        || tag.starts_with("<hr")
+        || tag.starts_with("</div")
+        || tag.starts_with("</p")
+}
+
+fn formatting_tag(element: &str) -> bool {
+    matches!(
+        element,
+        "b" | "strong" | "i" | "em" | "u" | "s" | "del" | "strike"
+    )
+}
+
+fn apply_element_style(style: &mut Style, element: &str) {
+    match element {
+        "b" | "strong" => style.effects.bold = true,
+        "i" | "em" => style.effects.italic = true,
+        "u" => style.effects.underline = true,
+        "s" | "del" | "strike" => style.effects.strikethrough = true,
+        _ => {}
+    }
+}
+
+fn update_hidden(
+    hidden: &mut Option<(String, usize)>,
+    tag: &str,
+    lower_tag: &str,
+) {
+    let (element, closing) = tag_name(lower_tag);
+    let Some((name, depth)) = hidden.as_mut() else {
+        return;
+    };
+    if element != name.as_str() || tag.ends_with("/>") {
+        return;
+    }
+    if !closing {
+        *depth = depth.saturating_add(1);
+        return;
+    }
+    *depth = depth.saturating_sub(1);
+    if *depth == 0 {
+        *hidden = None;
+    }
+}
+
+fn style_from_tag(tag: &str, lower_tag: &str, parent: &Style) -> Style {
     let mut style = parent.clone();
-    if let Some(declarations) = attribute(tag, lower, "style") {
+    if let Some(declarations) = attribute(tag, lower_tag, "style") {
         for declaration in declarations.split(';') {
-            let Some((property, value)) = declaration.split_once(':') else {
-                continue;
-            };
-            match property.trim() {
-                "color" => {
-                    style.foreground = css_color(value, parent.foreground);
-                }
-                "background-color" | "background" => {
-                    style.background = css_color(value, parent.background);
-                }
-                "font-weight" => {
-                    style.bold = font_weight_bold(value);
-                }
-                "font-style" => {
-                    let value = value.trim();
-                    style.italic = value.eq_ignore_ascii_case("italic")
-                        || value.eq_ignore_ascii_case("oblique");
-                }
-                "text-decoration" | "text-decoration-line" => {
-                    let value = value.trim().to_ascii_lowercase();
-                    style.underline = value.contains("underline");
-                    style.strikethrough = value.contains("line-through");
-                }
-                _ => {}
-            }
+            apply_declaration(&mut style, declaration, parent);
         }
     }
-    if let Some(classes) = attribute(tag, lower, "class") {
-        style.cloze_active = style.cloze_active
-            || classes
-                .split_whitespace()
-                .any(|class| class.eq_ignore_ascii_case("cloze"));
+    if let Some(classes) = attribute(tag, lower_tag, "class") {
+        let cloze = classes
+            .split_whitespace()
+            .any(|class| class.eq_ignore_ascii_case("cloze"));
+        if cloze {
+            style.effects.cloze = true;
+        }
     }
-    if let Some(value) = attribute(tag, lower, "color") {
+    if let Some(value) = attribute(tag, lower_tag, "color") {
         style.foreground = css_color(value, parent.foreground);
     }
     style
+}
+
+fn apply_declaration(style: &mut Style, declaration: &str, parent: &Style) {
+    let Some((property, value)) = declaration.split_once(':') else {
+        return;
+    };
+    match property.trim() {
+        "color" => {
+            style.foreground = css_color(value, parent.foreground);
+        }
+        "background-color" | "background" => {
+            style.background = css_color(value, parent.background);
+        }
+        "font-weight" => {
+            style.effects.bold = font_weight_bold(value);
+        }
+        "font-style" => {
+            let trimmed = value.trim();
+            style.effects.italic = trimmed.eq_ignore_ascii_case("italic")
+                || trimmed.eq_ignore_ascii_case("oblique");
+        }
+        "text-decoration" | "text-decoration-line" => {
+            let lowered = value.trim().to_ascii_lowercase();
+            style.effects.underline = lowered.contains("underline");
+            style.effects.strikethrough = lowered.contains("line-through");
+        }
+        _ => {}
+    }
 }
 
 fn attribute<'a>(tag: &'a str, lower: &str, name: &str) -> Option<&'a str> {
@@ -312,9 +413,9 @@ fn attribute<'a>(tag: &'a str, lower: &str, name: &str) -> Option<&'a str> {
 }
 
 fn font_weight_bold(value: &str) -> bool {
-    let value = value.trim().to_ascii_lowercase();
-    matches!(value.as_str(), "bold" | "bolder")
-        || value.parse::<u32>().is_ok_and(|weight| weight >= 600)
+    let normalized = value.trim().to_ascii_lowercase();
+    matches!(normalized.as_str(), "bold" | "bolder")
+        || normalized.parse::<u32>().is_ok_and(|weight| weight >= 600)
 }
 
 pub(in crate::card_view) fn tag_name(lower: &str) -> (&str, bool) {
@@ -334,19 +435,20 @@ pub(in crate::card_view) fn tag_name(lower: &str) -> (&str, bool) {
 
 pub(in crate::card_view) fn hides_element(tag: &str, lower: &str) -> bool {
     attribute(tag, lower, "style").is_some_and(|declarations| {
-        declarations.split(';').any(|declaration| {
-            declaration
-                .split_once(':')
-                .is_some_and(|(property, value)| {
-                    let value = value.trim();
-                    let value = value
-                        .strip_suffix("!important")
-                        .map_or(value, str::trim_end);
-                    property.trim().eq_ignore_ascii_case("display")
-                        && value.eq_ignore_ascii_case("none")
-                })
-        })
+        declarations.split(';').any(is_display_none)
     })
+}
+
+fn is_display_none(declaration: &str) -> bool {
+    let Some((property, value)) = declaration.split_once(':') else {
+        return false;
+    };
+    let trimmed = value.trim();
+    let cleaned = trimmed
+        .strip_suffix("!important")
+        .map_or(trimmed, str::trim_end);
+    property.trim().eq_ignore_ascii_case("display")
+        && cleaned.eq_ignore_ascii_case("none")
 }
 
 pub(in crate::card_view) fn is_void_element(name: &str) -> bool {
@@ -367,12 +469,13 @@ pub(in crate::card_view) fn is_void_element(name: &str) -> bool {
             | "wbr"
     )
 }
+
 fn css_color(value: &str, inherited: Option<Color>) -> Option<Color> {
-    let value = value.trim().to_ascii_lowercase();
-    match value.as_str() {
+    let lowered = value.trim().to_ascii_lowercase();
+    match lowered.as_str() {
         "inherit" | "initial" | "unset" => inherited,
         "transparent" => None,
-        _ => parse_hex_color(&value),
+        _ => parse_hex_color(&lowered),
     }
 }
 
@@ -457,12 +560,15 @@ mod tests {
         let flag = |text: &str, pick: fn(&super::TextRun) -> bool| {
             runs.iter().find(|run| run.text == text).is_some_and(pick)
         };
-        assert!(flag("bold", |run| run.bold));
-        assert!(flag("italic", |run| run.italic));
-        assert!(flag("under", |run| run.underline));
-        assert!(flag("struck", |run| run.strikethrough));
+        assert!(flag("bold", |run| run.effects.bold));
+        assert!(flag("italic", |run| run.effects.italic));
+        assert!(flag("under", |run| run.effects.underline));
+        assert!(flag("struck", |run| run.effects.strikethrough));
         assert!(flag(" plain", |run| {
-            !run.bold && !run.italic && !run.underline && !run.strikethrough
+            !run.effects.bold
+                && !run.effects.italic
+                && !run.effects.underline
+                && !run.effects.strikethrough
         }));
         let runs = styled_text(
             "shown<div style=\"display: none\">secret</div><button>Toggle masks</button>",

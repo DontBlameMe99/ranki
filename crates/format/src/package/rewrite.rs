@@ -7,10 +7,12 @@ use rusqlite::params;
 use rusqlite::types::Value as SqlValue;
 use serde_json::Value;
 
+use super::sql::table_exists;
 use crate::FormatError;
+use crate::error::Query;
+use crate::error::QueryExt as _;
 use crate::error::db_error;
 use crate::error::json_error;
-use crate::error::query_all;
 use crate::media::MediaRename;
 use crate::media::ReferenceMatcher;
 use crate::media::sha1_bytes;
@@ -26,10 +28,11 @@ pub fn rewrite_note_media(
     }
     let matcher = ReferenceMatcher::new(renames);
     let sort_fields = model_sort_indexes(connection)?;
-    let rows = query_all(
-        connection,
-        "SELECT id, mid, flds FROM notes",
-        "cannot read package notes",
+    let rows = connection.query_all(
+        Query::new(
+            "SELECT id, mid, flds FROM notes",
+            "cannot read package notes",
+        ),
         |row| {
             Ok((
                 row.get::<_, i64>(0)?,
@@ -77,10 +80,6 @@ pub fn rewrite_note_media(
     Ok(())
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    reason = "model metadata rewrite follows fixed nested JSON fields"
-)]
 fn rewrite_models(
     connection: &Connection,
     matcher: &ReferenceMatcher,
@@ -99,46 +98,7 @@ fn rewrite_models(
         return rewrite_table_blobs(connection, matcher);
     };
     for model in models.values_mut() {
-        let css_text = model
-            .get("css")
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned);
-        if let Some(current_css) = css_text {
-            let rewritten = matcher.rewrite_css(&current_css);
-            if rewritten.as_ref() != current_css
-                && let Some(object) = model.as_object_mut()
-            {
-                let _ = object.insert(
-                    "css".to_owned(),
-                    Value::from(rewritten.into_owned()),
-                );
-            }
-        }
-        let template_values =
-            model.get("tmpls").and_then(Value::as_array).cloned();
-        if let Some(current_templates) = template_values {
-            for (index, template) in current_templates.iter().enumerate() {
-                for key in ["qfmt", "afmt", "bqfmt", "bafmt"] {
-                    let template_text =
-                        template.get(key).and_then(Value::as_str);
-                    if let Some(current_text) = template_text {
-                        let rewritten = matcher.rewrite_css(current_text);
-                        if rewritten.as_ref() != current_text
-                            && let Some(target) = model
-                                .get_mut("tmpls")
-                                .and_then(Value::as_array_mut)
-                                .and_then(|items| items.get_mut(index))
-                                .and_then(Value::as_object_mut)
-                        {
-                            let _ = target.insert(
-                                key.to_owned(),
-                                Value::from(rewritten.into_owned()),
-                            );
-                        }
-                    }
-                }
-            }
-        }
+        rewrite_model(model, matcher);
     }
     let encoded = serde_json::to_string(&value)
         .map_err(json_error("cannot encode note types"))?;
@@ -153,62 +113,140 @@ fn rewrite_models(
     rewrite_table_blobs(connection, matcher)
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    reason = "config table rewrites follow a fixed shape"
-)]
+fn rewrite_model(model: &mut Value, matcher: &ReferenceMatcher) {
+    rewrite_model_css(model, matcher);
+    rewrite_model_templates(model, matcher);
+}
+
+fn rewrite_model_css(model: &mut Value, matcher: &ReferenceMatcher) {
+    let Some(current_css) =
+        model.get("css").and_then(Value::as_str).map(str::to_owned)
+    else {
+        return;
+    };
+    let rewritten = matcher.rewrite_css(&current_css);
+    if rewritten.as_ref() == current_css.as_str() {
+        return;
+    }
+    if let Some(object) = model.as_object_mut() {
+        let _ = object
+            .insert("css".to_owned(), Value::from(rewritten.into_owned()));
+    }
+}
+
+const TEMPLATE_KEYS: [&str; 4] = ["qfmt", "afmt", "bqfmt", "bafmt"];
+
+struct TemplateChange {
+    index: usize,
+    key: &'static str,
+    value: String,
+}
+
+fn template_changes(
+    index: usize,
+    template: &Value,
+    matcher: &ReferenceMatcher,
+) -> Vec<TemplateChange> {
+    let mut changes = Vec::new();
+    for key in TEMPLATE_KEYS {
+        let Some(current_text) = template.get(key).and_then(Value::as_str)
+        else {
+            continue;
+        };
+        let rewritten = matcher.rewrite_css(current_text);
+        if rewritten.as_ref() != current_text {
+            changes.push(TemplateChange {
+                index,
+                key,
+                value: rewritten.into_owned(),
+            });
+        }
+    }
+    changes
+}
+
+fn rewrite_model_templates(model: &mut Value, matcher: &ReferenceMatcher) {
+    let Some(templates) = model.get("tmpls").and_then(Value::as_array) else {
+        return;
+    };
+    let mut changes = Vec::new();
+    for (index, template) in templates.iter().enumerate() {
+        changes.extend(template_changes(index, template, matcher));
+    }
+    for change in changes {
+        set_template_text(model, &change);
+    }
+}
+
+fn set_template_text(model: &mut Value, change: &TemplateChange) {
+    let Some(target) = model
+        .get_mut("tmpls")
+        .and_then(Value::as_array_mut)
+        .and_then(|items| items.get_mut(change.index))
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    let _ =
+        target.insert(change.key.to_owned(), Value::from(change.value.clone()));
+}
+
 fn rewrite_table_blobs(
     connection: &Connection,
     matcher: &ReferenceMatcher,
 ) -> Result<(), FormatError> {
-    let has_notetypes: bool = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'notetypes')",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(db_error("cannot inspect note type tables"))?;
-    if has_notetypes {
+    if table_exists(connection, "notetypes")? {
         let rows = query_blobs(connection, "SELECT id, config FROM notetypes")?;
-        for (keys, blob) in rows {
-            let rewritten = rewrite_protobuf_strings(&blob, &[3], matcher);
-            if rewritten != blob {
-                connection
-                    .execute(
-                        "UPDATE notetypes SET config = ?1 WHERE id = ?2",
-                        params![
-                            rewritten,
-                            keys.first().copied().unwrap_or_default()
-                        ],
-                    )
-                    .map_err(db_error("cannot rewrite note type config"))?;
-            }
-        }
+        rewrite_notetype_rows(connection, rows, matcher)?;
     }
-    let has_templates: bool = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'templates')",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(db_error("cannot inspect template tables"))?;
-    if has_templates {
+    if table_exists(connection, "templates")? {
         let rows =
             query_blobs(connection, "SELECT ntid, ord, config FROM templates")?;
-        for (keys, blob) in rows {
-            let rewritten = rewrite_protobuf_strings(&blob, &[1, 2], matcher);
-            if rewritten != blob {
-                connection
-                    .execute(
-                        "UPDATE templates SET config = ?1 WHERE ntid = ?2 AND ord = ?3",
-                        params![
-                            rewritten,
-                            keys.first().copied().unwrap_or_default(),
-                            keys.get(1).copied().unwrap_or_default()
-                        ],
-                    )
-                    .map_err(db_error("cannot rewrite template config"))?;
-            }
+        rewrite_template_rows(connection, rows, matcher)?;
+    }
+    Ok(())
+}
+
+fn rewrite_notetype_rows(
+    connection: &Connection,
+    rows: Vec<BlobRow>,
+    matcher: &ReferenceMatcher,
+) -> Result<(), FormatError> {
+    for (keys, blob) in rows {
+        let rewritten = rewrite_protobuf_strings(&blob, &[3], matcher);
+        if rewritten != blob {
+            connection
+                .execute(
+                    "UPDATE notetypes SET config = ?1 WHERE id = ?2",
+                    params![
+                        rewritten,
+                        keys.first().copied().unwrap_or_default()
+                    ],
+                )
+                .map_err(db_error("cannot rewrite note type config"))?;
+        }
+    }
+    Ok(())
+}
+
+fn rewrite_template_rows(
+    connection: &Connection,
+    rows: Vec<BlobRow>,
+    matcher: &ReferenceMatcher,
+) -> Result<(), FormatError> {
+    for (keys, blob) in rows {
+        let rewritten = rewrite_protobuf_strings(&blob, &[1, 2], matcher);
+        if rewritten != blob {
+            connection
+                .execute(
+                    "UPDATE templates SET config = ?1 WHERE ntid = ?2 AND ord = ?3",
+                    params![
+                        rewritten,
+                        keys.first().copied().unwrap_or_default(),
+                        keys.get(1).copied().unwrap_or_default()
+                    ],
+                )
+                .map_err(db_error("cannot rewrite template config"))?;
         }
     }
     Ok(())
@@ -224,127 +262,159 @@ fn query_blobs(
         .prepare(sql)
         .map_err(db_error("cannot read note type config"))?
         .column_count();
-    query_all(connection, sql, "cannot read note type config", |row| {
-        let keys = (0..columns.saturating_sub(1))
-            .filter_map(|index| row.get::<_, Option<i64>>(index).ok().flatten())
-            .collect();
-        let blob = match row.get::<_, SqlValue>(columns.saturating_sub(1))? {
-            SqlValue::Blob(bytes) => bytes,
-            SqlValue::Null
-            | SqlValue::Integer(_)
-            | SqlValue::Real(_)
-            | SqlValue::Text(_) => Vec::new(),
-        };
-        Ok((keys, blob))
-    })
+    connection.query_all(
+        Query::new(sql, "cannot read note type config"),
+        |row| {
+            let keys = (0..columns.saturating_sub(1))
+                .filter_map(|index| {
+                    row.get::<_, Option<i64>>(index).ok().flatten()
+                })
+                .collect();
+            let blob =
+                match row.get::<_, SqlValue>(columns.saturating_sub(1))? {
+                    SqlValue::Blob(bytes) => bytes,
+                    SqlValue::Null
+                    | SqlValue::Integer(_)
+                    | SqlValue::Real(_)
+                    | SqlValue::Text(_) => Vec::new(),
+                };
+            Ok((keys, blob))
+        },
+    )
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    reason = "protobuf fields have a fixed set of wire types"
-)]
 fn rewrite_protobuf_strings(
     bytes: &[u8],
     fields: &[u32],
     matcher: &ReferenceMatcher,
 ) -> Vec<u8> {
-    let mut output = Vec::with_capacity(bytes.len());
-    let mut cursor = 0;
-    while cursor < bytes.len() {
-        let start = cursor;
-        let Some(tag) = read_varint(bytes, &mut cursor) else {
-            return bytes.to_vec();
-        };
-        let after_tag = cursor;
-        output
-            .extend_from_slice(bytes.get(start..after_tag).unwrap_or_default());
-        cursor = after_tag;
-        let field = tag >> 3;
-        match tag & 0x07 {
-            0 => {
-                let start = cursor;
-                let Some(_) = read_varint(bytes, &mut cursor) else {
-                    return bytes.to_vec();
-                };
-                let next = cursor;
-                output.extend_from_slice(
-                    bytes.get(start..next).unwrap_or_default(),
-                );
-                cursor = next;
-            }
-            1 | 5 => {
-                let width =
-                    usize::from(tag & 0x07 == 1).checked_mul(8).unwrap_or(4);
-                let Some(end) = cursor.checked_add(width) else {
-                    return bytes.to_vec();
-                };
-                let Some(slice) = bytes.get(cursor..end) else {
-                    return bytes.to_vec();
-                };
-                output.extend_from_slice(slice);
-                cursor = end;
-            }
-            2 => {
-                let start = cursor;
-                let Some(raw_length) = read_varint(bytes, &mut cursor) else {
-                    return bytes.to_vec();
-                };
-                let after_length = cursor;
-                let Ok(length) = usize::try_from(raw_length) else {
-                    return bytes.to_vec();
-                };
-                let Some(end) = after_length.checked_add(length) else {
-                    return bytes.to_vec();
-                };
-                let Some(value) = bytes.get(after_length..end) else {
-                    return bytes.to_vec();
-                };
-                if fields.contains(&u32::try_from(field).unwrap_or_default())
-                    && let Ok(text) = str::from_utf8(value)
-                {
-                    let rewritten = matcher.rewrite_css(text);
-                    append_varint(&mut output, rewritten.len() as u64);
-                    output.extend_from_slice(rewritten.as_bytes());
-                } else {
-                    output.extend_from_slice(
-                        bytes.get(start..after_length).unwrap_or_default(),
-                    );
-                    output.extend_from_slice(value);
-                }
-                cursor = end;
-            }
-            _ => return bytes.to_vec(),
-        }
-    }
-    output
+    ProtoOutput::new(bytes, fields, matcher)
+        .rewrite_all()
+        .unwrap_or_else(|| bytes.to_vec())
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    reason = "model metadata has a fixed set of representations"
-)]
+struct ProtoOutput<'a> {
+    source: &'a [u8],
+    position: usize,
+    output: Vec<u8>,
+    fields: &'a [u32],
+    matcher: &'a ReferenceMatcher,
+}
+
+impl<'a> ProtoOutput<'a> {
+    fn new(
+        source: &'a [u8],
+        fields: &'a [u32],
+        matcher: &'a ReferenceMatcher,
+    ) -> Self {
+        Self {
+            source,
+            position: 0,
+            output: Vec::with_capacity(source.len()),
+            fields,
+            matcher,
+        }
+    }
+
+    fn rewrite_all(mut self) -> Option<Vec<u8>> {
+        while self.position < self.source.len() {
+            self.rewrite_field()?;
+        }
+        Some(self.output)
+    }
+
+    fn read_varint(&mut self) -> Option<u64> {
+        read_varint(self.source, &mut self.position)
+    }
+
+    fn copy_from(&mut self, start: usize) -> Option<()> {
+        let bytes = self.source.get(start..self.position)?;
+        self.output.extend_from_slice(bytes);
+        Some(())
+    }
+
+    fn take(&mut self, length: usize) -> Option<&'a [u8]> {
+        let end = self.position.checked_add(length)?;
+        let source = self.source;
+        let value = source.get(self.position..end)?;
+        self.position = end;
+        Some(value)
+    }
+
+    fn rewrite_field(&mut self) -> Option<()> {
+        let start = self.position;
+        let tag = self.read_varint()?;
+        self.copy_from(start)?;
+        let field = u32::try_from(tag >> 3).unwrap_or_default();
+        match tag & 0x07 {
+            0 => self.skip_varint(),
+            1 => self.copy_fixed(8),
+            5 => self.copy_fixed(4),
+            2 => self.rewrite_bytes_field(field),
+            _ => None,
+        }
+    }
+
+    fn skip_varint(&mut self) -> Option<()> {
+        let start = self.position;
+        let _ = self.read_varint()?;
+        self.copy_from(start)
+    }
+
+    fn copy_fixed(&mut self, width: usize) -> Option<()> {
+        let start = self.position;
+        let _ = self.take(width)?;
+        self.copy_from(start)
+    }
+
+    fn rewrite_bytes_field(&mut self, field: u32) -> Option<()> {
+        let raw_start = self.position;
+        let raw_length = self.read_varint()?;
+        let length = usize::try_from(raw_length).ok()?;
+        let after_length = self.position;
+        let value = self.take(length)?;
+        if self.fields.contains(&field)
+            && let Ok(text) = str::from_utf8(value)
+        {
+            let rewritten = self.matcher.rewrite_css(text);
+            append_varint(
+                &mut self.output,
+                u64::try_from(rewritten.len()).unwrap_or_default(),
+            );
+            self.output.extend_from_slice(rewritten.as_bytes());
+            return Some(());
+        }
+        let raw = self.source.get(raw_start..after_length)?;
+        self.output.extend_from_slice(raw);
+        self.output.extend_from_slice(value);
+        Some(())
+    }
+}
+
+fn json_sort_indexes(stored: &str) -> HashMap<i64, usize> {
+    let Ok(Value::Object(models)) = serde_json::from_str::<Value>(stored)
+    else {
+        return HashMap::new();
+    };
+    models
+        .into_iter()
+        .filter_map(|(key, model)| {
+            let id = key.parse::<i64>().ok()?;
+            let index = model.get("sortf").and_then(Value::as_i64)?;
+            (index >= 0)
+                .then(|| (id, usize::try_from(index).unwrap_or_default()))
+        })
+        .collect()
+}
+
 fn model_sort_indexes(
     connection: &Connection,
 ) -> Result<HashMap<i64, usize>, FormatError> {
-    let mut indexes = HashMap::new();
     let raw: Option<String> = connection
         .query_row("SELECT models FROM col WHERE id = 1", [], |row| row.get(0))
         .optional()
         .map_err(db_error("cannot read package note types"))?;
-    if let Some(stored) = raw
-        && let Ok(Value::Object(object)) =
-            serde_json::from_str::<Value>(&stored)
-    {
-        for (key, model) in object {
-            if let Ok(id) = key.parse::<i64>()
-                && let Some(index) = model.get("sortf").and_then(Value::as_i64)
-                && index >= 0
-            {
-                let _ = indexes
-                    .insert(id, usize::try_from(index).unwrap_or_default());
-            }
-        }
-    }
+    let mut indexes = raw.as_deref().map(json_sort_indexes).unwrap_or_default();
     if !indexes.is_empty() {
         return Ok(indexes);
     }
@@ -361,10 +431,11 @@ fn model_sort_indexes(
         && let Ok(models) =
             ranki_storage::models_from_tables_with_prefix(connection, "main")
     {
-        for model in models {
-            let _ =
-                indexes.insert(model.id, usize::from(model.sort_field_index));
-        }
+        indexes.extend(
+            models
+                .into_iter()
+                .map(|model| (model.id, usize::from(model.sort_field_index))),
+        );
     }
     Ok(indexes)
 }

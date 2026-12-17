@@ -6,8 +6,9 @@ use rusqlite::params;
 use serde_json::Value;
 
 use crate::FormatError;
+use crate::error::Query;
+use crate::error::QueryExt as _;
 use crate::error::db_error;
-use crate::error::query_all;
 use crate::media::percent_encode;
 use crate::media::sanitize_filename;
 use crate::text::latex_media_names;
@@ -16,10 +17,8 @@ use crate::text::media_reference_names;
 fn collection_text(
     connection: &Connection,
 ) -> Result<Vec<String>, FormatError> {
-    let rows = query_all(
-        connection,
-        "SELECT flds FROM notes",
-        "cannot read package notes",
+    let rows = connection.query_all(
+        Query::new("SELECT flds FROM notes", "cannot read package notes"),
         |row| row.get::<_, String>(0),
     )?;
     let mut result = rows;
@@ -111,10 +110,6 @@ pub fn is_remote_reference(reference: &str) -> bool {
         || lowercase.starts_with("blob:")
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    reason = "legacy models have a fixed nested shape"
-)]
 fn model_text(connection: &Connection) -> Result<Vec<String>, FormatError> {
     let raw_models: Option<String> = connection
         .query_row("SELECT models FROM col WHERE id = 1", [], |row| row.get(0))
@@ -130,25 +125,28 @@ fn model_text(connection: &Connection) -> Result<Vec<String>, FormatError> {
     let mut texts = Vec::new();
     if let Ok(Value::Object(models)) = serde_json::from_str::<Value>(&stored) {
         for model in models.values() {
-            if let Some(css) = model.get("css").and_then(Value::as_str) {
-                texts.push(css.to_owned());
-            }
-            if let Some(templates) =
-                model.get("tmpls").and_then(Value::as_array)
-            {
-                for template in templates {
-                    for key in ["qfmt", "afmt", "bqfmt", "bafmt"] {
-                        if let Some(text) =
-                            template.get(key).and_then(Value::as_str)
-                        {
-                            texts.push(text.to_owned());
-                        }
-                    }
-                }
-            }
+            collect_model_texts(model, &mut texts);
         }
     }
     Ok(texts)
+}
+
+fn collect_model_texts(model: &Value, texts: &mut Vec<String>) {
+    if let Some(css) = model.get("css").and_then(Value::as_str) {
+        texts.push(css.to_owned());
+    }
+    let Some(templates) = model.get("tmpls").and_then(Value::as_array) else {
+        return;
+    };
+    let keys = ["qfmt", "afmt", "bqfmt", "bafmt"];
+    for template in templates {
+        texts.extend(keys.iter().filter_map(|key| {
+            template
+                .get(*key)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        }));
+    }
 }
 
 fn table_model_text(

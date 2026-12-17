@@ -54,6 +54,18 @@ pub struct CardTemplate {
     pub ord: u16,
 }
 
+impl CardTemplate {
+    #[must_use]
+    pub fn new(name: &str, question_format: &str, answer_format: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            question_format: question_format.to_owned(),
+            answer_format: answer_format.to_owned(),
+            ord: 0,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NoteModel {
     pub id: Id,
@@ -133,35 +145,17 @@ impl NoteModel {
         ordinals
     }
 
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "template guards are parsed in one pass"
-    )]
     fn template_has_required_fields(
         &self,
         template: &CardTemplate,
         fields: &[String],
     ) -> bool {
-        let format = template.question_format.trim();
-        for part in format.split("{{#").skip(1) {
-            let Some(end) = part.find("}}") else {
-                continue;
-            };
-            let Some(name) = part.get(..end).map(str::trim) else {
-                continue;
-            };
-            if name.is_empty() {
-                continue;
-            }
-            let close = format!("{{{{/{name}}}}}");
-            if format.starts_with(&format!("{{{{#{name}}}}}"))
-                && format.ends_with(&close)
-                && !self.field_filled(name, fields)
-            {
-                return false;
-            }
-        }
-        true
+        let source = template.question_format.trim();
+        source
+            .split("{{#")
+            .skip(1)
+            .filter_map(|part| required_guard_name(source, part))
+            .all(|name| self.field_filled(name, fields))
     }
 
     fn field_filled(&self, name: &str, fields: &[String]) -> bool {
@@ -213,6 +207,16 @@ impl NoteModel {
 }
 
 type GenerationRequirement = (String, Vec<u16>);
+fn required_guard_name<'a>(source: &'a str, part: &'a str) -> Option<&'a str> {
+    let end = part.find("}}")?;
+    let name = part.get(..end)?.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let open = format!("{{{{#{name}}}}}");
+    let close = format!("{{{{/{name}}}}}");
+    (source.starts_with(&open) && source.ends_with(&close)).then_some(name)
+}
 fn requirement_met(kind: &str, required: &[u16], fields: &[String]) -> bool {
     let filled = |index: &u16| {
         fields

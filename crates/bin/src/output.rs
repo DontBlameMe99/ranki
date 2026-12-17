@@ -11,6 +11,22 @@ use std::io::Write;
 use crate::CliError;
 use crate::CliResult;
 use crate::store::find_model_by_id;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputFormat {
+    Text,
+    Json,
+}
+
+impl OutputFormat {
+    pub fn emit_status(self, value: &Value, text: &str) -> CliResult<()> {
+        match self {
+            Self::Json => write_json(value),
+            Self::Text => write_line(format_args!("{text}")),
+        }
+    }
+}
+
 pub fn write_line(args: fmt::Arguments<'_>) -> CliResult<()> {
     writeln!(io::stdout().lock(), "{args}")?;
     Ok(())
@@ -115,12 +131,4 @@ pub fn print_fields(details: Option<&FieldDetails>) -> CliResult<()> {
         }
     }
     Ok(())
-}
-
-pub fn emit_status(json: bool, value: &Value, text: &str) -> CliResult<()> {
-    if json {
-        write_json(value)
-    } else {
-        write_line(format_args!("{text}"))
-    }
 }

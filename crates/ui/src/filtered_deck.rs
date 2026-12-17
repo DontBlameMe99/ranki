@@ -7,8 +7,8 @@ use rune_kit as kit;
 
 use crate::app::{State as AppState, ToastKind};
 use crate::browse::{AfterWrite, Outcome, queue_write};
-use crate::components;
 use crate::components::Tone;
+use crate::components::{self, BuildButton as _};
 use crate::icons;
 use crate::theme::Pad;
 use crate::theme::Space;
@@ -20,11 +20,6 @@ pub enum Mode {
     Edit(Id),
 }
 
-#[derive(Debug)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each flag is an independent Anki filtered deck option"
-)]
 pub struct State {
     pub open: Option<Mode>,
     pub name: TextEdit,
@@ -135,9 +130,9 @@ pub fn save(state: &mut AppState, _tx: &mut Tx) {
     queue_write(state, move |store| {
         let result = match mode {
             Some(Mode::Edit(deck_id)) => store
-                .update_filtered_deck(deck_id, &definition, false)
+                .update_filtered_deck(deck_id, &definition)
                 .map(|cards| (deck_id, cards)),
-            _ => store.create_filtered_deck(&name, &definition, false),
+            _ => store.create_filtered_deck(&name, &definition),
         };
         match result {
             Ok((deck_id, cards)) => Outcome {
@@ -181,69 +176,31 @@ pub fn empty(state: &mut AppState, deck_id: Id) {
         }
     });
 }
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "the form is one layout sequence, as in the deck options dialog"
-)]
-#[expect(
-    clippy::needless_pass_by_ref_mut,
-    reason = "the module contract receives the view context"
-)]
-pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
-    if !state.filtered_deck.is_open() {
-        return;
-    }
-    let mut popups = Vec::new();
-    let form = &state.filtered_deck;
-    let colors = state.colors();
-    let style = Style::new(colors, state.theme());
-    let kit = state.kit();
-    let (width, height, mobile) =
-        components::dialog_size(state, cx, 460.0, 720.0);
-    let order_width = cx
-        .layout_size("filtered-deck-order-trigger")
-        .map_or(0.0, |size| size[0]);
-    let title = if form.open == Some(Mode::Create) {
-        "Filtered deck"
-    } else {
-        "Edit filter"
-    };
-
-    let mut body = col()
-        .w_full()
-        .gap_by(Space::BLOCK)
-        .child(
-            components::LabelledField::new(&kit, "Name", &form.name)
-                .placeholder("Filtered deck name")
-                .on_edit(|state: &mut AppState| &mut state.filtered_deck.name)
-                .build(),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap_by(Space::BLOCK)
-                .child(col().grow(1.0).min_w(0.0).child(
-                    components::LabelledField::new(&kit, "Search", &form.search)
-                        .help("Search terms that pick the cards, as in tag:exam is:due.")
-                        .placeholder("tag:exam is:due")
-                        .on_edit(|state: &mut AppState| &mut state.filtered_deck.search)
-                        .build(),
-                ))
-                .child(col().w(96.0).child(
-                    components::LabelledField::new(&kit, "Limit", &form.limit)
-                        .help("The most cards this search gathers.")
-                        .placeholder("100")
-                        .on_edit(|state: &mut AppState| &mut state.filtered_deck.limit)
-                        .build(),
-                )),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap_by(Space::BLOCK)
-                .child(col().grow(1.0).min_w(0.0).child(
-                    components::LabelledField::new(&kit, "Second search", &form.second_search)
+impl State {
+    fn fields_body(&self, kit: &kit::Kit, style: Style) -> El {
+        let colors = style.colors;
+        col()
+            .w_full()
+            .gap_by(Space::BLOCK)
+            .child(
+                components::LabelledField::new(kit, "Name", &self.name)
+                    .placeholder("Filtered deck name")
+                    .on_edit(|state: &mut AppState| {
+                        &mut state.filtered_deck.name
+                    })
+                    .build(),
+            )
+            .child(primary_search_row(self, kit))
+            .child(
+                row()
+                    .w_full()
+                    .gap_by(Space::BLOCK)
+                    .child(col().grow(1.0).min_w(0.0).child(
+                        components::LabelledField::new(
+                            kit,
+                            "Second search",
+                            &self.second_search,
+                        )
                         .help(
                             "A second set of terms for cards the first search \
                              leaves out.",
@@ -253,95 +210,241 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
                             &mut state.filtered_deck.second_search
                         })
                         .build(),
-                ))
-                .child(col().w(96.0).child(
-                    components::LabelledField::new(&kit, "Second limit", &form.second_limit)
+                    ))
+                    .child(col().w(96.0).child(
+                        components::LabelledField::new(
+                            kit,
+                            "Second limit",
+                            &self.second_limit,
+                        )
                         .help("The most cards the second search gathers.")
                         .placeholder("20")
                         .on_edit(|state: &mut AppState| {
                             &mut state.filtered_deck.second_limit
                         })
                         .build(),
-                )),
-        )
-        .child(order_select(state, &kit, &mut popups, order_width))
-        .child(components::toggle_row(
-            &kit,
-            "filtered-deck-toggle-Reschedule cards based on my answers",
-            "Reschedule cards based on my answers",
-            text("Reschedule cards based on my answers")
-                .font(theme::text_style(14.0, 400.0))
-                .color(style.colors.text)
-                .wrap(),
-            "Whether your answers change the cards' real intervals. Off keeps their schedule.",
-            form.reschedule,
-            |state: &mut AppState, _tx: &mut Tx| {
-                state.filtered_deck.reschedule =
-                    !state.filtered_deck.reschedule;
-            },
-        ));
-    if !form.reschedule {
-        body = body
-            .child(
-                text(
-                    "Answers do not change the real due dates. Each number is \
-                     a delay in seconds before the card is due again. Zero \
-                     sends it back to its home deck.",
-                )
-                .font(theme::text_style(12.0, 400.0))
-                .color(colors.subtext)
-                .wrap(),
-            )
-            .child(
-                row()
-                    .w_full()
-                    .gap_by(Space::BLOCK)
-                    .child(preview_field(
-                        &kit,
-                        "Again",
-                        &form.preview_again,
-                        |state: &mut AppState| {
-                            &mut state.filtered_deck.preview_again
-                        },
-                    ))
-                    .child(preview_field(
-                        &kit,
-                        "Hard",
-                        &form.preview_hard,
-                        |state: &mut AppState| {
-                            &mut state.filtered_deck.preview_hard
-                        },
-                    ))
-                    .child(preview_field(
-                        &kit,
-                        "Good",
-                        &form.preview_good,
-                        |state: &mut AppState| {
-                            &mut state.filtered_deck.preview_good
-                        },
                     )),
-            );
+            )
+            .child(components::toggle_row(components::ToggleRow {
+                kit,
+                key: String::from(
+                    "filtered-deck-toggle-Reschedule cards based on my answers",
+                ),
+                label: "Reschedule cards based on my answers",
+                label_el: text("Reschedule cards based on my answers")
+                    .font(theme::text_style(14.0, 400.0))
+                    .color(colors.text)
+                    .wrap(),
+                help: "Whether your answers change the cards' real intervals. Off keeps their schedule.",
+                on: self.reschedule,
+                toggle: Box::new(|state: &mut AppState, _tx: &mut Tx| {
+                    state.filtered_deck.reschedule =
+                        !state.filtered_deck.reschedule;
+                }),
+            }))
     }
-    let footer = components::modal_actions(vec![
-        components::button(style, Tone::Primary, &icons::PLUS, "Create deck")
+}
+
+fn form_title(form: &State) -> &'static str {
+    if form.open == Some(Mode::Create) {
+        "Filtered deck"
+    } else {
+        "Edit filter"
+    }
+}
+
+fn primary_search_row(form: &State, kit: &kit::Kit) -> El {
+    row()
+        .w_full()
+        .gap_by(Space::BLOCK)
+        .child(col().grow(1.0).min_w(0.0).child(
+            components::LabelledField::new(kit, "Search", &form.search)
+                .help("Search terms that pick the cards, as in tag:exam is:due.")
+                .placeholder("tag:exam is:due")
+                .on_edit(|state: &mut AppState| &mut state.filtered_deck.search)
+                .build(),
+        ))
+        .child(col().w(96.0).child(
+            components::LabelledField::new(kit, "Limit", &form.limit)
+                .help("The most cards this search gathers.")
+                .placeholder("100")
+                .on_edit(|state: &mut AppState| &mut state.filtered_deck.limit)
+                .build(),
+        ))
+}
+
+type EditAccess = for<'a> fn(&'a mut AppState) -> &'a mut TextEdit;
+
+#[derive(Clone, Copy)]
+enum PreviewDelay {
+    Again,
+    Hard,
+    Good,
+}
+
+impl PreviewDelay {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Again => "Again",
+            Self::Hard => "Hard",
+            Self::Good => "Good",
+        }
+    }
+
+    const fn help(self) -> &'static str {
+        match self {
+            Self::Again => {
+                "Seconds until a card you failed comes back. Zero ends learning for the card."
+            }
+            Self::Hard => {
+                "Seconds until a card you found hard comes back. Zero ends learning for the card."
+            }
+            Self::Good => {
+                "Seconds until a card you answer Good comes back. Zero ends learning for the card."
+            }
+        }
+    }
+
+    const fn edit(self, form: &State) -> &TextEdit {
+        match self {
+            Self::Again => &form.preview_again,
+            Self::Hard => &form.preview_hard,
+            Self::Good => &form.preview_good,
+        }
+    }
+
+    const fn access(self) -> EditAccess {
+        match self {
+            Self::Again => again_edit,
+            Self::Hard => hard_edit,
+            Self::Good => good_edit,
+        }
+    }
+}
+
+const fn again_edit(state: &mut AppState) -> &mut TextEdit {
+    &mut state.filtered_deck.preview_again
+}
+
+const fn hard_edit(state: &mut AppState) -> &mut TextEdit {
+    &mut state.filtered_deck.preview_hard
+}
+
+const fn good_edit(state: &mut AppState) -> &mut TextEdit {
+    &mut state.filtered_deck.preview_good
+}
+
+impl State {
+    fn preview_children(&self, kit: &kit::Kit, style: Style) -> [El; 2] {
+        [
+            text(
+                "Answers do not change the real due dates. Each number is \
+                 a delay in seconds before the card is due again. Zero \
+                 sends it back to its home deck.",
+            )
+            .font(theme::text_style(12.0, 400.0))
+            .color(style.colors.subtext)
+            .wrap(),
+            row()
+                .w_full()
+                .gap_by(Space::BLOCK)
+                .child(self.preview_field(PreviewDelay::Again, kit))
+                .child(self.preview_field(PreviewDelay::Hard, kit))
+                .child(self.preview_field(PreviewDelay::Good, kit)),
+        ]
+    }
+
+    fn preview_field(&self, delay: PreviewDelay, kit: &kit::Kit) -> El {
+        col().grow(1.0).min_w(0.0).child(
+            components::LabelledField::new(
+                kit,
+                delay.label(),
+                delay.edit(self),
+            )
+            .help(delay.help())
+            .placeholder("0")
+            .on_edit(delay.access())
+            .build(),
+        )
+    }
+}
+
+fn dialog_footer(style: Style) -> El {
+    components::modal_actions(vec![
+        components::Button::new(style, Tone::Primary, &icons::PLUS)
+            .app("Create deck")
             .key("filtered-deck-create")
             .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
                 save(state, tx);
             }),
-    ]);
-    let mut dialog =
-        components::Modal::new("filtered-deck", title, width, height, body, {
-            |state: &mut AppState| close(state)
-        })
-        .footer(footer)
-        .inset_if_mobile(mobile);
-    if let Some(error) = form.error.clone() {
-        dialog = dialog.error(Some(error));
-    }
-    dialog.build(style, &kit, layer);
-    layer.append(&mut popups);
+    ])
 }
 
+pub fn dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
+    if !state.filtered_deck.is_open() {
+        return;
+    }
+    let mut popups = Vec::new();
+    let form = &state.filtered_deck;
+    let colors = state.colors();
+    let style = Style::new(colors, state.theme());
+    let kit = state.kit();
+    let (width, height, mobile) = components::dialog_size(
+        state,
+        cx,
+        components::DialogBounds {
+            max_width: 460.0,
+            max_height: 720.0,
+        },
+    );
+    let order_width = cx
+        .layout_size("filtered-deck-order-trigger")
+        .map_or(0.0, |size| size[0]);
+    let options: Vec<&str> = FilteredOrder::ALL
+        .iter()
+        .map(|order| order.label())
+        .collect();
+    let select = kit::Select::new("filtered-deck-order", &options)
+        .label("Ordering")
+        .appearance(kit::SelectAppearance::Field)
+        .fill()
+        .current(Some(form.order.label()))
+        .open(form.order_open)
+        .menu_width(order_width)
+        .on_toggle(|s: &mut AppState| {
+            s.filtered_deck.order_open = !s.filtered_deck.order_open;
+        })
+        .on_close(|s: &mut AppState| {
+            s.filtered_deck.order_open = false;
+        })
+        .on_choose(|s: &mut AppState, value: &str, _tx: &mut Tx| {
+            choose_order(s, value);
+        });
+    let order_select = kit::Field::new()
+        .label("Ordering")
+        .control(select.build(&kit, &mut popups))
+        .build(&kit);
+    let mut body = form.fields_body(&kit, style).child(order_select);
+    if !form.reschedule {
+        body = body.children(form.preview_children(&kit, style));
+    }
+    let dialog = components::Modal::new(
+        "filtered-deck",
+        form_title(form),
+        |state: &mut AppState| close(state),
+    )
+    .size(width, height)
+    .body(body)
+    .footer(dialog_footer(style))
+    .inset_if_mobile(mobile);
+    let modal = if let Some(error) = form.error.clone() {
+        dialog.error(Some(error))
+    } else {
+        dialog
+    };
+    layer.extend(modal.build(style, &kit));
+    layer.append(&mut popups);
+}
 fn read_form(state: &AppState) -> Result<FilteredDeck, String> {
     let form = &state.filtered_deck;
     let mut terms = vec![FilteredSearchTerm {
@@ -381,81 +484,13 @@ fn parse_count(text: &str) -> Result<u32, String> {
         .map_err(|_| format!("not a number: {text}"))
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a preview delay field is its kit, label, help, edit and accessor"
-)]
-fn preview_field<'a, F>(
-    kit: &kit::Kit,
-    label: &'static str,
-    edit: &TextEdit,
-    access: F,
-) -> El
-where
-    F: for<'s> Fn(&'s mut AppState) -> &'s mut TextEdit + 'static,
-{
-    col().grow(1.0).min_w(0.0).child(
-        components::LabelledField::new(kit, label, edit)
-            .help(delay_help(label))
-            .placeholder("0")
-            .on_edit(access)
-            .build(),
-    )
-}
-
-fn delay_help(label: &'static str) -> &'static str {
-    match label {
-        "Again" => {
-            "Seconds until a card you failed comes back. Zero ends learning for the card."
-        }
-        "Hard" => {
-            "Seconds until a card you found hard comes back. Zero ends learning for the card."
-        }
-        _ => {
-            "Seconds until a card you answer Good comes back. Zero ends learning for the card."
-        }
-    }
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the listbox needs the form state, kit, popup layer and field width"
-)]
-fn order_select(
-    state: &AppState,
-    kit: &kit::Kit,
-    popups: &mut Vec<El>,
-    width: f32,
-) -> El {
-    let options: Vec<&str> = FilteredOrder::ALL
+fn choose_order(state: &mut AppState, value: &str) {
+    if let Some(order) = FilteredOrder::ALL
         .iter()
-        .map(|order| order.label())
-        .collect();
-    let select = kit::Select::new("filtered-deck-order", &options)
-        .label("Ordering")
-        .appearance(kit::SelectAppearance::Field)
-        .fill()
-        .current(Some(state.filtered_deck.order.label()))
-        .open(state.filtered_deck.order_open)
-        .menu_width(width)
-        .on_toggle(|s: &mut AppState| {
-            s.filtered_deck.order_open = !s.filtered_deck.order_open;
-        })
-        .on_close(|s: &mut AppState| {
-            s.filtered_deck.order_open = false;
-        })
-        .on_choose(|s: &mut AppState, value: &str, _tx: &mut Tx| {
-            if let Some(order) = FilteredOrder::ALL
-                .iter()
-                .copied()
-                .find(|order| order.label() == value)
-            {
-                s.filtered_deck.order = order;
-            }
-            s.filtered_deck.order_open = false;
-        });
-    kit::Field::new()
-        .label("Ordering")
-        .control(select.build(kit, popups))
-        .build(kit)
+        .copied()
+        .find(|order| order.label() == value)
+    {
+        state.filtered_deck.order = order;
+    }
+    state.filtered_deck.order_open = false;
 }

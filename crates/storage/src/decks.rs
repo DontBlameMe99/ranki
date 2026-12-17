@@ -1,15 +1,10 @@
-#![expect(
-    clippy::redundant_pub_crate,
-    reason = "the preset and deck caches are crate visible for the facade and store"
-)]
-
 use crate::Collection;
 use crate::anki;
 use crate::col::ColStamp;
 use crate::col::col_mod;
+use crate::conn::Query;
 use crate::conn::backend;
 use crate::conn::invalid;
-use crate::conn::query_all;
 use crate::ids::placeholders;
 use crate::options;
 use crate::records;
@@ -45,9 +40,9 @@ pub fn deck_list_from(conn: &Connection) -> Result<Vec<Deck>, StoreError> {
 }
 
 #[derive(Clone, Copy, Default)]
-pub(crate) struct RawCounts {
-    pub(crate) stats: DeckStats,
-    pub(crate) day_learning: usize,
+pub struct RawCounts {
+    pub stats: DeckStats,
+    pub day_learning: usize,
 }
 
 pub fn deck_card_counts(
@@ -214,14 +209,9 @@ pub fn cards_in_decks(
         return Ok((Vec::new(), Vec::new()));
     }
     let list = placeholders(1, deck_ids.len());
-    let rows = query_all(
-        conn,
-        &format!(
+    let rows = Query::new(&format!(
             "SELECT id, nid FROM cards WHERE did IN ({list}) OR odid IN ({list})"
-        ),
-        params_from_iter(sql_params(deck_ids)),
-        |row| Ok((row.get::<_, Id>(0)?, row.get::<_, Id>(1)?)),
-    )?;
+        ), params_from_iter(sql_params(deck_ids))).fetch_all(conn, |row| Ok((row.get::<_, Id>(0)?, row.get::<_, Id>(1)?)))?;
     let mut cards = Vec::with_capacity(rows.len());
     let mut notes = Vec::new();
     for (card_id, note_id) in rows {
@@ -367,25 +357,25 @@ pub fn rename_plan(
     Ok(changes)
 }
 
-pub(crate) struct OptionsCache {
-    pub(crate) modified: i64,
-    pub(crate) decks: Vec<EffectiveDeck>,
+pub struct OptionsCache {
+    pub modified: i64,
+    pub decks: Vec<EffectiveDeck>,
 }
 
-pub(crate) struct PresetCache {
-    pub(crate) modified: i64,
+pub struct PresetCache {
+    pub modified: i64,
     presets: Vec<DeckPreset>,
 }
 
-pub(crate) type QueueOptions = (Vec<EffectiveDeck>, Vec<DeckPreset>);
+pub type QueueOptions = (Vec<EffectiveDeck>, Vec<DeckPreset>);
 
-pub(crate) struct DeckFilter {
-    pub(crate) params: Vec<SqlValue>,
-    pub(crate) missing: bool,
+pub struct DeckFilter {
+    pub params: Vec<SqlValue>,
+    pub missing: bool,
 }
 
 impl Collection {
-    pub(crate) fn uncapped_deck_stats(
+    pub fn uncapped_deck_stats(
         &self,
         now_secs: i64,
     ) -> Result<HashMap<Id, DeckStats>, StoreError> {
@@ -418,14 +408,14 @@ impl Collection {
         Ok(self.queue_options()?.0)
     }
 
-    pub(crate) fn queue_options(&self) -> Result<QueueOptions, StoreError> {
+    pub fn queue_options(&self) -> Result<QueueOptions, StoreError> {
         self.queue_options_at(col_mod(&self.conn)?, false)
     }
 
     /// Like [`Self::queue_options`] at a known stamp, but a presets
     /// failure propagates instead of reading as no presets: the review
     /// path must not grade against an empty preset set.
-    pub(crate) fn queue_options_strict_at(
+    pub fn queue_options_strict_at(
         &self,
         modified: i64,
     ) -> Result<QueueOptions, StoreError> {
@@ -437,18 +427,15 @@ impl Collection {
         modified: i64,
         strict: bool,
     ) -> Result<QueueOptions, StoreError> {
-        if self
-            .options_cache
-            .borrow()
-            .as_ref()
-            .is_some_and(|cache| cache.modified == modified)
-        {
-            let borrowed = self.options_cache.borrow();
-            let Some(cached) = borrowed.as_ref() else {
-                return Err(invalid("options cache disappeared"));
-            };
+        let cached_decks = match self.options_cache.borrow().as_ref() {
+            Some(cache) if cache.modified == modified => {
+                Some(cache.decks.clone())
+            }
+            Some(_) | None => None,
+        };
+        if let Some(decks) = cached_decks {
             let presets = self.presets_at(modified, strict)?;
-            return Ok((cached.decks.clone(), presets));
+            return Ok((decks, presets));
         }
         let decks = options::effective_decks(&self.conn)?;
         let presets = self.presets_at(modified, strict)?;
@@ -458,7 +445,6 @@ impl Collection {
         });
         Ok((decks, presets))
     }
-
     fn presets_at(
         &self,
         modified: i64,
@@ -471,21 +457,18 @@ impl Collection {
         }
     }
 
-    pub(crate) fn cached_presets(
+    pub fn cached_presets(
         &self,
         modified: i64,
     ) -> Result<Vec<DeckPreset>, StoreError> {
-        if self
-            .preset_cache
-            .borrow()
-            .as_ref()
-            .is_some_and(|cache| cache.modified == modified)
-        {
-            let borrowed = self.preset_cache.borrow();
-            let Some(cached) = borrowed.as_ref() else {
-                return Err(invalid("preset cache disappeared"));
-            };
-            return Ok(cached.presets.clone());
+        let cached = match self.preset_cache.borrow().as_ref() {
+            Some(cache) if cache.modified == modified => {
+                Some(cache.presets.clone())
+            }
+            Some(_) | None => None,
+        };
+        if let Some(presets) = cached {
+            return Ok(presets);
         }
         let presets = options::presets(&self.conn)?;
         let _ = self.preset_cache.borrow_mut().replace(PresetCache {
@@ -503,7 +486,7 @@ impl Collection {
         options::write_deck(&self.conn, deck)
     }
 
-    pub(crate) fn ensure_private_preset(
+    pub fn ensure_private_preset(
         &self,
         deck: &mut EffectiveDeck,
     ) -> Result<(), StoreError> {
@@ -547,7 +530,7 @@ impl Collection {
         Ok(deck_subtree_ids(&decks, &deck.name))
     }
 
-    pub(crate) fn deck_filter(
+    pub fn deck_filter(
         &self,
         deck_id: Option<Id>,
     ) -> Result<DeckFilter, StoreError> {

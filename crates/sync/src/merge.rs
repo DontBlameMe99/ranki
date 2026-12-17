@@ -214,6 +214,92 @@ fn column_index(columns: &[String], name: &str) -> Result<usize> {
         })
 }
 
+struct NoteFieldMap<'a> {
+    table: &'a Table,
+    base_models: &'a HashMap<i64, Vec<String>>,
+    source_models: &'a HashMap<i64, Vec<String>>,
+}
+
+impl<'a> NoteFieldMap<'a> {
+    const fn new(
+        table: &'a Table,
+        base_models: &'a HashMap<i64, Vec<String>>,
+        source_models: &'a HashMap<i64, Vec<String>>,
+    ) -> Self {
+        Self {
+            table,
+            base_models,
+            source_models,
+        }
+    }
+
+    fn remap(&self, row: &[Value]) -> Result<Vec<Value>> {
+        if self.base_models.is_empty() || self.source_models.is_empty() {
+            return Ok(row.to_vec());
+        }
+        let mid = column_index(&self.table.columns, "mid")?;
+        let flds = column_index(&self.table.columns, "flds")?;
+        let model = integer_at(row, mid)?;
+        let Some(base_layout) = self.base_models.get(&model) else {
+            return Err(SyncError::Conflict(format!(
+                "a changed note uses note type {model} the other collection does not have"
+            )));
+        };
+        let Some(source_layout) = self.source_models.get(&model) else {
+            return Err(SyncError::Conflict(format!(
+                "a changed note's note type {model} layout cannot be read"
+            )));
+        };
+        if source_layout == base_layout {
+            return Ok(row.to_vec());
+        }
+        if has_duplicates(source_layout) || has_duplicates(base_layout) {
+            return Err(SyncError::Conflict(format!(
+                "note type {model} has repeated field names in one collection, so changed notes cannot be mapped by name"
+            )));
+        }
+        let Some(Value::Text(text)) = row.get(flds) else {
+            return Err(SyncError::Conflict(
+                "a changed note carries no field text".to_owned(),
+            ));
+        };
+        let slots = text.split('\u{1f}').collect::<Vec<_>>();
+        if slots.len() != source_layout.len() {
+            return Err(SyncError::Conflict(format!(
+                "a changed note has {} fields but its note type in its own collection has {}",
+                slots.len(),
+                source_layout.len()
+            )));
+        }
+        let remapped = base_layout
+            .iter()
+            .map(|name| mapped_slot(&slots, source_layout, name))
+            .collect::<Vec<_>>();
+        let mut owned = row.to_vec();
+        if let Some(slot) = owned.get_mut(flds) {
+            *slot = Value::Text(remapped.join("\u{1f}"));
+        }
+        if let Some(at) = self
+            .table
+            .columns
+            .iter()
+            .position(|column| column == "sfld")
+            && let Some(slot) = owned.get_mut(at)
+        {
+            *slot = Value::Text(
+                remapped
+                    .first()
+                    .copied()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(256)
+                    .collect(),
+            );
+        }
+        Ok(owned)
+    }
+}
+
 fn merge_notes(
     replay: &Replay<'_>,
     table: &Table,
@@ -223,13 +309,14 @@ fn merge_notes(
     else {
         return Ok(());
     };
+    let remapper = NoteFieldMap::new(table, &replay.models, source_models);
     let mut insert = replay.connection.prepare(&sql)?;
     for row in &table.rows {
         if replay.deleted.notes.contains(&integer_at(row, table.id)?) {
             continue;
         }
         if is_newer(replay, table, row)? {
-            let owned = remap_fields(replay, source_models, table, row)?;
+            let owned = remapper.remap(row)?;
             let labelled = with_usn(&owned, table.usn, replay.usn);
             insert.execute(params_from_iter(
                 project(&labelled, &indexes).iter(),
@@ -237,84 +324,6 @@ fn merge_notes(
         }
     }
     Ok(())
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one note needs its row and both layouts together"
-)]
-fn remap_fields(
-    replay: &Replay<'_>,
-    source_models: &HashMap<i64, Vec<String>>,
-    table: &Table,
-    row: &[Value],
-) -> Result<Vec<Value>> {
-    if replay.models.is_empty() || source_models.is_empty() {
-        return Ok(row.to_vec());
-    }
-    let mid = column_index(&table.columns, "mid")?;
-    let flds = column_index(&table.columns, "flds")?;
-    let model = integer_at(row, mid)?;
-    let Some(base_layout) = replay.models.get(&model) else {
-        return Err(SyncError::Conflict(format!(
-            "a changed note uses note type {model} the other collection does not have"
-        )));
-    };
-    let Some(source_layout) = source_models.get(&model) else {
-        return Err(SyncError::Conflict(format!(
-            "a changed note's note type {model} layout cannot be read"
-        )));
-    };
-    if source_layout == base_layout {
-        return Ok(row.to_vec());
-    }
-    if has_duplicates(source_layout) || has_duplicates(base_layout) {
-        return Err(SyncError::Conflict(format!(
-            "note type {model} has repeated field names in one collection, so changed notes cannot be mapped by name"
-        )));
-    }
-    let Some(Value::Text(text)) = row.get(flds) else {
-        return Err(SyncError::Conflict(
-            "a changed note carries no field text".to_owned(),
-        ));
-    };
-    let slots = text.split('\u{1f}').collect::<Vec<_>>();
-    if slots.len() != source_layout.len() {
-        return Err(SyncError::Conflict(format!(
-            "a changed note has {} fields but its note type in its own collection has {}",
-            slots.len(),
-            source_layout.len()
-        )));
-    }
-    let remapped = base_layout
-        .iter()
-        .map(|name| {
-            source_layout
-                .iter()
-                .position(|source| source == name)
-                .map_or("", |index| {
-                    slots.get(index).copied().unwrap_or_default()
-                })
-        })
-        .collect::<Vec<_>>();
-    let mut owned = row.to_vec();
-    if let Some(slot) = owned.get_mut(flds) {
-        *slot = Value::Text(remapped.join("\u{1f}"));
-    }
-    if let Some(at) = table.columns.iter().position(|column| column == "sfld")
-        && let Some(slot) = owned.get_mut(at)
-    {
-        *slot = Value::Text(
-            remapped
-                .first()
-                .copied()
-                .unwrap_or_default()
-                .chars()
-                .take(256)
-                .collect(),
-        );
-    }
-    Ok(owned)
 }
 
 fn has_duplicates(names: &[String]) -> bool {
@@ -322,45 +331,105 @@ fn has_duplicates(names: &[String]) -> bool {
     names.iter().any(|name| !seen.insert(name))
 }
 
-#[expect(clippy::excessive_nesting, reason = "the row guards read in order")]
+fn mapped_slot<'a>(
+    slots: &[&'a str],
+    source_layout: &[String],
+    name: &str,
+) -> &'a str {
+    let Some(index) = source_layout.iter().position(|source| source == name)
+    else {
+        return "";
+    };
+    slots.get(index).copied().unwrap_or_default()
+}
+
+struct CardReplay<'a, 'r> {
+    replay: &'a Replay<'r>,
+    table: &'a Table,
+    note: usize,
+    did: Option<usize>,
+    odid: Option<usize>,
+}
+
+impl<'a, 'r> CardReplay<'a, 'r> {
+    fn new(replay: &'a Replay<'r>, table: &'a Table) -> Result<Self> {
+        Ok(Self {
+            replay,
+            table,
+            note: column_index(&table.columns, "nid")?,
+            did: table.columns.iter().position(|column| column == "did"),
+            odid: table.columns.iter().position(|column| column == "odid"),
+        })
+    }
+
+    fn owned_row(&self, row: &[Value]) -> Result<Option<Vec<Value>>> {
+        if self
+            .replay
+            .deleted
+            .cards
+            .contains(&integer_at(row, self.table.id)?)
+        {
+            return Ok(None);
+        }
+        let note_id = integer_at(row, self.note)?;
+        if self.replay.deleted.notes.contains(&note_id)
+            || !exists(self.replay.connection, "notes", note_id)?
+        {
+            return Ok(None);
+        }
+        let mut owned = MutableRow::new(&self.table.columns, row);
+        if !self.restore_guest_for(row, &mut owned)? {
+            return Ok(None);
+        }
+        if let Some(at) = self.odid
+            && self.should_clear_home(row, at)?
+        {
+            owned.set_integer_at(at, 0);
+        }
+        Ok(Some(owned.into_values()))
+    }
+
+    fn restore_guest_for(
+        &self,
+        row: &[Value],
+        owned: &mut MutableRow<'_>,
+    ) -> Result<bool> {
+        let Some(at) = self.did else {
+            return Ok(true);
+        };
+        if self.replay.decks.contains(&integer_at(row, at)?) {
+            return Ok(true);
+        }
+        let Some(home) = self.home_deck(row) else {
+            return Ok(false);
+        };
+        owned.restore_guest(at, home);
+        Ok(true)
+    }
+
+    fn home_deck(&self, row: &[Value]) -> Option<i64> {
+        self.odid
+            .and_then(|index| integer_opt(row, index))
+            .filter(|home| *home != 0 && self.replay.decks.contains(home))
+    }
+
+    fn should_clear_home(&self, row: &[Value], at: usize) -> Result<bool> {
+        let home = integer_at(row, at)?;
+        Ok(home != 0 && !self.replay.decks.contains(&home))
+    }
+}
+
 fn merge_cards(replay: &Replay<'_>, table: &Table) -> Result<()> {
-    let note = column_index(&table.columns, "nid")?;
-    let did = table.columns.iter().position(|column| column == "did");
-    let odid = table.columns.iter().position(|column| column == "odid");
+    let cards = CardReplay::new(replay, table)?;
     let Some((indexes, sql)) = insert_plan(replay.connection, table, true)?
     else {
         return Ok(());
     };
     let mut insert = replay.connection.prepare(&sql)?;
     for row in &table.rows {
-        if replay.deleted.cards.contains(&integer_at(row, table.id)?) {
+        let Some(owned) = cards.owned_row(row)? else {
             continue;
-        }
-        let note_id = integer_at(row, note)?;
-        if replay.deleted.notes.contains(&note_id)
-            || !exists(replay.connection, "notes", note_id)?
-        {
-            continue;
-        }
-        let mut owned = row.clone();
-        if let Some(at) = did
-            && !replay.decks.contains(&integer_at(row, at)?)
-        {
-            let Some(home) = odid
-                .and_then(|index| integer_opt(row, index))
-                .filter(|home| *home != 0 && replay.decks.contains(home))
-            else {
-                continue;
-            };
-            restore_guest(&table.columns, &mut owned, at, home);
-        }
-        if let Some(at) = odid
-            && integer_at(row, at)? != 0
-            && !replay.decks.contains(&integer_at(row, at)?)
-            && let Some(slot) = owned.get_mut(at)
-        {
-            *slot = Value::Integer(0);
-        }
+        };
         if is_newer(replay, table, row)? {
             let labelled = with_usn(&owned, table.usn, replay.usn);
             insert.execute(params_from_iter(
@@ -371,33 +440,53 @@ fn merge_cards(replay: &Replay<'_>, table: &Table) -> Result<()> {
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one guest card needs its row, its deck column, and its home deck together"
-)]
-fn restore_guest(
-    columns: &[String],
-    owned: &mut [Value],
-    did_at: usize,
-    home: i64,
-) {
-    let odue = column_integer(columns, owned, "odue").unwrap_or_default();
-    let due = column_integer(columns, owned, "due").unwrap_or_default();
-    let effective_due = if odue != 0 { odue } else { due };
-    set_column(columns, owned, "due", effective_due);
-    set_column(columns, owned, "odue", 0);
-    set_column(columns, owned, "odid", 0);
-    if let Some(slot) = owned.get_mut(did_at) {
-        *slot = Value::Integer(home);
+struct MutableRow<'a> {
+    columns: &'a [String],
+    values: Vec<Value>,
+}
+
+impl<'a> MutableRow<'a> {
+    fn new(columns: &'a [String], row: &[Value]) -> Self {
+        Self {
+            columns,
+            values: row.to_vec(),
+        }
     }
-    let card_type = column_integer(columns, owned, "type").unwrap_or_default();
-    let queue = column_integer(columns, owned, "queue").unwrap_or_default();
-    set_column(
-        columns,
-        owned,
-        "queue",
-        guest_queue(card_type, effective_due, queue),
-    );
+
+    fn into_values(self) -> Vec<Value> {
+        self.values
+    }
+
+    fn column_integer(&self, name: &str) -> Option<i64> {
+        let at = self.columns.iter().position(|column| column == name)?;
+        integer_opt(&self.values, at)
+    }
+
+    fn set_integer_at(&mut self, at: usize, value: i64) {
+        if let Some(slot) = self.values.get_mut(at) {
+            *slot = Value::Integer(value);
+        }
+    }
+
+    fn set_column(&mut self, name: &str, value: i64) {
+        if let Some(at) = self.columns.iter().position(|column| column == name)
+        {
+            self.set_integer_at(at, value);
+        }
+    }
+
+    fn restore_guest(&mut self, did_at: usize, home: i64) {
+        let odue = self.column_integer("odue").unwrap_or_default();
+        let due = self.column_integer("due").unwrap_or_default();
+        let effective_due = if odue != 0 { odue } else { due };
+        self.set_column("due", effective_due);
+        self.set_column("odue", 0);
+        self.set_column("odid", 0);
+        self.set_integer_at(did_at, home);
+        let card_type = self.column_integer("type").unwrap_or_default();
+        let queue = self.column_integer("queue").unwrap_or_default();
+        self.set_column("queue", guest_queue(card_type, effective_due, queue));
+    }
 }
 
 const fn guest_queue(card_type: i64, due: i64, queue: i64) -> i64 {
@@ -422,27 +511,6 @@ fn integer_opt(row: &[Value], at: usize) -> Option<i64> {
     match row.get(at) {
         Some(Value::Integer(value)) => Some(*value),
         _ => None,
-    }
-}
-
-fn column_integer(
-    columns: &[String],
-    row: &[Value],
-    name: &str,
-) -> Option<i64> {
-    let at = columns.iter().position(|column| column == name)?;
-    integer_opt(row, at)
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one column write needs its row and value together"
-)]
-fn set_column(columns: &[String], owned: &mut [Value], name: &str, value: i64) {
-    if let Some(at) = columns.iter().position(|column| column == name)
-        && let Some(slot) = owned.get_mut(at)
-    {
-        *slot = Value::Integer(value);
     }
 }
 
@@ -482,13 +550,9 @@ fn is_newer(replay: &Replay<'_>, table: &Table, row: &[Value]) -> Result<bool> {
         >= normalize_mod(base.modified))
 }
 
-#[expect(
-    clippy::integer_division,
-    reason = "the millisecond scale converts by dropping the last three digits"
-)]
 const fn normalize_mod(modified: i64) -> i64 {
     if modified >= 100_000_000_000 {
-        modified / 1_000
+        modified.div_euclid(1_000)
     } else {
         modified
     }

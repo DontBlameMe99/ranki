@@ -21,15 +21,16 @@ pub fn start(state: &mut AppState, deck: Option<Id>, tx: &mut Tx) {
         );
         return;
     }
-    let session_open = state.review.session_open;
+    let session_open = state.review.session_open();
     state.review_seq = state.review_seq.wrapping_add(1);
     let generation = state.review_seq;
     state.review = State {
-        scope_all,
-        session_open,
         generation,
         ..State::default()
     };
+    state.review.set_scope_all(scope_all);
+    state.review.set_session_open(session_open);
+
     state.browse.clear_undo();
     if let Some(id) = deck
         && state.decks.iter().any(|item| item.id == id)
@@ -39,10 +40,16 @@ pub fn start(state: &mut AppState, deck: Option<Id>, tx: &mut Tx) {
     let scope = if scope_all { None } else { deck };
     let now = now_secs();
     state.review.learn_ahead_secs = state.store.learn_ahead_secs().ok();
-    match state
-        .store
-        .due_cards(scope, state.options.review_batch_size, now)
-    {
+    let query = scope.map_or_else(
+        || ranki_model::DueCardsQuery::all(state.options.review_batch_size),
+        |id| {
+            ranki_model::DueCardsQuery::deck(
+                id,
+                state.options.review_batch_size,
+            )
+        },
+    );
+    match state.store.due_cards(query, now) {
         Ok(cards) => seed_session(state, cards),
         Err(error) => {
             state.review.load_error = Some(error.to_string());
@@ -57,7 +64,7 @@ pub fn start(state: &mut AppState, deck: Option<Id>, tx: &mut Tx) {
 }
 
 pub fn study_again(state: &mut AppState, tx: &mut Tx) {
-    let deck = if state.review.scope_all {
+    let deck = if state.review.scope_all() {
         None
     } else {
         state
@@ -136,7 +143,7 @@ pub fn end(state: &mut AppState, tx: &mut Tx) {
     state.review.current = None;
     clear_stage(state);
     state.review.undo.clear();
-    state.review.session_dirty = false;
+    state.review.set_session_dirty(false);
     state.review.phase = Phase::Question;
     state.review.last_tick = None;
     state.review.ended_at = Some(state.clock);

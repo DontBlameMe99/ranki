@@ -29,27 +29,129 @@ pub struct AddNoteOptions {
     pub duplicate_scope: DuplicateScope,
 }
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "AnkiConnect exposes three independent duplicate-scope flags"
-)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DuplicateScope {
-    pub use_deck: bool,
-    /// With `use_deck`, None matches no existing note.
-    pub deck_id: Option<Id>,
-    pub check_children: bool,
-    pub check_all_models: bool,
+    pub deck: Option<DuplicateDeck>,
+    pub models: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DuplicateDeck {
+    pub id: Option<Id>,
+    pub children: bool,
+}
+
+impl DuplicateDeck {
+    #[must_use]
+    pub const fn new(id: Id) -> Self {
+        Self {
+            id: Some(id),
+            children: false,
+        }
+    }
 }
 
 impl DuplicateScope {
     #[must_use]
     pub const fn new_collection() -> Self {
         Self {
-            use_deck: false,
+            deck: None,
+            models: false,
+        }
+    }
+
+    #[must_use]
+    pub const fn deck(deck_id: Option<Id>) -> Self {
+        Self {
+            deck: Some(DuplicateDeck {
+                id: deck_id,
+                children: false,
+            }),
+            models: false,
+        }
+    }
+
+    #[must_use]
+    pub const fn checking_children(mut self, children: bool) -> Self {
+        if let Some(mut deck) = self.deck {
+            deck.children = children;
+            self.deck = Some(deck);
+        }
+        self
+    }
+
+    #[must_use]
+    pub const fn checking_all_models(mut self, models: bool) -> Self {
+        self.models = models;
+        self
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TagEdit {
+    pub add: Vec<String>,
+    pub remove: Vec<String>,
+}
+
+impl TagEdit {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            add: Vec::new(),
+            remove: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn adding(tags: &[String]) -> Self {
+        Self {
+            add: tags.to_vec(),
+            remove: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn removing(tags: &[String]) -> Self {
+        Self {
+            add: Vec::new(),
+            remove: tags.to_vec(),
+        }
+    }
+
+    #[must_use]
+    pub fn between(add: &[String], remove: &[String]) -> Self {
+        Self {
+            add: add.to_vec(),
+            remove: remove.to_vec(),
+        }
+    }
+
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.add.is_empty() && self.remove.is_empty()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DueCardsQuery {
+    pub deck_id: Option<Id>,
+    pub limit: usize,
+}
+
+impl DueCardsQuery {
+    #[must_use]
+    pub const fn all(limit: usize) -> Self {
+        Self {
             deck_id: None,
-            check_children: false,
-            check_all_models: false,
+            limit,
+        }
+    }
+
+    #[must_use]
+    pub const fn deck(deck_id: Id, limit: usize) -> Self {
+        Self {
+            deck_id: Some(deck_id),
+            limit,
         }
     }
 }
@@ -135,30 +237,36 @@ pub trait Store {
         Ok(None)
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "name, definition and the empty-search override are distinct"
-    )]
     fn create_filtered_deck(
         &mut self,
         _name: &str,
         _definition: &crate::FilteredDeck,
-        _allow_empty: bool,
     ) -> Result<(Id, usize), StoreError> {
         unsupported("filtered decks are not supported")
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "deck, definition and the empty-search override are distinct"
-    )]
+    fn create_filtered_deck_allowing_empty(
+        &mut self,
+        name: &str,
+        definition: &crate::FilteredDeck,
+    ) -> Result<(Id, usize), StoreError> {
+        self.create_filtered_deck(name, definition)
+    }
+
     fn update_filtered_deck(
         &mut self,
         _deck_id: Id,
         _definition: &crate::FilteredDeck,
-        _allow_empty: bool,
     ) -> Result<usize, StoreError> {
         unsupported("filtered decks are not supported")
+    }
+
+    fn update_filtered_deck_allowing_empty(
+        &mut self,
+        deck_id: Id,
+        definition: &crate::FilteredDeck,
+    ) -> Result<usize, StoreError> {
+        self.update_filtered_deck(deck_id, definition)
     }
 
     fn rebuild_filtered_deck(
@@ -265,15 +373,9 @@ pub trait Store {
     fn find_cards(&self, query: &str) -> Result<Vec<Id>, StoreError>;
     fn browse_cards(&self, query: &str) -> Result<Vec<BrowseCard>, StoreError>;
 
-    /// `note_id` names the note whose siblings the balancer should avoid.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the store contract fixes these arguments"
-    )]
     fn due_cards(
         &self,
-        deck_id: Option<Id>,
-        limit: usize,
+        query: DueCardsQuery,
         now_secs: i64,
     ) -> Result<Vec<Card>, StoreError>;
 
@@ -324,14 +426,9 @@ pub trait Store {
     }
 
     /// Missing cards and notes are skipped.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "a window needs the deck, the note and the day boundaries"
-    )]
     fn load_balance(
         &self,
-        _deck_id: Id,
-        _note_id: Id,
+        _card: &Card,
         _timing: &Timing,
     ) -> Result<Option<LoadBalance>, StoreError> {
         Ok(None)
@@ -428,23 +525,13 @@ pub trait Store {
 
     fn note(&self, id: Id) -> Result<Option<Note>, StoreError>;
     /// Tag names match without case.
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "batch loading skips missing cards and notes in one loop"
-    )]
     fn cards_with_notes(
         &self,
         ids: &[Id],
     ) -> Result<Vec<CardWithNote>, StoreError> {
         let mut loaded = Vec::with_capacity(ids.len());
         for id in ids {
-            let Some(card) = self.card(*id)? else {
-                continue;
-            };
-            let Some(note) = self.note(card.note_id)? else {
-                continue;
-            };
-            loaded.push((card, note));
+            collect_card_with_note(self, *id, &mut loaded)?;
         }
         Ok(loaded)
     }
@@ -482,15 +569,10 @@ pub trait Store {
 
     /// Last rated review time in Unix seconds per card, skipping manual, rescheduled,
     /// and cramming rows. Cards with no rated row are absent.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the store contract fixes the notes, the tags to add and the tags to drop"
-    )]
     fn edit_note_tags(
         &mut self,
         _note_ids: &[Id],
-        _add: &[String],
-        _remove: &[String],
+        _edit: &TagEdit,
     ) -> Result<usize, StoreError> {
         unsupported("edit_note_tags is not supported by this store".to_owned())
     }
@@ -553,17 +635,10 @@ pub trait Store {
         Ok(histories)
     }
 
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "the default read loops ids and skips cards with no rated row"
-    )]
     fn last_reviews(&self, ids: &[Id]) -> Result<HashMap<Id, i64>, StoreError> {
         let mut reviews = HashMap::new();
         for id in ids {
-            let Some(secs) = self.last_review_secs(*id)? else {
-                continue;
-            };
-            let _ = reviews.insert(*id, secs);
+            collect_last_review(self, *id, &mut reviews)?;
         }
         Ok(reviews)
     }
@@ -683,4 +758,30 @@ pub trait Store {
     fn local_utc_offset(&self, _now_secs: i64) -> Result<i32, StoreError> {
         Ok(0)
     }
+}
+
+fn collect_card_with_note<S: Store + ?Sized>(
+    store: &S,
+    id: Id,
+    loaded: &mut Vec<CardWithNote>,
+) -> Result<(), StoreError> {
+    let Some(card) = store.card(id)? else {
+        return Ok(());
+    };
+    let Some(note) = store.note(card.note_id)? else {
+        return Ok(());
+    };
+    loaded.push((card, note));
+    Ok(())
+}
+
+fn collect_last_review<S: Store + ?Sized>(
+    store: &S,
+    id: Id,
+    reviews: &mut HashMap<Id, i64>,
+) -> Result<(), StoreError> {
+    if let Some(secs) = store.last_review_secs(id)? {
+        let _ = reviews.insert(id, secs);
+    }
+    Ok(())
 }

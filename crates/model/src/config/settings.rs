@@ -38,10 +38,6 @@ impl Default for DataPaths {
     }
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "settings mirror independently toggled CLI and sync options"
-)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub paths: DataPaths,

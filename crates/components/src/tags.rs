@@ -96,40 +96,65 @@ fn chip<S: 'static>(
         )
 }
 
-#[must_use]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the box takes its colors, chips, focus, entry, and removal handler"
-)]
-pub fn field<S: 'static>(
+pub struct TagField<'a> {
     colors: Palette,
-    chips: &[String],
-    focused: bool,
+    chips: &'a [String],
     entry: El,
-    on_remove: impl Fn(&mut S, usize) + Clone + 'static,
-) -> El {
-    let mut tags = row()
-        .flex_wrap()
-        .gap_by(Space::GROUP)
-        .items_center()
-        .child(icon(&icons::TAG_THIN, 18.0, colors.mauve));
-    for (index, tag) in chips.iter().enumerate() {
-        let remove = on_remove.clone();
-        tags = tags.child(chip(tag, colors, move |s: &mut S| remove(s, index)));
+    focused: bool,
+}
+
+impl<'a> TagField<'a> {
+    #[must_use]
+    pub const fn new(colors: Palette, chips: &'a [String], entry: El) -> Self {
+        Self {
+            colors,
+            chips,
+            entry,
+            focused: false,
+        }
     }
-    col()
-        .min_h(MIN_H)
-        .pad_x(PAD_X)
-        .pad_y(PAD_Y)
-        .justify_center()
-        .rounded(Rounding::Panel)
-        .rim(if focused {
-            colors.mauve
-        } else {
-            colors.surface0
-        })
-        .fill(colors.base)
-        .child(tags.child(entry))
+
+    #[must_use]
+    pub const fn focus(mut self, focused: bool) -> Self {
+        self.focused = focused;
+        self
+    }
+
+    #[must_use]
+    pub fn build<S: 'static>(
+        self,
+        on_remove: impl Fn(&mut S, usize) + Clone + 'static,
+    ) -> El {
+        let mut tags = row()
+            .flex_wrap()
+            .gap_by(Space::GROUP)
+            .items_center()
+            .child(icon(&icons::TAG_THIN, 18.0, self.colors.mauve));
+        for (index, tag) in self.chips.iter().enumerate() {
+            let remove = remove_handler(on_remove.clone(), index);
+            tags = tags.child(chip(tag, self.colors, remove));
+        }
+        col()
+            .min_h(MIN_H)
+            .pad_x(PAD_X)
+            .pad_y(PAD_Y)
+            .justify_center()
+            .rounded(Rounding::Panel)
+            .rim(if self.focused {
+                self.colors.mauve
+            } else {
+                self.colors.surface0
+            })
+            .fill(self.colors.base)
+            .child(tags.child(self.entry))
+    }
+}
+
+fn remove_handler<S: 'static>(
+    remove: impl Fn(&mut S, usize) + Clone + 'static,
+    index: usize,
+) -> impl Fn(&mut S) + Clone + 'static {
+    move |state| remove(state, index)
 }
 
 #[cfg(test)]

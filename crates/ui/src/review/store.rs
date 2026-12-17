@@ -8,27 +8,27 @@ use crate::{
 
 pub fn sync_after_session(state: &mut AppState, tx: &mut Tx) {
     if state.browse.queue.pending() > 0 {
-        state.review.sync_owed = true;
+        state.review.set_sync_owed(true);
         return;
     }
-    if !state.sync.auto_disabled
+    if !state.sync.auto_disabled()
         && state.options.sync.enabled
         && state.options.sync.auto
-        && state.sync.signed_in
+        && state.sync.signed_in()
     {
         end_store_session(state);
-        sync::handle(state, UiAction::SyncNow, tx);
+        sync::handle(state, &UiAction::SyncNow, tx);
     }
 }
 
 pub(super) fn begin_store_session(
     state: &mut AppState,
 ) -> Result<(), StoreError> {
-    if state.review.session_open {
+    if state.review.session_open() {
         return Ok(());
     }
     state.store.begin_session()?;
-    state.review.session_open = true;
+    state.review.set_session_open(true);
     Ok(())
 }
 
@@ -46,10 +46,10 @@ pub(super) fn reopen_store_session(state: &mut AppState) -> bool {
 }
 
 pub fn end_store_session(state: &mut AppState) {
-    if !state.review.session_open {
+    if !state.review.session_open() {
         return;
     }
-    state.review.session_open = false;
+    state.review.set_session_open(false);
     state.store.end_session();
 }
 

@@ -1,24 +1,20 @@
-use std::path::Path;
-
 use ranki_model::AddNoteOptions;
 use ranki_model::Deck;
 use ranki_model::DuplicateScope;
 use ranki_model::Id;
-use ranki_model::MathSyntax;
 use ranki_model::Store;
-use ranki_storage::Collection;
+use ranki_model::TagEdit;
+use ranki_storage::NoteUpdate;
 use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
 
 use crate::connect::actions::media::apply_media;
-use crate::connect::actions::media::cleanup_stage;
-use crate::connect::actions::media::finish_media;
 use crate::connect::actions::media::media_cleanup_error;
 use crate::connect::actions::media::prepare_media;
 use crate::connect::actions::media::publish_media;
-use crate::connect::actions::media::rollback_media;
 use crate::connect::actions::media::stage_media;
+use crate::connect::dispatch::ActionContext;
 use crate::connect::params::member;
 use crate::connect::params::param_ids;
 use crate::connect::params::param_str;
@@ -27,32 +23,6 @@ use crate::connect::rpc::math_rpc_error;
 use crate::store::find_deck_named;
 use crate::store::find_model_by_id;
 use crate::store::find_model_named;
-
-struct NoteRequest<'a> {
-    note: &'a Value,
-    deck_name: &'a str,
-    model_name: &'a str,
-    fields: &'a Map<String, Value>,
-}
-
-fn parse_note_request(params: &Value) -> Result<NoteRequest<'_>, RpcError> {
-    let note = member(params, "note")?;
-    let deck_name = member(note, "deckName")?
-        .as_str()
-        .ok_or("invalid parameter: deckName")?;
-    let model_name = member(note, "modelName")?
-        .as_str()
-        .ok_or("invalid parameter: modelName")?;
-    let fields = member(note, "fields")?
-        .as_object()
-        .ok_or("invalid parameter: fields")?;
-    Ok(NoteRequest {
-        note,
-        deck_name,
-        model_name,
-        fields,
-    })
-}
 
 fn ordered_fields(
     fields: &Map<String, Value>,
@@ -71,58 +41,61 @@ fn ordered_fields(
         .collect()
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "conversion syntax is threaded with the note request"
-)]
-pub fn add_note(
-    store: &mut Collection,
-    media_dir: &Path,
-    params: &Value,
-    math_syntax: MathSyntax,
-) -> Result<Value, RpcError> {
-    let NoteRequest {
-        note,
-        deck_name,
-        model_name,
-        fields,
-    } = parse_note_request(params)?;
-
-    let decks = store.deck_list()?;
-    let models = store.models()?;
-    let deck = find_deck_named(&decks, deck_name)
-        .ok_or_else(|| format!("deck not found: {deck_name}"))?;
-    let model = find_model_named(&models, model_name)
-        .ok_or_else(|| format!("model not found: {model_name}"))?;
-
+fn validate_known_fields(
+    fields: &Map<String, Value>,
+    field_names: &[String],
+) -> Result<(), RpcError> {
     for key in fields.keys() {
-        if !model
-            .fields
+        if !field_names
             .iter()
             .any(|name| name.eq_ignore_ascii_case(key))
         {
             return Err(format!("unknown field: {key}").into());
         }
     }
-    let mut ordered = ordered_fields(fields, &model.fields);
+    Ok(())
+}
+
+pub fn add_note(
+    ctx: &mut ActionContext<'_>,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    let note = member(params, "note")?;
+    let deck_name = member(note, "deckName")?
+        .as_str()
+        .ok_or("invalid parameter: deckName")?;
+    let model_name = member(note, "modelName")?
+        .as_str()
+        .ok_or("invalid parameter: modelName")?;
+    let note_fields = member(note, "fields")?
+        .as_object()
+        .ok_or("invalid parameter: fields")?;
+    let decks = ctx.store.deck_list()?;
+    let models = ctx.store.models()?;
+    let deck = find_deck_named(&decks, deck_name)
+        .ok_or_else(|| format!("deck not found: {deck_name}"))?;
+    let model = find_model_named(&models, model_name)
+        .ok_or_else(|| format!("model not found: {model_name}"))?;
+    validate_known_fields(note_fields, &model.fields)?;
+    let mut ordered = ordered_fields(note_fields, &model.fields);
     let options = note_options(note, &decks, deck.id)?;
     let media = prepare_media(note, &model.fields)?;
     apply_media(&media, &mut ordered);
     if ordered.first().is_none_or(|value| value.trim().is_empty()) {
         return Err("empty question".into());
     }
-    let fields = ranki_math::to_storage(math_syntax, &ordered, &[])
+    let fields = ranki_math::to_storage(ctx.math_syntax, &ordered, &[])
         .map_err(|errors| math_rpc_error(&errors))?;
     let tags = note_tags(note)?;
-    let (stage, staged) = stage_media(&media, media_dir)?;
-    let published = match publish_media(&media, &staged, &stage, media_dir) {
+    let staged = stage_media(&media, ctx.media_dir)?;
+    let published = match publish_media(&media, &staged, ctx.media_dir) {
         Ok(published) => published,
         Err(error) => {
-            cleanup_stage(&stage);
+            staged.cleanup();
             return Err(error);
         }
     };
-    let ids = match store.add_note_with_options(
+    let ids = match ctx.store.add_note_with_options(
         &ranki_model::NewNote {
             model_id: model.id,
             deck_id: deck.id,
@@ -134,7 +107,7 @@ pub fn add_note(
         Ok(ids) => ids,
         Err(error) => {
             let rollback =
-                rollback_media(&published).err().map_or_default(|detail| {
+                published.rollback().err().map_or_default(|detail| {
                     format!("; media rollback failed: {detail}")
                 });
             return Err(format!("{error}{rollback}").into());
@@ -143,23 +116,40 @@ pub fn add_note(
     let note_id = ids
         .first()
         .copied()
-        .map(|card_id| store.card(card_id))
+        .map(|card_id| ctx.store.card(card_id))
         .transpose()?
         .flatten()
         .map(|card| card.note_id);
-    if let Err(error) = finish_media(&published) {
+    if let Err(error) = published.finish() {
         return Err(media_cleanup_error(error, note_id));
     }
     Ok(note_id.map_or(Value::Null, |id| json!(id)))
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    reason = "field lookup, validation, and conversion stay in one small handler"
-)]
+fn apply_supplied_fields(
+    authored: &mut [String],
+    supplied: &Map<String, Value>,
+    field_names: &[String],
+) -> Result<(), RpcError> {
+    for (index, name) in field_names.iter().enumerate() {
+        let Some((_, value)) = supplied
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        else {
+            continue;
+        };
+        let text = value.as_str().ok_or("invalid parameter: fields")?;
+        let Some(slot) = authored.get_mut(index) else {
+            continue;
+        };
+        slot.clear();
+        slot.push_str(text);
+    }
+    Ok(())
+}
+
 pub fn update_note_fields(
-    store: &mut Collection,
-    math_syntax: MathSyntax,
+    ctx: &mut ActionContext<'_>,
     params: &Value,
 ) -> Result<Value, RpcError> {
     let note = member(params, "note")?;
@@ -169,42 +159,24 @@ pub fn update_note_fields(
     let supplied = member(note, "fields")?
         .as_object()
         .ok_or("invalid parameter: fields")?;
-    let mut stored = store
+    let mut stored = ctx
+        .store
         .note(id)?
         .ok_or_else(|| format!("note not found: {id}"))?;
-    let models = store.models()?;
+    let models = ctx.store.models()?;
     let model = find_model_by_id(&models, stored.model_id)
         .ok_or_else(|| format!("model not found: {}", stored.model_id))?;
-    for key in supplied.keys() {
-        if !model
-            .fields
-            .iter()
-            .any(|name| name.eq_ignore_ascii_case(key))
-        {
-            return Err(format!("unknown field: {key}").into());
-        }
-    }
-    let loaded = ranki_math::to_editor(math_syntax, &stored.fields);
+    validate_known_fields(supplied, &model.fields)?;
+    let loaded = ranki_math::to_editor(ctx.math_syntax, &stored.fields);
     let mut authored = loaded
         .iter()
         .map(|known| known.editor.clone())
         .collect::<Vec<_>>();
-    for (index, name) in model.fields.iter().enumerate() {
-        if let Some((_, value)) = supplied
-            .iter()
-            .find(|(key, _)| key.eq_ignore_ascii_case(name))
-        {
-            let text = value.as_str().ok_or("invalid parameter: fields")?;
-            let Some(slot) = authored.get_mut(index) else {
-                continue;
-            };
-            slot.clear();
-            slot.push_str(text);
-        }
-    }
-    stored.fields = ranki_math::to_storage(math_syntax, &authored, &loaded)
+    apply_supplied_fields(&mut authored, supplied, &model.fields)?;
+    stored.fields = ranki_math::to_storage(ctx.math_syntax, &authored, &loaded)
         .map_err(|errors| math_rpc_error(&errors))?;
-    store.update_note_checked(&stored, None, None)?;
+    ctx.store
+        .update_note_checked(NoteUpdate::in_place(&stored))?;
     Ok(Value::Null)
 }
 
@@ -235,52 +207,70 @@ fn note_options(
         "option parameter \"allowDuplicate\" must be boolean",
     )?
     .unwrap_or(false);
-    let mut duplicate_scope = DuplicateScope::new_collection();
-    if object
-        .get("duplicateScope")
-        .and_then(Value::as_str)
-        .unwrap_or("collection")
-        == "deck"
-    {
-        duplicate_scope.use_deck = true;
-        duplicate_scope.deck_id = Some(deck_id);
-    }
-    if let Some(scoped) = object.get("duplicateScopeOptions") {
-        let scoped_options = scoped
-            .as_object()
-            .ok_or("invalid parameter: duplicateScopeOptions")?;
-        match scoped_options.get("deckName") {
-            Some(Value::String(name)) if !name.trim().is_empty() => {
-                let deck = find_deck_named(decks, name)
-                    .ok_or_else(|| format!("deck not found: {name}"))?;
-                duplicate_scope.deck_id = Some(deck.id);
-            }
-            Some(Value::String(_)) | None => {}
-            Some(_) => {
-                return Err(
-                    "invalid parameter: duplicateScopeOptions.deckName".into(),
-                );
-            }
-        }
-        if let Some(value) = bool_option(
-            scoped_options,
-            "checkChildren",
-            "option parameter \"duplicateScopeOptions.checkChildren\" must be boolean",
-        )? {
-            duplicate_scope.check_children = value;
-        }
-        if let Some(value) = bool_option(
-            scoped_options,
-            "checkAllModels",
-            "option parameter \"duplicateScopeOptions.checkAllModels\" must be boolean",
-        )? {
-            duplicate_scope.check_all_models = value;
-        }
-    }
+    let duplicate_scope = parse_duplicate_scope(object, decks, deck_id)?;
     Ok(AddNoteOptions {
         allow_duplicate,
         duplicate_scope,
     })
+}
+
+fn parse_duplicate_scope(
+    object: &Map<String, Value>,
+    decks: &[Deck],
+    deck_id: Id,
+) -> Result<DuplicateScope, RpcError> {
+    let use_deck = object
+        .get("duplicateScope")
+        .and_then(Value::as_str)
+        .unwrap_or("collection")
+        == "deck";
+    let Some(scoped) = object.get("duplicateScopeOptions") else {
+        return Ok(if use_deck {
+            DuplicateScope::deck(Some(deck_id))
+        } else {
+            DuplicateScope::new_collection()
+        });
+    };
+    let options = scoped
+        .as_object()
+        .ok_or("invalid parameter: duplicateScopeOptions")?;
+    let deck_override = scoped_deck_override(options, decks)?;
+    let children = bool_option(
+        options,
+        "checkChildren",
+        "option parameter \"duplicateScopeOptions.checkChildren\" must be boolean",
+    )?
+    .unwrap_or(false);
+    let models = bool_option(
+        options,
+        "checkAllModels",
+        "option parameter \"duplicateScopeOptions.checkAllModels\" must be boolean",
+    )?
+    .unwrap_or(false);
+    if use_deck {
+        Ok(DuplicateScope::deck(Some(deck_override.unwrap_or(deck_id)))
+            .checking_children(children)
+            .checking_all_models(models))
+    } else {
+        Ok(DuplicateScope { deck: None, models })
+    }
+}
+
+fn scoped_deck_override(
+    options: &Map<String, Value>,
+    decks: &[Deck],
+) -> Result<Option<Id>, RpcError> {
+    match options.get("deckName") {
+        Some(Value::String(name)) if !name.trim().is_empty() => {
+            let deck = find_deck_named(decks, name)
+                .ok_or_else(|| format!("deck not found: {name}"))?;
+            Ok(Some(deck.id))
+        }
+        Some(Value::String(_)) | None => Ok(None),
+        Some(_) => {
+            Err("invalid parameter: duplicateScopeOptions.deckName".into())
+        }
+    }
 }
 
 fn note_tags(note: &Value) -> Result<Vec<String>, RpcError> {
@@ -300,14 +290,14 @@ fn note_tags(note: &Value) -> Result<Vec<String>, RpcError> {
 }
 
 pub fn find_notes(
-    store: &Collection,
+    ctx: &ActionContext<'_>,
     params: &Value,
 ) -> Result<Value, RpcError> {
     let query = param_str(params, "query")?;
-    let card_ids = store.find_cards(query)?;
+    let card_ids = ctx.store.find_cards(query)?;
     let mut note_ids = Vec::new();
     for card_id in card_ids {
-        if let Some(card) = store.card(card_id)?
+        if let Some(card) = ctx.store.card(card_id)?
             && !note_ids.contains(&card.note_id)
         {
             note_ids.push(card.note_id);
@@ -317,14 +307,14 @@ pub fn find_notes(
 }
 
 pub fn notes_info(
-    store: &Collection,
+    ctx: &ActionContext<'_>,
     params: &Value,
 ) -> Result<Value, RpcError> {
     let ids = param_ids(params, "notes")?;
-    let models = store.models()?;
+    let models = ctx.store.models()?;
     let mut result = Vec::with_capacity(ids.len());
     for id in ids {
-        let Some(note) = store.note(id)? else {
+        let Some(note) = ctx.store.note(id)? else {
             result.push(Value::Null);
             continue;
         };
@@ -338,7 +328,7 @@ pub fn notes_info(
             "tags": note.tags,
             "fields": fields,
             "sortField": note.sort_field,
-            "cards": store.card_ids_for_note(id)?,
+            "cards": ctx.store.card_ids_for_note(id)?,
             "mod": note.modified,
         }));
     }
@@ -346,17 +336,17 @@ pub fn notes_info(
 }
 
 pub fn delete_notes(
-    store: &mut Collection,
+    ctx: &mut ActionContext<'_>,
     params: &Value,
 ) -> Result<Value, RpcError> {
     let ids = param_ids(params, "notes")?;
     for id in &ids {
-        if store.note(*id)?.is_none() {
+        if ctx.store.note(*id)?.is_none() {
             return Err(format!("note not found: {id}").into());
         }
     }
     for id in ids {
-        store.remove_note(id)?;
+        ctx.store.remove_note(id)?;
     }
     Ok(Value::Null)
 }
@@ -367,12 +357,12 @@ fn tag_list_param(params: &Value) -> Result<Vec<String>, RpcError> {
 }
 
 fn require_notes(
-    store: &Collection,
+    ctx: &ActionContext<'_>,
     ids: &[Id],
 ) -> Result<Vec<ranki_model::Note>, RpcError> {
     let mut notes = Vec::with_capacity(ids.len());
     for id in ids {
-        match store.note(*id)? {
+        match ctx.store.note(*id)? {
             Some(note) => notes.push(note),
             None => return Err(format!("note not found: {id}").into()),
         }
@@ -381,34 +371,34 @@ fn require_notes(
 }
 
 pub fn add_tags(
-    store: &mut Collection,
+    ctx: &mut ActionContext<'_>,
     params: &Value,
 ) -> Result<Value, RpcError> {
     let ids = param_ids(params, "notes")?;
     let tags = tag_list_param(params)?;
-    require_notes(store, &ids)?;
-    store.edit_note_tags(&ids, &tags, &[])?;
+    require_notes(ctx, &ids)?;
+    ctx.store.edit_note_tags(&ids, &TagEdit::adding(&tags))?;
     Ok(Value::Null)
 }
 
 pub fn remove_tags(
-    store: &mut Collection,
+    ctx: &mut ActionContext<'_>,
     params: &Value,
 ) -> Result<Value, RpcError> {
     let ids = param_ids(params, "notes")?;
     let tags = tag_list_param(params)?;
-    require_notes(store, &ids)?;
-    store.edit_note_tags(&ids, &[], &tags)?;
+    require_notes(ctx, &ids)?;
+    ctx.store.edit_note_tags(&ids, &TagEdit::removing(&tags))?;
     Ok(Value::Null)
 }
 
 pub fn update_note_tags(
-    store: &mut Collection,
+    ctx: &mut ActionContext<'_>,
     params: &Value,
 ) -> Result<Value, RpcError> {
     let ids = param_ids(params, "notes")?;
     let tags = tag_list_param(params)?;
-    let notes = require_notes(store, &ids)?;
+    let notes = require_notes(ctx, &ids)?;
     for note in &notes {
         let add = tags
             .iter()
@@ -428,83 +418,68 @@ pub fn update_note_tags(
             })
             .cloned()
             .collect::<Vec<_>>();
-        store.edit_note_tags(&[note.id], &add, &remove)?;
+        ctx.store
+            .edit_note_tags(&[note.id], &TagEdit::between(&add, &remove))?;
     }
     Ok(Value::Null)
 }
 
 pub fn can_add_notes(
-    store: &Collection,
+    ctx: &ActionContext<'_>,
     params: &Value,
-    math_syntax: MathSyntax,
 ) -> Result<Value, RpcError> {
     let notes = member(params, "notes")?
         .as_array()
         .ok_or("invalid parameter: notes")?;
-    let decks = store.deck_list()?;
-    let models = store.models()?;
+    let decks = ctx.store.deck_list()?;
+    let models = ctx.store.models()?;
+    let can_add = |note: &Value| -> Result<bool, RpcError> {
+        let deck_name = member(note, "deckName")?
+            .as_str()
+            .ok_or("invalid parameter: deckName")?;
+        let model_name = member(note, "modelName")?
+            .as_str()
+            .ok_or("invalid parameter: modelName")?;
+        let fields = member(note, "fields")?
+            .as_object()
+            .ok_or("invalid parameter: fields")?;
+        let (Some(deck), Some(model)) = (
+            find_deck_named(&decks, deck_name),
+            find_model_named(&models, model_name),
+        ) else {
+            return Ok(false);
+        };
+        if validate_known_fields(fields, &model.fields).is_err() {
+            return Ok(false);
+        }
+        let mut ordered = ordered_fields(fields, &model.fields);
+        let Ok(media) = prepare_media(note, &model.fields) else {
+            return Ok(false);
+        };
+        apply_media(&media, &mut ordered);
+        if ordered.first().is_none_or(|value| value.trim().is_empty()) {
+            return Ok(false);
+        }
+        let options = note_options(note, &decks, deck.id)?;
+        let Ok(converted) =
+            ranki_math::to_storage(ctx.math_syntax, &ordered, &[])
+        else {
+            return Ok(false);
+        };
+        let tags = note_tags(note)?;
+        Ok(ctx.store.can_add_note(
+            &ranki_model::NewNote {
+                model_id: model.id,
+                deck_id: deck.id,
+                fields: converted,
+                tags,
+            },
+            &options,
+        )?)
+    };
     let mut result = Vec::with_capacity(notes.len());
     for note in notes {
-        result.push(can_add_one(store, note, &decks, &models, math_syntax)?);
+        result.push(can_add(note)?);
     }
     Ok(json!(result))
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the check shares the note request inputs with add_note"
-)]
-fn can_add_one(
-    store: &Collection,
-    note: &Value,
-    decks: &[Deck],
-    models: &[ranki_model::NoteModel],
-    math_syntax: MathSyntax,
-) -> Result<bool, RpcError> {
-    let deck_name = member(note, "deckName")?
-        .as_str()
-        .ok_or("invalid parameter: deckName")?;
-    let model_name = member(note, "modelName")?
-        .as_str()
-        .ok_or("invalid parameter: modelName")?;
-    let fields = member(note, "fields")?
-        .as_object()
-        .ok_or("invalid parameter: fields")?;
-    let (Some(deck), Some(model)) = (
-        find_deck_named(decks, deck_name),
-        find_model_named(models, model_name),
-    ) else {
-        return Ok(false);
-    };
-    if fields.keys().any(|key| {
-        !model
-            .fields
-            .iter()
-            .any(|name| name.eq_ignore_ascii_case(key))
-    }) {
-        return Ok(false);
-    }
-    let mut ordered = ordered_fields(fields, &model.fields);
-    let Ok(media) = prepare_media(note, &model.fields) else {
-        return Ok(false);
-    };
-    apply_media(&media, &mut ordered);
-    if ordered.first().is_none_or(|value| value.trim().is_empty()) {
-        return Ok(false);
-    }
-    let options = note_options(note, decks, deck.id)?;
-    let Ok(converted) = ranki_math::to_storage(math_syntax, &ordered, &[])
-    else {
-        return Ok(false);
-    };
-    let tags = note_tags(note)?;
-    Ok(store.can_add_note(
-        &ranki_model::NewNote {
-            model_id: model.id,
-            deck_id: deck.id,
-            fields: converted,
-            tags,
-        },
-        &options,
-    )?)
 }

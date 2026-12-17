@@ -14,44 +14,100 @@ use crate::review::progress::{progress_fraction, queue_counts};
 use crate::theme::Pad;
 use crate::theme::Space;
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a counter is one declarative widget"
-)]
-fn queue_counter(
-    colors: theme::Palette,
-    name: &'static str,
-    help: Option<&'static str>,
-    value: usize,
-    ink: rune::Color,
-    hue: rune::Color,
-    active: bool,
-) -> El {
-    let mut counter = col()
-        .items_center()
-        .gap_by(Space::INLINE)
-        .pad_b(Space::INLINE);
-    if let Some(words) = help {
-        counter = counter.tip(words);
+#[derive(Clone, Copy)]
+enum QueueKind {
+    New,
+    Learning,
+    Review,
+}
+
+impl QueueKind {
+    const fn index(self) -> u8 {
+        match self {
+            Self::New => 0,
+            Self::Learning => 1,
+            Self::Review => 2,
+        }
     }
-    counter
-        .rim_on(
-            Edge::Bottom,
-            if active { hue } else { theme::alpha(hue, 0.0) },
-        )
-        .child(
-            text(value.to_string())
-                .font(theme::text_style(
-                    if active { 27.0 } else { 11.0 },
-                    700.0,
-                ))
-                .color(ink),
-        )
-        .child(
-            text(name)
-                .font(theme::text_style(13.0, 400.0))
-                .color(colors.subtext),
-        )
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::New => "New",
+            Self::Learning => "Learning",
+            Self::Review => "Review",
+        }
+    }
+
+    const fn help(self) -> Option<&'static str> {
+        match self {
+            Self::New => None,
+            Self::Learning => Some(
+                "Cards still in their learning steps, back within minutes.",
+            ),
+            Self::Review => Some(
+                "Cards that finished learning, due again in days or months.",
+            ),
+        }
+    }
+
+    fn is_active(self, active: Option<CardType>) -> bool {
+        match self {
+            Self::New => active == Some(CardType::New),
+            Self::Learning => {
+                matches!(
+                    active,
+                    Some(CardType::Learning | CardType::Relearning)
+                )
+            }
+            Self::Review => active == Some(CardType::Review),
+        }
+    }
+}
+
+struct QueueBar {
+    colors: theme::Palette,
+    theme_kind: theme::Theme,
+    counts: ranki_model::DeckStats,
+    active: Option<CardType>,
+}
+
+impl QueueBar {
+    fn counter(&self, kind: QueueKind) -> El {
+        let index = kind.index();
+        let hue = theme::queue_color(index, self.theme_kind);
+        let ink = theme::queue_text(index, self.theme_kind);
+        let active = kind.is_active(self.active);
+        let value = match kind {
+            QueueKind::New => self.counts.new_cards,
+            QueueKind::Learning => self.counts.learning_cards,
+            QueueKind::Review => self.counts.review_cards,
+        };
+        let mut counter = col()
+            .items_center()
+            .gap_by(Space::INLINE)
+            .pad_b(Space::INLINE);
+        if let Some(words) = kind.help() {
+            counter = counter.tip(words);
+        }
+        counter
+            .rim_on(
+                Edge::Bottom,
+                if active { hue } else { theme::alpha(hue, 0.0) },
+            )
+            .child(
+                text(value.to_string())
+                    .font(theme::text_style(
+                        if active { 27.0 } else { 11.0 },
+                        700.0,
+                    ))
+                    .color(ink),
+            )
+            .child(
+                text(kind.name())
+                    .font(theme::text_style(13.0, 400.0))
+                    .color(self.colors.subtext),
+            )
+    }
 }
 
 fn queue_counters(state: &AppState) -> El {
@@ -61,38 +117,20 @@ fn queue_counters(state: &AppState) -> El {
     let counts =
         queue_counts(review.current.as_ref(), &review.queue, &review.pending);
     let active = review.current.as_ref().map(|card| card.card_type);
+    let bar = QueueBar {
+        colors,
+        theme_kind,
+        counts,
+        active,
+    };
     row()
         .w_full()
         .justify_end()
         .items_end()
         .gap_by(Space::SECTION)
-        .child(queue_counter(
-            colors,
-            "New",
-            None,
-            counts.new_cards,
-            theme::queue_text(0, theme_kind),
-            theme::queue_color(0, theme_kind),
-            active == Some(CardType::New),
-        ))
-        .child(queue_counter(
-            colors,
-            "Learning",
-            Some("Cards still in their learning steps, back within minutes."),
-            counts.learning_cards,
-            theme::queue_text(1, theme_kind),
-            theme::queue_color(1, theme_kind),
-            matches!(active, Some(CardType::Learning | CardType::Relearning)),
-        ))
-        .child(queue_counter(
-            colors,
-            "Review",
-            Some("Cards that finished learning, due again in days or months."),
-            counts.review_cards,
-            theme::queue_text(2, theme_kind),
-            theme::queue_color(2, theme_kind),
-            active == Some(CardType::Review),
-        ))
+        .child(bar.counter(QueueKind::New))
+        .child(bar.counter(QueueKind::Learning))
+        .child(bar.counter(QueueKind::Review))
 }
 
 fn progress_header(state: &AppState, progress_width: f32) -> El {
@@ -165,7 +203,7 @@ pub(super) fn topbar(state: &AppState, width: f32) -> El {
                     .then(|| components::keycap(colors, false, hint))
             })
             .on_press_tx(|app: &mut AppState, tx: &mut Tx| {
-                dispatch(app, UiAction::EndSession, tx);
+                dispatch(app, &UiAction::EndSession, tx);
             }),
     );
 

@@ -2,7 +2,6 @@ use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;
 
-use super::checked;
 use super::checked_field;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]

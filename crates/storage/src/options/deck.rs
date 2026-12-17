@@ -21,79 +21,94 @@ use ranki_model::FilteredDeck;
 use ranki_model::FilteredOrder;
 use ranki_model::FilteredSearchTerm;
 use ranki_model::Id;
+use serde_json::Map;
 use serde_json::Value as Json;
 use serde_json::json;
 
-#[must_use]
-pub fn deck_from_json(id: Id, value: &Json) -> EffectiveDeck {
-    let preset_id = value.get("conf").and_then(Json::as_i64).unwrap_or(1);
-    let dynamic = value.get("dyn").and_then(Json::as_i64).unwrap_or_default();
+#[derive(Clone, Copy)]
+struct DayCounts {
+    day: u32,
+    new: u32,
+    review: u32,
+    learning: u32,
+    time: u32,
+}
+
+fn json_day_counts(value: &Json) -> DayCounts {
     let (new_day, new_amount) = pair(value.get("newToday"));
     let (review_day, review_amount) = pair(value.get("revToday"));
     let (learning_day, learning_amount) = pair(value.get("lrnToday"));
     let (time_day, time_amount) = pair(value.get("timeToday"));
-    let combined_day = new_day.max(review_day).max(learning_day).max(time_day);
-    let new_amount = if new_day == combined_day {
-        new_amount
-    } else {
-        0
-    };
-    let review_amount = if review_day == combined_day {
-        review_amount
-    } else {
-        0
-    };
-    let learning_amount = if learning_day == combined_day {
-        learning_amount
-    } else {
-        0
-    };
-    let time_amount = if time_day == combined_day {
-        time_amount
-    } else {
-        0
-    };
-    let desired_retention = unsigned(value.get("desiredRetention"))
-        .map(|percent| f32::from(u16::try_from(percent).unwrap_or(90)) / 100.0);
+    let day = new_day.max(review_day).max(learning_day).max(time_day);
+    DayCounts {
+        day,
+        new: active_amount(new_day, new_amount, day),
+        review: active_amount(review_day, review_amount, day),
+        learning: active_amount(learning_day, learning_amount, day),
+        time: active_amount(time_day, time_amount, day),
+    }
+}
+
+const fn active_amount(entry_day: u32, amount: u32, combined: u32) -> u32 {
+    if entry_day == combined { amount } else { 0 }
+}
+
+fn json_desired_retention(value: &Json) -> Option<f32> {
+    unsigned(value.get("desiredRetention"))
+        .map(|percent| f32::from(u16::try_from(percent).unwrap_or(90)) / 100.0)
+}
+
+fn json_deck_common(value: &Json, counts: DayCounts) -> DeckCommon {
+    DeckCommon {
+        last_day_studied: counts.day,
+        new_studied: i32_from_u32(counts.new),
+        review_studied: i32_from_u32(counts.review),
+        learning_studied: i32_from_u32(counts.learning),
+        milliseconds_studied: i32_from_u32(counts.time),
+        study_collapsed: value
+            .get("collapsed")
+            .and_then(Json::as_bool)
+            .unwrap_or_default(),
+        browser_collapsed: value
+            .get("browserCollapsed")
+            .and_then(Json::as_bool)
+            .unwrap_or_default(),
+    }
+}
+
+fn json_deck_overrides(value: &Json, counts: DayCounts) -> DeckOverrides {
+    DeckOverrides {
+        new_limit: unsigned(value.get("newLimit")),
+        review_limit: unsigned(value.get("reviewLimit")),
+        desired_retention: json_desired_retention(value),
+        extend_new: unsigned(value.get("extendNew")).unwrap_or_default(),
+        extend_review: unsigned(value.get("extendRev")).unwrap_or_default(),
+        new_today: json_day_limit(
+            value.get("newLimitToday"),
+            counts.day,
+            counts.new,
+        ),
+        review_today: json_day_limit(
+            value.get("reviewLimitToday"),
+            counts.day,
+            counts.review,
+        ),
+    }
+}
+
+#[must_use]
+pub fn deck_from_json(id: Id, value: &Json) -> EffectiveDeck {
+    let dynamic = value.get("dyn").and_then(Json::as_i64).unwrap_or_default();
+    let counts = json_day_counts(value);
     let filtered = (dynamic == 1).then(|| filtered_from_json(value));
     EffectiveDeck {
         id,
         name: text(value.get("name")).unwrap_or_default(),
         description: text(value.get("desc")).unwrap_or_default(),
         kind: DeckKind::from_code(i32::try_from(dynamic).unwrap_or_default()),
-        preset_id,
-        common: DeckCommon {
-            last_day_studied: combined_day,
-            new_studied: i32_from_u32(new_amount),
-            review_studied: i32_from_u32(review_amount),
-            learning_studied: i32_from_u32(learning_amount),
-            milliseconds_studied: i32_from_u32(time_amount),
-            study_collapsed: value
-                .get("collapsed")
-                .and_then(Json::as_bool)
-                .unwrap_or_default(),
-            browser_collapsed: value
-                .get("browserCollapsed")
-                .and_then(Json::as_bool)
-                .unwrap_or_default(),
-        },
-        overrides: DeckOverrides {
-            new_limit: unsigned(value.get("newLimit")),
-            review_limit: unsigned(value.get("reviewLimit")),
-            desired_retention,
-            extend_new: unsigned(value.get("extendNew")).unwrap_or_default(),
-            extend_review: unsigned(value.get("extendRev")).unwrap_or_default(),
-            new_today: json_day_limit(
-                value.get("newLimitToday"),
-                combined_day,
-                new_amount,
-            ),
-            review_today: json_day_limit(
-                value.get("reviewLimitToday"),
-                combined_day,
-                review_amount,
-            ),
-        },
+        preset_id: value.get("conf").and_then(Json::as_i64).unwrap_or(1),
+        common: json_deck_common(value, counts),
+        overrides: json_deck_overrides(value, counts),
         markdown_description: value
             .get("md")
             .and_then(Json::as_bool)
@@ -121,25 +136,7 @@ fn filtered_from_json(value: &Json) -> FilteredDeck {
                 entries
                     .iter()
                     .filter_map(|entry| entry.as_array())
-                    .map(|entry| FilteredSearchTerm {
-                        limit: entry
-                            .first()
-                            .and_then(Json::as_u64)
-                            .and_then(|limit| u32::try_from(limit).ok())
-                            .unwrap_or_default(),
-                        search: entry
-                            .get(1)
-                            .and_then(Json::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
-                        order: FilteredOrder::from_code(
-                            entry
-                                .get(2)
-                                .and_then(Json::as_i64)
-                                .and_then(|code| i32::try_from(code).ok())
-                                .unwrap_or_default(),
-                        ),
-                    })
+                    .map(|entry| filtered_term_from_json(entry))
                     .collect()
             });
     FilteredDeck {
@@ -152,6 +149,28 @@ fn filtered_from_json(value: &Json) -> FilteredDeck {
         preview_good_secs: unsigned(value.get("previewGoodSecs"))
             .unwrap_or_default(),
         unknown_fields: Vec::new(),
+    }
+}
+
+fn filtered_term_from_json(entry: &[Json]) -> FilteredSearchTerm {
+    FilteredSearchTerm {
+        limit: entry
+            .first()
+            .and_then(Json::as_u64)
+            .and_then(|limit| u32::try_from(limit).ok())
+            .unwrap_or_default(),
+        search: entry
+            .get(1)
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        order: FilteredOrder::from_code(
+            entry
+                .get(2)
+                .and_then(Json::as_i64)
+                .and_then(|code| i32::try_from(code).ok())
+                .unwrap_or_default(),
+        ),
     }
 }
 
@@ -185,64 +204,88 @@ fn filtered_to_proto(filtered: &FilteredDeck) -> Vec<u8> {
     }
     for term in &filtered.terms {
         let mut message = Vec::new();
-        if !term.search.is_empty() {
-            anki::put_bytes(&mut message, 1, term.search.as_bytes());
-        }
-        if term.limit != 0 {
-            put_u32(&mut message, 2, term.limit);
-        }
-        if term.order != FilteredOrder::default() {
-            anki::put_varint(
-                &mut message,
-                3,
-                u64::try_from(term.order.code()).unwrap_or_default(),
-            );
-        }
+        fill_filtered_term(&mut message, term);
         anki::put_bytes(&mut bytes, 2, &message);
     }
-    if filtered.preview_hard_secs != 0 {
-        put_u32(&mut bytes, 5, filtered.preview_hard_secs);
-    }
-    if filtered.preview_good_secs != 0 {
-        put_u32(&mut bytes, 6, filtered.preview_good_secs);
-    }
-    if filtered.preview_again_secs != 0 {
-        put_u32(&mut bytes, 7, filtered.preview_again_secs);
-    }
+    put_optional_u32(&mut bytes, 5, filtered.preview_hard_secs);
+    put_optional_u32(&mut bytes, 6, filtered.preview_good_secs);
+    put_optional_u32(&mut bytes, 7, filtered.preview_again_secs);
     bytes.extend_from_slice(&filtered.unknown_fields);
     bytes
 }
 
+fn fill_filtered_term(message: &mut Vec<u8>, term: &FilteredSearchTerm) {
+    if !term.search.is_empty() {
+        anki::put_bytes(message, 1, term.search.as_bytes());
+    }
+    if term.limit != 0 {
+        put_u32(message, 2, term.limit);
+    }
+    if term.order != FilteredOrder::default() {
+        anki::put_varint(
+            message,
+            3,
+            u64::try_from(term.order.code()).unwrap_or_default(),
+        );
+    }
+}
+
+fn put_optional_u32(bytes: &mut Vec<u8>, field: u32, value: u32) {
+    if value != 0 {
+        put_u32(bytes, field, value);
+    }
+}
+
+pub struct StoredDeck<'a> {
+    pub id: Id,
+    pub name: &'a str,
+    pub common: &'a [u8],
+    pub kind: &'a [u8],
+}
+
+impl StoredDeck<'_> {
+    #[must_use]
+    pub fn decode(self) -> EffectiveDeck {
+        let normal_bytes = anki::protobuf_bytes(self.kind, 1);
+        let filtered = anki::protobuf_bytes(self.kind, 2);
+        let filtered_kind = filtered.is_some();
+        let mut deck = EffectiveDeck {
+            id: self.id,
+            name: anki::decode_deck_name(self.name),
+            kind: if filtered_kind {
+                DeckKind::Filtered
+            } else {
+                DeckKind::Normal
+            },
+            raw_common: anki::protobuf_bytes(self.common, 255)
+                .unwrap_or_default(),
+            unknown_common_fields: anki::protobuf_unknown_fields(
+                self.common,
+                &[1, 2, 3, 4, 5, 6, 7],
+            ),
+            unknown_kind_fields: anki::protobuf_unknown_fields(
+                self.kind,
+                &[1, 2],
+            ),
+            filtered: filtered.as_deref().map(filtered_from_proto),
+            raw_kind: filtered,
+            ..EffectiveDeck::default()
+        };
+        deck.common = common_from_proto(self.common);
+        if let Some(normal) = normal_bytes.as_deref() {
+            apply_normal_proto(&mut deck, normal);
+        }
+        deck
+    }
+}
+
 #[must_use]
-pub fn deck_from_proto(
-    id: Id,
-    name: &str,
-    common: &[u8],
-    kind: &[u8],
-) -> EffectiveDeck {
-    let default = EffectiveDeck::default();
-    let normal = anki::protobuf_bytes(kind, 1);
-    let filtered = anki::protobuf_bytes(kind, 2);
-    let normal = normal.as_deref().unwrap_or_default();
-    let mut deck = EffectiveDeck {
-        id,
-        name: crate::anki::decode_deck_name(name),
-        kind: if filtered.is_some() {
-            DeckKind::Filtered
-        } else {
-            DeckKind::Normal
-        },
-        raw_common: anki::protobuf_bytes(common, 255).unwrap_or_default(),
-        unknown_common_fields: anki::protobuf_unknown_fields(
-            common,
-            &[1, 2, 3, 4, 5, 6, 7],
-        ),
-        unknown_kind_fields: anki::protobuf_unknown_fields(kind, &[1, 2]),
-        filtered: filtered.as_deref().map(filtered_from_proto),
-        raw_kind: filtered,
-        ..default
-    };
-    deck.common = DeckCommon {
+pub fn deck_from_proto(record: StoredDeck<'_>) -> EffectiveDeck {
+    record.decode()
+}
+
+fn common_from_proto(common: &[u8]) -> DeckCommon {
+    DeckCommon {
         study_collapsed: anki::protobuf_varint(common, 1).unwrap_or_default()
             != 0,
         browser_collapsed: anki::protobuf_varint(common, 2).unwrap_or_default()
@@ -252,45 +295,70 @@ pub fn deck_from_proto(
         review_studied: proto_i32(common, 5).unwrap_or_default(),
         learning_studied: proto_i32(common, 6).unwrap_or_default(),
         milliseconds_studied: proto_i32(common, 7).unwrap_or_default(),
-    };
-    if anki::protobuf_bytes(kind, 1).is_some() {
-        deck.preset_id = proto_i64(normal, 1).unwrap_or(1);
-        deck.unknown_normal_fields = anki::protobuf_unknown_fields(
-            normal,
-            &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
-        );
-        deck.description = anki::protobuf_string(normal, 4).unwrap_or_default();
-        deck.markdown_description =
-            anki::protobuf_varint(normal, 5).unwrap_or_default() != 0;
-        deck.overrides = DeckOverrides {
-            extend_new: proto_u32(normal, 2).unwrap_or_default(),
-            extend_review: proto_u32(normal, 3).unwrap_or_default(),
-            review_limit: proto_u32(normal, 6),
-            new_limit: proto_u32(normal, 7),
-            desired_retention: anki::protobuf_f32(normal, 10),
-            new_today: if let Some(bytes) = anki::protobuf_bytes(normal, 9) {
-                day_limit(&bytes, u32_from_i32(deck.common.new_studied))
-            } else {
-                missing_day_limit(
-                    u32_from_i32(deck.common.new_studied),
-                    deck.common.last_day_studied,
-                )
-            },
-            review_today: if let Some(bytes) = anki::protobuf_bytes(normal, 8) {
-                day_limit(&bytes, u32_from_i32(deck.common.review_studied))
-            } else {
-                missing_day_limit(
-                    u32_from_i32(deck.common.review_studied),
-                    deck.common.last_day_studied,
-                )
-            },
-        };
     }
-    deck
+}
+
+fn apply_normal_proto(deck: &mut EffectiveDeck, normal: &[u8]) {
+    deck.preset_id = proto_i64(normal, 1).unwrap_or(1);
+    deck.unknown_normal_fields =
+        anki::protobuf_unknown_fields(normal, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    deck.description = anki::protobuf_string(normal, 4).unwrap_or_default();
+    deck.markdown_description =
+        anki::protobuf_varint(normal, 5).unwrap_or_default() != 0;
+    let new_studied = u32_from_i32(deck.common.new_studied);
+    let review_studied = u32_from_i32(deck.common.review_studied);
+    let day_limits = ProtoDayLimits {
+        normal,
+        last_day: deck.common.last_day_studied,
+    };
+    deck.overrides = DeckOverrides {
+        extend_new: proto_u32(normal, 2).unwrap_or_default(),
+        extend_review: proto_u32(normal, 3).unwrap_or_default(),
+        review_limit: proto_u32(normal, 6),
+        new_limit: proto_u32(normal, 7),
+        desired_retention: anki::protobuf_f32(normal, 10),
+        new_today: day_limits.limit(9, new_studied),
+        review_today: day_limits.limit(8, review_studied),
+    };
+}
+
+struct ProtoDayLimits<'a> {
+    normal: &'a [u8],
+    last_day: u32,
+}
+
+impl ProtoDayLimits<'_> {
+    fn limit(&self, field: u32, studied: u32) -> DayLimit {
+        anki::protobuf_bytes(self.normal, field).map_or_else(
+            || missing_day_limit(studied, self.last_day),
+            |bytes| day_limit(&bytes, studied),
+        )
+    }
 }
 
 #[must_use]
 pub fn deck_to_proto(deck: &EffectiveDeck) -> (Vec<u8>, Vec<u8>) {
+    let mut common = deck_common_to_proto(deck);
+    if deck.kind == DeckKind::Filtered {
+        let filtered = deck.filtered.as_ref().map_or_else(
+            || deck.raw_kind.clone().unwrap_or_default(),
+            filtered_to_proto,
+        );
+        let mut kind = Vec::new();
+        anki::put_bytes(&mut kind, 2, &filtered);
+        kind.extend_from_slice(&deck.unknown_kind_fields);
+        return (common, kind);
+    }
+    let mut normal = Vec::new();
+    fill_normal_proto(&mut normal, deck);
+    let mut kind = Vec::new();
+    anki::put_bytes(&mut kind, 1, &normal);
+    kind.extend_from_slice(&deck.unknown_kind_fields);
+    common.shrink_to_fit();
+    (common, kind)
+}
+
+fn deck_common_to_proto(deck: &EffectiveDeck) -> Vec<u8> {
     let mut common = Vec::new();
     put_bool(&mut common, 1, deck.common.study_collapsed);
     put_bool(&mut common, 2, deck.common.browser_collapsed);
@@ -303,42 +371,27 @@ pub fn deck_to_proto(deck: &EffectiveDeck) -> (Vec<u8>, Vec<u8>) {
     if !deck.raw_common.is_empty() {
         anki::put_bytes(&mut common, 255, &deck.raw_common);
     }
-    if deck.kind == DeckKind::Filtered {
-        let filtered = deck.filtered.as_ref().map_or_else(
-            || deck.raw_kind.clone().unwrap_or_default(),
-            filtered_to_proto,
-        );
-        let mut kind = Vec::new();
-        anki::put_bytes(&mut kind, 2, &filtered);
-        kind.extend_from_slice(&deck.unknown_kind_fields);
-        return (common, kind);
-    }
-    let mut normal = Vec::new();
-    anki::put_varint(
-        &mut normal,
-        1,
-        u64::try_from(deck.preset_id).unwrap_or(1),
-    );
-    put_u32(&mut normal, 2, deck.overrides.extend_new);
-    put_u32(&mut normal, 3, deck.overrides.extend_review);
-    anki::put_bytes(&mut normal, 4, deck.description.as_bytes());
-    put_bool(&mut normal, 5, deck.markdown_description);
+    common
+}
+
+fn fill_normal_proto(normal: &mut Vec<u8>, deck: &EffectiveDeck) {
+    anki::put_varint(normal, 1, u64::try_from(deck.preset_id).unwrap_or(1));
+    put_u32(normal, 2, deck.overrides.extend_new);
+    put_u32(normal, 3, deck.overrides.extend_review);
+    anki::put_bytes(normal, 4, deck.description.as_bytes());
+    put_bool(normal, 5, deck.markdown_description);
     if let Some(limit) = deck.overrides.review_limit {
-        put_u32(&mut normal, 6, limit);
+        put_u32(normal, 6, limit);
     }
     if let Some(limit) = deck.overrides.new_limit {
-        put_u32(&mut normal, 7, limit);
+        put_u32(normal, 7, limit);
     }
-    put_day_limit(&mut normal, 8, &deck.overrides.review_today);
-    put_day_limit(&mut normal, 9, &deck.overrides.new_today);
+    put_day_limit(normal, 8, &deck.overrides.review_today);
+    put_day_limit(normal, 9, &deck.overrides.new_today);
     if let Some(retention) = deck.overrides.desired_retention {
-        anki::put_f32(&mut normal, 10, retention);
+        anki::put_f32(normal, 10, retention);
     }
     normal.extend_from_slice(&deck.unknown_normal_fields);
-    let mut kind = Vec::new();
-    anki::put_bytes(&mut kind, 1, &normal);
-    kind.extend_from_slice(&deck.unknown_kind_fields);
-    (common, kind)
 }
 
 fn put_day_limit(bytes: &mut Vec<u8>, field: u32, limit: &DayLimit) {
@@ -361,7 +414,7 @@ fn day_limit(bytes: &[u8], studied: u32) -> DayLimit {
     }
 }
 
-fn missing_day_limit(studied: u32, day: u32) -> DayLimit {
+const fn missing_day_limit(studied: u32, day: u32) -> DayLimit {
     DayLimit {
         limit: None,
         today: studied,
@@ -393,6 +446,15 @@ pub fn deck_to_json(deck: &EffectiveDeck) -> Json {
     let Some(object) = entry.as_object_mut() else {
         return entry;
     };
+    apply_deck_identity(object, deck);
+    apply_deck_limits(object, deck);
+    if let Some(filtered) = &deck.filtered {
+        apply_deck_filtered(object, filtered);
+    }
+    entry
+}
+
+fn apply_deck_identity(object: &mut Map<String, Json>, deck: &EffectiveDeck) {
     object.insert("name".into(), json!(deck.name));
     if deck.kind == DeckKind::Normal {
         object.insert("conf".into(), json!(deck.preset_id));
@@ -415,22 +477,14 @@ pub fn deck_to_json(deck: &EffectiveDeck) -> Json {
             u32_from_i32(deck.common.review_studied)
         ]),
     );
-    match deck.overrides.new_limit {
-        Some(limit) => {
-            object.insert("newLimit".into(), json!(limit));
-        }
-        None => {
-            object.remove("newLimit");
-        }
+    if deck.markdown_description {
+        object.insert("md".into(), json!(true));
     }
-    match deck.overrides.review_limit {
-        Some(limit) => {
-            object.insert("reviewLimit".into(), json!(limit));
-        }
-        None => {
-            object.remove("reviewLimit");
-        }
-    }
+}
+
+fn apply_deck_limits(object: &mut Map<String, Json>, deck: &EffectiveDeck) {
+    put_or_remove(object, "newLimit", deck.overrides.new_limit);
+    put_or_remove(object, "reviewLimit", deck.overrides.review_limit);
     if let Some(limit) = deck.overrides.new_today.limit {
         object.insert(
             "newLimitToday".into(),
@@ -456,36 +510,43 @@ pub fn deck_to_json(deck: &EffectiveDeck) -> Json {
             object.remove("desiredRetention");
         }
     }
-    if deck.markdown_description {
-        object.insert("md".into(), json!(true));
+}
+
+fn put_or_remove(
+    object: &mut Map<String, Json>,
+    key: &str,
+    value: Option<u32>,
+) {
+    match value {
+        Some(limit) => {
+            object.insert(key.into(), json!(limit));
+        }
+        None => {
+            object.remove(key);
+        }
     }
-    if let Some(filtered) = &deck.filtered {
-        object.insert("resched".into(), json!(filtered.reschedule));
-        object.insert(
-            "terms".into(),
-            Json::Array(
-                filtered
-                    .terms
-                    .iter()
-                    .map(|term| {
-                        json!([term.limit, term.search, term.order.code()])
-                    })
-                    .collect(),
-            ),
-        );
-        object.insert(
-            "previewAgainSecs".into(),
-            json!(filtered.preview_again_secs),
-        );
-        object.insert(
-            "previewHardSecs".into(),
-            json!(filtered.preview_hard_secs),
-        );
-        object.insert(
-            "previewGoodSecs".into(),
-            json!(filtered.preview_good_secs),
-        );
-        object.insert("separate".into(), json!(false));
-    }
-    entry
+}
+
+fn apply_deck_filtered(
+    object: &mut Map<String, Json>,
+    filtered: &FilteredDeck,
+) {
+    object.insert("resched".into(), json!(filtered.reschedule));
+    object.insert(
+        "terms".into(),
+        Json::Array(
+            filtered
+                .terms
+                .iter()
+                .map(|term| json!([term.limit, term.search, term.order.code()]))
+                .collect(),
+        ),
+    );
+    object.insert(
+        "previewAgainSecs".into(),
+        json!(filtered.preview_again_secs),
+    );
+    object.insert("previewHardSecs".into(), json!(filtered.preview_hard_secs));
+    object.insert("previewGoodSecs".into(), json!(filtered.preview_good_secs));
+    object.insert("separate".into(), json!(false));
 }

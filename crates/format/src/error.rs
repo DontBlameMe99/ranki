@@ -44,27 +44,46 @@ pub fn db_error(
     move |error| FormatError::with_source(context, error)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a query needs the connection, the sql, its error label and the row mapper"
-)]
-pub fn query_all<T, F>(
-    connection: &rusqlite::Connection,
-    sql: &str,
-    label: &str,
-    mut mapper: F,
-) -> Result<Vec<T>, FormatError>
-where
-    F: FnMut(&rusqlite::Row<'_>) -> Result<T, rusqlite::Error>,
-{
-    let mut statement = connection
-        .prepare(sql)
-        .map_err(db_error(label.to_owned()))?;
-    statement
-        .query_map([], &mut mapper)
-        .map_err(db_error(label.to_owned()))?
-        .collect::<rusqlite::Result<Vec<T>>>()
-        .map_err(db_error(label.to_owned()))
+pub struct Query<'a> {
+    sql: &'a str,
+    label: &'a str,
+}
+
+impl<'a> Query<'a> {
+    #[must_use]
+    pub const fn new(sql: &'a str, label: &'a str) -> Self {
+        Self { sql, label }
+    }
+}
+
+pub trait QueryExt {
+    fn query_all<T, F>(
+        &self,
+        query: Query<'_>,
+        mapper: F,
+    ) -> Result<Vec<T>, FormatError>
+    where
+        F: FnMut(&rusqlite::Row<'_>) -> Result<T, rusqlite::Error>;
+}
+
+impl QueryExt for rusqlite::Connection {
+    fn query_all<T, F>(
+        &self,
+        query: Query<'_>,
+        mut mapper: F,
+    ) -> Result<Vec<T>, FormatError>
+    where
+        F: FnMut(&rusqlite::Row<'_>) -> Result<T, rusqlite::Error>,
+    {
+        let mut statement = self
+            .prepare(query.sql)
+            .map_err(db_error(query.label.to_owned()))?;
+        statement
+            .query_map([], &mut mapper)
+            .map_err(db_error(query.label.to_owned()))?
+            .collect::<rusqlite::Result<Vec<T>>>()
+            .map_err(db_error(query.label.to_owned()))
+    }
 }
 
 pub fn zip_error(

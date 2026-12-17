@@ -8,7 +8,7 @@ use crate::app::State as AppState;
 use super::read_state;
 
 pub(super) fn initialize(state: &mut AppState) {
-    if state.sync.initialized {
+    if state.sync.initialized() {
         return;
     }
     let file_key = state
@@ -25,27 +25,29 @@ pub(super) fn initialize(state: &mut AppState) {
         .or(file_key);
     let has_configured = configured.is_some();
     let mut key_usable = !key_file_invalid;
-    state.sync.auto_disabled = key_file_invalid;
+    state.sync.set_auto_disabled(key_file_invalid);
     if let Some(key) = configured
         && let Err(error) = set_host_key(&state.options.paths.sync_state, &key)
     {
         key_usable = false;
-        state.sync.auto_disabled = true;
+        state.sync.set_auto_disabled(true);
         state.sync.error =
             Some(format!("Cannot use the configured sync key: {error}"));
     }
     let stored = read_state(&state.options.paths.sync_state);
-    state.sync.signed_in = key_usable
-        && (has_configured
-            || stored
-                .as_ref()
-                .is_some_and(|entry| !entry.host_key.is_empty()));
+    state.sync.set_signed_in(
+        key_usable
+            && (has_configured
+                || stored
+                    .as_ref()
+                    .is_some_and(|entry| !entry.host_key.is_empty())),
+    );
     state.sync.last_success = stored.and_then(|entry| entry.last_success);
-    state.sync.initialized = true;
+    state.sync.set_initialized(true);
 }
 
 pub(super) fn reject_key(state: &mut AppState) {
-    state.sync.auto_disabled = true;
+    state.sync.set_auto_disabled(true);
     state.sync.error =
         Some(String::from("Auto sync is off: AnkiWeb rejected the key"));
     if let Ok(mut guard) = state.startup_sync_result.lock() {

@@ -12,6 +12,7 @@ use ranki_format::export_apkg;
 use ranki_format::export_colpkg;
 use ranki_format::import_apkg;
 use ranki_format::import_colpkg;
+use ranki_model::DueCardsQuery;
 use ranki_model::Store;
 use ranki_storage::Collection as AnkiCollection;
 use rusqlite::Connection;
@@ -300,7 +301,7 @@ fn fresh_import_preserves_source_crt_and_due_scale() {
     drop(connection);
 
     let store = AnkiCollection::open(&collection).unwrap();
-    let due = store.due_cards(None, 10, now).unwrap();
+    let due = store.due_cards(DueCardsQuery::all(10), now).unwrap();
     assert_eq!(due.as_slice(), &[]);
     let card = store.card(100).unwrap().unwrap();
     assert_eq!(card.due, source_due);

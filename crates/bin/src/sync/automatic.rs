@@ -12,7 +12,7 @@ use super::credentials::SyncAuth;
 use super::credentials::build_client;
 use crate::config::cli_sync_overrides;
 
-pub(crate) fn sync_once<T: SyncTransport>(
+pub fn sync_once<T: SyncTransport>(
     transport: T,
     settings: &Settings,
     auth: Option<&SyncAuth>,
@@ -21,7 +21,31 @@ pub(crate) fn sync_once<T: SyncTransport>(
     client.sync(auth.and_then(|credentials| credentials.login.clone()))
 }
 
-pub(crate) fn after_quit(settings: &Settings) {
+pub struct SyncAttempt<'a> {
+    pub settings: &'a Settings,
+    pub auth: Option<&'a SyncAuth>,
+}
+
+impl SyncAttempt<'_> {
+    pub fn run<T: SyncTransport>(
+        self,
+        transport: T,
+    ) -> (Option<SyncOutcome>, bool) {
+        match sync_once(transport, self.settings, self.auth) {
+            Ok(outcome) => {
+                warn_outcome(&outcome);
+                (Some(outcome), false)
+            }
+            Err(error) => {
+                let auth_failed = matches!(error, SyncError::Auth);
+                eprintln!("ranki: sync: {error}");
+                (None, auth_failed)
+            }
+        }
+    }
+}
+
+pub fn after_quit(settings: &Settings) {
     let Ok(binary) = env::current_exe() else {
         eprintln!("ranki: sync: cannot find the binary to sync after quitting");
         return;
@@ -45,7 +69,7 @@ pub(crate) fn after_quit(settings: &Settings) {
     }
 }
 
-pub(crate) fn warn_outcome(outcome: &SyncOutcome) {
+pub fn warn_outcome(outcome: &SyncOutcome) {
     if matches!(
         outcome,
         SyncOutcome::Conflict { .. } | SyncOutcome::RetryLater { .. }

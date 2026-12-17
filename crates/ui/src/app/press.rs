@@ -9,46 +9,58 @@ pub struct RowHit(pub Id);
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct DeckRowHit(pub Id);
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the press and the button it came from arrive as they are"
-)]
+#[derive(Clone, Copy)]
+pub struct TablePress<'a> {
+    pub table: &'a str,
+    pub button: PointerButton,
+    pub press: PointerEvent,
+}
+
+struct TaggedPress<'a, T, F> {
+    press: TablePress<'a>,
+    id_of: fn(&T) -> Id,
+    open: F,
+}
+
 pub fn on_row(
     tx: &mut Tx,
-    table: &str,
-    button: PointerButton,
-    press: PointerEvent,
+    press: TablePress<'_>,
     open: impl FnOnce(&mut AppState, Id, PointerPress) + 'static,
 ) {
-    on_tagged(tx, table, button, press, |hit: &RowHit| hit.0, open);
+    on_tagged(
+        tx,
+        TaggedPress {
+            press,
+            id_of: |hit: &RowHit| hit.0,
+            open,
+        },
+    );
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the press and the button it came from arrive as they are"
-)]
 pub fn on_deck_row(
     tx: &mut Tx,
-    table: &str,
-    button: PointerButton,
-    press: PointerEvent,
+    press: TablePress<'_>,
     open: impl FnOnce(&mut AppState, Id, PointerPress) + 'static,
 ) {
-    on_tagged(tx, table, button, press, |hit: &DeckRowHit| hit.0, open);
+    on_tagged(
+        tx,
+        TaggedPress {
+            press,
+            id_of: |hit: &DeckRowHit| hit.0,
+            open,
+        },
+    );
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the press and the button it came from arrive as they are"
-)]
-fn on_tagged<T: Copy + 'static>(
-    tx: &mut Tx,
-    table: &str,
-    button: PointerButton,
-    press: PointerEvent,
-    id_of: fn(&T) -> Id,
-    open: impl FnOnce(&mut AppState, Id, PointerPress) + 'static,
-) {
+fn on_tagged<T: Copy + 'static, F>(tx: &mut Tx, request: TaggedPress<'_, T, F>)
+where
+    F: FnOnce(&mut AppState, Id, PointerPress) + 'static,
+{
+    let table = request.press.table;
+    let button = request.press.button;
+    let press = request.press.press;
+    let id_of = request.id_of;
+    let open = request.open;
     if button != PointerButton::Secondary {
         return;
     }

@@ -1,72 +1,80 @@
 use std::collections::HashSet;
 
 use ranki_model::CardQueue;
+use ranki_model::Id;
 use ranki_model::Store;
-use ranki_storage::Collection;
 use serde_json::Value;
 use serde_json::json;
 
+use crate::connect::dispatch::ActionContext;
 use crate::connect::params::param_ids;
 use crate::connect::params::param_str;
 use crate::connect::rpc::RpcError;
 use crate::store;
 use crate::store::find_deck_named;
 
+#[derive(Clone, Copy)]
+enum CardMutation {
+    Suspension(bool),
+    MoveToDeck(Id),
+}
+
+impl CardMutation {
+    fn apply(&self, card: &mut ranki_model::Card) {
+        match self {
+            Self::Suspension(true) => card.queue = CardQueue::Suspended,
+            Self::Suspension(false) => {
+                card.queue =
+                    ranki_model::restored_queue(card.card_type, card.due);
+            }
+            Self::MoveToDeck(deck_id) => {
+                card.move_out_of_filtered_deck(*deck_id);
+            }
+        }
+    }
+}
+
 pub fn set_suspended(
-    store: &mut Collection,
+    ctx: &mut ActionContext<'_>,
     params: &Value,
     suspend: bool,
 ) -> Result<Value, RpcError> {
-    let now_secs = store::now_secs()?;
-    mutate_cards(store, params, now_secs, |card| {
-        card.queue = if suspend {
-            CardQueue::Suspended
-        } else {
-            ranki_model::restored_queue(card.card_type, card.due)
-        };
-    })?;
+    mutate_cards(ctx, params, CardMutation::Suspension(suspend))?;
     Ok(json!(suspend))
 }
 
 pub fn change_deck(
-    store: &mut Collection,
+    ctx: &mut ActionContext<'_>,
     params: &Value,
 ) -> Result<Value, RpcError> {
     let deck_name = param_str(params, "deck")?;
-    let decks = store.deck_list()?;
+    let decks = ctx.store.deck_list()?;
     let deck_id = find_deck_named(&decks, deck_name)
         .ok_or_else(|| format!("deck not found: {deck_name}"))?
         .id;
-    let now_secs = store::now_secs()?;
-    mutate_cards(store, params, now_secs, |card| {
-        card.move_out_of_filtered_deck(deck_id);
-    })?;
+    mutate_cards(ctx, params, CardMutation::MoveToDeck(deck_id))?;
     Ok(Value::Null)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the batch takes its store, params, stamp, and mutation"
-)]
 fn mutate_cards(
-    store: &mut Collection,
+    ctx: &mut ActionContext<'_>,
     params: &Value,
-    now_secs: i64,
-    mutate: impl Fn(&mut ranki_model::Card),
+    mutation: CardMutation,
 ) -> Result<(), RpcError> {
+    let now_secs = store::now_secs()?;
     let mut cards = Vec::new();
     let mut seen = HashSet::new();
     for id in param_ids(params, "cards")? {
         if !seen.insert(id) {
             continue;
         }
-        let Some(mut card) = store.card(id)? else {
+        let Some(mut card) = ctx.store.card(id)? else {
             continue;
         };
-        mutate(&mut card);
+        mutation.apply(&mut card);
         cards.push(card);
     }
-    store.update_cards(&cards, now_secs)?;
+    ctx.store.update_cards(&cards, now_secs)?;
     Ok(())
 }
 

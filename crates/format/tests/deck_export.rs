@@ -1,7 +1,8 @@
 use std::fs;
 
+use ranki_format::CollectionFiles;
+use ranki_format::DeckExportOptions;
 use ranki_format::ExportOptions;
-use ranki_format::export_deck_apkg_with_options;
 use ranki_format::import_apkg;
 use ranki_model::NewNote;
 use ranki_model::Store as _;
@@ -19,10 +20,6 @@ fn note(deck_id: i64, front: &str, back: &str) -> NewNote {
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the export scenario reads as one sequence"
-)]
 #[test]
 fn deck_export_keeps_the_subtree_and_only_its_media() {
     let dir = tempfile::tempdir().unwrap();
@@ -69,14 +66,9 @@ fn deck_export_keeps_the_subtree_and_only_its_media() {
     drop(connection);
 
     let package = dir.path().join("language.apkg");
-    export_deck_apkg_with_options(
-        &source,
-        &media,
-        &package,
-        language.id,
-        ExportOptions::default(),
-    )
-    .unwrap();
+    DeckExportOptions::new(ExportOptions::default(), language.id)
+        .export(&CollectionFiles::new(&source, &media), &package)
+        .unwrap();
 
     let destination = dir.path().join("imported.anki2");
     let imported_media = dir.path().join("imported.media");

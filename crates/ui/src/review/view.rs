@@ -77,39 +77,42 @@ fn reading_label(state: &AppState) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a stage body needs the card, its size, the room, and the frame"
-)]
-fn stage_body(
-    state: &AppState,
+struct StageBody<'a> {
+    state: &'a AppState,
     card_id: u64,
-    rendered: &card_view::Rendered,
+    rendered: &'a card_view::Rendered,
     size: f32,
     stage_height: f32,
     reveal: bool,
-    cx: &mut Cx<AppState>,
     id: &'static str,
-) -> El {
-    let version = (
-        card_id,
-        rendered.text.as_str(),
-        rendered.media.len(),
-        rendered.masks.len(),
-        size.to_bits(),
-        stage_height.to_bits(),
-        reveal,
-        state.width.to_bits(),
-        state.theme(),
-    );
-    rune::memo(id, version, || {
-        let sized = rendered.clone().with_size(size);
-        card_view::view(state, &sized, stage_height, reveal, cx)
-    })
+}
+
+impl StageBody<'_> {
+    fn build(self) -> El {
+        let state = self.state;
+        let rendered = self.rendered;
+        let version = (
+            self.card_id,
+            rendered.text.as_str(),
+            rendered.media.len(),
+            rendered.masks.len(),
+            self.size.to_bits(),
+            self.stage_height.to_bits(),
+            self.reveal,
+            state.width.to_bits(),
+            state.theme(),
+        );
+        rune::memo(self.id, version, || {
+            let sized = rendered.clone().with_size(self.size);
+            card_view::StageView::new(state, &sized)
+                .stage(self.stage_height, self.reveal)
+                .build()
+        })
+    }
 }
 
 pub(super) fn deck_name(state: &AppState) -> String {
-    if state.review.scope_all {
+    if state.review.scope_all() {
         return String::from("All decks");
     }
     state
@@ -135,30 +138,78 @@ pub(super) fn separator(colors: theme::Palette) -> El {
         .child(el().h(1.0).grow(1.0).fill(colors.surface1))
 }
 
-impl State {
-    #[expect(
-        clippy::excessive_nesting,
-        clippy::too_many_lines,
-        clippy::unused_self,
-        reason = "the screen view owns one stage layout sequence"
-    )]
-    pub fn view(&self, state: &AppState, cx: &mut Cx<AppState>) -> El {
-        let colors = state.colors();
-        let style = Style::new(colors, state.theme());
-        let review = &state.review;
-        let parent_width = state.width;
-        let card_width = theme::stage_width(parent_width);
+#[derive(Clone, Copy)]
+enum StageMode {
+    Question,
+    Answer { occlusion: bool },
+}
+
+impl StageMode {
+    const fn is_answer(self) -> bool {
+        matches!(self, Self::Answer { .. })
+    }
+
+    const fn is_occlusion(self) -> bool {
+        matches!(self, Self::Answer { occlusion: true })
+    }
+}
+
+struct StageMetrics {
+    card_id: u64,
+    question_size: f32,
+    answer_size: Option<f32>,
+    mode: StageMode,
+}
+
+struct ReviewScreen<'a> {
+    state: &'a AppState,
+    review: &'a super::State,
+    style: Style,
+    colors: theme::Palette,
+    card_width: f32,
+    text_width: f32,
+    stage_height: f32,
+    animations: bool,
+}
+
+impl<'a> ReviewScreen<'a> {
+    fn new(state: &'a AppState, cx: &Cx<AppState>) -> Self {
+        let style = Style::new(state.colors(), state.theme());
+        let card_width = theme::stage_width(state.width);
         let text_width =
             (card_width - 2.0 * theme::STAGE_PADDING.px()).max(0.0);
         let viewport_height = cx
             .layout("root")
             .and_then(|rect| rect.get(3).copied())
             .unwrap_or(800.0);
-        let stage_height = fitted_stage_height(viewport_height, parent_width);
-        let animations = state.animations();
-        let swap = motion().stage;
+        let stage_height = fitted_stage_height(viewport_height, state.width);
+        Self {
+            state,
+            review: &state.review,
+            style,
+            colors: style.colors,
+            card_width,
+            text_width,
+            stage_height,
+            animations: state.animations(),
+        }
+    }
 
-        let body = if review.current.is_none()
+    fn render(&self) -> El {
+        let state = self.state;
+        col()
+            .w_full()
+            .h_full()
+            .fill(self.colors.base)
+            .child(bar::topbar(state, state.width))
+            .child(self.body().pad_t(Space::GUTTER))
+            .child(controls::footer(state))
+    }
+
+    fn body(&self) -> El {
+        let state = self.state;
+        let review = self.review;
+        if review.current.is_none()
             && review.answered == 0
             && review.load_error.is_some()
         {
@@ -167,184 +218,246 @@ impl State {
                 review.load_error.as_deref().unwrap_or(""),
             )
         } else if session_complete(state) {
-            summary::summary_view(state, style, card_width)
+            summary::summary_view(state, self.style, self.card_width)
         } else if review.current.is_none() {
-            summary::caught_up_view(state, style, card_width)
+            summary::caught_up_view(state, self.style, self.card_width)
         } else {
-            let (question_size, answer_size) = card_view::stage_text_sizes(
-                review.question.as_ref(),
-                review.answer.as_ref(),
-                stage_height,
-                card_width,
-                review.phase == Phase::Answer,
-            );
-            let reveal = review.phase == Phase::Answer;
-            let occlusion = super::occlusion_card(state);
-            let card_id = review
-                .current
-                .as_ref()
-                .map_or(0, |card| u64::try_from(card.id).unwrap_or(0));
-            let question = review
-                .question
-                .as_ref()
-                .filter(|_| !(reveal && occlusion))
-                .map(|rendered| {
-                    let body = stage_body(
-                        state,
-                        card_id,
-                        rendered,
-                        (question_size * CARD_TEXT_SCALE)
-                            .max(card_view::MIN_STAGE_TEXT_SIZE),
-                        stage_height,
-                        reveal,
-                        cx,
-                        "review-question-body",
-                    );
-                    col().max_w(text_width).color(colors.text).child(body)
-                });
-            let reading = (review.phase == Phase::Answer)
-                .then(|| reading_label(state))
-                .flatten();
-            let typing = review
-                .question
-                .as_ref()
-                .filter(|_| review.phase == Phase::Question)
-                .and_then(|side| side.typing.as_ref());
-            let mut content =
-                col()
-                    .key("review-stage-content")
-                    .w_full()
-                    .min_h(stage_content_height(stage_height))
-                    .items_center()
-                    .justify_center()
-                    .gap_by(Space::BLOCK)
-                    .pad_b(Space::BLOCK)
-                    .children((review.phase == Phase::Question).then(|| {
-                        overline("RECALL THE MEANING", colors.subtext)
-                    }))
-                    .children(question)
-                    .children(
-                        typing.map(|_| super::typing::input(state, text_width)),
-                    )
-                    .children(reading.map(|label| {
-                        text(label)
-                            .font(TextStyle::new(18.0, 400.0))
-                            .color(colors.subtext)
-                    }));
-            if review.phase == Phase::Answer {
-                let answer_typing = review
-                    .answer
-                    .as_ref()
-                    .and_then(|side| side.typing.as_ref());
-                let answer = review.answer.as_ref().map(|rendered| {
-                    let body = stage_body(
-                        state,
-                        card_id,
-                        rendered,
-                        (answer_size.unwrap_or(32.0) * CARD_TEXT_SCALE)
-                            .max(card_view::MIN_STAGE_TEXT_SIZE),
-                        stage_height,
-                        reveal,
-                        cx,
-                        "review-answer-body",
-                    );
-                    col()
-                        .max_w(text_width)
-                        .items_center()
-                        .gap_by(Space::GROUP)
-                        .color(colors.mauve)
-                        .child(body)
-                        .children(answer_typing.map(|prompt| {
-                            card_view::typing_comparison(
-                                state,
-                                prompt,
-                                &review.typed.text,
-                                text_width,
-                            )
-                        }))
-                });
-                let mut answer_group = col().key("review-answer");
-                if !occlusion {
-                    answer_group = answer_group
-                        .transition(swap.effect_at(animations))
-                        .transition_motion(
-                            swap.enter_at(animations),
-                            swap.exit_at(animations),
-                        )
-                        .enter_in_instant();
-                    if animations {
-                        answer_group = answer_group.animated_changes();
-                    }
-                }
-                let answer_body = col()
-                    .key(format!(
-                        "review-answer-{card_id}-{}",
-                        review.animation_seq
-                    ))
-                    .w_full()
-                    .items_center()
-                    .gap_by(Space::SECTION)
-                    .child(separator(colors))
-                    .children(answer);
-                content = content.child(
-                    answer_group.w_full().items_center().child(answer_body),
-                );
+            self.active_stage()
+        }
+    }
+
+    fn metrics(&self) -> StageMetrics {
+        let review = self.review;
+        let (question_size, answer_size) = card_view::StageSizing::new(
+            review.question.as_ref(),
+            review.answer.as_ref(),
+            self.stage_height,
+        )
+        .width(self.card_width)
+        .answer_visible(review.phase == Phase::Answer)
+        .sizes();
+        let card_id = review
+            .current
+            .as_ref()
+            .map_or(0, |card| u64::try_from(card.id).unwrap_or(0));
+        let mode = if review.phase == Phase::Question {
+            StageMode::Question
+        } else {
+            StageMode::Answer {
+                occlusion: super::occlusion_card(self.state),
             }
-            let shifted_content = content;
-            let mut kit = state.kit();
-            kit.c.border_base = colors.surface1;
-            let viewport = col()
-                .key("review-stage-scroll")
-                .w_full()
+        };
+        StageMetrics {
+            card_id,
+            question_size,
+            answer_size,
+            mode,
+        }
+    }
+
+    fn active_stage(&self) -> El {
+        let metrics = self.metrics();
+        let content = self.content(&metrics);
+        let panel = self.stage_panel(&metrics, content);
+        let controls = if self.review.phase == Phase::Question {
+            controls::reveal_button(self.state, self.card_width)
+        } else {
+            controls::rating_row(self.state, self.style, self.card_width)
+        };
+        land_whole(
+            col()
                 .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec::default())
-                .child(shifted_content);
-            let scroll = rune_kit::scroll_bar(
-                &kit,
-                "review-stage-scroll-area",
-                "review-stage-scroll",
-                viewport,
-            )
+                .w_full()
+                .items_center()
+                .justify_center()
+                .gap_by(Space::SECTION)
+                .child(panel)
+                .child(controls),
+        )
+    }
+
+    fn content(&self, metrics: &StageMetrics) -> El {
+        let review = self.review;
+        let colors = self.colors;
+        let reveal = metrics.mode.is_answer();
+        let mut content = col()
+            .key("review-stage-content")
+            .w_full()
+            .min_h(stage_content_height(self.stage_height))
+            .items_center()
+            .justify_center()
+            .gap_by(Space::BLOCK)
+            .pad_b(Space::BLOCK);
+        if !reveal {
+            content =
+                content.child(overline("RECALL THE MEANING", colors.subtext));
+        }
+        if let Some(rendered) = review
+            .question
+            .as_ref()
+            .filter(|_| !(reveal && metrics.mode.is_occlusion()))
+        {
+            content = content.child(self.question_el(metrics, rendered));
+        }
+        let typing = (!reveal)
+            .then(|| {
+                review
+                    .question
+                    .as_ref()
+                    .and_then(|side| side.typing.as_ref())
+            })
+            .flatten();
+        if typing.is_some() {
+            content = content
+                .child(super::typing::input(self.state, self.text_width));
+        }
+        let reading = reveal.then(|| reading_label(self.state)).flatten();
+        if let Some(label) = reading {
+            content = content.child(
+                text(label)
+                    .font(TextStyle::new(18.0, 400.0))
+                    .color(colors.subtext),
+            );
+        }
+        if reveal && let Some(answer) = self.answer_block(metrics) {
+            content = content.child(answer);
+        }
+        content
+    }
+
+    fn question_el(
+        &self,
+        metrics: &StageMetrics,
+        rendered: &card_view::Rendered,
+    ) -> El {
+        let body = StageBody {
+            state: self.state,
+            card_id: metrics.card_id,
+            rendered,
+            size: (metrics.question_size * CARD_TEXT_SCALE)
+                .max(card_view::MIN_STAGE_TEXT_SIZE),
+            stage_height: self.stage_height,
+            reveal: metrics.mode.is_answer(),
+            id: "review-question-body",
+        }
+        .build();
+        col()
+            .max_w(self.text_width)
+            .color(self.colors.text)
+            .child(body)
+    }
+
+    fn answer_el(
+        &self,
+        metrics: &StageMetrics,
+        rendered: &card_view::Rendered,
+    ) -> El {
+        let body = StageBody {
+            state: self.state,
+            card_id: metrics.card_id,
+            rendered,
+            size: (metrics.answer_size.unwrap_or(32.0) * CARD_TEXT_SCALE)
+                .max(card_view::MIN_STAGE_TEXT_SIZE),
+            stage_height: self.stage_height,
+            reveal: true,
+            id: "review-answer-body",
+        }
+        .build();
+        let mut answer = col()
+            .max_w(self.text_width)
+            .items_center()
+            .gap_by(Space::GROUP)
+            .color(self.colors.mauve)
+            .child(body);
+        let answer_typing = self
+            .review
+            .answer
+            .as_ref()
+            .and_then(|side| side.typing.as_ref());
+        if let Some(prompt) = answer_typing {
+            answer = answer.child(
+                card_view::TypingComparison::new(
+                    self.state,
+                    prompt,
+                    self.text_width,
+                )
+                .typed(&self.review.typed.text)
+                .build(),
+            );
+        }
+        answer
+    }
+
+    fn answer_block(&self, metrics: &StageMetrics) -> Option<El> {
+        let review = self.review;
+        let rendered = review.answer.as_ref()?;
+        let answer = self.answer_el(metrics, rendered);
+        let swap = motion().stage;
+        let mut answer_group = col().key("review-answer");
+        if !metrics.mode.is_occlusion() {
+            answer_group = answer_group
+                .transition(swap.effect_at(self.animations))
+                .transition_motion(
+                    swap.enter_at(self.animations),
+                    swap.exit_at(self.animations),
+                )
+                .enter_in_instant();
+        }
+        if self.animations && !metrics.mode.is_occlusion() {
+            answer_group = answer_group.animated_changes();
+        }
+        let answer_body = col()
+            .key(format!(
+                "review-answer-{}-{}",
+                metrics.card_id, review.animation_seq
+            ))
+            .w_full()
+            .items_center()
+            .gap_by(Space::SECTION)
+            .child(separator(self.colors))
+            .child(answer);
+        Some(answer_group.w_full().items_center().child(answer_body))
+    }
+
+    fn stage_panel(&self, metrics: &StageMetrics, content: El) -> El {
+        let review = self.review;
+        let mut kit = self.state.kit();
+        kit.c.border_base = self.colors.surface1;
+        let viewport = col()
+            .key("review-stage-scroll")
             .w_full()
             .grow(1.0)
-            .min_h(0.0);
-            let panel = land_whole(
-                col()
-                    .key(format!(
-                        "review-stage-{card_id}-{}",
-                        review.animation_seq
-                    ))
-                    .w(card_width)
-                    .h(stage_height)
-                    .pad(stage_padding(stage_height))
-                    .rounded(Rounding::Stage)
-                    .clipped(Rounding::Stage)
-                    .fill(colors.surface0)
-                    .child(scroll),
-            );
-            land_whole(
-                col()
-                    .grow(1.0)
-                    .w_full()
-                    .items_center()
-                    .justify_center()
-                    .gap_by(Space::SECTION)
-                    .child(panel)
-                    .child(if review.phase == Phase::Question {
-                        controls::reveal_button(state, card_width)
-                    } else {
-                        controls::rating_row(state, style, card_width)
-                    }),
-            )
-        };
+            .min_h(0.0)
+            .scroll(ScrollSpec::default())
+            .child(content);
+        let scroll = rune_kit::scroll_bar(
+            &kit,
+            "review-stage-scroll-area",
+            "review-stage-scroll",
+            viewport,
+        )
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0);
+        land_whole(
+            col()
+                .key(format!(
+                    "review-stage-{}-{}",
+                    metrics.card_id, review.animation_seq
+                ))
+                .w(self.card_width)
+                .h(self.stage_height)
+                .pad(stage_padding(self.stage_height))
+                .rounded(Rounding::Stage)
+                .clipped(Rounding::Stage)
+                .fill(self.colors.surface0)
+                .child(scroll),
+        )
+    }
+}
 
-        col()
-            .w_full()
-            .h_full()
-            .fill(colors.base)
-            .child(bar::topbar(state, parent_width))
-            .child(body.pad_t(Space::GUTTER))
-            .child(controls::footer(state))
+impl State {
+    pub fn view(state: &AppState, cx: &Cx<AppState>) -> El {
+        ReviewScreen::new(state, cx).render()
     }
 }

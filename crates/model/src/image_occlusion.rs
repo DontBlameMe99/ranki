@@ -109,20 +109,16 @@ fn split_unescaped(text: &str, separator: char) -> Vec<&str> {
     parts
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    reason = "escaping is clearer in a single character pass"
-)]
 fn unescape(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     let mut characters = text.chars();
     while let Some(character) = characters.next() {
-        if character == '\\' {
-            if let Some(next) = characters.next() {
-                output.push(next);
-            }
-        } else {
+        if character != '\\' {
             output.push(character);
+            continue;
+        }
+        if let Some(next) = characters.next() {
+            output.push(next);
         }
     }
     output

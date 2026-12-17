@@ -33,66 +33,53 @@ impl CardCss {
             ..Self::default()
         };
         for (selector, declarations) in rules(css) {
-            for part in selector.split(',') {
-                match normalize_selector(part).as_str() {
-                    ".card" => parsed.apply_card(&declarations),
-                    ".nightmode .card" => {
-                        if let Some(color) = declaration(&declarations, "color")
-                        {
-                            parsed.card_night_color = Some(color);
-                        }
-                    }
-                    ".cloze" => {
-                        if let Some(color) = declaration(&declarations, "color")
-                        {
-                            parsed.cloze_color = Some(color);
-                        }
-                    }
-                    ".nightmode .cloze" | ".nightmode.cloze" => {
-                        if let Some(color) = declaration(&declarations, "color")
-                        {
-                            parsed.cloze_night_color = Some(color);
-                        }
-                    }
-                    _ => {}
-                }
-            }
+            parsed.apply_rule(&selector, &declarations);
         }
         parsed
     }
 
-    fn apply_card(&mut self, declarations: &str) {
-        for part in declarations.split(';') {
-            let Some((property, value)) = part.split_once(':') else {
-                continue;
-            };
-            match property.trim().to_ascii_lowercase().as_str() {
-                "font-size" => {
-                    if let Some(size) = font_size(value) {
-                        self.font_size = Some(size);
-                    }
-                }
-                "text-align" => {
-                    let value = value.trim();
-                    let value = value
-                        .strip_suffix("!important")
-                        .map_or(value, str::trim_end);
-                    match value.trim().to_ascii_lowercase().as_str() {
-                        "left" => self.align = Align::Start,
-                        "right" => self.align = Align::End,
-                        "center" => self.align = Align::Center,
-                        _ => {}
-                    }
-                }
-                "color" => {
-                    if let Some(color) = css_color(value) {
-                        self.color = Some(color);
-                    }
-                }
-                _ => {}
+    fn apply_selector(&mut self, selector: &str, declarations: &str) {
+        let color = declaration(declarations, "color");
+        match selector {
+            ".card" => self.apply_card(declarations),
+            ".nightmode .card" => {
+                self.card_night_color = color.or(self.card_night_color);
             }
+            ".cloze" => self.cloze_color = color.or(self.cloze_color),
+            ".nightmode .cloze" | ".nightmode.cloze" => {
+                self.cloze_night_color = color.or(self.cloze_night_color);
+            }
+            _ => {}
         }
     }
+    fn apply_rule(&mut self, selector: &str, declarations: &str) {
+        for part in selector.split(',') {
+            self.apply_selector(&normalize_selector(part), declarations);
+        }
+    }
+
+    fn apply_card(&mut self, declarations: &str) {
+        for part in declarations.split(';') {
+            self.apply_declaration(part);
+        }
+    }
+
+    fn apply_declaration(&mut self, part: &str) {
+        let Some((property, value)) = part.split_once(':') else {
+            return;
+        };
+        match property.trim().to_ascii_lowercase().as_str() {
+            "font-size" => {
+                self.font_size = font_size(value).or(self.font_size);
+            }
+            "text-align" => {
+                self.align = text_align(value).unwrap_or(self.align);
+            }
+            "color" => self.color = css_color(value).or(self.color),
+            _ => {}
+        }
+    }
+
     #[must_use]
     pub fn scaled_size(&self, stage: f32) -> f32 {
         self.font_size
@@ -109,12 +96,25 @@ impl CardCss {
     }
 
     #[must_use]
-    pub fn card_color(&self, night: bool) -> Option<Color> {
+    pub const fn card_color(&self, night: bool) -> Option<Color> {
         if night {
             self.card_night_color
         } else {
             self.color
         }
+    }
+}
+
+fn text_align(value: &str) -> Option<Align> {
+    let trimmed = value.trim();
+    let cleaned = trimmed
+        .strip_suffix("!important")
+        .map_or(trimmed, str::trim_end);
+    match cleaned.trim().to_ascii_lowercase().as_str() {
+        "left" => Some(Align::Start),
+        "right" => Some(Align::End),
+        "center" => Some(Align::Center),
+        _ => None,
     }
 }
 
@@ -167,21 +167,21 @@ fn declaration(declarations: &str, name: &str) -> Option<Color> {
 }
 
 fn font_size(value: &str) -> Option<f32> {
-    let value = value.trim().trim_end_matches("!important").trim();
-    let digits = value.strip_suffix("px").unwrap_or(value).trim();
+    let trimmed = value.trim().trim_end_matches("!important").trim();
+    let digits = trimmed.strip_suffix("px").unwrap_or(trimmed).trim();
     digits.parse::<f32>().ok().filter(|size| *size > 0.0)
 }
 
 fn css_color(value: &str) -> Option<Color> {
-    let value = value
+    let lowered = value
         .trim()
         .trim_end_matches("!important")
         .trim()
         .to_ascii_lowercase();
-    if let Some(hex) = parse_hex_color(&value) {
+    if let Some(hex) = parse_hex_color(&lowered) {
         return Some(hex);
     }
-    let named = match value.as_str() {
+    let named = match lowered.as_str() {
         "black" => "000000",
         "white" => "ffffff",
         "red" => "ff0000",

@@ -368,32 +368,39 @@ fn invalid_endpoint() -> SyncError {
     SyncError::Network("invalid sync endpoint".to_owned())
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "ureq::Error is non-exhaustive and most variants mean the same thing"
-)]
 fn map_connect_error(error: &ureq::Error) -> SyncError {
-    match error {
-        ureq::Error::HostNotFound
-        | ureq::Error::ConnectionFailed
-        | ureq::Error::Io(_)
-        | ureq::Error::Timeout(
-            ureq::Timeout::Connect | ureq::Timeout::Resolve,
-        ) => SyncError::Offline,
-        ureq::Error::Timeout(_) => SyncError::Timeout,
-        _ => SyncError::Network("http request failed".to_owned()),
+    if is_offline_error(error) {
+        return SyncError::Offline;
     }
+    if is_timeout_error(error) {
+        return SyncError::Timeout;
+    }
+    SyncError::Network("http request failed".to_owned())
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "ureq::Error is non-exhaustive and most variants mean the same thing"
-)]
+const fn is_offline_error(error: &ureq::Error) -> bool {
+    matches!(
+        error,
+        ureq::Error::HostNotFound
+            | ureq::Error::ConnectionFailed
+            | ureq::Error::Io(_)
+            | ureq::Error::Timeout(
+                ureq::Timeout::Connect | ureq::Timeout::Resolve,
+            )
+    )
+}
+
+const fn is_timeout_error(error: &ureq::Error) -> bool {
+    matches!(error, ureq::Error::Timeout(_))
+}
+
 fn map_response_error(error: &ureq::Error) -> SyncError {
-    match error {
-        ureq::Error::Timeout(_) => SyncError::Timeout,
-        ureq::Error::Io(io_error) => SyncError::Network(io_error.to_string()),
-        _ => SyncError::Network("http request failed".to_owned()),
+    if is_timeout_error(error) {
+        SyncError::Timeout
+    } else if let ureq::Error::Io(io_error) = error {
+        SyncError::Network(io_error.to_string())
+    } else {
+        SyncError::Network("http request failed".to_owned())
     }
 }
 

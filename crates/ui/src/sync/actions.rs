@@ -4,26 +4,21 @@ use std::sync::atomic::Ordering;
 
 use crate::app::{State as AppState, ToastKind, UiAction};
 
-use super::job::{Job, shared, spawn_job};
+use super::job::{Job, OutcomeMode, shared, spawn_job};
 use super::keyfile::initialize;
 use crate::app::now_secs;
 
-#[expect(
-    clippy::needless_pass_by_value,
-    clippy::wildcard_enum_match_arm,
-    reason = "screen handlers own the action and only match the sync variants"
-)]
-pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
+pub fn handle(state: &mut AppState, action: &UiAction, tx: &mut Tx) {
     initialize(state);
-    match action {
-        UiAction::SyncNow => start_sync(state, false, None, tx),
-        UiAction::ToggleAutoSync => toggle_auto_sync(state),
-        _ => {}
+    if action == &UiAction::SyncNow {
+        start_sync(state, tx);
+    } else if action == &UiAction::ToggleAutoSync {
+        toggle_auto_sync(state);
     }
 }
 
 fn toggle_auto_sync(state: &mut AppState) {
-    if !state.sync.signed_in || state.sync.auto_disabled {
+    if !state.sync.signed_in() || state.sync.auto_disabled() {
         return;
     }
     let previous = state.options.sync.auto;
@@ -45,8 +40,8 @@ pub(super) fn sign_out(state: &mut AppState) {
         state.toast(ToastKind::Error, format!("Could not sign out: {error}"));
         return;
     }
-    state.sync.signed_in = false;
-    state.sync.auto_disabled = false;
+    state.sync.set_signed_in(false);
+    state.sync.set_auto_disabled(false);
     state.sync.error = None;
     state.sync.conflict = None;
     state.options.sync.enabled = false;
@@ -76,25 +71,15 @@ pub(super) fn sign_in(state: &mut AppState, tx: &mut Tx) {
     spawn_job(state, Job::SignIn { username, password }, tx);
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a sync request carries quiet mode and a fallback conflict"
-)]
-pub(super) fn start_sync(
-    state: &mut AppState,
-    quiet: bool,
-    fallback_conflict: Option<String>,
-    tx: &mut Tx,
-) {
-    if state.sync.busy() || !state.sync.signed_in {
+pub(super) fn start_sync(state: &mut AppState, tx: &mut Tx) {
+    if state.sync.busy() || !state.sync.signed_in() {
         return;
     }
     spawn_job(
         state,
         Job::Sync {
-            signed_in: false,
-            quiet,
-            fallback_conflict,
+            mode: OutcomeMode::Local,
+            fallback_conflict: None,
         },
         tx,
     );
@@ -120,21 +105,21 @@ pub(super) fn resolve_conflict(
 }
 
 pub(super) fn cancel_sync(state: &mut AppState) {
-    if !state.sync.busy() || state.sync.cancelling {
+    if !state.sync.busy() || state.sync.cancelling() {
         return;
     }
     shared(&state.sync.shared)
         .cancel
         .store(true, Ordering::Relaxed);
-    state.sync.cancelling = true;
+    state.sync.set_cancelling(true);
 }
 
 pub fn seed_signed_in_for_scene(state: &mut AppState) {
-    state.sync.initialized = true;
-    state.sync.signed_in = true;
-    state.sync.auto_disabled = false;
+    state.sync.set_initialized(true);
+    state.sync.set_signed_in(true);
+    state.sync.set_auto_disabled(false);
     state.sync.conflict = None;
-    state.sync.cancelling = false;
+    state.sync.set_cancelling(false);
     state.sync.error = None;
     state.sync.last_success = Some(now_secs().saturating_sub(300));
 }

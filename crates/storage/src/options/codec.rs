@@ -1,6 +1,7 @@
 use crate::anki;
 use crate::conn::invalid;
 use ranki_model::StoreError;
+use ranki_model::num::f32_from_f64_finite as f32_from_f64;
 use serde_json::Value as Json;
 
 pub(super) fn parse_json(text: &str, label: &str) -> Result<Json, StoreError> {
@@ -9,9 +10,7 @@ pub(super) fn parse_json(text: &str, label: &str) -> Result<Json, StoreError> {
 }
 
 pub(super) fn number(value: Option<&Json>) -> Option<f32> {
-    value
-        .and_then(Json::as_f64)
-        .and_then(|number| to_f32(number))
+    value.and_then(Json::as_f64).and_then(f32_from_f64)
 }
 
 pub(super) fn unsigned(value: Option<&Json>) -> Option<u32> {
@@ -26,16 +25,8 @@ pub(super) fn signed(value: Option<&Json>) -> Option<i32> {
         .and_then(|number| i32::try_from(number).ok())
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "Anki stores JSON numbers that fit f32"
-)]
 pub(super) fn to_f32(value: f64) -> Option<f32> {
-    if value.is_finite() {
-        Some(value as f32)
-    } else {
-        None
-    }
+    f32_from_f64(value)
 }
 
 pub(super) fn text(value: Option<&Json>) -> Option<String> {
@@ -51,7 +42,7 @@ pub(super) fn floats(value: Option<&Json>) -> Vec<f32> {
         items
             .iter()
             .filter_map(Json::as_f64)
-            .filter_map(|item| to_f32(item))
+            .filter_map(to_f32)
             .collect()
     })
 }
@@ -70,11 +61,11 @@ pub(super) fn pair(value: Option<&Json>) -> (u32, u32) {
     )
 }
 
-pub(super) fn i32_from_u32(value: u32) -> i32 {
+pub(super) const fn i32_from_u32(value: u32) -> i32 {
     i32::from_le_bytes(value.to_le_bytes())
 }
 
-pub(super) fn u32_from_i32(value: i32) -> u32 {
+pub(super) const fn u32_from_i32(value: i32) -> u32 {
     u32::from_le_bytes(value.to_le_bytes())
 }
 

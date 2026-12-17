@@ -1,7 +1,7 @@
 use super::{Rt, STEP, click_key, create_collection, no_save, seed};
 use crate::{
     SettingsSaver, ThemeChoice,
-    app::{Launch, State, View},
+    app::{Startup, State, View},
 };
 use ranki_model::Settings;
 use ranki_model::config::apply_ui_settings;
@@ -63,14 +63,8 @@ fn settings_and_the_window_state_survive_a_restart() -> Result<(), String> {
     let mut options =
         ranki_model::Settings::resolve(&config, snapshot.paths.clone());
     options.ui_state = snapshot.ui_state.clone();
-    let restored = State::launch(Launch {
-        store: Box::new(store),
-        options,
-        save_settings: no_save(),
-        sync_at_startup: false,
-        startup_sync_result: Arc::new(Mutex::new(None)),
-        shared_update: None,
-    });
+    let restored =
+        State::launch(Startup::new(Box::new(store), options, no_save()));
     assert_eq!(restored.options.theme, ThemeChoice::Light);
     assert_eq!(restored.options.reduce_motion, Some(true));
     assert!(!restored.options.sync.auto);

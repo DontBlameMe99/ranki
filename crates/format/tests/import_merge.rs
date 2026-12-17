@@ -13,9 +13,9 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::slice;
 
+use ranki_format::CollectionFiles;
 use ranki_format::ImportOptions;
 use ranki_format::UpdateCondition;
-use ranki_format::import_apkg_with_options;
 use ranki_model::NoteModel;
 use ranki_model::stock::NORMAL_CSS;
 use ranki_model::stock::STOCK_LATEX_POST;
@@ -204,8 +204,12 @@ impl Fixture {
                 ],
             )
             .unwrap();
-        ranki_storage::insert_model_tables_for_import(&connection, model, 0, 0)
-            .unwrap();
+        ranki_storage::insert_model_tables_for_import(
+            &connection,
+            model,
+            ranki_storage::ImportStamp::new(0, 0),
+        )
+        .unwrap();
         write_records(&connection, notes, cards, &[]);
         path
     }
@@ -241,13 +245,8 @@ impl Fixture {
         options: ImportOptions,
     ) -> (PathBuf, ranki_format::ImportReport) {
         let collection = self.path(name);
-        let report = import_apkg_with_options(
-            package,
-            &collection,
-            &self.media,
-            options,
-        )
-        .unwrap();
+        let target = CollectionFiles::new(&collection, &self.media);
+        let report = options.import_apkg(package, &target).unwrap();
         (collection, report)
     }
 }
@@ -1270,7 +1269,13 @@ fn unknown_protobuf_fields_survive_schema_conversion() {
         })
         .unwrap();
     let decoded =
-        ranki_storage::preset_from_proto(700, "Fast".to_owned(), 0, 0, &config);
+        ranki_storage::preset_from_proto(ranki_storage::StoredPreset {
+            id: 700,
+            name: "Fast".to_owned(),
+            mtime_secs: 0,
+            usn: 0,
+            bytes: &config,
+        });
     assert_eq!(decoded.raw, raw);
     let models =
         ranki_storage::models_from_tables_with_prefix(&connection, "main")

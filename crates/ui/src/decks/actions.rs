@@ -6,6 +6,7 @@ use rune::{Key, KeyEvent, PointerPress, TextEdit, Tx};
 
 use crate::app::{State as AppState, ToastKind, UiAction, View};
 use crate::browse::{AfterWrite, Outcome, queue_write};
+use crate::{add_card, review};
 
 use super::tree::{DeckRow, due_total};
 
@@ -15,13 +16,14 @@ pub(super) fn open_create(state: &mut AppState) {
     state.decks_ui.create_error = None;
 }
 
-pub fn open_menu(
-    state: &mut AppState,
-    id: Id,
-    at: Option<PointerPress>,
-    lit: bool,
-) {
-    state.decks_ui.menu = Some(super::MenuState { id, at, lit });
+impl AppState {
+    pub const fn open_menu(&mut self, id: Id, at: Option<PointerPress>) {
+        self.decks_ui.menu = Some(super::MenuState { id, at, lit: false });
+    }
+
+    pub const fn open_lit_menu(&mut self, id: Id, at: Option<PointerPress>) {
+        self.decks_ui.menu = Some(super::MenuState { id, at, lit: true });
+    }
 }
 
 pub(super) fn start_rename(state: &mut AppState, id: Id) {
@@ -74,23 +76,17 @@ pub(super) fn submit_rename(state: &mut AppState, id: Id, _tx: &mut Tx) {
         .map(|deck| deck.name.clone());
     if let Some(old_name) = &old {
         let prefix = format!("{old_name}::");
+        let rename = RenameDeck {
+            old: old_name,
+            new: &name,
+            prefix: &prefix,
+        };
         for deck in &mut state.decks {
-            if deck.name == *old_name {
-                deck.name.clone_from(&name);
-            } else if let Some(rest) = deck.name.strip_prefix(&prefix) {
-                deck.name = format!("{name}::{rest}");
-            }
+            rename_deck(deck, &rename);
         }
         rename_expanded_paths(state, old_name, &name);
         if let Some(cursor) = &mut state.decks_ui.cursor {
-            if *cursor == *old_name {
-                cursor.clone_from(&name);
-            } else if let Some(rest) = cursor
-                .strip_prefix(&format!("{old_name}::"))
-                .map(ToOwned::to_owned)
-            {
-                *cursor = format!("{name}::{rest}");
-            }
+            rename_cursor(cursor, old_name, &name);
         }
     }
     state.decks_ui.rename = None;
@@ -107,21 +103,59 @@ pub(super) fn submit_rename(state: &mut AppState, id: Id, _tx: &mut Tx) {
     state.persist_ui();
 }
 
+struct RenameDeck<'a> {
+    old: &'a str,
+    new: &'a str,
+    prefix: &'a str,
+}
+
+fn rename_deck(deck: &mut ranki_model::Deck, rename: &RenameDeck<'_>) {
+    let RenameDeck { old, new, prefix } = *rename;
+    if deck.name == old {
+        deck.name.clear();
+        deck.name.push_str(new);
+        return;
+    }
+    if let Some(rest) = deck.name.strip_prefix(prefix) {
+        deck.name = format!("{new}::{rest}");
+    }
+}
+
+fn rename_cursor(cursor: &mut String, old: &str, new: &str) {
+    if *cursor == old {
+        cursor.clear();
+        cursor.push_str(new);
+        return;
+    }
+    if let Some(rest) = cursor.strip_prefix(&format!("{old}::")) {
+        *cursor = format!("{new}::{rest}");
+    }
+}
+
+fn rename_path(path: String, rename: &RenameDeck<'_>) -> String {
+    if path == rename.old {
+        return rename.new.to_owned();
+    }
+    if let Some(rest) = path.strip_prefix(rename.prefix) {
+        return format!("{}::{rest}", rename.new);
+    }
+    path
+}
+
 fn rename_expanded_paths(state: &mut AppState, old: &str, new: &str) {
     if old == new {
         return;
     }
     let prefix = format!("{old}::");
+    let rename = RenameDeck {
+        old,
+        new,
+        prefix: &prefix,
+    };
     for expanded in [&mut state.expanded, &mut state.browse.expanded] {
         let mut renamed = HashSet::with_capacity(expanded.len());
         for path in expanded.drain() {
-            if path == old {
-                let _ = renamed.insert(new.to_owned());
-            } else if let Some(rest) = path.strip_prefix(&prefix) {
-                let _ = renamed.insert(format!("{new}::{rest}"));
-            } else {
-                let _ = renamed.insert(path);
-            }
+            let _ = renamed.insert(rename_path(path, &rename));
         }
         *expanded = renamed;
     }
@@ -168,25 +202,27 @@ pub fn remove_deck(state: &mut AppState, id: Id, _tx: &mut Tx) {
 
 pub(super) fn toggle_deck(state: &mut AppState, path: String, tx: &mut Tx) {
     let opening = !state.expanded.contains(&path);
-    set_fold(state, path, opening, tx);
-}
-
-fn set_fold(state: &mut AppState, path: String, opening: bool, tx: &mut Tx) {
-    if opening {
-        let _ = state.expanded.insert(path);
-    } else {
-        let _ = state.expanded.remove(&path);
-    }
-    state.decks_ui.menu = None;
-    state.decks_ui.reflow();
-    clamp_cursor(state);
-    state.persist_ui();
+    state.set_fold(path, opening);
     tx.motion(animations().fold.layout);
 }
 
-pub fn navigation_blocked(state: &AppState) -> bool {
+impl AppState {
+    fn set_fold(&mut self, path: String, opening: bool) {
+        if opening {
+            let _ = self.expanded.insert(path);
+        } else {
+            let _ = self.expanded.remove(&path);
+        }
+        self.decks_ui.menu = None;
+        self.decks_ui.reflow();
+        clamp_cursor(self);
+        self.persist_ui();
+    }
+}
+
+pub const fn navigation_blocked(state: &AppState) -> bool {
     state.confirmation.is_some()
-        || state.help_open
+        || state.help_open()
         || state.nav.more_open
         || state.deck_options.deck.is_some()
         || state.exam.deck.is_some()
@@ -252,9 +288,35 @@ fn move_cursor(state: &mut AppState, down: bool, tx: &mut Tx) {
         };
         rows.get(next).map(|row| row.path.clone())
     };
-    if let Some(path) = path {
-        set_cursor(state, path, tx);
+    if let Some(cursor_path) = path {
+        set_cursor(state, cursor_path, tx);
     }
+}
+
+fn fold_plan(
+    rows: &[DeckRow],
+    index: usize,
+    opening: bool,
+) -> Option<FoldPlan> {
+    let row = rows.get(index)?;
+    if opening {
+        if row.fold.has_children() && !row.fold.is_expanded() {
+            return Some(FoldPlan::Fold(true));
+        }
+        return rows
+            .get(index.saturating_add(1))
+            .filter(|child| child.depth > row.depth)
+            .map(|child| FoldPlan::Cursor(child.path.clone()));
+    }
+    if row.fold.has_children() && row.fold.is_expanded() {
+        return Some(FoldPlan::Fold(false));
+    }
+    row.path
+        .rsplit_once("::")
+        .and_then(|(parent, _)| {
+            rows.iter().find(|candidate| candidate.path == parent)
+        })
+        .map(|parent| FoldPlan::Cursor(parent.path.clone()))
 }
 
 enum FoldPlan {
@@ -267,35 +329,12 @@ fn fold_cursor(state: &mut AppState, opening: bool, tx: &mut Tx) {
         return;
     }
     clamp_cursor(state);
-    let plan = {
+    let pending = {
         let rows = state.decks_ui.rows.borrow();
         let position = cursor_position(state, &rows);
-        position
-            .and_then(|position| rows.get(position).map(|row| (position, row)))
-            .and_then(|(position, row)| {
-                if opening {
-                    if row.has_children && !row.expanded {
-                        Some(FoldPlan::Fold(true))
-                    } else {
-                        rows.get(position.saturating_add(1))
-                            .filter(|child| child.depth > row.depth)
-                            .map(|child| FoldPlan::Cursor(child.path.clone()))
-                    }
-                } else if row.has_children && row.expanded {
-                    Some(FoldPlan::Fold(false))
-                } else {
-                    row.path
-                        .rsplit_once("::")
-                        .map(|(parent, _)| parent)
-                        .and_then(|parent| {
-                            rows.iter()
-                                .find(|candidate| candidate.path == parent)
-                        })
-                        .map(|parent| FoldPlan::Cursor(parent.path.clone()))
-                }
-            })
+        position.and_then(|index| fold_plan(&rows, index, opening))
     };
-    let Some(plan) = plan else {
+    let Some(plan) = pending else {
         return;
     };
     match plan {
@@ -303,7 +342,8 @@ fn fold_cursor(state: &mut AppState, opening: bool, tx: &mut Tx) {
             let Some(path) = state.decks_ui.cursor.clone() else {
                 return;
             };
-            set_fold(state, path, open, tx);
+            state.set_fold(path, open);
+            tx.motion(animations().fold.layout);
         }
         FoldPlan::Cursor(path) => set_cursor(state, path, tx),
     }
@@ -322,13 +362,18 @@ pub fn navigation_keys(
     {
         return false;
     }
-    match event.key {
-        Key::Up => move_cursor(state, false, tx),
-        Key::Down => move_cursor(state, true, tx),
-        Key::Left => fold_cursor(state, false, tx),
-        Key::Right => fold_cursor(state, true, tx),
-        _ => return false,
+    if matches!(&event.key, Key::Up) {
+        move_cursor(state, false, tx);
+    } else if matches!(&event.key, Key::Down) {
+        move_cursor(state, true, tx);
+    } else if matches!(&event.key, Key::Left) {
+        fold_cursor(state, false, tx);
+    } else if matches!(&event.key, Key::Right) {
+        fold_cursor(state, true, tx);
+    } else {
+        return false;
     }
+
     tx.blur();
     true
 }
@@ -352,48 +397,32 @@ fn study_cursor(state: &mut AppState, tx: &mut Tx) -> bool {
 
 pub(super) fn study(state: &mut AppState, id: Option<Id>, tx: &mut Tx) {
     state.decks_ui.menu = None;
-    crate::add_card::end_session(state);
-    crate::review::start(state, id, tx);
+    add_card::end_session(state);
+    review::start(state, id, tx);
 }
 
-pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
-    match action {
-        UiAction::CreateDeck => {
-            open_create(state);
+pub fn handle(state: &mut AppState, action: &UiAction, tx: &mut Tx) {
+    if action == &UiAction::CreateDeck {
+        open_create(state);
+    } else if action == &UiAction::Space {
+        if review::space_settled(state) && !study_cursor(state, tx) {
+            study(state, None, tx);
         }
-        UiAction::Space => {
-            if crate::review::space_settled(state) && !study_cursor(state, tx) {
-                study(state, None, tx);
-            }
+    } else if action == &UiAction::StudySelectedDeck {
+        let _ = study_cursor(state, tx);
+    } else if action == &UiAction::StartStudy {
+        study(state, None, tx);
+    } else if action == &UiAction::NextDeck {
+        let current = state.selected;
+        let next = state.decks.iter().enumerate().find_map(|(index, deck)| {
+            let deck_stats =
+                state.decks_ui.stats.get(index).copied().unwrap_or_default();
+            (Some(deck.id) != current && due_total(deck_stats) > 0)
+                .then_some(deck.id)
+        });
+        if let Some(id) = next {
+            state.selected = Some(id);
+            state.persist_ui();
         }
-        UiAction::StudySelectedDeck => {
-            let _ = study_cursor(state, tx);
-        }
-        UiAction::StartStudy => study(state, None, tx),
-        UiAction::NextDeck => {
-            let current = state.selected;
-            let next =
-                state.decks.iter().enumerate().find_map(|(index, deck)| {
-                    if Some(deck.id) != current
-                        && due_total(
-                            state
-                                .decks_ui
-                                .stats
-                                .get(index)
-                                .copied()
-                                .unwrap_or_default(),
-                        ) > 0
-                    {
-                        Some(deck.id)
-                    } else {
-                        None
-                    }
-                });
-            if let Some(id) = next {
-                state.selected = Some(id);
-                state.persist_ui();
-            }
-        }
-        _ => {}
     }
 }

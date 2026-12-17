@@ -1,8 +1,3 @@
-#![expect(
-    clippy::too_many_arguments,
-    reason = "the screen renders one tree of builder elements"
-)]
-
 use crate::components::Tip;
 use std::borrow::Cow;
 
@@ -14,7 +9,7 @@ use rune_kit as kit;
 
 use crate::{
     app::State as AppState,
-    components::{self, Shades, Tone},
+    components::{self, BuildButton as _, Shades, Tone},
     icons, menu,
     theme::{self, Bordered, Edge, Palette, Rounding, Style},
 };
@@ -35,19 +30,15 @@ impl State {
         let kit = state.kit();
         let compact = theme::compact_content(state.width);
         components::Page::new(style, "tags-scroll", compact)
-            .child(self.header(state, &kit, style))
+            .child(self.header(state))
             .child(self.body(style))
             .build(&kit)
     }
 
-    pub fn overlays(
-        &self,
-        state: &AppState,
-        layer: &mut Vec<El>,
-        kit: &kit::Kit,
-    ) {
-        self.menu_overlay(layer, kit);
-        self.dialog_overlay(state, layer, kit);
+    pub fn overlays(&self, state: &AppState, layer: &mut Vec<El>) {
+        let kit = state.kit();
+        self.menu_overlay(layer, &kit);
+        self.dialog_overlay(state, layer);
     }
 
     fn menu_overlay(&self, layer: &mut Vec<El>, kit: &kit::Kit) {
@@ -68,19 +59,11 @@ impl State {
         let _ = builder.build(kit, layer);
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the dialog builds its field, error, and actions in one place"
-    )]
-    fn dialog_overlay(
-        &self,
-        state: &AppState,
-        layer: &mut Vec<El>,
-        kit: &kit::Kit,
-    ) {
+    fn dialog_overlay(&self, state: &AppState, layer: &mut Vec<El>) {
         let Some(dialog) = self.dialog.as_ref() else {
             return;
         };
+        let kit = state.kit();
         let style = Style::new(state.colors(), state.theme());
         let colors = style.colors;
         let prefix = dialog.kind.prefix();
@@ -98,16 +81,14 @@ impl State {
                     .font(theme::text_style(12.0, 600.0))
                     .color(colors.subtext),
             )
-            .child(components::line_input(
-                kit,
-                style,
-                &dialog.name,
-                format!("{prefix}-name"),
-                "Tag name",
-                "Tag name",
-                rim,
-                name_of,
-            ));
+            .child(
+                components::LineInput::new(&kit, style, &dialog.name)
+                    .key(format!("{prefix}-name"))
+                    .label("Tag name")
+                    .placeholder("Tag name")
+                    .rim(rim)
+                    .build::<AppState, _>(name_of),
+            );
         if let Some(error) = &dialog.error {
             body = body.child(
                 text(error.clone())
@@ -124,26 +105,20 @@ impl State {
                 .justify_end()
                 .gap_by(Space::RELATED)
                 .child(
-                    components::button(
-                        style,
-                        Tone::Neutral,
-                        &icons::X,
-                        "Cancel",
-                    )
-                    .key(format!("{prefix}-cancel"))
-                    .on_press_tx(
-                        |state: &mut AppState, _tx: &mut Tx| {
+                    components::Button::new(style, Tone::Neutral, &icons::X)
+                        .app("Cancel")
+                        .key(format!("{prefix}-cancel"))
+                        .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
                             close_dialog(state);
-                        },
-                    ),
+                        }),
                 )
                 .child(
-                    components::button(
+                    components::Button::new(
                         style,
                         Tone::Primary,
                         dialog.kind.glyph(),
-                        dialog.kind.submit(),
                     )
+                    .app(dialog.kind.submit())
                     .key(format!("{prefix}-submit"))
                     .on_press_tx(
                         |state: &mut AppState, _tx: &mut Tx| {
@@ -160,25 +135,24 @@ impl State {
             .click_outside(false)
             .on_close(close_dialog)
             .child(components::dialog_body(body).on_key_preview(dialog_key))
-            .build(kit, layer);
+            .build(&kit, layer);
     }
 
-    fn header(&self, state: &AppState, kit: &kit::Kit, style: Style) -> El {
+    fn header(&self, state: &AppState) -> El {
+        let style = Style::new(state.colors(), state.theme());
         let compact = theme::compact_content(state.width);
         let add = add_button(style);
         let unused = delete_unused_button(style);
-        let search =
-            self.search_field(kit, style, theme::is_mobile_width(state.width));
+        let search = self.search_field(state);
         if compact {
             col()
                 .w_full()
                 .gap_by(Space::RELATED)
-                .child(components::page_header(
-                    style,
-                    "Tags",
-                    None,
-                    vec![unused, add],
-                ))
+                .child(
+                    components::PageHeader::new(style, "Tags")
+                        .actions([unused, add])
+                        .build(),
+                )
                 .child(search)
         } else {
             let actions = row()
@@ -187,39 +161,33 @@ impl State {
                 .child(search)
                 .child(unused)
                 .child(add);
-            components::page_header(style, "Tags", None, vec![actions])
+            components::PageHeader::new(style, "Tags")
+                .actions([actions])
+                .build()
         }
     }
 
-    fn search_field(&self, kit: &kit::Kit, style: Style, mobile: bool) -> El {
-        components::SearchBar::new(
-            kit,
-            style,
-            "tags-search",
-            &self.search,
-            mobile,
-        )
-        .on_edit(|state: &mut AppState| &mut state.tags.search)
-        .build()
+    fn search_field(&self, state: &AppState) -> El {
+        let style = Style::new(state.colors(), state.theme());
+        let kit = state.kit();
+        components::SearchBar::new(&kit, style, &self.search)
+            .key("tags-search")
+            .layout(if theme::is_mobile_width(state.width) {
+                components::SearchLayout::Mobile
+            } else {
+                components::SearchLayout::Desktop
+            })
+            .on_edit(|s: &mut AppState| &mut s.tags.search)
+            .build()
     }
 
     fn body(&self, style: Style) -> El {
         if self.tags.is_empty() {
-            return empty_state(
-                "tags-empty",
-                "No tags yet",
-                "Tags are labels for your notes. Add one to find related notes quickly in Browse.",
-                style,
-            );
+            return self.empty_state(TagsEmpty::NoTags, style);
         }
         let (count, revision) = self.visible();
         if count == 0 {
-            return empty_state(
-                "tags-no-matches",
-                "No matching tag",
-                &format!("No tag matches \"{}\".", self.search.text.trim()),
-                style,
-            );
+            return self.empty_state(TagsEmpty::NoMatches, style);
         }
         let colors = style.colors;
         col()
@@ -241,7 +209,7 @@ impl State {
                         ROW_HEIGHT,
                         row_key,
                         move |state: &AppState, index| {
-                            list_row(state, index, count, style)
+                            TagsList { count, style }.row(state, index)
                         },
                     )
                     .virtual_rows_version(revision),
@@ -290,7 +258,8 @@ fn row_key(state: &AppState, index: usize) -> Cow<'_, str> {
 }
 
 fn add_button(style: Style) -> El {
-    components::button(style, Tone::Primary, &icons::PLUS_THIN, "Add tag")
+    components::Button::new(style, Tone::Primary, &icons::PLUS_THIN)
+        .app("Add tag")
         .key("tags-add")
         .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
             open_add(state, tx);
@@ -298,7 +267,8 @@ fn add_button(style: Style) -> El {
 }
 
 fn delete_unused_button(style: Style) -> El {
-    components::button(style, Tone::Ghost, &icons::TRASH, "Delete unused")
+    components::Button::new(style, Tone::Ghost, &icons::TRASH)
+        .app("Delete unused")
         .key("tags-delete-unused")
         .tip("Delete every tag no note uses")
         .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
@@ -306,25 +276,34 @@ fn delete_unused_button(style: Style) -> El {
         })
 }
 
-fn list_row(state: &AppState, index: usize, count: usize, style: Style) -> El {
-    let Some(tag) = state.tags.tag(index) else {
-        return el().h(ROW_HEIGHT).w_full();
-    };
-    let colors = style.colors;
-    let selected = state.tags.selection.contains(&tag.name);
-    let name = tag.name.clone();
-    row()
-        .key(format!("tags-row-{}", tag.name))
-        .w_full()
-        .min_w(0.0)
-        .h(ROW_HEIGHT)
-        .rim_on(last_rule(index, count), colors.surface0)
-        .on_secondary_press(
-            move |state: &mut AppState, press: rune::PointerPress, _tx| {
-                open_menu(state, &name, press);
-            },
-        )
-        .child(tag_card(tag, selected, style))
+#[derive(Clone, Copy)]
+struct TagsList {
+    count: usize,
+    style: Style,
+}
+
+impl TagsList {
+    fn row(self, state: &AppState, index: usize) -> El {
+        let Some(tag) = state.tags.tag(index) else {
+            return el().h(ROW_HEIGHT).w_full();
+        };
+        let style = self.style;
+        let colors = style.colors;
+        let selected = state.tags.selection.contains(&tag.name);
+        let name = tag.name.clone();
+        row()
+            .key(format!("tags-row-{}", tag.name))
+            .w_full()
+            .min_w(0.0)
+            .h(ROW_HEIGHT)
+            .rim_on(last_rule(index, self.count), colors.surface0)
+            .on_secondary_press(
+                move |state: &mut AppState, press: rune::PointerPress, _tx| {
+                    open_menu(state, &name, press);
+                },
+            )
+            .child(tag_card(tag, selected, style))
+    }
 }
 
 fn tag_card(tag: &TagUsage, selected: bool, style: Style) -> El {
@@ -387,42 +366,33 @@ fn tag_card(tag: &TagUsage, selected: bool, style: Style) -> El {
 
 fn search_action(tag: &TagUsage, style: Style) -> El {
     let name = tag.name.clone();
-    components::icon_action(
-        style,
-        format!("tags-search-{name}"),
-        &icons::DECK_SEARCH,
-        "Browse this tag's cards",
-        move |state: &mut AppState, tx: &mut Tx| {
+    components::IconButton::new(style, Tone::Ghost, &icons::DECK_SEARCH)
+        .app("Browse this tag's cards")
+        .key(format!("tags-search-{name}"))
+        .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
             browse_tag(state, &name, tx);
-        },
-    )
+        })
 }
 
 fn rename_action(tag: &TagUsage, style: Style) -> El {
     let name = tag.name.clone();
-    components::icon_action(
-        style,
-        format!("tags-rename-{name}"),
-        &icons::PENCIL,
-        "Rename tag",
-        move |state: &mut AppState, tx: &mut Tx| {
+    components::IconButton::new(style, Tone::Ghost, &icons::PENCIL)
+        .app("Rename tag")
+        .key(format!("tags-rename-{name}"))
+        .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
             open_rename(state, &name, tx);
-        },
-    )
+        })
 }
 
 fn remove_action(tag: &TagUsage, style: Style) -> El {
     let name = tag.name.clone();
     let remove = name.clone();
-    components::icon_action(
-        style,
-        format!("tags-delete-{name}"),
-        &icons::TRASH,
-        "Remove tag",
-        move |state: &mut AppState, _tx: &mut Tx| {
+    components::IconButton::new(style, Tone::Ghost, &icons::TRASH)
+        .app("Remove tag")
+        .key(format!("tags-delete-{name}"))
+        .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
             ask_remove(state, vec![remove.clone()]);
-        },
-    )
+        })
 }
 
 const fn last_rule(index: usize, count: usize) -> Edge {
@@ -450,17 +420,12 @@ fn card_shades(colors: Palette, selected: bool) -> Shades {
     }
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "only the dialog's own key is consumed"
-)]
 fn dialog_key(state: &mut AppState, event: &KeyEvent, _tx: &mut Tx) -> bool {
-    match event.key {
-        Key::Enter => {
-            submit(state);
-            true
-        }
-        _ => false,
+    if matches!(&event.key, Key::Enter) {
+        submit(state);
+        true
+    } else {
+        false
     }
 }
 
@@ -471,13 +436,33 @@ fn name_of(state: &mut AppState) -> &mut TextEdit {
     }
 }
 
-fn empty_state(
-    key: &'static str,
-    title: &str,
-    detail: &str,
-    style: Style,
-) -> El {
-    components::empty_state(style, key, &icons::TAG_THIN, title, detail, None)
+#[derive(Clone, Copy)]
+enum TagsEmpty {
+    NoTags,
+    NoMatches,
+}
+
+impl State {
+    fn empty_state(&self, kind: TagsEmpty, style: Style) -> El {
+        let (key, title, detail) = match kind {
+            TagsEmpty::NoTags => (
+                "tags-empty",
+                "No tags yet",
+                String::from(
+                    "Tags are labels for your notes. Add one to find related notes quickly in Browse.",
+                ),
+            ),
+            TagsEmpty::NoMatches => (
+                "tags-no-matches",
+                "No matching tag",
+                format!("No tag matches \"{}\".", self.search.text.trim()),
+            ),
+        };
+        components::EmptyState::new(style, key, &icons::TAG_THIN)
+            .title(title)
+            .detail(&detail)
+            .build()
+    }
 }
 
 fn notes_label(notes: usize) -> String {

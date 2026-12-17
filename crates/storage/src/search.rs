@@ -1,8 +1,8 @@
 use crate::Collection;
 use crate::anki;
+use crate::conn::Query;
 use crate::conn::backend;
 use crate::conn::invalid;
-use crate::conn::query_all;
 use crate::deck_subtree_ids;
 use crate::search;
 use ranki_model::Deck;
@@ -39,26 +39,31 @@ pub enum Expr {
     Or(Vec<Self>),
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "search clauses need tokens, decks, models and current timing"
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SearchClock {
+    pub today: i64,
+    pub next_day_at: i64,
+    pub learn_cutoff: i64,
+}
+
+pub struct SearchContext<'a> {
+    pub decks: &'a [Deck],
+    pub models: &'a [NoteModel],
+    pub clock: SearchClock,
+    pub plain: PlainMatch,
+}
+
 pub fn build(
     expr: &Expr,
-    decks: &[Deck],
-    models: &[NoteModel],
-    today: i64,
-    next_day_at: i64,
-    learn_cutoff: i64,
-    plain: PlainMatch,
+    context: &SearchContext<'_>,
 ) -> Result<SearchQuery, StoreError> {
     let mut builder = Builder {
-        decks,
-        models,
-        today,
-        next_day_at,
-        learn_cutoff,
-        plain,
+        decks: context.decks,
+        models: context.models,
+        today: context.clock.today,
+        next_day_at: context.clock.next_day_at,
+        learn_cutoff: context.clock.learn_cutoff,
+        plain: context.plain,
         params: Vec::new(),
         needs_notes: false,
     };
@@ -129,13 +134,7 @@ impl Builder<'_> {
             return Ok(condition);
         }
         self.needs_notes = true;
-        Ok(plain_condition(
-            token,
-            self.plain,
-            self.decks,
-            self.models,
-            &mut self.params,
-        ))
+        Ok(self.plain_condition(token))
     }
 
     fn operand(
@@ -156,16 +155,11 @@ impl Builder<'_> {
             return Ok(model_condition(value, self.models, &mut self.params));
         }
         if key.eq_ignore_ascii_case("is") {
-            if matches!(value.to_ascii_lowercase().as_str(), "leech" | "marked")
-            {
-                self.needs_notes = true;
-            }
-            return state_condition(
-                value,
-                self.today,
-                self.learn_cutoff,
-                &mut self.params,
+            self.needs_notes |= matches!(
+                value.to_ascii_lowercase().as_str(),
+                "leech" | "marked"
             );
+            return self.state_condition(value);
         }
         if key.eq_ignore_ascii_case("prop") {
             return prop_condition(value, self.today, self.next_day_at);
@@ -181,10 +175,10 @@ impl Builder<'_> {
             return rated_condition(value, self.next_day_at, &mut self.params);
         }
         if key.eq_ignore_ascii_case("cid") {
-            return id_list_condition("c.id", value, "cid", &mut self.params);
+            return id_list_condition(IdField::Card, value, &mut self.params);
         }
         if key.eq_ignore_ascii_case("nid") {
-            return id_list_condition("c.nid", value, "nid", &mut self.params);
+            return id_list_condition(IdField::Note, value, &mut self.params);
         }
         if let Some(condition) = self.field_condition(key, value) {
             return Ok(condition);
@@ -194,28 +188,71 @@ impl Builder<'_> {
         )))
     }
 
+    fn plain_condition(&mut self, token: &str) -> String {
+        self.params.push(SqlValue::Text(like_pattern(token, false)));
+        let mut condition = String::from("n.flds LIKE ? ESCAPE '\\'");
+        if self.plain == PlainMatch::Fields {
+            return condition;
+        }
+        self.params.push(SqlValue::Text(like_pattern(token, false)));
+        condition.push_str(" OR n.tags LIKE ? ESCAPE '\\'");
+        let covered = matching_deck_ids(token, self.decks);
+        condition.push_str(" OR ");
+        condition.push_str(&id_condition("c.did", &covered, &mut self.params));
+        let covered = matching_model_ids(token, self.models);
+        condition.push_str(" OR ");
+        condition.push_str(&id_condition("n.mid", &covered, &mut self.params));
+        format!("({condition})")
+    }
+
+    fn state_condition(&mut self, value: &str) -> Result<String, StoreError> {
+        let condition = match value.to_ascii_lowercase().as_str() {
+            "new" => String::from("c.type = 0"),
+            "learn" | "learning" | "relearn" => {
+                String::from("c.type IN (1, 3)")
+            }
+            "review" => String::from("c.type IN (2, 3)"),
+            "suspended" => String::from("c.queue = -1"),
+            "buried" => String::from("c.queue IN (-2, -3)"),
+            "mature" => String::from("(c.type = 2 AND c.ivl >= 21)"),
+            "young" => String::from("(c.type = 2 AND c.ivl < 21)"),
+            "leech" | "marked" => {
+                let tag = value.to_ascii_lowercase();
+                self.params.push(SqlValue::Text(like_pattern(&tag, true)));
+                String::from("(' ' || n.tags || ' ') LIKE ? ESCAPE '\\'")
+            }
+            "due" => format!(
+                "((c.queue IN (2, 3) AND c.due <= {}) OR \
+                 (c.queue IN (1, 4) AND c.due <= {}))",
+                self.today, self.learn_cutoff
+            ),
+            _ => {
+                return Err(StoreError::InvalidData(format!(
+                    "unsupported is: filter: {value}"
+                )));
+            }
+        };
+        Ok(condition)
+    }
+
     fn field_condition(&mut self, key: &str, value: &str) -> Option<String> {
         let pattern = like_pattern(value, false);
-        let mut branches = Vec::new();
-        for model in self.models {
-            for (index, field) in model.fields.iter().enumerate() {
-                if !wildcard_match(field, key) {
-                    continue;
-                }
-                self.needs_notes = true;
-                self.params.push(SqlValue::Integer(model.id));
-                self.params.push(SqlValue::Text(pattern.clone()));
-                branches.push(format!(
-                    "(n.mid = ? AND EXISTS (WITH RECURSIVE parts(rest, idx) AS \
-                     (SELECT n.flds, 0 UNION ALL \
-                     SELECT substr(rest, instr(rest, char(31)) + 1), idx + 1 \
-                     FROM parts WHERE instr(rest, char(31)) > 0 AND idx < {index}) \
-                     SELECT 1 FROM parts WHERE idx = {index} AND \
-                     (CASE WHEN instr(rest, char(31)) = 0 THEN rest \
-                     ELSE substr(rest, 1, instr(rest, char(31)) - 1) END) \
-                     LIKE ? ESCAPE '\\'))"
-                ));
-            }
+        let matched = matching_fields(self.models, key);
+        let mut branches = Vec::with_capacity(matched.len());
+        for (model_id, index) in matched {
+            self.needs_notes = true;
+            self.params.push(SqlValue::Integer(model_id));
+            self.params.push(SqlValue::Text(pattern.clone()));
+            branches.push(format!(
+                "(n.mid = ? AND EXISTS (WITH RECURSIVE parts(rest, idx) AS \
+                 (SELECT n.flds, 0 UNION ALL \
+                 SELECT substr(rest, instr(rest, char(31)) + 1), idx + 1 \
+                 FROM parts WHERE instr(rest, char(31)) > 0 AND idx < {index}) \
+                 SELECT 1 FROM parts WHERE idx = {index} AND \
+                 (CASE WHEN instr(rest, char(31)) = 0 THEN rest \
+                 ELSE substr(rest, 1, instr(rest, char(31)) - 1) END) \
+                 LIKE ? ESCAPE '\\'))"
+            ));
         }
         match branches.len() {
             0 => None,
@@ -223,6 +260,20 @@ impl Builder<'_> {
             _ => Some(format!("({})", branches.join(" OR "))),
         }
     }
+}
+
+fn matching_fields(models: &[NoteModel], key: &str) -> Vec<(Id, usize)> {
+    models
+        .iter()
+        .flat_map(|model| {
+            model
+                .fields
+                .iter()
+                .enumerate()
+                .filter(|(_, field)| wildcard_match(field, key))
+                .map(move |(index, _)| (model.id, index))
+        })
+        .collect()
 }
 
 fn is_operand(token: &str, name: &str) -> bool {
@@ -302,128 +353,131 @@ pub enum Token {
 
 const MAX_DEPTH: usize = 64;
 
-#[expect(clippy::too_many_lines, reason = "one pass over the query characters")]
-pub fn lex(query: &str) -> Result<Vec<Token>, StoreError> {
-    let chars: Vec<char> = query.chars().collect();
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut literal = false;
-    let mut bare_colon = false;
-    let mut colon_seen = false;
-    let mut quoted = false;
-    let mut escaped = false;
-    for (index, &character) in chars.iter().enumerate() {
-        if escaped {
-            if character == ':' && !colon_seen {
-                colon_seen = true;
-            }
-            current.push(character);
-            literal = true;
-            escaped = false;
-            continue;
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum LexColon {
+    #[default]
+    Unseen,
+    Bare,
+    Quoted,
+}
+
+#[derive(Default)]
+struct Lexer {
+    tokens: Vec<Token>,
+    current: String,
+    literal: bool,
+    colon: LexColon,
+    quoted: bool,
+    escaped: bool,
+}
+
+impl Lexer {
+    fn step(&mut self, character: char, next: Option<char>) {
+        if self.escaped {
+            self.escaped_char(character);
+            return;
         }
         if character == '\\' {
-            escaped = true;
-            continue;
+            self.escaped = true;
+            return;
         }
         if character == '"' {
-            quoted = !quoted;
-            literal = true;
-            continue;
+            self.quoted = !self.quoted;
+            self.literal = true;
+            return;
         }
-        if !quoted {
-            if character.is_whitespace() {
-                flush_token(
-                    &mut tokens,
-                    &mut current,
-                    &mut literal,
-                    &mut bare_colon,
-                    &mut colon_seen,
-                );
-                continue;
-            }
-            if character == '(' {
-                flush_token(
-                    &mut tokens,
-                    &mut current,
-                    &mut literal,
-                    &mut bare_colon,
-                    &mut colon_seen,
-                );
-                tokens.push(Token::LParen);
-                continue;
-            }
-            if character == ')' {
-                flush_token(
-                    &mut tokens,
-                    &mut current,
-                    &mut literal,
-                    &mut bare_colon,
-                    &mut colon_seen,
-                );
-                tokens.push(Token::RParen);
-                continue;
-            }
-            if character == '-' && current.is_empty() && !literal {
-                let negates = chars
-                    .get(index.saturating_add(1))
-                    .is_some_and(|next| !next.is_whitespace());
-                if negates {
-                    tokens.push(Token::Not);
-                    continue;
-                }
-            }
+        if !self.quoted {
+            self.unquoted(character, next);
+            return;
         }
-        if character == ':' && !colon_seen {
-            colon_seen = true;
-            bare_colon = !quoted;
-        }
-        current.push(character);
+        self.append(character);
     }
-    if quoted {
+
+    fn escaped_char(&mut self, character: char) {
+        if character == ':' && self.colon == LexColon::Unseen {
+            self.colon = LexColon::Quoted;
+        }
+        self.current.push(character);
+        self.literal = true;
+        self.escaped = false;
+    }
+
+    fn unquoted(&mut self, character: char, next: Option<char>) {
+        if character.is_whitespace() {
+            self.flush();
+            return;
+        }
+        if character == '(' {
+            self.flush();
+            self.tokens.push(Token::LParen);
+            return;
+        }
+        if character == ')' {
+            self.flush();
+            self.tokens.push(Token::RParen);
+            return;
+        }
+        let negates = next.is_some_and(|value| !value.is_whitespace());
+        if character == '-'
+            && self.current.is_empty()
+            && !self.literal
+            && negates
+        {
+            self.tokens.push(Token::Not);
+            return;
+        }
+        self.append(character);
+    }
+
+    fn append(&mut self, character: char) {
+        if character == ':' && self.colon == LexColon::Unseen {
+            self.colon = self.colon_kind();
+        }
+        self.current.push(character);
+    }
+
+    const fn colon_kind(&self) -> LexColon {
+        if self.quoted {
+            LexColon::Quoted
+        } else {
+            LexColon::Bare
+        }
+    }
+
+    fn flush(&mut self) {
+        if self.current.is_empty() {
+            self.literal = false;
+            self.colon = LexColon::Unseen;
+            return;
+        }
+        let term = mem::take(&mut self.current);
+        let bare_colon = self.colon == LexColon::Bare;
+        if !self.literal && term.eq_ignore_ascii_case("or") {
+            self.tokens.push(Token::Or);
+        } else {
+            self.tokens.push(Token::Term(term, bare_colon));
+        }
+        self.literal = false;
+        self.colon = LexColon::Unseen;
+    }
+}
+
+pub fn lex(query: &str) -> Result<Vec<Token>, StoreError> {
+    let mut lexer = Lexer::default();
+    let mut chars = query.chars().peekable();
+    while let Some(character) = chars.next() {
+        lexer.step(character, chars.peek().copied());
+    }
+    if lexer.quoted {
         return Err(StoreError::InvalidData(
             "unterminated quote in search".into(),
         ));
     }
-    if escaped {
-        current.push('\\');
+    if lexer.escaped {
+        lexer.current.push('\\');
     }
-    flush_token(
-        &mut tokens,
-        &mut current,
-        &mut literal,
-        &mut bare_colon,
-        &mut colon_seen,
-    );
-    Ok(tokens)
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "flush needs the token list and the per-term lexer state"
-)]
-fn flush_token(
-    tokens: &mut Vec<Token>,
-    current: &mut String,
-    literal: &mut bool,
-    bare_colon: &mut bool,
-    colon_seen: &mut bool,
-) {
-    if current.is_empty() {
-        *literal = false;
-        *bare_colon = false;
-        *colon_seen = false;
-        return;
-    }
-    let term = mem::take(current);
-    if !*literal && term.eq_ignore_ascii_case("or") {
-        tokens.push(Token::Or);
-    } else {
-        tokens.push(Token::Term(term, *bare_colon));
-    }
-    *literal = false;
-    *bare_colon = false;
-    *colon_seen = false;
+    lexer.flush();
+    Ok(lexer.tokens)
 }
 
 pub fn parse(tokens: &[Token]) -> Result<Expr, StoreError> {
@@ -475,30 +529,36 @@ impl Parser<'_> {
         if depth > MAX_DEPTH {
             return Err(invalid("search groups nested too deeply"));
         }
-        match self.peek() {
-            Some(Token::Not) => {
+        let token = self
+            .peek()
+            .cloned()
+            .ok_or_else(|| invalid("missing search term"))?;
+        match token {
+            Token::Not => {
                 self.pos = self.pos.saturating_add(1);
                 Ok(Expr::Not(Box::new(
                     self.parse_unary(depth.saturating_add(1))?,
                 )))
             }
-            Some(Token::LParen) => {
+            Token::LParen => {
                 self.pos = self.pos.saturating_add(1);
-                let inner = self.parse_or(depth.saturating_add(1))?;
-                if matches!(self.peek(), Some(Token::RParen)) {
-                    self.pos = self.pos.saturating_add(1);
-                    Ok(inner)
-                } else {
-                    Err(invalid("unclosed group in search"))
-                }
+                self.parse_group(depth)
             }
-            Some(Token::Term(text, bare)) => {
-                let cloned = (text.clone(), *bare);
+            Token::Term(text, bare) => {
                 self.pos = self.pos.saturating_add(1);
-                Ok(Expr::Term(cloned.0, cloned.1))
+                Ok(Expr::Term(text, bare))
             }
-            _ => Err(invalid("missing search term")),
+            Token::RParen | Token::Or => Err(invalid("missing search term")),
         }
+    }
+
+    fn parse_group(&mut self, depth: usize) -> Result<Expr, StoreError> {
+        let inner = self.parse_or(depth.saturating_add(1))?;
+        if !matches!(self.peek(), Some(Token::RParen)) {
+            return Err(invalid("unclosed group in search"));
+        }
+        self.pos = self.pos.saturating_add(1);
+        Ok(inner)
     }
 }
 
@@ -527,33 +587,6 @@ fn collect_terms(expr: &Expr, terms: &mut Vec<(String, bool)>) {
             }
         }
     }
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the condition needs the token, the match mode, the names, and the parameter list"
-)]
-fn plain_condition(
-    token: &str,
-    plain: PlainMatch,
-    decks: &[Deck],
-    models: &[NoteModel],
-    params: &mut Vec<SqlValue>,
-) -> String {
-    params.push(SqlValue::Text(like_pattern(token, false)));
-    let mut condition = String::from("n.flds LIKE ? ESCAPE '\\'");
-    if plain == PlainMatch::Fields {
-        return condition;
-    }
-    params.push(SqlValue::Text(like_pattern(token, false)));
-    condition.push_str(" OR n.tags LIKE ? ESCAPE '\\'");
-    let covered = matching_deck_ids(token, decks);
-    condition.push_str(" OR ");
-    condition.push_str(&id_condition("c.did", &covered, params));
-    let covered = matching_model_ids(token, models);
-    condition.push_str(" OR ");
-    condition.push_str(&id_condition("n.mid", &covered, params));
-    format!("({condition})")
 }
 
 fn matching_deck_ids(token: &str, decks: &[Deck]) -> Vec<Id> {
@@ -700,17 +733,34 @@ fn rated_condition(
         "c.id IN (SELECT cid FROM revlog WHERE id >= ? AND {ease_condition})"
     ))
 }
+#[derive(Clone, Copy)]
+enum IdField {
+    Card,
+    Note,
+}
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the column, value, operand name, and parameters belong together"
-)]
+impl IdField {
+    const fn column(self) -> &'static str {
+        match self {
+            Self::Card => "c.id",
+            Self::Note => "c.nid",
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Card => "cid",
+            Self::Note => "nid",
+        }
+    }
+}
+
 fn id_list_condition(
-    column: &str,
+    field: IdField,
     value: &str,
-    operand: &str,
     params: &mut Vec<SqlValue>,
 ) -> Result<String, StoreError> {
+    let operand = field.label();
     let mut ids = Vec::new();
     for part in value.split(',') {
         let valid =
@@ -726,42 +776,7 @@ fn id_list_condition(
             ))
         })?);
     }
-    Ok(id_condition(column, &ids, params))
-}
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the filter value, timing, and parameters belong together"
-)]
-fn state_condition(
-    value: &str,
-    today: i64,
-    learn_cutoff: i64,
-    params: &mut Vec<SqlValue>,
-) -> Result<String, StoreError> {
-    let condition = match value.to_ascii_lowercase().as_str() {
-        "new" => String::from("c.type = 0"),
-        "learn" | "learning" | "relearn" => String::from("c.type IN (1, 3)"),
-        "review" => String::from("c.type IN (2, 3)"),
-        "suspended" => String::from("c.queue = -1"),
-        "buried" => String::from("c.queue IN (-2, -3)"),
-        "mature" => String::from("(c.type = 2 AND c.ivl >= 21)"),
-        "young" => String::from("(c.type = 2 AND c.ivl < 21)"),
-        "leech" | "marked" => {
-            let tag = value.to_ascii_lowercase();
-            params.push(SqlValue::Text(like_pattern(&tag, true)));
-            String::from("(' ' || n.tags || ' ') LIKE ? ESCAPE '\\'")
-        }
-        "due" => format!(
-            "((c.queue IN (2, 3) AND c.due <= {today}) OR \
-             (c.queue IN (1, 4) AND c.due <= {learn_cutoff}))"
-        ),
-        _ => {
-            return Err(StoreError::InvalidData(format!(
-                "unsupported is: filter: {value}"
-            )));
-        }
-    };
-    Ok(condition)
+    Ok(id_condition(field.column(), &ids, params))
 }
 
 fn prop_condition(
@@ -853,6 +868,27 @@ fn wildcard_match(text: &str, pattern: &str) -> bool {
     true
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageRequest {
+    pub limit: usize,
+    pub offset: usize,
+}
+
+impl PageRequest {
+    #[must_use]
+    pub const fn new(limit: usize, offset: usize) -> Self {
+        Self { limit, offset }
+    }
+
+    fn bounds(self) -> Result<(i64, i64), StoreError> {
+        let limit = i64::try_from(self.limit)
+            .map_err(|_| invalid("limit too large"))?;
+        let offset = i64::try_from(self.offset)
+            .map_err(|_| invalid("offset too large"))?;
+        Ok((limit, offset))
+    }
+}
+
 impl Collection {
     pub(crate) fn search_query_timed(
         &self,
@@ -891,15 +927,18 @@ impl Collection {
         } else {
             (0, 0, 0)
         };
-        search::build(
-            &expr,
-            &decks,
-            &models,
+        let clock = search::SearchClock {
             today,
             next_day_at,
             learn_cutoff,
+        };
+        let context = search::SearchContext {
+            decks: &decks,
+            models: &models,
+            clock,
             plain,
-        )
+        };
+        search::build(&expr, &context)
     }
 
     pub(crate) fn card_source(
@@ -943,20 +982,12 @@ impl Collection {
         Ok(matched.saturating_mul(2) >= total)
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "page bounds stay explicit at the call site"
-    )]
     pub fn find_cards_page(
         &self,
         query: &str,
-        limit: usize,
-        offset: usize,
+        page: PageRequest,
     ) -> Result<Vec<Id>, StoreError> {
-        let limit_value =
-            i64::try_from(limit).map_err(|_| invalid("limit too large"))?;
-        let offset_value =
-            i64::try_from(offset).map_err(|_| invalid("offset too large"))?;
+        let (limit_value, offset_value) = page.bounds()?;
         let search = self.search_query_timed(query)?;
         let source = self.card_source(&search)?;
         let sql = format!(
@@ -966,9 +997,8 @@ impl Collection {
         let mut parameters = search.params;
         parameters.push(SqlValue::Integer(limit_value));
         parameters.push(SqlValue::Integer(offset_value));
-        query_all(&self.conn, &sql, params_from_iter(parameters), |row| {
-            row.get(0)
-        })
+        Query::new(&sql, params_from_iter(parameters))
+            .fetch_all(&self.conn, |row| row.get(0))
     }
 }
 
@@ -1023,16 +1053,19 @@ mod tests {
         };
         let tokens = lex("F8:dog").expect("lex");
         let expr = parse(&tokens).expect("parse");
-        let query = super::build(
-            &expr,
-            &[],
-            &[model],
-            0,
-            0,
-            0,
-            super::PlainMatch::Fields,
-        )
-        .expect("build");
+        let models = [model];
+        let clock = super::SearchClock {
+            today: 0,
+            next_day_at: 0,
+            learn_cutoff: 0,
+        };
+        let context = super::SearchContext {
+            decks: &[],
+            models: &models,
+            clock,
+            plain: super::PlainMatch::Fields,
+        };
+        let query = super::build(&expr, &context).expect("build");
         assert!(
             query.clause.len() < 1_500,
             "clause grows with the field index: {}",

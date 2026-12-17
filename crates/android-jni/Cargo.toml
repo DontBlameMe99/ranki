@@ -1,0 +1,12 @@
+[package]
+name = "ranki-android-jni"
+version.workspace = true
+repository.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+ranki-ui.workspace = true
+
+[lints.rust]
+unsafe_code = "allow"

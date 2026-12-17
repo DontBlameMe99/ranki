@@ -3773,6 +3773,7 @@ dependencies = [
  "chrono",
  "clap",
  "clap_complete",
+ "ranki-android-jni",
  "ranki-core",
  "ranki-format",
  "ranki-math",
@@ -3793,6 +3794,13 @@ dependencies = [
  "tracing-subscriber",
  "unicode-normalization",
  "winresource",
+]
+
+[[package]]
+name = "ranki-android-jni"
+version = "0.3.28"
+dependencies = [
+ "ranki-ui",
 ]
 
 [[package]]

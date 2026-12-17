@@ -1,6 +1,6 @@
 use ranki_model::NoteModel;
 use rune::{Cx, El, KeyEvent, TextCase, Tx, col, el, row, text};
-use rune_kit::{self as kit, ScrollBar, ScrollBarStyle};
+use rune_kit::{ScrollBar, ScrollBarStyle};
 
 use crate::{
     app::{Action, State as AppState, UiAction, View, keymap},
@@ -10,9 +10,8 @@ use crate::{
 
 use super::State;
 use super::actions::{add_shortcuts, handle};
-use super::color::color_popup;
 use super::deck_picker::{deck_overlay, deck_trigger};
-use super::fields::field_box;
+use super::fields::FieldBox;
 use super::link::link_popup;
 use super::markup::accent_keycap;
 use super::note_types::{note_cards, note_tabs};
@@ -24,21 +23,18 @@ use super::tags::{tag_popup, tags_group};
 use crate::theme::Pad;
 use crate::theme::Space;
 
-impl State {
-    #[expect(
-        clippy::too_many_lines,
-        clippy::excessive_nesting,
-        clippy::unused_self,
-        reason = "one screen's layout reads top to bottom"
-    )]
-    pub fn view(&self, state: &AppState) -> El {
-        let theme = state.theme();
-        let colors = state.colors();
-        let style = theme::Style::new(colors, theme);
-        let kit = state.kit();
-        let add = &state.add;
-        let model = state.models.get(add.model_index);
-        let occlusion_mode = model.is_some_and(NoteModel::is_image_occlusion);
+struct AddPage<'a> {
+    state: &'a AppState,
+    style: theme::Style,
+    colors: theme::Palette,
+    kit: rune_kit::Kit,
+    content_width: f32,
+    form_width: f32,
+}
+
+impl<'a> AddPage<'a> {
+    fn new(state: &'a AppState) -> Self {
+        let style = theme::Style::new(state.colors(), state.theme());
         let mobile = theme::is_mobile_width(state.width);
         let nav_width = state.nav.width(state);
         let content_width = if mobile {
@@ -47,39 +43,67 @@ impl State {
             theme::page_width(state.width, nav_width)
         }
         .min(s::PAGE_MAX_WIDTH);
+        let occlusion_mode = state
+            .models
+            .get(state.add.model_index)
+            .is_some_and(NoteModel::is_image_occlusion);
         let wide = !mobile && content_width >= s::NARROW_WIDTH;
         let form_width = if wide && !occlusion_mode {
             content_width - s::PREVIEW_W - s::PAGE_GAP.px()
         } else {
             content_width
         };
-        let tabs = note_tabs(&state.models);
+        Self {
+            state,
+            style,
+            colors: style.colors,
+            kit: state.kit(),
+            content_width,
+            form_width,
+        }
+    }
+
+    const fn mobile(&self) -> bool {
+        theme::is_mobile_width(self.state.width)
+    }
+
+    fn wide(&self) -> bool {
+        !self.mobile() && self.content_width >= s::NARROW_WIDTH
+    }
+
+    fn title(&self, add: &super::State) -> String {
+        let occlusion_mode = self
+            .state
+            .models
+            .get(add.model_index)
+            .is_some_and(NoteModel::is_image_occlusion);
         let first_title_field = if occlusion_mode { 2 } else { 0 };
         let title = add
-            .edit
-            .and_then(|_| {
-                add.fields.iter().skip(first_title_field).find_map(|field| {
-                    let name = field.text.trim();
-                    (!name.is_empty()).then(|| name.to_owned())
-                })
-            })
-            .unwrap_or_else(|| {
-                if add.edit.is_some() {
-                    "Edit card".to_owned()
-                } else {
-                    "New card".to_owned()
-                }
-            });
+            .fields
+            .iter()
+            .skip(first_title_field)
+            .map(|field| field.text.trim())
+            .find(|name| !name.is_empty())
+            .map(str::to_owned);
+        match title {
+            Some(found) => found,
+            None if add.edit.is_some() => "Edit card".to_owned(),
+            None => "New card".to_owned(),
+        }
+    }
 
-        let title_half = (content_width - s::HEADER_GAP.px()) / 2.0;
+    fn header(&self, add: &super::State) -> El {
+        let colors = self.colors;
+        let title = self.title(add);
+        let title_half = (self.content_width - s::HEADER_GAP.px()) / 2.0;
         let title_max = if title_half + s::HEADER_GAP.px() + s::DECK_MIN_W
-            <= content_width
+            <= self.content_width
         {
             title_half
         } else {
-            content_width
+            self.content_width
         };
-        let header = row()
+        row()
             .key("add-header")
             .w_full()
             .items_center()
@@ -95,19 +119,125 @@ impl State {
                     .help_when_truncated(title)
                     .max_w(title_max),
             )
-            .child(deck_trigger(state, &kit));
+            .child(deck_trigger(self.state, &self.kit))
+    }
 
+    fn field(&self, index: usize, name: &str) -> El {
+        FieldBox {
+            state: self.state,
+            kit: &self.kit,
+            colors: self.colors,
+            index,
+            name,
+        }
+        .build()
+    }
+
+    fn occlusion_sections(&self, add: &super::State) -> (El, El) {
+        let mut header = col().min_w(0.0).gap_by(s::LOWER_GAP);
+        let mut extra = col().min_w(0.0).gap_by(s::LOWER_GAP);
+        let names = self
+            .state
+            .models
+            .get(add.model_index)
+            .map(|model| model.fields.clone())
+            .unwrap_or_default();
+        if let Some(name) = names.get(2) {
+            header = header.child(self.field(2, name));
+        }
+        if let Some(name) = names.get(3) {
+            extra = extra.child(self.field(3, name));
+        }
+        header = header.child(tags_group(self.state, &self.kit, self.colors));
+        if let Some(error) = add.errors.get("fields") {
+            extra = extra.child(validation(error, self.colors));
+        }
+        (header, extra)
+    }
+
+    fn occlusion_body(&self, add: &super::State) -> El {
+        let (header, extra) = self.occlusion_sections(add);
+        let lower = if self.wide() {
+            el().key("add-occlusion-lower")
+                .w_full()
+                .equal_columns(2)
+                .gap_by(s::LOWER_GAP)
+                .items_start()
+                .child(header.grid_cell(0))
+                .child(extra.grid_cell(1))
+        } else {
+            col()
+                .w_full()
+                .gap_by(s::LOWER_GAP)
+                .child(header)
+                .child(extra)
+        };
+        let editor = occlusion_editor(self.state);
+        col().w_full().child(editor).child(lower)
+    }
+
+    fn fields_body(&self, add: &super::State) -> El {
+        let names = self
+            .state
+            .models
+            .get(add.model_index)
+            .map(|model| model.fields.clone())
+            .unwrap_or_default();
+        let mut fields = col().w_full().min_w(0.0).gap_by(s::LOWER_GAP);
+        for (index, field_name) in names.into_iter().enumerate() {
+            fields = fields.child(self.field(index, &field_name));
+        }
+        if let Some(error) = add.errors.get("fields") {
+            fields = fields.child(validation(error, self.colors));
+        }
+        let editor = col()
+            .key("add-form-column")
+            .gap_by(s::LOWER_GAP)
+            .child(fields)
+            .child(tags_group(self.state, &self.kit, self.colors));
+        if self.wide() {
+            row()
+                .w_full()
+                .gap_by(s::PAGE_GAP)
+                .items_start()
+                .child(editor.w(self.form_width))
+                .child(
+                    preview_panel(self.state, self.colors, s::PREVIEW_W)
+                        .margin_t(s::FIELD_LABEL_OFFSET),
+                )
+        } else {
+            col()
+                .w_full()
+                .gap_by(s::PAGE_GAP)
+                .child(editor.w_full())
+                .child(preview_panel(
+                    self.state,
+                    self.colors,
+                    self.content_width,
+                ))
+        }
+    }
+
+    fn render(&self) -> El {
+        let state = self.state;
+        let add = &state.add;
+        let colors = self.colors;
+        let tabs = note_tabs(&state.models);
+        let occlusion_mode = state
+            .models
+            .get(add.model_index)
+            .is_some_and(NoteModel::is_image_occlusion);
         let mut page = col()
             .key("add-page")
             .w_full()
             .max_w(s::PAGE_MAX_WIDTH)
             .gap_by(s::PAGE_GAP)
-            .pad_b(if mobile {
+            .pad_b(if self.mobile() {
                 s::NARROW_BOTTOM
             } else {
                 s::PAGE_BOTTOM
             })
-            .child(header);
+            .child(self.header(add));
         if let Some(error) = add.errors.get("deck") {
             page = page.child(validation(error, colors));
         }
@@ -124,93 +254,13 @@ impl State {
                         .text_case(TextCase::Uppercase)
                         .color(colors.subtext),
                 )
-                .child(note_cards(state, &tabs, content_width)),
+                .child(note_cards(state, &tabs, self.content_width)),
         );
-
-        if occlusion_mode {
-            let mut header = col().min_w(0.0).gap_by(s::LOWER_GAP);
-            let mut extra = col().min_w(0.0).gap_by(s::LOWER_GAP);
-            for (index, field_name) in state
-                .models
-                .get(add.model_index)
-                .map_or_default(|model| model.fields.clone())
-                .into_iter()
-                .enumerate()
-                .filter(|(index, _)| *index == 2 || *index == 3)
-            {
-                let box_el = field_box(state, &kit, colors, index, &field_name);
-                if index == 2 {
-                    header = header.child(box_el);
-                } else {
-                    extra = extra.child(box_el);
-                }
-            }
-            header = header.child(tags_group(state, &kit, colors));
-            if let Some(error) = add.errors.get("fields") {
-                extra = extra.child(validation(error, colors));
-            }
-            let lower = if wide {
-                el().key("add-occlusion-lower")
-                    .w_full()
-                    .equal_columns(2)
-                    .gap_by(s::LOWER_GAP)
-                    .items_start()
-                    .child(header.grid_cell(0))
-                    .child(extra.grid_cell(1))
-            } else {
-                col()
-                    .w_full()
-                    .gap_by(s::LOWER_GAP)
-                    .child(header)
-                    .child(extra)
-            };
-            let editor = occlusion_editor(state, &kit, style, colors);
-            page = page.child(editor).child(lower);
+        page = page.child(if occlusion_mode {
+            self.occlusion_body(add)
         } else {
-            let mut fields = col().w_full().min_w(0.0).gap_by(s::LOWER_GAP);
-            for (index, field_name) in state
-                .models
-                .get(add.model_index)
-                .map_or_default(|model| model.fields.clone())
-                .into_iter()
-                .enumerate()
-            {
-                fields = fields.child(field_box(
-                    state,
-                    &kit,
-                    colors,
-                    index,
-                    &field_name,
-                ));
-            }
-            if let Some(error) = add.errors.get("fields") {
-                fields = fields.child(validation(error, colors));
-            }
-            let editor = col()
-                .key("add-form-column")
-                .gap_by(s::LOWER_GAP)
-                .child(fields)
-                .child(tags_group(state, &kit, colors));
-            let body = if wide {
-                row()
-                    .w_full()
-                    .gap_by(s::PAGE_GAP)
-                    .items_start()
-                    .child(editor.w(form_width))
-                    .child(
-                        preview_panel(state, colors, s::PREVIEW_W)
-                            .margin_t(s::FIELD_LABEL_OFFSET),
-                    )
-            } else {
-                col()
-                    .w_full()
-                    .gap_by(s::PAGE_GAP)
-                    .child(editor.w_full())
-                    .child(preview_panel(state, colors, content_width))
-            };
-            page = page.child(body);
-        }
-
+            self.fields_body(add)
+        });
         col()
             .key("add-scroll")
             .w_full()
@@ -218,35 +268,39 @@ impl State {
             .fill(colors.mantle)
             .min_h(0.0)
             .scroll(rune::ScrollSpec::default())
-            .pad_x(if mobile { s::NARROW_X } else { s::PAGE_X })
-            .pad_t(if mobile { s::NARROW_TOP } else { s::PAGE_TOP })
+            .pad_x(if self.mobile() {
+                s::NARROW_X
+            } else {
+                s::PAGE_X
+            })
+            .pad_t(if self.mobile() {
+                s::NARROW_TOP
+            } else {
+                s::PAGE_TOP
+            })
             .on_key_preview(
                 |s: &mut AppState, event: &KeyEvent, tx: &mut Tx| {
                     add_shortcuts(s, event, tx)
                 },
             )
-            .child(page.child(footer(
-                state,
-                style,
-                add.edit.is_some(),
-                state.width,
-            )))
-            .scroll_bar_styled(ScrollBarStyle::from_kit(&kit))
+            .child(page.child(footer(state, self.style)))
+            .scroll_bar_styled(ScrollBarStyle::from_kit(&self.kit))
+    }
+}
+
+fn close_popups(state: &mut AppState) {
+    state.add.deck_combo.close();
+    state.add.color_picker = None;
+    state.add.link_picker = None;
+}
+
+impl State {
+    pub fn view(state: &AppState) -> El {
+        AddPage::new(state).render()
     }
 
-    #[expect(
-        clippy::unused_self,
-        clippy::too_many_arguments,
-        clippy::excessive_nesting,
-        reason = "module contract fixed by app.rs"
-    )]
-    pub fn overlays(
-        &self,
-        state: &AppState,
-        cx: &Cx<AppState>,
-        layer: &mut Vec<El>,
-        kit: &kit::Kit,
-    ) {
+    pub fn overlays(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
+        let kit = state.kit();
         if state.view == View::AddCard
             && let Some(popup) = tag_popup(state)
         {
@@ -255,38 +309,25 @@ impl State {
         if state.add.color_picker.is_some() || state.add.link_picker.is_some() {
             layer.push(components::popup_backdrop(
                 "add-popup-backdrop",
-                |s: &mut AppState| {
-                    s.add.deck_combo.close();
-                    s.add.color_picker = None;
-                    s.add.link_picker = None;
-                },
+                close_popups,
             ));
         }
-        deck_overlay(state, kit, layer);
-        if state.add.color_picker.is_some() || state.add.link_picker.is_some() {
-            let bottom = cx
-                .layout("root")
-                .map_or(state.height, |rect| rect[1] + rect[3]);
-            if let Some((target, index)) = state.add.color_picker {
-                layer.push(color_popup(state, kit, target, index, bottom));
-            }
-            if let Some(index) = state.add.link_picker {
-                layer.push(link_popup(state, kit, index, bottom));
-            }
+        deck_overlay(state, &kit, layer);
+        let bottom = cx
+            .layout("root")
+            .map_or(state.height, |rect| rect[1] + rect[3]);
+        if let Some(popup) = state.color_popup(&kit, bottom) {
+            layer.push(popup);
+        }
+        if let Some(popup) = link_popup(state, &kit, bottom) {
+            layer.push(popup);
         }
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the footer takes the window state, its style, the edit mode, and width"
-)]
-pub(super) fn footer(
-    state: &AppState,
-    style: theme::Style,
-    editing: bool,
-    width: f32,
-) -> El {
+pub(super) fn footer(state: &AppState, style: theme::Style) -> El {
+    let editing = state.add.edit.is_some();
+    let width = state.width;
     let colors = style.colors;
     let hints = !theme::is_mobile_width(width);
     row()
@@ -313,7 +354,7 @@ pub(super) fn footer(
                 .color(style.ink())
                 .cursor(rune::Cursor::Pointer)
                 .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
-                    handle(s, UiAction::SaveNote, tx);
+                    handle(s, &UiAction::SaveNote, tx);
                 })
                 .child(components::icon(&icons::PLUS_THIN, 20.0, style.ink()))
                 .child(

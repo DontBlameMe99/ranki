@@ -3,6 +3,10 @@ use std::fmt::Write as _;
 use ranki_model::Card;
 use ranki_model::Id;
 
+use std::iter::Peekable;
+use std::vec::IntoIter;
+
+use ranki_model::num::f32_from_usize;
 pub(super) fn review_order_sql(order: u32, today: i64, rank: &str) -> String {
     let hash = "fnvhash(c.id, c.mod)";
     match order {
@@ -40,12 +44,8 @@ pub(super) fn intersperse(one: Vec<Card>, two: Vec<Card>) -> Vec<Card> {
     if two_len == 0 {
         return one;
     }
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "Anki's queue mixer uses f32 ratios"
-    )]
-    let ratio =
-        (one_len.saturating_add(1)) as f32 / (two_len.saturating_add(1)) as f32;
+    let ratio = f32_from_usize(one_len.saturating_add(1))
+        / f32_from_usize(two_len.saturating_add(1));
     let mut result = Vec::with_capacity(one_len.saturating_add(two_len));
     let mut one_iter = one.into_iter().peekable();
     let mut two_iter = two.into_iter().peekable();
@@ -54,31 +54,30 @@ pub(super) fn intersperse(one: Vec<Card>, two: Vec<Card>) -> Vec<Card> {
     while one_iter.peek().is_some() || two_iter.peek().is_some() {
         let take_two = if one_iter.peek().is_some() && two_iter.peek().is_some()
         {
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "Anki's queue mixer uses f32 ratios"
-            )]
-            let position = (two_idx.saturating_add(1)) as f32 * ratio;
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "Anki's queue mixer uses f32 ratios"
-            )]
-            let limit = (one_idx.saturating_add(1)) as f32;
+            let position = f32_from_usize(two_idx.saturating_add(1)) * ratio;
+            let limit = f32_from_usize(one_idx.saturating_add(1));
             position < limit
         } else {
             two_iter.peek().is_some()
         };
         if take_two {
-            if let Some(card) = two_iter.next() {
-                result.push(card);
-                two_idx = two_idx.saturating_add(1);
-            }
-        } else if let Some(card) = one_iter.next() {
-            result.push(card);
-            one_idx = one_idx.saturating_add(1);
+            take_next(&mut two_iter, &mut result, &mut two_idx);
+        } else if one_iter.peek().is_some() {
+            take_next(&mut one_iter, &mut result, &mut one_idx);
         }
     }
     result
+}
+
+fn take_next(
+    iterator: &mut Peekable<IntoIter<Card>>,
+    result: &mut Vec<Card>,
+    index: &mut usize,
+) {
+    if let Some(card) = iterator.next() {
+        result.push(card);
+        *index = index.saturating_add(1);
+    }
 }
 
 pub(super) fn merge(one: Vec<Card>, two: Vec<Card>, mode: u32) -> Vec<Card> {

@@ -7,6 +7,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use opuscule::{Channels, Decoder as OpusDecoder, SampleRate};
+use ranki_model::num::{
+    f32_from_f64, f64_from_usize, usize_from_f64_saturating,
+};
 use rune::{AudioOutput, AudioOutputSpec, AudioOutputState, SampleFormat};
 use symphonia::core::codecs::audio::{
     AudioDecoderOptions, CODEC_ID_NULL_AUDIO, well_known::CODEC_ID_OPUS,
@@ -363,38 +366,32 @@ impl Opus {
     }
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::excessive_nesting,
-    reason = "sample positions and frame counts are small integers, read through one closure"
-)]
 fn mix(samples: &[f32], channels: usize, rate: u32) -> Vec<f32> {
     let frames = samples.chunks_exact(channels).count();
     if rate == SAMPLE_RATE && channels == usize::from(CHANNELS) {
         return samples.to_vec();
     }
     let step = f64::from(rate) / f64::from(SAMPLE_RATE);
-    let out_frames = (frames as f64 / step).round() as usize;
+    let out_frames =
+        usize_from_f64_saturating((f64_from_usize(frames) / step).round());
     let mut mixed =
         Vec::with_capacity(out_frames.saturating_mul(usize::from(CHANNELS)));
     let last = frames.saturating_sub(1);
     for index in 0..out_frames {
-        let position = index as f64 * step;
-        let at = (position as usize).min(last);
+        let position = f64_from_usize(index) * step;
+        let at = usize_from_f64_saturating(position).min(last);
         let next = at.saturating_add(1).min(last);
-        let weight = (position - at as f64) as f32;
+        let weight = f32_from_f64(position - f64_from_usize(at));
         for channel in 0..usize::from(CHANNELS) {
             let source = channel.min(channels.saturating_sub(1));
-            let read = |frame: usize| {
-                samples
-                    .get(frame.saturating_mul(channels).saturating_add(source))
-                    .copied()
-                    .unwrap_or(0.0)
-            };
-            let sample = read(at);
-            let after = read(next);
+            let sample = samples
+                .get(at.saturating_mul(channels).saturating_add(source))
+                .copied()
+                .unwrap_or(0.0);
+            let after = samples
+                .get(next.saturating_mul(channels).saturating_add(source))
+                .copied()
+                .unwrap_or(0.0);
             mixed.push(sample + (after - sample) * weight);
         }
     }

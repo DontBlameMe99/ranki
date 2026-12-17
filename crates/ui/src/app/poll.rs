@@ -81,8 +81,8 @@ fn poll_scheduler(state: &mut State) -> bool {
 
 fn poll_startup(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.clock = now;
-    if !state.started {
-        state.started = true;
+    if !state.launch_started {
+        state.launch_started = true;
         if state.sync_at_startup {
             sync::start(state, tx);
         }
@@ -119,7 +119,7 @@ fn poll_collection_stamp(state: &mut State) -> bool {
         return false;
     }
     state.collection_checked_at = state.clock + 1.0;
-    if state.import_running
+    if state.import_running()
         || state.sync.busy()
         || state.browse.queue.pending() > 0
     {

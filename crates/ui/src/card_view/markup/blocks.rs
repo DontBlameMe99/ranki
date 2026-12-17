@@ -4,7 +4,7 @@ use super::inline::{
     tag_name,
 };
 use crate::card_view::content::{
-    CardBlock, CardLine, TextRun, TextSpan, TextSpanKind,
+    CardBlock, CardLine, TextEffects, TextRun, TextSpan, TextSpanKind,
 };
 
 #[must_use]
@@ -41,74 +41,89 @@ pub fn card_blocks(input: &str) -> Vec<CardBlock> {
     flush_text(&mut blocks, &pending);
     blocks
 }
-
 fn next_block_marker(input: &str, cursor: usize) -> Option<(usize, bool)> {
     let rest = input.get(cursor..)?;
     let mut offset = 0usize;
     while let Some(tail) = rest.get(offset..) {
-        let fence = tail.find("```").map(|at| (at, 0u8, String::new()));
-        let pre = tail.find("<pre").map(|at| (at, 1, String::new()));
-        let tick = tail.find('`').map(|at| (at, 2, String::new()));
-        let hidden =
-            hidden_at(tail).map(|(at, _, closing)| (at, 3, closing.to_owned()));
-        let code_tag = tail.find("<code").map(|at| (at, 4, String::new()));
-        let display_none =
-            display_none_at(tail).map(|(at, closing)| (at, 5, closing));
-        let (at, kind, marker) =
-            [fence, pre, tick, hidden, code_tag, display_none]
-                .into_iter()
-                .flatten()
-                .min_by_key(|(at, kind, _)| {
-                    (
-                        *at,
-                        if *kind == 5 {
-                            0
-                        } else {
-                            kind.saturating_add(1)
-                        },
-                    )
-                })?;
-        match kind {
+        let fence = tail.find("```").map(|at| (at, ScanMarker::new(0)));
+        let pre = tail.find("<pre").map(|at| (at, ScanMarker::new(1)));
+        let tick = tail.find('`').map(|at| (at, ScanMarker::new(2)));
+        let hidden = hidden_at(tail)
+            .map(|(at, _, closing)| (at, ScanMarker::new_hidden(3, closing)));
+        let code_tag = tail.find("<code").map(|at| (at, ScanMarker::new(4)));
+        let display_none = display_none_at(tail)
+            .map(|(at, closing)| (at, ScanMarker::new_hidden(5, &closing)));
+        let (at, marker) = [fence, pre, tick, hidden, code_tag, display_none]
+            .into_iter()
+            .flatten()
+            .min_by_key(|(at, marker)| (*at, marker.rank()))?;
+        match marker.kind {
             0 => return Some((offset.saturating_add(at), true)),
             1 => return Some((offset.saturating_add(at), false)),
-            2 => {
-                let after = tail.get(at.saturating_add(1)..)?;
-                if let Some(end) = after.find('`') {
-                    offset = offset
-                        .saturating_add(at)
-                        .saturating_add(end)
-                        .saturating_add(2);
-                } else {
-                    break;
-                }
+            2..=5 => {
+                let consumed = skipped_span(tail, at, &marker)?;
+                offset = offset.saturating_add(consumed);
             }
-            4 => {
-                let after = tail.get(at.saturating_add("<code".len())..)?;
-                if let Some(end) = after.find("</code>") {
-                    offset = offset
-                        .saturating_add(at)
-                        .saturating_add("<code".len())
-                        .saturating_add(end)
-                        .saturating_add("</code>".len());
-                } else {
-                    break;
-                }
-            }
-            _ => {
-                let closing = marker;
-                if let Some(end) = hidden_end(tail, at, &closing) {
-                    offset = offset
-                        .saturating_add(at)
-                        .saturating_add(end)
-                        .saturating_add(closing.len());
-                } else {
-                    break;
-                }
-            }
+            _ => return None,
         }
     }
     None
 }
+
+struct ScanMarker {
+    kind: u8,
+    closing: String,
+}
+
+impl ScanMarker {
+    const fn new(kind: u8) -> Self {
+        Self {
+            kind,
+            closing: String::new(),
+        }
+    }
+
+    fn new_hidden(kind: u8, closing: &str) -> Self {
+        Self {
+            kind,
+            closing: closing.to_owned(),
+        }
+    }
+
+    const fn rank(&self) -> u8 {
+        if self.kind == 5 {
+            0
+        } else {
+            self.kind.saturating_add(1)
+        }
+    }
+}
+
+fn skipped_span(tail: &str, at: usize, marker: &ScanMarker) -> Option<usize> {
+    match marker.kind {
+        2 => {
+            let after = tail.get(at.saturating_add(1)..)?;
+            let end = after.find('`')?;
+            Some(at.saturating_add(1).saturating_add(end).saturating_add(1))
+        }
+        4 => {
+            let open_len = "<code".len();
+            let after = tail.get(at.saturating_add(open_len)..)?;
+            let end = after.find("</code>")?;
+            Some(
+                at.saturating_add(open_len)
+                    .saturating_add(end)
+                    .saturating_add("</code>".len()),
+            )
+        }
+        3 | 5 => {
+            let end = hidden_end(tail, at, &marker.closing)?;
+            Some(at.saturating_add(end).saturating_add(marker.closing.len()))
+        }
+        _ => None,
+    }
+}
+
 fn hidden_end(tail: &str, at: usize, closing: &str) -> Option<usize> {
     let name = closing.trim_start_matches("</").trim_end_matches('>');
     let mut depth = 0usize;
@@ -122,20 +137,24 @@ fn hidden_end(tail: &str, at: usize, closing: &str) -> Option<usize> {
         let tag = tail.get(start..tag_end)?;
         let lower = tag.to_ascii_lowercase();
         let (tag_name, is_close) = tag_name(&lower);
-        if tag_name == name && !tag.ends_with("/>") {
-            if is_close {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return Some(start.saturating_sub(at));
-                }
-            } else {
-                depth = depth.saturating_add(1);
-            }
+        if tag_name != name || tag.ends_with("/>") {
+            cursor = tag_end;
+            continue;
+        }
+        if !is_close {
+            depth = depth.saturating_add(1);
+            cursor = tag_end;
+            continue;
+        }
+        depth = depth.saturating_sub(1);
+        if depth == 0 {
+            return Some(start.saturating_sub(at));
         }
         cursor = tag_end;
     }
     None
 }
+
 fn display_none_at(tail: &str) -> Option<(usize, String)> {
     let mut offset = 0usize;
     while let Some(rest) = tail.get(offset..) {
@@ -159,7 +178,7 @@ fn display_none_at(tail: &str) -> Option<(usize, String)> {
     None
 }
 
-fn earliest(
+const fn earliest(
     first: Option<(usize, bool)>,
     second: Option<(usize, bool)>,
 ) -> Option<(usize, bool)> {
@@ -173,71 +192,131 @@ fn earliest(
 }
 
 fn flush_text(blocks: &mut Vec<CardBlock>, text: &str) {
+    let plain = TextFlusher::new(text).run();
     let mut lines = Vec::new();
-    let mut plain = String::new();
-    let mut cursor = 0usize;
-    while let Some(rest) = text.get(cursor..) {
-        let hidden = hidden_at(rest);
-        let tag = rest.find("<code").map(|at| (at, false));
-        let tick = rest.find('`').map(|at| (at, true));
-        let code = earliest(tag, tick);
-        if let Some((at, _, closing)) = hidden
-            && code.is_none_or(|(code_at, _)| at <= code_at)
-        {
-            plain.push_str(rest.get(..at).unwrap_or(""));
-            let tail = rest.get(at..).unwrap_or("");
-            if let Some(end) = tail.find(closing) {
-                cursor = cursor
-                    .saturating_add(at)
-                    .saturating_add(end)
-                    .saturating_add(closing.len());
-            } else {
-                break;
-            }
-            continue;
-        }
-        let Some((at, backtick)) = code else {
-            plain.push_str(rest);
-            break;
-        };
-        plain.push_str(rest.get(..at).unwrap_or(""));
-        let start = cursor.saturating_add(at);
-        if backtick {
-            let after = text.get(start.saturating_add(1)..).unwrap_or("");
-            if let Some(end) = after.find('`') {
-                plain.push_str(
-                    rest.get(at..at.saturating_add(end).saturating_add(2))
-                        .unwrap_or(""),
-                );
-                cursor = start.saturating_add(end).saturating_add(2);
-            } else {
-                plain.push('`');
-                cursor = start.saturating_add(1);
-            }
-        } else {
-            let after = text.get(start..).unwrap_or("");
-            let Some(tag_end) = after.find('>') else {
-                plain.push_str("<code");
-                cursor = start.saturating_add(5);
-                continue;
-            };
-            let body_start = start.saturating_add(tag_end).saturating_add(1);
-            let body = text.get(body_start..).unwrap_or("");
-            if let Some(end) = body.find("</code>") {
-                let code_end = body_start
-                    .saturating_add(end)
-                    .saturating_add("</code>".len());
-                plain.push_str(text.get(start..code_end).unwrap_or(""));
-                cursor = code_end;
-            } else {
-                plain.push_str(after.get(..=tag_end).unwrap_or(""));
-                cursor = body_start;
-            }
-        }
-    }
     push_spans(&mut lines, &plain, TextSpanKind::Plain);
     if !lines.is_empty() {
         blocks.push(CardBlock::Text(lines));
+    }
+}
+
+enum FlushStep {
+    Continue,
+    Stop,
+}
+
+struct TextFlusher<'a> {
+    text: &'a str,
+    plain: String,
+    cursor: usize,
+}
+
+impl<'a> TextFlusher<'a> {
+    const fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            plain: String::new(),
+            cursor: 0,
+        }
+    }
+
+    fn run(mut self) -> String {
+        while self.step() {}
+        self.plain
+    }
+
+    fn step(&mut self) -> bool {
+        let Some(rest) = self.text.get(self.cursor..) else {
+            return false;
+        };
+        if rest.is_empty() {
+            return false;
+        }
+        match self.hidden_step(rest) {
+            Some(FlushStep::Continue) => return true,
+            Some(FlushStep::Stop) => return false,
+            None => {}
+        }
+        if !self.take_code(rest) {
+            self.plain.push_str(rest);
+            return false;
+        }
+        true
+    }
+
+    fn hidden_step(&mut self, rest: &'a str) -> Option<FlushStep> {
+        let (at, _, closing) = hidden_at(rest)?;
+        let code = earliest(
+            rest.find("<code").map(|at| (at, false)),
+            rest.find('`').map(|at| (at, true)),
+        );
+        if code.is_some_and(|(code_at, _)| code_at < at) {
+            return None;
+        }
+        self.plain.push_str(rest.get(..at).unwrap_or(""));
+        let tail = rest.get(at..).unwrap_or("");
+        let Some(end) = tail.find(closing) else {
+            return Some(FlushStep::Stop);
+        };
+        self.cursor = self
+            .cursor
+            .saturating_add(at)
+            .saturating_add(end)
+            .saturating_add(closing.len());
+        Some(FlushStep::Continue)
+    }
+
+    fn take_code(&mut self, rest: &'a str) -> bool {
+        let code = earliest(
+            rest.find("<code").map(|at| (at, false)),
+            rest.find('`').map(|at| (at, true)),
+        );
+        let Some((at, backtick)) = code else {
+            return false;
+        };
+        self.plain.push_str(rest.get(..at).unwrap_or(""));
+        let start = self.cursor.saturating_add(at);
+        if backtick {
+            self.take_backtick(start);
+        } else {
+            self.take_code_tag(start);
+        }
+        true
+    }
+
+    fn take_backtick(&mut self, start: usize) {
+        let after = self.text.get(start.saturating_add(1)..).unwrap_or("");
+        if let Some(end) = after.find('`') {
+            let slice_end = start.saturating_add(end).saturating_add(2);
+            self.plain
+                .push_str(self.text.get(start..slice_end).unwrap_or(""));
+            self.cursor = slice_end;
+        } else {
+            self.plain.push('`');
+            self.cursor = start.saturating_add(1);
+        }
+    }
+
+    fn take_code_tag(&mut self, start: usize) {
+        let after = self.text.get(start..).unwrap_or("");
+        let Some(tag_end) = after.find('>') else {
+            self.plain.push_str("<code");
+            self.cursor = start.saturating_add(5);
+            return;
+        };
+        let body_start = start.saturating_add(tag_end).saturating_add(1);
+        let body = self.text.get(body_start..).unwrap_or("");
+        if let Some(end) = body.find("</code>") {
+            let code_end = body_start
+                .saturating_add(end)
+                .saturating_add("</code>".len());
+            self.plain
+                .push_str(self.text.get(start..code_end).unwrap_or(""));
+            self.cursor = code_end;
+        } else {
+            self.plain.push_str(after.get(..=tag_end).unwrap_or(""));
+            self.cursor = body_start;
+        }
     }
 }
 
@@ -245,59 +324,70 @@ fn push_spans(lines: &mut Vec<CardLine>, text: &str, kind: TextSpanKind) {
     match kind {
         TextSpanKind::Plain => {
             for run in styled_text(text) {
-                let kind = if run.code {
-                    TextSpanKind::Code
-                } else {
-                    TextSpanKind::Plain
-                };
-                push_parts(lines, &run.text, kind, &run);
+                let run_kind = span_kind(&run);
+                SpanWriter::new(lines, run_kind, &run).text(&run.text);
             }
         }
         TextSpanKind::Code => {
-            push_parts(lines, text, kind, &TextRun::default());
+            let empty = TextRun::default();
+            SpanWriter::new(lines, kind, &empty).text(text);
         }
     }
 }
 
-fn push_parts(
-    lines: &mut Vec<CardLine>,
-    text: &str,
-    kind: TextSpanKind,
-    run: &TextRun,
-) {
-    let mut parts = text.split('\n');
-    let first = parts.next().unwrap_or("");
-    append_span(lines, first, kind, run);
-    for part in parts {
-        lines.push(CardLine { spans: Vec::new() });
-        append_span(lines, part, kind, run);
+const fn span_kind(run: &TextRun) -> TextSpanKind {
+    if run.is_code() {
+        TextSpanKind::Code
+    } else {
+        TextSpanKind::Plain
     }
 }
 
-fn append_span(
-    lines: &mut Vec<CardLine>,
-    text: &str,
+struct SpanWriter<'a> {
+    lines: &'a mut Vec<CardLine>,
     kind: TextSpanKind,
-    run: &TextRun,
-) {
-    if text.is_empty() {
-        return;
+    run: &'a TextRun,
+}
+
+impl<'a> SpanWriter<'a> {
+    const fn new(
+        lines: &'a mut Vec<CardLine>,
+        kind: TextSpanKind,
+        run: &'a TextRun,
+    ) -> Self {
+        Self { lines, kind, run }
     }
-    if lines.is_empty() {
-        lines.push(CardLine { spans: Vec::new() });
+
+    fn text(mut self, text: &str) {
+        let mut parts = text.split('\n');
+        let first = parts.next().unwrap_or("");
+        self.append(first);
+        for part in parts {
+            self.lines.push(CardLine { spans: Vec::new() });
+            self.append(part);
+        }
     }
-    if let Some(line) = lines.last_mut() {
+
+    fn append(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if self.lines.is_empty() {
+            self.lines.push(CardLine { spans: Vec::new() });
+        }
+        let Some(line) = self.lines.last_mut() else {
+            return;
+        };
         line.spans.push(TextSpan {
             text: text.to_owned(),
-            kind,
-            foreground: run.foreground,
-            background: run.background,
-            bold: run.bold,
-            italic: run.italic,
-            underline: run.underline,
-            strikethrough: run.strikethrough,
-            cloze_active: run.cloze_active,
-            link: run.link.clone(),
+            kind: self.kind,
+            foreground: self.run.foreground,
+            background: self.run.background,
+            effects: TextEffects {
+                code: false,
+                ..self.run.effects
+            },
+            link: self.run.link.clone(),
             ..Default::default()
         });
     }
@@ -373,11 +463,11 @@ fn parse_fence(input: &str, start: usize) -> Option<(CardBlock, usize)> {
 
 fn language_from_info(info: &str) -> Option<String> {
     let token = info.split_whitespace().next()?;
-    let token = token
+    let normalized = token
         .trim_start_matches('.')
         .trim_matches(',')
         .to_ascii_lowercase();
-    (!token.is_empty()).then_some(token)
+    (!normalized.is_empty()).then_some(normalized)
 }
 
 fn language_from_tag(tag: &str) -> Option<String> {

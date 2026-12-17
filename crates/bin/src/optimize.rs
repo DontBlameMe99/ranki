@@ -1,8 +1,3 @@
-#![expect(
-    clippy::redundant_pub_crate,
-    reason = "helpers are shared only with the crate root"
-)]
-
 use ranki_core::AUTO_OPTIMIZE_MIN_REVIEWS;
 use ranki_core::FsrsParams;
 use ranki_core::MIN_TRAINING_ITEMS;
@@ -21,7 +16,7 @@ use std::collections::HashSet;
 const SECONDS_PER_DAY: i64 = 86_400;
 const MILLIS_PER_DAY: i64 = 86_400_000;
 
-pub(super) fn maybe_auto_optimize(
+pub fn maybe_auto_optimize(
     store: &mut dyn Store,
     config: &mut Config,
     timing: &ranki_model::Timing,
@@ -72,23 +67,7 @@ pub(super) fn maybe_auto_optimize(
     if !should_auto_optimize(trigger) {
         return;
     }
-    let presets = query_or_warn(store.deck_presets()).unwrap_or_default();
-    if presets.is_empty() {
-        let current = configured_params(config);
-        let report = ranki_core::optimize(&OptimizationInput {
-            records: &records,
-            current_params: &current,
-        });
-        if report.items < MIN_TRAINING_ITEMS || !report.accepted {
-            return;
-        }
-        config.scheduler.params = report.params.weights().to_vec();
-        config.scheduler.decay = report.params.decay();
-        config.scheduler.last_optimized = today;
-        config.scheduler.reviews_since = 0;
-        return;
-    }
-    if let Some(params) = optimize_presets(store, config, &records, presets) {
+    if let Some(params) = optimize_presets(store, config, &records) {
         config.scheduler.params = params.weights().to_vec();
         config.scheduler.decay = params.decay();
         config.scheduler.last_optimized = today;
@@ -124,16 +103,23 @@ fn records_after_cutoff(
     Cow::Owned(kept)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a preset weighting run needs its store, config, records and presets"
-)]
 fn optimize_presets(
     store: &mut dyn Store,
     config: &Config,
     records: &[ReviewRecord],
-    presets: Vec<ranki_model::DeckPreset>,
 ) -> Option<FsrsParams> {
+    let presets = query_or_warn(store.deck_presets()).unwrap_or_default();
+    if presets.is_empty() {
+        let current = configured_params(config);
+        let report = ranki_core::optimize(&OptimizationInput {
+            records,
+            current_params: &current,
+        });
+        if report.items < MIN_TRAINING_ITEMS || !report.accepted {
+            return None;
+        }
+        return Some(report.params);
+    }
     let mut mirror: Option<FsrsParams> = None;
     for preset in presets {
         let cutoff = ignore_cutoff_ms(&preset.ignore_revlogs_before_date);
@@ -261,26 +247,32 @@ fn ignore_cutoff_ms(value: &str) -> Option<i64> {
     Some(days.saturating_mul(MILLIS_PER_DAY))
 }
 
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "civil conversion on a validated year, month and day"
-)]
-#[expect(
-    clippy::integer_division,
-    reason = "the civil algorithm divides by fixed calendar constants"
-)]
 const fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let shifted_year = if month <= 2 { year - 1 } else { year };
+    let shifted_year = if month <= 2 {
+        year.saturating_sub(1)
+    } else {
+        year
+    };
     let era = shifted_year.div_euclid(400);
-    let year_of_era = shifted_year - era * 400;
-    let month_prime = (month + 9) % 12;
-    let day_of_year = (153 * month_prime + 2) / 5 + day - 1;
-    let day_of_era =
-        year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
+    let year_of_era = shifted_year.saturating_sub(era.saturating_mul(400));
+    let month_prime = month.saturating_add(9).rem_euclid(12);
+    let day_of_year = 153_i64
+        .saturating_mul(month_prime)
+        .saturating_add(2)
+        .div_euclid(5)
+        .saturating_add(day)
+        .saturating_sub(1);
+    let day_of_era = year_of_era
+        .saturating_mul(365)
+        .saturating_add(year_of_era.div_euclid(4))
+        .saturating_sub(year_of_era.div_euclid(100))
+        .saturating_add(day_of_year);
+    era.saturating_mul(146_097)
+        .saturating_add(day_of_era)
+        .saturating_sub(719_468)
 }
 
-pub(super) fn configured_params(config: &Config) -> FsrsParams {
+pub fn configured_params(config: &Config) -> FsrsParams {
     let params =
         FsrsParams::from_slice(&config.scheduler.params).unwrap_or_default();
     params.with_decay(config.scheduler.decay)
@@ -300,6 +292,7 @@ mod tests {
     use ranki_model::DeckStats;
     use ranki_model::DeckSteps;
     use ranki_model::DeckTotals;
+    use ranki_model::DueCardsQuery;
     use ranki_model::DueForecast;
     use ranki_model::Id;
     use ranki_model::NewNote;
@@ -383,11 +376,10 @@ mod tests {
         }
         fn due_cards(
             &self,
-            deck_id: Option<Id>,
-            limit: usize,
+            query: DueCardsQuery,
             now_secs: i64,
         ) -> Result<Vec<Card>, StoreError> {
-            self.inner.due_cards(deck_id, limit, now_secs)
+            self.inner.due_cards(query, now_secs)
         }
         fn learn_ahead_secs(&self) -> Result<i64, StoreError> {
             self.inner.learn_ahead_secs()
@@ -594,18 +586,22 @@ mod tests {
     }
 
     fn easy_interval(store: &FakeStore) -> i32 {
-        let scheduler = ranki_core::scheduler_for_card(
-            &ranki_core::FsrsScheduler::new(ranki_core::FsrsPreset {
+        let scheduler =
+            ranki_core::FsrsScheduler::new(ranki_core::FsrsPreset {
                 enable_fuzzing: false,
                 ..ranki_core::FsrsPreset::default()
-            }),
-            store,
-            &review_card(),
-            &timing(),
-        );
-        scheduler
-            .schedule_timed(&review_card(), Rating::Easy, &timing(), None, 0)
-            .expect("decision")
+            });
+        let timing = timing();
+        let deck_scheduler = ranki_core::StoreScheduler::new(&scheduler, store)
+            .for_card(&review_card(), &timing);
+        deck_scheduler
+            .schedule(
+                &review_card(),
+                ranki_core::ReviewAnswer::new(
+                    Rating::Easy,
+                    ranki_core::ReviewTime::at(timing),
+                ),
+            )
             .card
             .interval
     }

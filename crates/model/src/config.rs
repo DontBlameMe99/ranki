@@ -70,6 +70,114 @@ const BACKUP_KEYS: &[&str] = &["enabled", "include_media", "keep"];
 
 const DEFAULTS_KEYS: &[&str] = &["rollover", "new_per_day", "reviews_per_day"];
 
+const UI_SECTION: SectionSpec<'static> = SectionSpec::new("ui", UI_KEYS);
+const SCHEDULER_SECTION: SectionSpec<'static> =
+    SectionSpec::new("scheduler", SCHEDULER_KEYS);
+const STUDY_SECTION: SectionSpec<'static> =
+    SectionSpec::new("study", STUDY_KEYS).with_moved(MOVED_STUDY_KEYS);
+const BACKUP_SECTION: SectionSpec<'static> =
+    SectionSpec::new("backup", BACKUP_KEYS);
+const DEFAULTS_SECTION: SectionSpec<'static> =
+    SectionSpec::new("defaults", DEFAULTS_KEYS);
+
+struct SectionSpec<'a> {
+    name: &'a str,
+    allowed: &'a [&'a str],
+    moved: &'a [&'a str],
+}
+
+impl<'a> SectionSpec<'a> {
+    const fn new(name: &'a str, allowed: &'a [&'a str]) -> Self {
+        Self {
+            name,
+            allowed,
+            moved: &[],
+        }
+    }
+
+    const fn with_moved(self, moved: &'a [&'a str]) -> Self {
+        Self {
+            name: self.name,
+            allowed: self.allowed,
+            moved,
+        }
+    }
+
+    fn read<T: DeserializeOwned + Default>(&self, root: &toml::Table) -> T {
+        let Some(value) = root.get(self.name) else {
+            return T::default();
+        };
+        self.read_value(value)
+    }
+
+    fn read_value<T: DeserializeOwned + Default>(
+        &self,
+        value: &toml::Value,
+    ) -> T {
+        let Some(table) = value.as_table() else {
+            warn(&format!("[{}] must be a table; using defaults", self.name));
+            return T::default();
+        };
+        self.read_table(table.clone())
+    }
+
+    fn read_table<T: DeserializeOwned + Default>(
+        &self,
+        mut table: toml::Table,
+    ) -> T {
+        table.retain(|key, _| self.keep_key(key));
+        match toml::Value::Table(table).try_into::<T>() {
+            Ok(section) => section,
+            Err(error) => {
+                warn(&format!(
+                    "[{}] could not be read: {error}; using defaults",
+                    self.name
+                ));
+                T::default()
+            }
+        }
+    }
+
+    fn keep_key(&self, key: &str) -> bool {
+        if self.allowed.contains(&key) {
+            return true;
+        }
+        if self.moved.contains(&key) {
+            return false;
+        }
+        warn(&format!("{}.{key} is unknown; ignoring", self.name));
+        false
+    }
+}
+
+struct FieldSpec<T> {
+    key: &'static str,
+    fallback: T,
+}
+
+impl<T: DeserializeOwned> FieldSpec<T> {
+    const fn new(key: &'static str, fallback: T) -> Self {
+        Self { key, fallback }
+    }
+
+    fn parse<'de, D>(
+        self,
+        deserializer: D,
+        accepts: impl FnOnce(&T) -> bool,
+    ) -> T
+    where
+        D: Deserializer<'de>,
+    {
+        match T::deserialize(deserializer) {
+            Ok(value) if accepts(&value) => value,
+            _ => {
+                invalid(self.key);
+                self.fallback
+            }
+        }
+    }
+}
+
 #[must_use]
 pub fn parse(input: &str) -> Config {
     let Ok(value) = toml::from_str::<toml::Value>(input) else {
@@ -86,13 +194,13 @@ pub fn parse(input: &str) -> Config {
     let mut shortcuts = saved_shortcuts(root);
     migrate_moved_answer_keys(root, &mut shortcuts);
     Config {
-        ui: section(root, "ui", UI_KEYS),
-        scheduler: section(root, "scheduler", SCHEDULER_KEYS),
+        ui: UI_SECTION.read(root),
+        scheduler: SCHEDULER_SECTION.read(root),
         sync: sync::section(root),
-        study: section_with(root, "study", STUDY_KEYS, MOVED_STUDY_KEYS),
+        study: STUDY_SECTION.read(root),
         shortcuts,
-        backup: section(root, "backup", BACKUP_KEYS),
-        defaults: section(root, "defaults", DEFAULTS_KEYS),
+        backup: BACKUP_SECTION.read(root),
+        defaults: DEFAULTS_SECTION.read(root),
     }
 }
 
@@ -150,64 +258,14 @@ fn moved_answer_default(id: &str) -> &'static str {
     }
 }
 
-fn section<T: DeserializeOwned + Default>(
-    root: &toml::Table,
-    name: &str,
-    allowed: &[&str],
-) -> T {
-    section_with(root, name, allowed, &[])
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a section reads its name, allowed keys, and the keys it moved out"
-)]
-fn section_with<T: DeserializeOwned + Default>(
-    root: &toml::Table,
-    name: &str,
-    allowed: &[&str],
-    moved: &[&str],
-) -> T {
-    let Some(value) = root.get(name) else {
-        return T::default();
-    };
-    section_value(value, name, allowed, moved)
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a section value reads its name, allowed keys, and the keys it moved out"
-)]
-fn section_value<T: DeserializeOwned + Default>(
-    value: &toml::Value,
-    name: &str,
-    allowed: &[&str],
-    moved: &[&str],
-) -> T {
-    let Some(table) = value.as_table() else {
-        warn(&format!("[{name}] must be a table; using defaults"));
-        return T::default();
-    };
-    let mut cleaned = table.clone();
-    cleaned.retain(|key, _| {
-        if allowed.contains(&key) {
-            true
-        } else if moved.contains(&key) {
-            false
-        } else {
-            warn(&format!("{name}.{key} is unknown; ignoring"));
-            false
-        }
-    });
-    match toml::Value::Table(cleaned).try_into::<T>() {
-        Ok(section) => section,
-        Err(error) => {
-            warn(&format!(
-                "[{name}] could not be read: {error}; using defaults"
-            ));
-            T::default()
-        }
-    }
+fn optional_text<'de, D>(deserializer: D, key: &'static str) -> Option<String>
+where
+    D: Deserializer<'de>,
+{
+    let field: FieldSpec<Option<String>> = FieldSpec::new(key, None);
+    field.parse(deserializer, |value| {
+        value.as_ref().is_some_and(|text| !text.trim().is_empty())
+    })
 }
 
 fn warn(message: &str) {
@@ -218,37 +276,13 @@ fn invalid(key: &str) {
     warn(&format!("{key} has an invalid value; using its default"));
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    clippy::unnecessary_wraps,
-    reason = "serde field validators must return Result"
-)]
-fn checked<'de, D, T>(
-    deserializer: D,
-    key: &str,
-    default: T,
-    accepts: impl FnOnce(&T) -> bool,
-) -> Result<T, D::Error>
-where
-    D: Deserializer<'de>,
-    T: DeserializeOwned,
-{
-    match T::deserialize(deserializer) {
-        Ok(value) if accepts(&value) => Ok(value),
-        _ => {
-            invalid(key);
-            Ok(default)
-        }
-    }
-}
-
 macro_rules! checked_field {
     ($name:ident, $ty:ty, $key:literal, optional) => {
         fn $name<'de, D>(deserializer: D) -> Result<$ty, D::Error>
         where
             D: Deserializer<'de>,
         {
-            optional_text(deserializer, $key)
+            Ok($crate::config::optional_text(deserializer, $key))
         }
     };
     ($name:ident, $ty:ty, $key:literal, $fallback:expr, $($text:literal => $variant:expr),+ $(,)?) => {
@@ -256,16 +290,17 @@ macro_rules! checked_field {
         where
             D: Deserializer<'de>,
         {
-            let value = choice_text(deserializer, $key)?;
-            match value.as_str() {
-                $($text => Ok($variant),)+
+            let value = $crate::config::FieldSpec::<String>::new($key, String::new())
+                .parse(deserializer, |text: &String| !text.trim().is_empty());
+            Ok(match value.as_str() {
+                $($text => $variant,)+
                 _ => {
                     if !value.is_empty() {
-                        invalid($key);
+                        $crate::config::invalid($key);
                     }
-                    Ok($fallback)
+                    $fallback
                 }
-            }
+            })
         }
     };
     ($name:ident, $ty:ty, $key:literal, $default:expr, $accepts:expr) => {
@@ -273,7 +308,21 @@ macro_rules! checked_field {
         where
             D: Deserializer<'de>,
         {
-            checked(deserializer, $key, $default, $accepts)
+            Ok(
+                $crate::config::FieldSpec::<$ty>::new($key, $default)
+                    .parse(deserializer, $accepts),
+            )
+        }
+    };
+    ($name:ident, $ty:ty, $key:literal, $default:expr, $accepts:expr, $map:expr) => {
+        fn $name<'de, D>(deserializer: D) -> Result<$ty, D::Error>
+        where
+            D: Deserializer<'de>,
+        {
+            let parsed: $ty =
+                $crate::config::FieldSpec::<$ty>::new($key, $default)
+                    .parse(deserializer, $accepts);
+            Ok($map(parsed))
         }
     };
 }

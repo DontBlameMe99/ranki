@@ -5,21 +5,22 @@ use fsrs::current_retrievability;
 use ranki_model::Card;
 use ranki_model::CardType;
 use ranki_model::Rating;
-use ranki_model::Timing;
 use serde_json::Value;
 use std::ops::Range;
 use std::str::from_utf8;
 
-use crate::shared::as_f32_u32;
-use crate::shared::f32_from_f64;
+use crate::shared::RatingSlot;
+use crate::shared::ReviewTime;
 use crate::shared::positive_factor;
+use ranki_model::num::f32_from_f64;
+use ranki_model::num::f32_from_u32;
+use ranki_model::num::i64_from_f64_integral;
 
 use super::interval::clamp_desired_retention;
 use super::interval::raw_interval_days_for_stability;
 use super::params::D_MAX;
 use super::params::D_MIN;
 use super::params::DEFAULT_DECAY;
-use super::params::DEFAULT_DESIRED_RETENTION;
 use super::params::FsrsParams;
 use super::params::MAX_DECAY;
 use super::params::MIN_DECAY;
@@ -169,150 +170,210 @@ impl<'a> CardData<'a> {
         (stored_retention - expected_retention).abs() < 1e-6
             && (stored_decay - expected_decay).abs() < 1e-6
     }
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the card, the caller's stamp and the day boundary are the inputs"
-    )]
-    pub(super) fn elapsed_days(
-        &self,
-        card: &Card,
-        last_review_secs: Option<i64>,
-        timing: Timing,
-    ) -> u32 {
-        let last = last_review_secs
+    pub(super) fn elapsed_days(&self, card: &Card, time: ReviewTime) -> u32 {
+        let last = time
+            .last_review_secs
             .or(self.last_review_secs)
             .unwrap_or(card.modified);
-        timing.elapsed_days_since(last)
+        time.timing.elapsed_days_since(last)
     }
 
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "the fresh-object fallback nests inside the scanned branch"
-    )]
     pub(super) fn render(
         &self,
         memory: MemoryState,
         write: MemoryWrite,
     ) -> String {
+        FieldPatch::memory(memory, write)
+            .with_position(self.position_insert)
+            .apply(self.raw, self.scanned.as_ref())
+    }
+}
+
+struct ObjectText {
+    out: String,
+    needs_comma: bool,
+}
+
+impl ObjectText {
+    fn new(capacity: usize) -> Self {
+        Self {
+            out: String::with_capacity(capacity),
+            needs_comma: false,
+        }
+    }
+
+    fn push_raw(&mut self, raw: &str) {
+        self.out.push_str(raw);
+    }
+
+    fn push_named(&mut self, name: &str, text: &str) {
+        if self.needs_comma {
+            self.out.push(',');
+        }
+        self.out.push('"');
+        self.out.push_str(name);
+        self.out.push_str("\":");
+        self.out.push_str(text);
+        self.needs_comma = true;
+    }
+
+    fn finish(self) -> String {
+        self.out
+    }
+}
+
+struct FieldPatch {
+    replacements: Vec<(KnownKey, String)>,
+    position_insert: Option<i64>,
+}
+
+impl FieldPatch {
+    fn memory(memory: MemoryState, write: MemoryWrite) -> Self {
         let stability = rounded(memory.stability, 10_000.0);
         let difficulty = rounded(memory.difficulty, 1_000.0);
         let retention =
             rounded(clamp_desired_retention(write.desired_retention), 100.0);
         let rounded_decay =
             rounded(positive_factor(write.decay, DEFAULT_DECAY), 1_000.0);
-        let replacements: [(KnownKey, String); 5] = [
-            (KnownKey::Stability, json_number_text(stability, 4)),
-            (KnownKey::Difficulty, json_number_text(difficulty, 3)),
-            (KnownKey::DesiredRetention, json_number_text(retention, 2)),
-            (KnownKey::Decay, json_number_text(rounded_decay, 3)),
-            (KnownKey::LastReview, write.now_secs.to_string()),
-        ];
-        if let Some(found) = &self.scanned {
-            splice(self.raw, found, &replacements, self.position_insert)
-        } else {
-            let mut pairs: Vec<(KnownKey, String)> =
-                replacements.into_iter().collect();
-            if let Some(pos) = self.position_insert {
-                pairs.push((KnownKey::Position, pos.to_string()));
-            }
-            fresh_object(&pairs, raw_wrap_text(self.raw))
+        Self {
+            replacements: vec![
+                (KnownKey::Stability, json_number_text(stability, 4)),
+                (KnownKey::Difficulty, json_number_text(difficulty, 3)),
+                (KnownKey::DesiredRetention, json_number_text(retention, 2)),
+                (KnownKey::Decay, json_number_text(rounded_decay, 3)),
+                (KnownKey::LastReview, write.now_secs.to_string()),
+            ],
+            position_insert: None,
         }
     }
-}
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one pass rewrites spans, then appends what is missing"
-)]
-fn splice(
-    raw: &str,
-    found: &Scanned,
-    replacements: &[(KnownKey, String)],
-    position_insert: Option<i64>,
-) -> String {
-    let mut out = String::with_capacity(raw.len().saturating_add(64));
-    let mut cursor = 0_usize;
-    let mut present: Vec<KnownKey> = Vec::new();
-    for (key, span) in &found.spans {
-        let Some(text) = replacements
+    fn decay(decay: f32) -> Self {
+        let rounded_decay =
+            rounded(positive_factor(decay, DEFAULT_DECAY), 1_000.0);
+        Self {
+            replacements: vec![(
+                KnownKey::Decay,
+                json_number_text(rounded_decay, 3),
+            )],
+            position_insert: None,
+        }
+    }
+
+    const fn with_position(mut self, position: Option<i64>) -> Self {
+        self.position_insert = position;
+        self
+    }
+
+    fn apply(self, raw: &str, scanned: Option<&Scanned>) -> String {
+        match scanned {
+            Some(found) => self.splice(raw, found),
+            None => self.fresh(raw),
+        }
+    }
+
+    fn text(&self, key: KnownKey) -> Option<&str> {
+        self.replacements
             .iter()
-            .find(|(candidate, _)| candidate == key)
-            .map(|(_, text)| text)
-        else {
-            continue;
-        };
-        out.push_str(raw.get(cursor..span.start).unwrap_or_default());
-        out.push_str(text);
-        cursor = span.end;
-        present.push(*key);
+            .find(|(candidate, _)| *candidate == key)
+            .map(|(_, text)| text.as_str())
     }
-    out.push_str(raw.get(cursor..found.close_brace).unwrap_or_default());
-    let mut needs_comma = found.entries > 0;
-    let append =
-        |out: &mut String, key: KnownKey, text: &str, needs: &mut bool| {
-            if *needs {
-                out.push(',');
-            }
-            out.push('"');
-            out.push_str(key.name());
-            out.push_str("\":");
-            out.push_str(text);
-            *needs = true;
-        };
-    for (key, text) in replacements {
-        if !present.contains(key) {
-            append(&mut out, *key, text, &mut needs_comma);
+
+    fn splice(self, raw: &str, found: &Scanned) -> String {
+        let mut writer =
+            SpanRewriter::new(&self, raw, raw.len().saturating_add(64));
+        for (key, span) in &found.spans {
+            writer.replace(*key, span);
         }
+        writer.finish(found)
     }
-    if let Some(pos) = position_insert
-        && !found.has_position
-    {
-        append(
-            &mut out,
+
+    fn fresh(self, raw: &str) -> String {
+        const ORDER: [KnownKey; 6] = [
+            KnownKey::Difficulty,
+            KnownKey::Decay,
+            KnownKey::DesiredRetention,
+            KnownKey::LastReview,
             KnownKey::Position,
-            &pos.to_string(),
-            &mut needs_comma,
-        );
+            KnownKey::Stability,
+        ];
+        let mut out = ObjectText::new(64);
+        out.push_raw("{");
+        if let Some(text) = raw_wrap_text(raw) {
+            out.push_named("_rankiRaw", &text);
+        }
+        for (wanted, text) in ORDER.into_iter().filter_map(|wanted| {
+            self.entry_text(wanted).map(|text| (wanted, text))
+        }) {
+            out.push_named(wanted.name(), &text);
+        }
+        out.push_raw("}");
+        out.finish()
     }
-    out.push_str(raw.get(found.close_brace..).unwrap_or_default());
-    out
+
+    fn entry_text(&self, key: KnownKey) -> Option<String> {
+        if key == KnownKey::Position {
+            return self.position_insert.map(|pos| pos.to_string());
+        }
+        self.text(key).map(str::to_owned)
+    }
 }
 
-fn fresh_object(
-    pairs: &[(KnownKey, String)],
-    raw_wrap: Option<String>,
-) -> String {
-    const ORDER: [KnownKey; 6] = [
-        KnownKey::Difficulty,
-        KnownKey::Decay,
-        KnownKey::DesiredRetention,
-        KnownKey::LastReview,
-        KnownKey::Position,
-        KnownKey::Stability,
-    ];
-    let mut out = String::from("{");
-    let mut needs_comma = false;
-    if let Some(text) = raw_wrap {
-        out.push_str("\"_rankiRaw\":");
-        out.push_str(&text);
-        needs_comma = true;
-    }
-    for wanted in ORDER {
-        let Some((_, text)) = pairs.iter().find(|(key, _)| *key == wanted)
-        else {
-            continue;
-        };
-        if needs_comma {
-            out.push(',');
+struct SpanRewriter<'a> {
+    patch: &'a FieldPatch,
+    raw: &'a str,
+    out: ObjectText,
+    cursor: usize,
+    present: Vec<KnownKey>,
+}
+
+impl<'a> SpanRewriter<'a> {
+    fn new(patch: &'a FieldPatch, raw: &'a str, capacity: usize) -> Self {
+        Self {
+            patch,
+            raw,
+            out: ObjectText::new(capacity),
+            cursor: 0,
+            present: Vec::new(),
         }
-        out.push('"');
-        out.push_str(wanted.name());
-        out.push_str("\":");
-        out.push_str(text);
-        needs_comma = true;
     }
-    out.push('}');
-    out
+
+    fn replace(&mut self, key: KnownKey, span: &Range<usize>) {
+        let Some(text) = self.patch.text(key) else {
+            return;
+        };
+        self.out.push_raw(
+            self.raw.get(self.cursor..span.start).unwrap_or_default(),
+        );
+        self.out.push_raw(text);
+        self.cursor = span.end;
+        self.present.push(key);
+    }
+
+    fn finish(mut self, found: &Scanned) -> String {
+        self.out.push_raw(
+            self.raw
+                .get(self.cursor..found.close_brace)
+                .unwrap_or_default(),
+        );
+        self.out.needs_comma = found.entries > 0;
+        let present = &self.present;
+        let replacements = &self.patch.replacements;
+        for (key, text) in replacements
+            .iter()
+            .filter(|(key, _)| !present.contains(key))
+        {
+            self.out.push_named(key.name(), text);
+        }
+        if let Some(pos) = self.patch.position_insert
+            && !found.has_position
+        {
+            self.out
+                .push_named(KnownKey::Position.name(), &pos.to_string());
+        }
+        self.out
+            .push_raw(self.raw.get(found.close_brace..).unwrap_or_default());
+        self.out.finish()
+    }
 }
 
 fn raw_wrap_text(raw: &str) -> Option<String> {
@@ -335,24 +396,22 @@ const fn scanned_number(value: &ParsedValue<'_>) -> Option<f64> {
     }
 }
 
+struct ParsedEntry<'a> {
+    key: DecodedKey,
+    value: ParsedValue<'a>,
+    span: Range<usize>,
+}
+
 impl Scanned {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one entry records its key, value and span"
-    )]
-    fn record(
-        &mut self,
-        decoded: &DecodedKey,
-        value: &ParsedValue<'_>,
-        span: Range<usize>,
-    ) {
-        if !decoded.fits {
+    fn record(&mut self, entry: ParsedEntry<'_>) {
+        if !entry.key.fits {
             return;
         }
-        let Some(known) = KnownKey::from_name(decoded.as_slice()) else {
+        let Some(known) = KnownKey::from_name(entry.key.as_slice()) else {
             return;
         };
-        self.spans.push((known, span));
+        self.spans.push((known, entry.span));
+        let value = &entry.value;
         match known {
             KnownKey::Stability => {
                 self.stability = scanned_number(value);
@@ -420,7 +479,11 @@ fn scan_object(raw: &str) -> Option<Scanned> {
         let value = scanner.parse_value(2)?;
         let end = scanner.pos;
         found.entries = found.entries.saturating_add(1);
-        found.record(&key, &value, start..end);
+        found.record(ParsedEntry {
+            key,
+            value,
+            span: start..end,
+        });
         scanner.skip_ws();
         match scanner.bump()? {
             b',' => {}
@@ -452,8 +515,33 @@ struct DecodedKey {
 }
 
 impl DecodedKey {
+    const fn new() -> Self {
+        Self {
+            bytes: [0_u8; 8],
+            len: 0,
+            fits: true,
+        }
+    }
+
     fn as_slice(&self) -> &[u8] {
         self.bytes.get(..self.len).unwrap_or_default()
+    }
+
+    fn push_byte(&mut self, byte: u8) {
+        if let Some(slot) = self.bytes.get_mut(self.len) {
+            *slot = byte;
+            self.len = self.len.saturating_add(1);
+        } else {
+            self.fits = false;
+        }
+    }
+
+    fn push_char(&mut self, ch: char) {
+        let mut buf = [0_u8; 4];
+        let text = ch.encode_utf8(&mut buf);
+        for &part in text.as_bytes() {
+            self.push_byte(part);
+        }
     }
 }
 
@@ -479,94 +567,73 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "string scanning branches on each byte kind"
-    )]
     fn parse_string(&mut self) -> Option<DecodedKey> {
         if self.bump()? != b'"' {
             return None;
         }
-        let mut decoded = [0_u8; 8];
-        let mut len = 0_usize;
-        let mut fits = true;
-        loop {
-            let byte = self.bump()?;
-            match byte {
-                b'"' => {
-                    return Some(DecodedKey {
-                        bytes: decoded,
-                        len,
-                        fits,
-                    });
-                }
-                b'\\' => {
-                    let escaped = self.bump()?;
-                    let ch = match escaped {
-                        b'"' => '"',
-                        b'\\' => '\\',
-                        b'/' => '/',
-                        b'b' => '\u{0008}',
-                        b'f' => '\u{000C}',
-                        b'n' => '\n',
-                        b'r' => '\r',
-                        b't' => '\t',
-                        b'u' => self.parse_unicode_escape()?,
-                        _ => return None,
-                    };
-                    let mut buf = [0_u8; 4];
-                    let text = ch.encode_utf8(&mut buf);
-                    for &part in text.as_bytes() {
-                        if len < decoded.len() {
-                            if let Some(slot) = decoded.get_mut(len) {
-                                *slot = part;
-                            }
-                            len = len.saturating_add(1);
-                        } else {
-                            fits = false;
-                        }
-                    }
-                }
-                0x00..=0x1F => return None,
-                _ => {
-                    if len < decoded.len() {
-                        if let Some(slot) = decoded.get_mut(len) {
-                            *slot = byte;
-                        }
-                        len = len.saturating_add(1);
-                    } else {
-                        fits = false;
-                    }
-                }
+        let mut decoded = DecodedKey::new();
+        while self.parse_string_step(&mut decoded)? {}
+        Some(decoded)
+    }
+
+    fn parse_string_step(&mut self, decoded: &mut DecodedKey) -> Option<bool> {
+        let byte = self.bump()?;
+        match byte {
+            b'"' => Some(false),
+            b'\\' => {
+                let ch = self.parse_escape()?;
+                decoded.push_char(ch);
+                Some(true)
+            }
+            0x00..=0x1F => None,
+            _ => {
+                decoded.push_byte(byte);
+                Some(true)
             }
         }
     }
 
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "surrogate pairs nest the second escape inside the first"
-    )]
+    fn parse_escape(&mut self) -> Option<char> {
+        let escaped = self.bump()?;
+        match escaped {
+            b'"' => Some('"'),
+            b'\\' => Some('\\'),
+            b'/' => Some('/'),
+            b'b' => Some('\u{0008}'),
+            b'f' => Some('\u{000C}'),
+            b'n' => Some('\n'),
+            b'r' => Some('\r'),
+            b't' => Some('\t'),
+            b'u' => self.parse_unicode_escape(),
+            _ => None,
+        }
+    }
+
     fn parse_unicode_escape(&mut self) -> Option<char> {
         let first = self.parse_hex4()?;
         if (0xD800..0xDC00).contains(&first) {
-            if self.bump()? != b'\\' || self.bump()? != b'u' {
-                return None;
-            }
-            let second = self.parse_hex4()?;
-            if !(0xDC00..0xE000).contains(&second) {
-                return None;
-            }
-            let combined = 0x1_0000_u32
-                .wrapping_add(
-                    u32::from(first).wrapping_sub(0xD800).wrapping_shl(10),
-                )
-                .wrapping_add(u32::from(second).wrapping_sub(0xDC00));
-            char::from_u32(combined)
-        } else if (0xDC00..0xE000).contains(&first) {
-            None
-        } else {
-            char::from_u32(u32::from(first))
+            return self.parse_surrogate_pair(first);
         }
+        if (0xDC00..0xE000).contains(&first) {
+            return None;
+        }
+        char::from_u32(u32::from(first))
+    }
+
+    fn parse_surrogate_pair(&mut self, first: u16) -> Option<char> {
+        if self.bump()? != b'\\' || self.bump()? != b'u' {
+            return None;
+        }
+        let second = self.parse_hex4()?;
+        if !(0xDC00..0xE000).contains(&second) {
+            return None;
+        }
+        let combined = 0x1_0000_u32
+            .wrapping_add(
+                u32::from(first).wrapping_sub(0xD800).wrapping_shl(10),
+            )
+            .wrapping_add(u32::from(second).wrapping_sub(0xDC00));
+        char::from_u32(combined)
     }
 
     fn parse_hex4(&mut self) -> Option<u16> {
@@ -584,66 +651,14 @@ impl<'a> Scanner<'a> {
         Some(value)
     }
 
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "recursive descent over nested JSON values"
-    )]
     fn parse_value(&mut self, depth: usize) -> Option<ParsedValue<'a>> {
         match self.peek()? {
             b'"' => {
                 self.parse_string()?;
                 Some(ParsedValue::Other)
             }
-            b'{' => {
-                if depth > 127 {
-                    return None;
-                }
-                self.bump()?;
-                self.skip_ws();
-                if self.peek() == Some(b'}') {
-                    self.bump()?;
-                    return Some(ParsedValue::Other);
-                }
-                loop {
-                    self.skip_ws();
-                    self.parse_string()?;
-                    self.skip_ws();
-                    if self.bump()? != b':' {
-                        return None;
-                    }
-                    self.skip_ws();
-                    self.parse_value(depth.saturating_add(1))?;
-                    self.skip_ws();
-                    match self.bump()? {
-                        b',' => {}
-                        b'}' => break,
-                        _ => return None,
-                    }
-                }
-                Some(ParsedValue::Other)
-            }
-            b'[' => {
-                if depth > 127 {
-                    return None;
-                }
-                self.bump()?;
-                self.skip_ws();
-                if self.peek() == Some(b']') {
-                    self.bump()?;
-                    return Some(ParsedValue::Other);
-                }
-                loop {
-                    self.skip_ws();
-                    self.parse_value(depth.saturating_add(1))?;
-                    self.skip_ws();
-                    match self.bump()? {
-                        b',' => {}
-                        b']' => break,
-                        _ => return None,
-                    }
-                }
-                Some(ParsedValue::Other)
-            }
+            b'{' => self.parse_object(depth),
+            b'[' => self.parse_array(depth),
             b't' => {
                 self.parse_literal(b"true")?;
                 Some(ParsedValue::Other)
@@ -661,23 +676,96 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "each expected byte is checked inside the literal loop"
-    )]
-    fn parse_literal(&mut self, word: &[u8]) -> Option<()> {
-        for &expected in word {
-            if self.bump()? != expected {
-                return None;
-            }
+    fn parse_object(&mut self, depth: usize) -> Option<ParsedValue<'a>> {
+        if depth > 127 {
+            return None;
         }
+        self.bump()?;
+        self.skip_ws();
+        if self.peek() == Some(b'}') {
+            self.bump()?;
+            return Some(ParsedValue::Other);
+        }
+        while self.parse_object_entry(depth)? {}
+        Some(ParsedValue::Other)
+    }
+
+    fn parse_object_entry(&mut self, depth: usize) -> Option<bool> {
+        self.skip_ws();
+        self.parse_string()?;
+        self.skip_ws();
+        if self.bump()? != b':' {
+            return None;
+        }
+        self.skip_ws();
+        self.parse_value(depth.saturating_add(1))?;
+        self.skip_ws();
+        match self.bump()? {
+            b',' => Some(true),
+            b'}' => Some(false),
+            _ => None,
+        }
+    }
+
+    fn parse_array(&mut self, depth: usize) -> Option<ParsedValue<'a>> {
+        if depth > 127 {
+            return None;
+        }
+        self.bump()?;
+        self.skip_ws();
+        if self.peek() == Some(b']') {
+            self.bump()?;
+            return Some(ParsedValue::Other);
+        }
+        while self.parse_array_item(depth)? {}
+        Some(ParsedValue::Other)
+    }
+
+    fn parse_array_item(&mut self, depth: usize) -> Option<bool> {
+        self.skip_ws();
+        self.parse_value(depth.saturating_add(1))?;
+        self.skip_ws();
+        match self.bump()? {
+            b',' => Some(true),
+            b']' => Some(false),
+            _ => None,
+        }
+    }
+
+    fn parse_literal(&mut self, word: &[u8]) -> Option<()> {
+        word.iter()
+            .copied()
+            .all(|expected| self.bump() == Some(expected))
+            .then_some(())
+    }
+
+    fn skip_digits(&mut self) {
+        while matches!(self.peek(), Some(b'0'..=b'9')) {
+            self.pos = self.pos.saturating_add(1);
+        }
+    }
+
+    fn parse_fraction(&mut self) -> Option<()> {
+        self.pos = self.pos.saturating_add(1);
+        if !matches!(self.peek(), Some(b'0'..=b'9')) {
+            return None;
+        }
+        self.skip_digits();
         Some(())
     }
 
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "the number grammar walks sign, digits, fraction and exponent"
-    )]
+    fn parse_exponent(&mut self) -> Option<()> {
+        self.pos = self.pos.saturating_add(1);
+        if matches!(self.peek(), Some(b'+' | b'-')) {
+            self.pos = self.pos.saturating_add(1);
+        }
+        if !matches!(self.peek(), Some(b'0'..=b'9')) {
+            return None;
+        }
+        self.skip_digits();
+        Some(())
+    }
+
     fn parse_number(&mut self) -> Option<ParsedValue<'a>> {
         let start = self.pos;
         if self.peek() == Some(b'-') {
@@ -687,36 +775,17 @@ impl<'a> Scanner<'a> {
             b'0' => {
                 self.pos = self.pos.saturating_add(1);
             }
-            b'1'..=b'9' => {
-                while matches!(self.peek(), Some(b'0'..=b'9')) {
-                    self.pos = self.pos.saturating_add(1);
-                }
-            }
+            b'1'..=b'9' => self.skip_digits(),
             _ => return None,
         }
         let mut integer = true;
         if self.peek() == Some(b'.') {
             integer = false;
-            self.pos = self.pos.saturating_add(1);
-            if !matches!(self.peek(), Some(b'0'..=b'9')) {
-                return None;
-            }
-            while matches!(self.peek(), Some(b'0'..=b'9')) {
-                self.pos = self.pos.saturating_add(1);
-            }
+            self.parse_fraction()?;
         }
         if matches!(self.peek(), Some(b'e' | b'E')) {
             integer = false;
-            self.pos = self.pos.saturating_add(1);
-            if matches!(self.peek(), Some(b'+' | b'-')) {
-                self.pos = self.pos.saturating_add(1);
-            }
-            if !matches!(self.peek(), Some(b'0'..=b'9')) {
-                return None;
-            }
-            while matches!(self.peek(), Some(b'0'..=b'9')) {
-                self.pos = self.pos.saturating_add(1);
-            }
+            self.parse_exponent()?;
         }
         let token_bytes = self.bytes.get(start..self.pos)?;
         let text = from_utf8(token_bytes).ok()?;
@@ -741,68 +810,6 @@ impl<'a> Scanner<'a> {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a model pass needs the model, state, retention and elapsed days"
-)]
-pub(super) fn next_states_upto(
-    params: &FsrsParams,
-    current: Option<MemoryState>,
-    desired_retention: f32,
-    days: u32,
-    count: usize,
-) -> [ItemState; 4] {
-    branched_states(params, current, desired_retention, days, count.clamp(1, 4))
-        .unwrap_or_else(|| {
-            crate_states(
-                params,
-                current,
-                desired_retention,
-                days,
-                count.clamp(1, 4),
-            )
-        })
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one step needs the model, state, retention, elapsed days and rating"
-)]
-pub(super) fn next_state_one(
-    params: &FsrsParams,
-    current: Option<MemoryState>,
-    desired_retention: f32,
-    days: u32,
-    rating_index: usize,
-) -> ItemState {
-    let retention = clamp_desired_retention(desired_retention);
-    let retention_term = retention.powf(1.0 / params.neg_decay()) - 1.0;
-    let memory = current.map_or_else(
-        || initial_step(params, rating_index),
-        |memory| {
-            let retrievability = if days == 0 {
-                0.0
-            } else {
-                let stability = memory.stability.clamp(S_MIN, S_MAX);
-                forgetting_curve(params, days, stability)
-            };
-            stepped_memory(params, memory, days, rating_index, retrievability)
-        },
-    );
-    if memory.stability.is_finite() && memory.difficulty.is_finite() {
-        ItemState {
-            memory,
-            interval: memory.stability / params.forgetting_factor()
-                * retention_term,
-        }
-    } else {
-        crate_states(params, current, desired_retention, days, 4)
-            .get(rating_index)
-            .cloned()
-            .unwrap_or_else(zero_state)
-    }
-}
-
 pub(super) const fn zero_state() -> ItemState {
     ItemState {
         memory: MemoryState {
@@ -813,155 +820,226 @@ pub(super) const fn zero_state() -> ItemState {
     }
 }
 
-// Same operand order as the crate formulas, for bit-identical results. A
-// non-finite result falls back to the crate pass.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a model pass needs the model, state, retention and elapsed days"
-)]
-fn branched_states(
-    params: &FsrsParams,
-    current: Option<MemoryState>,
+#[derive(Clone, Copy, Debug)]
+pub struct ReviewHistory {
+    pub(super) memory: Option<MemoryState>,
+    pub(super) elapsed_days: u32,
+}
+
+impl ReviewHistory {
+    #[must_use]
+    pub const fn new(memory: Option<MemoryState>, elapsed_days: u32) -> Self {
+        Self {
+            memory,
+            elapsed_days,
+        }
+    }
+}
+
+pub struct ReviewModel<'a> {
+    params: &'a FsrsParams,
     desired_retention: f32,
-    days: u32,
-    count: usize,
-) -> Option<[ItemState; 4]> {
-    let retention = clamp_desired_retention(desired_retention);
-    let retention_term = retention.powf(1.0 / params.neg_decay()) - 1.0;
-    let retrievability = current.filter(|_| days != 0).map_or_else(
-        || 0.0,
-        |memory| {
-            let stability = memory.stability.clamp(S_MIN, S_MAX);
-            forgetting_curve(params, days, stability)
-        },
-    );
-    let mut states = [zero_state(), zero_state(), zero_state(), zero_state()];
-    for rating_index in 0..count {
-        let memory = current.map_or_else(
-            || initial_step(params, rating_index),
-            |memory| {
-                stepped_memory(
-                    params,
-                    memory,
-                    days,
-                    rating_index,
-                    retrievability,
-                )
-            },
-        );
+}
+
+impl<'a> ReviewModel<'a> {
+    #[must_use]
+    pub const fn new(params: &'a FsrsParams, desired_retention: f32) -> Self {
+        Self {
+            params,
+            desired_retention: clamp_desired_retention(desired_retention),
+        }
+    }
+
+    fn retention_term(&self) -> f32 {
+        self.desired_retention.powf(1.0 / self.params.neg_decay()) - 1.0
+    }
+
+    fn initial_step(&self, slot: RatingSlot) -> MemoryState {
+        MemoryState {
+            stability: self.params.weight(slot.index()).clamp(S_MIN, S_MAX),
+            difficulty: self.params.init_difficulty(slot).clamp(D_MIN, D_MAX),
+        }
+    }
+
+    fn forgetting_curve(&self, days: u32, stability: f32) -> f32 {
+        let elapsed = f32_from_u32(days);
+        (elapsed / stability * self.params.forgetting_factor() + 1.0)
+            .powf(self.params.neg_decay())
+    }
+
+    #[must_use]
+    pub fn next_states(
+        &self,
+        history: ReviewHistory,
+        count: usize,
+    ) -> [ItemState; 4] {
+        let bounded = count.clamp(1, 4);
+        self.branched_states(history, bounded)
+            .unwrap_or_else(|| self.crate_states(history, bounded))
+    }
+
+    #[must_use]
+    pub fn next_state(
+        &self,
+        history: ReviewHistory,
+        slot: RatingSlot,
+    ) -> ItemState {
+        let memory = memory_after(history, self, slot);
+        if memory.stability.is_finite() && memory.difficulty.is_finite() {
+            ItemState {
+                memory,
+                interval: memory.stability / self.params.forgetting_factor()
+                    * self.retention_term(),
+            }
+        } else {
+            self.crate_states(history, 4)
+                .get(slot.index())
+                .cloned()
+                .unwrap_or_else(zero_state)
+        }
+    }
+
+    // Same operand order as the crate formulas, for bit-identical results. A
+    // non-finite result falls back to the crate pass.
+    fn branched_states(
+        &self,
+        history: ReviewHistory,
+        count: usize,
+    ) -> Option<[ItemState; 4]> {
+        let mut states =
+            [zero_state(), zero_state(), zero_state(), zero_state()];
+        for (state, slot) in states
+            .iter_mut()
+            .zip(RatingSlot::ALL.iter().copied().take(count))
+        {
+            *state = self.branched_state(history, slot)?;
+        }
+        Some(states)
+    }
+
+    fn branched_state(
+        &self,
+        history: ReviewHistory,
+        slot: RatingSlot,
+    ) -> Option<ItemState> {
+        let memory = memory_after(history, self, slot);
         if !memory.stability.is_finite() || !memory.difficulty.is_finite() {
             return None;
         }
-        let interval =
-            memory.stability / params.forgetting_factor() * retention_term;
-        if let Some(slot) = states.get_mut(rating_index) {
-            *slot = ItemState { memory, interval };
-        }
+        let interval = memory.stability / self.params.forgetting_factor()
+            * self.retention_term();
+        Some(ItemState { memory, interval })
     }
-    Some(states)
-}
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a model pass needs the model, state, retention and elapsed days"
-)]
-fn crate_states(
-    params: &FsrsParams,
-    current: Option<MemoryState>,
-    desired_retention: f32,
-    days: u32,
-    count: usize,
-) -> [ItemState; 4] {
-    let retention = clamp_desired_retention(desired_retention);
-    let states = params
-        .model()
-        .next_states(current, retention, days)
-        .unwrap_or_else(|_| {
-            let memory = current.unwrap_or(MemoryState {
-                stability: S_MIN,
-                difficulty: D_MIN,
+    fn crate_states(
+        &self,
+        history: ReviewHistory,
+        count: usize,
+    ) -> [ItemState; 4] {
+        let states = self
+            .params
+            .model()
+            .next_states(
+                history.memory,
+                self.desired_retention,
+                history.elapsed_days,
+            )
+            .unwrap_or_else(|_| {
+                let memory = history.memory.unwrap_or(MemoryState {
+                    stability: S_MIN,
+                    difficulty: D_MIN,
+                });
+                let state = ItemState {
+                    memory,
+                    interval: raw_interval_days_for_stability(
+                        memory.stability,
+                        self.desired_retention,
+                        self.params.decay(),
+                    ),
+                };
+                NextStates {
+                    again: state.clone(),
+                    hard: state.clone(),
+                    good: state.clone(),
+                    easy: state,
+                }
             });
-            let state = ItemState {
-                memory,
-                interval: raw_interval_days_for_stability(
-                    memory.stability,
-                    retention,
-                    params.decay(),
-                ),
-            };
-            NextStates {
-                again: state.clone(),
-                hard: state.clone(),
-                good: state.clone(),
-                easy: state,
-            }
-        });
-    let all = [states.again, states.hard, states.good, states.easy];
-    let mut kept = [zero_state(), zero_state(), zero_state(), zero_state()];
-    for (slot, state) in kept.iter_mut().zip(all).take(count) {
-        *slot = state;
+        let all = [states.again, states.hard, states.good, states.easy];
+        let mut kept = [zero_state(), zero_state(), zero_state(), zero_state()];
+        for (slot, state) in kept.iter_mut().zip(all).take(count) {
+            *slot = state;
+        }
+        kept
     }
-    kept
-}
 
-fn forgetting_curve(params: &FsrsParams, days: u32, stability: f32) -> f32 {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "the crate converts elapsed days with the same cast"
-    )]
-    let elapsed = days as f32;
-    (elapsed / stability * params.forgetting_factor() + 1.0)
-        .powf(params.neg_decay())
-}
+    #[must_use]
+    pub fn initial_memory(&self, rating: Rating) -> MemoryState {
+        self.initial_step(RatingSlot::from_rating(rating))
+    }
 
-fn initial_step(params: &FsrsParams, rating_index: usize) -> MemoryState {
-    MemoryState {
-        stability: params.weight(rating_index).clamp(S_MIN, S_MAX),
-        difficulty: params.init_difficulty(rating_index).clamp(D_MIN, D_MAX),
+    #[must_use]
+    pub fn update_memory(
+        &self,
+        history: ReviewHistory,
+        rating: Rating,
+    ) -> MemoryState {
+        memory_after(history, self, RatingSlot::from_rating(rating))
+    }
+
+    #[must_use]
+    pub fn retention(&self, stability: f32, days: u32) -> f32 {
+        if !stability.is_finite() || stability <= 0.0 {
+            return 1.0;
+        }
+        let state = MemoryState {
+            stability,
+            difficulty: D_MIN,
+        };
+        let decay = positive_factor(self.params.decay(), DEFAULT_DECAY);
+        current_retrievability(state, f32_from_u32(days), decay)
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one step needs the model, state, elapsed days, rating and retrievability"
-)]
-fn stepped_memory(
-    params: &FsrsParams,
-    current: MemoryState,
-    days: u32,
-    rating_index: usize,
-    retrievability: f32,
+fn memory_after(
+    history: ReviewHistory,
+    model: &ReviewModel<'_>,
+    slot: RatingSlot,
 ) -> MemoryState {
+    let Some(current) = history.memory else {
+        return model.initial_step(slot);
+    };
+    let params = model.params;
+    let elapsed = history.elapsed_days;
+    let retrievability = if elapsed == 0 {
+        0.0
+    } else {
+        let stability = current.stability.clamp(S_MIN, S_MAX);
+        model.forgetting_curve(elapsed, stability)
+    };
     let last_s = current.stability.clamp(S_MIN, S_MAX);
     let last_d = current.difficulty.clamp(D_MIN, D_MAX);
-    let rating = match rating_index {
-        0 => 1.0,
-        1 => 2.0,
-        2 => 3.0,
-        _ => 4.0,
-    };
-    let new_s = if days == 0 {
-        let sinc = params.short_term_exp(rating_index)
-            * last_s.powf(-params.weight(19));
+    let new_s = if elapsed == 0 {
+        let sinc =
+            params.short_term_exp(slot) * last_s.powf(-params.weight(19));
         last_s
-            * if rating_index == 0 {
+            * if slot == RatingSlot::AGAIN {
                 sinc
             } else {
                 sinc.max(1.0)
             }
-    } else if rating_index == 0 {
+    } else if slot == RatingSlot::AGAIN {
         let new_s = params.weight(11)
             * last_d.powf(-params.weight(12))
             * ((last_s + 1.0).powf(params.weight(13)) - 1.0)
             * ((1.0 - retrievability) * params.weight(14)).exp();
         new_s.min(last_s / params.failure_min_exp())
     } else {
-        let hard_penalty = if rating_index == 1 {
+        let hard_penalty = if slot == RatingSlot::HARD {
             params.weight(15)
         } else {
             1.0
         };
-        let easy_bonus = if rating_index == 3 {
+        let easy_bonus = if slot == RatingSlot::EASY {
             params.weight(16)
         } else {
             1.0
@@ -975,9 +1053,10 @@ fn stepped_memory(
                 * easy_bonus
                 + 1.0)
     };
-    let delta_d = -params.weight(6) * (rating - 3.0);
+    let delta_d = -params.weight(6) * (slot.rating_value() - 3.0);
     let damped = last_d + (10.0 - last_d) * delta_d / 9.0;
-    let new_d = (params.weight(7) * (params.init_difficulty(3) - damped)
+    let new_d = (params.weight(7)
+        * (params.init_difficulty(RatingSlot::EASY) - damped)
         + damped)
         .clamp(D_MIN, D_MAX);
     MemoryState {
@@ -986,62 +1065,6 @@ fn stepped_memory(
     }
 }
 
-const fn rating_index(rating: Rating) -> usize {
-    match rating {
-        Rating::Again => 0,
-        Rating::Hard => 1,
-        Rating::Good => 2,
-        Rating::Easy => 3,
-    }
-}
-
-pub fn initial_memory(params: &FsrsParams, rating: Rating) -> MemoryState {
-    next_state_one(
-        params,
-        None,
-        DEFAULT_DESIRED_RETENTION,
-        0,
-        rating_index(rating),
-    )
-    .memory
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the update takes the model, the current state, the days and the rating"
-)]
-pub fn update_memory(
-    params: &FsrsParams,
-    current: MemoryState,
-    days: u32,
-    rating: Rating,
-) -> MemoryState {
-    next_state_one(
-        params,
-        Some(current),
-        DEFAULT_DESIRED_RETENTION,
-        days,
-        rating_index(rating),
-    )
-    .memory
-}
-
-pub fn retention(params: &FsrsParams, stability: f32, days: u32) -> f32 {
-    if !stability.is_finite() || stability <= 0.0 {
-        return 1.0;
-    }
-    let state = MemoryState {
-        stability,
-        difficulty: D_MIN,
-    };
-    let decay = positive_factor(params.decay(), DEFAULT_DECAY);
-    current_retrievability(state, as_f32_u32(days), decay)
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "elapsed seconds stay far below f32 exact integer range"
-)]
 pub(super) fn retention_with_decay(
     stability: f32,
     decay: f32,
@@ -1055,10 +1078,10 @@ pub(super) fn retention_with_decay(
         difficulty: D_MIN,
     };
     let bounded_decay = positive_factor(decay, DEFAULT_DECAY);
-    current_retrievability(state, secs as f32 / 86_400.0, bounded_decay)
+    current_retrievability(state, f32_from_u32(secs) / 86_400.0, bounded_decay)
 }
 
-const fn finite_f32(value: f64) -> Option<f32> {
+fn finite_f32(value: f64) -> Option<f32> {
     if value.is_finite() && f32_from_f64(value).is_finite() {
         Some(f32_from_f64(value))
     } else {
@@ -1097,11 +1120,9 @@ fn json_number_text(value: f32, decimals: usize) -> String {
     {
         return json_number(value, decimals).to_string();
     }
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "guarded above to a non-negative integral value below 2^53"
-    )]
-    let units = units_f as i64;
+    let Some(units) = i64_from_f64_integral(units_f) else {
+        return json_number(value, decimals).to_string();
+    };
     let whole = units.div_euclid(scale);
     let mut fraction =
         format!("{:0width$}", units.rem_euclid(scale), width = digits);
@@ -1123,10 +1144,6 @@ pub(super) struct MemoryWrite {
 }
 
 pub(super) fn write_decay(data: &str, decay: f32) -> String {
-    let rounded_decay = rounded(positive_factor(decay, DEFAULT_DECAY), 1_000.0);
-    let replacements = [(KnownKey::Decay, json_number_text(rounded_decay, 3))];
-    scan_object(data).map_or_else(
-        || fresh_object(&replacements, raw_wrap_text(data)),
-        |found| splice(data, &found, &replacements, None),
-    )
+    let scanned = scan_object(data);
+    FieldPatch::decay(decay).apply(data, scanned.as_ref())
 }

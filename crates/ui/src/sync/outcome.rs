@@ -7,24 +7,27 @@ use crate::{
     statistics, study_ahead, tags,
 };
 
-use super::job::{Job, spawn_job};
+use super::job::{Job, OutcomeMode, spawn_job};
 use super::keyfile::reject_key;
 use super::read_state;
 
-#[expect(
-    clippy::fn_params_excessive_bools,
-    clippy::too_many_arguments,
-    reason = "quiet and signed in describe separate sync states"
-)]
+pub(super) struct OutcomeReport<'a> {
+    pub(super) result: &'a Result<SyncOutcome, String>,
+    pub(super) mode: OutcomeMode,
+    pub(super) fallback_conflict: Option<String>,
+    pub(super) media_usn: Option<i32>,
+}
+
 pub(super) fn apply_outcome(
     state: &mut AppState,
-    result: &Result<SyncOutcome, String>,
-    signed_in: bool,
-    quiet: bool,
-    fallback_conflict: Option<String>,
-    media_usn: Option<i32>,
+    report: &OutcomeReport<'_>,
     tx: &mut Tx,
 ) {
+    let result = report.result;
+    let signed_in = report.mode.signed_in();
+    let quiet = report.mode.quiet();
+    let fallback_conflict = report.fallback_conflict.clone();
+    let media_usn = report.media_usn;
     if let Ok(outcome) = result
         && let Ok(mut guard) = state.startup_sync_result.lock()
     {
@@ -89,7 +92,7 @@ pub(super) fn apply_outcome(
     {
         reopen_store(state, tx, outcome);
     }
-    if state.sync.signed_in
+    if state.sync.signed_in()
         && result.as_ref().is_ok_and(SyncOutcome::is_settled)
     {
         spawn_job(state, Job::Media { media_usn }, tx);
@@ -201,7 +204,7 @@ fn reopen_store(state: &mut AppState, tx: &mut Tx, outcome: &SyncOutcome) {
     study_ahead::close(state);
     state.confirmation = None;
     if review_active {
-        app::dispatch(state, UiAction::EndSession, tx);
+        app::dispatch(state, &UiAction::EndSession, tx);
         state.toast(
             ToastKind::Success,
             if matches!(outcome, SyncOutcome::Merged) {

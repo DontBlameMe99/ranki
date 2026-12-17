@@ -1,22 +1,10 @@
-#![expect(
-    clippy::collapsible_if,
-    clippy::excessive_nesting,
-    clippy::explicit_iter_loop,
-    clippy::redundant_pub_crate,
-    clippy::shadow_reuse,
-    clippy::too_many_arguments,
-    clippy::useless_conversion,
-    clippy::wildcard_enum_match_arm,
-    reason = "model conversion follows Anki JSON and protobuf layouts"
-)]
-
 use std::collections::BTreeMap;
 
 use crate::anki;
 use crate::anki::proto_bool;
 use crate::anki::proto_i64;
 use crate::anki::proto_u32;
-use crate::conn::query_all;
+use crate::conn::Query;
 use ranki_model::Card;
 use ranki_model::CardQueue;
 use ranki_model::CardTemplate;
@@ -81,7 +69,7 @@ pub fn read_col_decks(conn: &Connection) -> Result<String, StoreError> {
     .map_err(crate::backend)
 }
 
-pub(crate) const CARD_COLUMNS: &str = "id, nid, did, ord, mod, usn, type, queue, due, ivl, \
+pub const CARD_COLUMNS: &str = "id, nid, did, ord, mod, usn, type, queue, due, ivl, \
     factor, reps, lapses, left, odue, odid, flags, data";
 
 pub fn read_col_ver(conn: &Connection) -> Result<i64, StoreError> {
@@ -93,63 +81,72 @@ pub fn read_col_ver(conn: &Connection) -> Result<i64, StoreError> {
         .map_err(crate::backend)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a new card row needs its ids, stamp and position"
-)]
-pub(crate) fn insert_new_card(
-    conn: &Connection,
-    card_id: Id,
-    note_id: Id,
-    deck_id: Id,
-    ordinal: i64,
-    modified: i64,
-    usn: i32,
-    due: i64,
-) -> Result<(), StoreError> {
-    conn.execute(
-        "INSERT INTO cards (id, nid, did, ord, mod, usn, type, queue, due, ivl,          factor, reps, lapses, left, odue, odid, flags, data) VALUES (?1, ?2, ?3,          ?4, ?5, ?6, 0, 0, ?7, 0, 0, 0, 0, 0, 0, 0, 0, ?8)",
-        params![
-            card_id,
-            note_id,
-            deck_id,
-            ordinal,
-            modified,
-            usn,
-            due,
-            format!("{{\"pos\":{due}}}"),
-        ],
-    )
-    .map(|_| ())
-    .map_err(crate::backend)
+pub struct NewCardRow {
+    pub card_id: Id,
+    pub note_id: Id,
+    pub deck_id: Id,
+    pub ordinal: i64,
+    pub modified: i64,
+    pub usn: i32,
+    pub due: i64,
 }
 
-pub(crate) fn insert_revlog_row(
-    conn: &Connection,
-    log_id: Id,
-    card_id: Id,
-    usn: i32,
-    log: &RevLog,
-) -> Result<(), StoreError> {
-    let mut insert = conn
-        .prepare_cached(
-            "INSERT INTO revlog (id, cid, usn, ease, ivl, lastIvl, factor, time,              type) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+impl NewCardRow {
+    pub fn insert(&self, conn: &Connection) -> Result<(), StoreError> {
+        conn.execute(
+            "INSERT INTO cards (id, nid, did, ord, mod, usn, type, queue, due, ivl, \
+             factor, reps, lapses, left, odue, odid, flags, data) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0, ?7, 0, 0, 0, 0, 0, 0, 0, 0, ?8)",
+            params![
+                self.card_id,
+                self.note_id,
+                self.deck_id,
+                self.ordinal,
+                self.modified,
+                self.usn,
+                self.due,
+                format!("{{\"pos\":{}}}", self.due),
+            ],
         )
-        .map_err(crate::backend)?;
-    insert
-        .execute(params![
-            log_id,
-            card_id,
-            usn,
-            log.ease,
-            log.interval,
-            log.last_interval,
-            log.factor,
-            log.time_ms,
-            log.kind.code(),
-        ])
         .map(|_| ())
         .map_err(crate::backend)
+    }
+}
+
+pub struct RevlogRow<'a> {
+    pub id: Id,
+    pub usn: i32,
+    pub log: &'a RevLog,
+}
+
+impl<'a> RevlogRow<'a> {
+    #[must_use]
+    pub const fn new(id: Id, usn: i32, log: &'a RevLog) -> Self {
+        Self { id, usn, log }
+    }
+
+    pub fn insert(&self, conn: &Connection) -> Result<(), StoreError> {
+        let mut insert = conn
+            .prepare_cached(
+                "INSERT INTO revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, \
+                 type) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            )
+            .map_err(crate::backend)?;
+        insert
+            .execute(params![
+                self.id,
+                self.log.card_id,
+                self.usn,
+                self.log.ease,
+                self.log.interval,
+                self.log.last_interval,
+                self.log.factor,
+                self.log.time_ms,
+                self.log.kind.code(),
+            ])
+            .map(|_| ())
+            .map_err(crate::backend)
+    }
 }
 
 pub fn card_from_row(row: &Row<'_>) -> SqlResult<Card> {
@@ -274,7 +271,7 @@ pub fn models_from_json(json: &str) -> Result<Vec<NoteModel>, StoreError> {
     Ok(models)
 }
 
-pub(crate) fn canonical_id(key: &str, what: &str) -> Result<Id, StoreError> {
+pub fn canonical_id(key: &str, what: &str) -> Result<Id, StoreError> {
     let id = key
         .parse::<Id>()
         .map_err(|_| crate::invalid(format!("invalid {what}")))?;
@@ -359,8 +356,8 @@ fn model_from_json(key: &str, value: &Json) -> Result<NoteModel, StoreError> {
 }
 
 pub fn decks_from_tables(conn: &Connection) -> Result<Vec<Deck>, StoreError> {
-    let mut decks =
-        query_all(conn, "SELECT id, name, common FROM decks", [], |row| {
+    let mut decks = Query::new("SELECT id, name, common FROM decks", [])
+        .fetch_all(conn, |row| {
             let blob: Value = row.get(2)?;
             let description = match blob {
                 Value::Blob(bytes) => {
@@ -384,7 +381,9 @@ pub fn decks_from_tables(conn: &Connection) -> Result<Vec<Deck>, StoreError> {
 fn config_blob(value: &Value) -> Vec<u8> {
     match value {
         Value::Blob(bytes) => bytes.clone(),
-        _ => Vec::new(),
+        Value::Null | Value::Integer(_) | Value::Real(_) | Value::Text(_) => {
+            Vec::new()
+        }
     }
 }
 
@@ -416,29 +415,34 @@ fn field_json(ord: usize, name: &str, config: &[u8]) -> Json {
     })
 }
 
-fn template_json(
+struct TemplateJson<'a> {
     ord: u16,
-    name: &str,
+    name: &'a str,
     mtime_secs: i64,
     usn: i32,
-    config: &[u8],
-) -> Json {
-    json!({
-        "name": name,
-        "ord": ord,
-        "qfmt": anki::protobuf_string(config, 1).unwrap_or_default(),
-        "afmt": anki::protobuf_string(config, 2).unwrap_or_default(),
-        "bqfmt": anki::protobuf_string(config, 3).unwrap_or_default(),
-        "bafmt": anki::protobuf_string(config, 4).unwrap_or_default(),
-        "did": proto_i64(config, 5),
-        "bfont": anki::protobuf_string(config, 6).unwrap_or_default(),
-        "bsize": proto_u32(config, 7).unwrap_or_default(),
-        "id": proto_i64(config, 8),
-        "mod": mtime_secs,
-        "usn": usn,
-        "_rankiOther": other_hex(config),
-        "_rankiUnknown": unknown_hex(config, &[1, 2, 3, 4, 5, 6, 7, 8]),
-    })
+    config: &'a [u8],
+}
+
+impl TemplateJson<'_> {
+    fn build(&self) -> Json {
+        let config = self.config;
+        json!({
+            "name": self.name,
+            "ord": self.ord,
+            "qfmt": anki::protobuf_string(config, 1).unwrap_or_default(),
+            "afmt": anki::protobuf_string(config, 2).unwrap_or_default(),
+            "bqfmt": anki::protobuf_string(config, 3).unwrap_or_default(),
+            "bafmt": anki::protobuf_string(config, 4).unwrap_or_default(),
+            "did": proto_i64(config, 5),
+            "bfont": anki::protobuf_string(config, 6).unwrap_or_default(),
+            "bsize": proto_u32(config, 7).unwrap_or_default(),
+            "id": proto_i64(config, 8),
+            "mod": self.mtime_secs,
+            "usn": self.usn,
+            "_rankiOther": other_hex(config),
+            "_rankiUnknown": unknown_hex(config, &[1, 2, 3, 4, 5, 6, 7, 8]),
+        })
+    }
 }
 
 fn reqs_json(config: &[u8]) -> Json {
@@ -462,33 +466,38 @@ fn reqs_json(config: &[u8]) -> Json {
         .collect::<Vec<_>>();
     Json::Array(reqs)
 }
-fn model_json(
+struct ModelJson<'a> {
     id: Id,
-    name: &str,
+    name: &'a str,
     mtime_secs: i64,
     usn: i32,
-    config: &[u8],
-) -> Json {
-    json!({
-        "id": id,
-        "name": name,
-        "type": proto_u32(config, 1).unwrap_or_default(),
-        "mod": mtime_secs,
-        "usn": usn,
-        "sortf": proto_u32(config, 2).unwrap_or_default(),
-        "did": proto_i64(config, 4).unwrap_or(1),
-        "css": anki::protobuf_string(config, 3).unwrap_or_default(),
-        "latexPre": anki::protobuf_string(config, 5).unwrap_or_default(),
-        "latexPost": anki::protobuf_string(config, 6).unwrap_or_default(),
-        "latexSvg": proto_bool(config, 7),
-        "req": reqs_json(config),
-        "flds": [],
-        "tmpls": [],
-        "originalStockKind": proto_u32(config, 9),
-        "originalId": proto_i64(config, 10),
-        "_rankiRawConfig": other_hex(config),
-        "_rankiUnknown": unknown_hex(config, &[1, 2, 3, 5, 6, 7, 8, 9, 10]),
-    })
+    config: &'a [u8],
+}
+
+impl ModelJson<'_> {
+    fn build(&self) -> Json {
+        let config = self.config;
+        json!({
+            "id": self.id,
+            "name": self.name,
+            "type": proto_u32(config, 1).unwrap_or_default(),
+            "mod": self.mtime_secs,
+            "usn": self.usn,
+            "sortf": proto_u32(config, 2).unwrap_or_default(),
+            "did": proto_i64(config, 4).unwrap_or(1),
+            "css": anki::protobuf_string(config, 3).unwrap_or_default(),
+            "latexPre": anki::protobuf_string(config, 5).unwrap_or_default(),
+            "latexPost": anki::protobuf_string(config, 6).unwrap_or_default(),
+            "latexSvg": proto_bool(config, 7),
+            "req": reqs_json(config),
+            "flds": [],
+            "tmpls": [],
+            "originalStockKind": proto_u32(config, 9),
+            "originalId": proto_i64(config, 10),
+            "_rankiRawConfig": other_hex(config),
+            "_rankiUnknown": unknown_hex(config, &[1, 2, 3, 5, 6, 7, 8, 9, 10]),
+        })
+    }
 }
 
 pub fn models_from_tables(
@@ -504,74 +513,122 @@ pub fn models_from_tables_with_prefix(
     if !matches!(prefix, "main" | "incoming") {
         return Err(crate::invalid("invalid table prefix"));
     }
-    let mut models = BTreeMap::new();
-    let mut raw_json = BTreeMap::new();
-    {
-        let sql = format!(
-            "SELECT id, name, mtime_secs, usn, config FROM {prefix}.notetypes"
-        );
-        let mut statement = conn.prepare(&sql).map_err(crate::backend)?;
-        let rows = statement
-            .query_map([], |row| {
-                let id = row.get::<_, i64>(0)?;
-                let name = text(row.get::<_, Value>(1)?);
-                let mtime_secs = row.get::<_, i64>(2)?;
-                let usn =
-                    i32::try_from(row.get::<_, i64>(3)?).unwrap_or_default();
-                let config = config_blob(&row.get::<_, Value>(4)?);
-                let kind = proto_u32(&config, 1).unwrap_or_default();
-                let sort = proto_u32(&config, 2).unwrap_or_default();
-                let stock = proto_u32(&config, 9);
-                let css = anki::protobuf_string(&config, 3).unwrap_or_default();
-                let other =
-                    anki::protobuf_bytes(&config, 255).unwrap_or_default();
-                let entry = model_json(id, &name, mtime_secs, usn, &config);
-                Ok((
+    let mut tables = ModelTables::default();
+    load_models(conn, prefix, &mut tables)?;
+    add_fields(conn, prefix, &mut tables)?;
+    add_templates(conn, prefix, &mut tables)?;
+    Ok(tables.finish())
+}
+
+#[derive(Default)]
+struct ModelTables {
+    models: BTreeMap<Id, NoteModel>,
+    raw_json: BTreeMap<Id, Json>,
+}
+
+impl ModelTables {
+    fn finish(mut self) -> Vec<NoteModel> {
+        for (id, model) in &mut self.models {
+            model.raw_json = self
+                .raw_json
+                .get(id)
+                .and_then(|entry| serde_json::to_string(entry).ok());
+            infer_cloze_tags(model);
+        }
+        self.models.into_values().collect()
+    }
+}
+
+fn load_models(
+    conn: &Connection,
+    prefix: &str,
+    tables: &mut ModelTables,
+) -> Result<(), StoreError> {
+    let sql = format!(
+        "SELECT id, name, mtime_secs, usn, config FROM {prefix}.notetypes"
+    );
+    let mut statement = conn.prepare(&sql).map_err(crate::backend)?;
+    let rows = statement
+        .query_map([], |row| {
+            let id = row.get::<_, i64>(0)?;
+            let name = text(row.get::<_, Value>(1)?);
+            let mtime_secs = row.get::<_, i64>(2)?;
+            let usn = i32::try_from(row.get::<_, i64>(3)?).unwrap_or_default();
+            let config = config_blob(&row.get::<_, Value>(4)?);
+            let kind = proto_u32(&config, 1).unwrap_or_default();
+            let sort = proto_u32(&config, 2).unwrap_or_default();
+            let stock = proto_u32(&config, 9);
+            let css = anki::protobuf_string(&config, 3).unwrap_or_default();
+            let other = anki::protobuf_bytes(&config, 255).unwrap_or_default();
+            let entry = ModelJson {
+                id,
+                name: &name,
+                mtime_secs,
+                usn,
+                config: &config,
+            }
+            .build();
+            Ok((
+                id,
+                NoteModel {
                     id,
-                    NoteModel {
-                        id,
-                        name,
-                        fields: Vec::new(),
-                        templates: Vec::new(),
-                        css,
-                        sort_field_index: u16::try_from(sort)
-                            .unwrap_or_default(),
-                        kind: NoteKind::from_code(
-                            i32::try_from(kind).unwrap_or_default(),
-                        ),
-                        original_stock_kind: stock
-                            .and_then(|kind| i32::try_from(kind).ok()),
-                        field_tags: Vec::new(),
-                        template_ordinals: Vec::new(),
-                        raw_config: Some(other),
-                        raw_json: None,
-                    },
-                    entry,
-                ))
-            })
-            .map_err(crate::backend)?;
-        for row in rows {
-            let (id, model, entry) = row.map_err(crate::backend)?;
-            models.insert(id, model);
-            raw_json.insert(id, entry);
+                    name,
+                    fields: Vec::new(),
+                    templates: Vec::new(),
+                    css,
+                    sort_field_index: u16::try_from(sort).unwrap_or_default(),
+                    kind: NoteKind::from_code(
+                        i32::try_from(kind).unwrap_or_default(),
+                    ),
+                    original_stock_kind: stock
+                        .and_then(|kind| i32::try_from(kind).ok()),
+                    field_tags: Vec::new(),
+                    template_ordinals: Vec::new(),
+                    raw_config: Some(other),
+                    raw_json: None,
+                },
+                entry,
+            ))
+        })
+        .map_err(crate::backend)?;
+    for row in rows {
+        let (id, model, entry) = row.map_err(crate::backend)?;
+        let _ = tables.models.insert(id, model);
+        let _ = tables.raw_json.insert(id, entry);
+    }
+    Ok(())
+}
+
+struct FieldRow {
+    id: Id,
+    ord: usize,
+    name: String,
+    tag: Option<u32>,
+    config: Vec<u8>,
+}
+
+impl FieldRow {
+    fn apply(self, tables: &mut ModelTables) {
+        if let Some(model) = tables.models.get_mut(&self.id) {
+            model.fields.push(self.name.clone());
+            model.field_tags.push(self.tag);
+        }
+        if let Some(entry) = tables
+            .raw_json
+            .get_mut(&self.id)
+            .and_then(Json::as_object_mut)
+            && let Some(fields) =
+                entry.get_mut("flds").and_then(Json::as_array_mut)
+        {
+            fields.push(field_json(self.ord, &self.name, &self.config));
         }
     }
-    add_fields(conn, prefix, &mut models, &mut raw_json)?;
-    add_templates(conn, prefix, &mut models, &mut raw_json)?;
-    for (id, model) in models.iter_mut() {
-        if let Some(entry) = raw_json.get(id) {
-            model.raw_json = serde_json::to_string(entry).ok();
-        }
-        infer_cloze_tags(model);
-    }
-    Ok(models.into_values().collect())
 }
 
 fn add_fields(
     conn: &Connection,
     prefix: &str,
-    models: &mut BTreeMap<i64, NoteModel>,
-    raw_json: &mut BTreeMap<i64, Json>,
+    tables: &mut ModelTables,
 ) -> Result<(), StoreError> {
     let sql = format!(
         "SELECT ntid, ord, name, config FROM {prefix}.fields ORDER BY ntid, ord"
@@ -580,40 +637,68 @@ fn add_fields(
     let rows = statement
         .query_map([], |row| {
             let config = config_blob(&row.get::<_, Value>(3)?);
-            Ok((
-                row.get::<_, i64>(0)?,
-                usize::try_from(row.get::<_, i64>(1)?).unwrap_or_default(),
-                text(row.get::<_, Value>(2)?),
+            Ok(FieldRow {
+                id: row.get::<_, i64>(0)?,
+                ord: usize::try_from(row.get::<_, i64>(1)?).unwrap_or_default(),
+                name: text(row.get::<_, Value>(2)?),
+                tag: proto_u32(&config, 10),
                 config,
-            ))
+            })
         })
         .map_err(crate::backend)?;
     for row in rows {
-        let (id, ord, name, config) = row.map_err(crate::backend)?;
-        let tag = proto_u32(&config, 10);
-        if let Some(model) = models.get_mut(&id) {
-            model.fields.push(name.clone());
-            model
-                .field_tags
-                .push(tag.and_then(|tag| u32::try_from(tag).ok()));
-        }
-        if let Some(entry) = raw_json.get_mut(&id).and_then(Json::as_object_mut)
-        {
-            if let Some(fields) =
-                entry.get_mut("flds").and_then(Json::as_array_mut)
-            {
-                fields.push(field_json(ord, &name, &config));
-            }
-        }
+        row.map_err(crate::backend)?.apply(tables);
     }
     Ok(())
+}
+
+struct TemplateRow {
+    id: Id,
+    ord: u16,
+    name: String,
+    mtime_secs: i64,
+    usn: i32,
+    config: Vec<u8>,
+    question: String,
+    answer: String,
+}
+
+impl TemplateRow {
+    fn apply(self, tables: &mut ModelTables) {
+        if let Some(model) = tables.models.get_mut(&self.id) {
+            model.templates.push(CardTemplate {
+                name: self.name.clone(),
+                question_format: self.question,
+                answer_format: self.answer,
+                ord: self.ord,
+            });
+            model.template_ordinals.push(self.ord);
+        }
+        if let Some(entry) = tables
+            .raw_json
+            .get_mut(&self.id)
+            .and_then(Json::as_object_mut)
+            && let Some(templates) =
+                entry.get_mut("tmpls").and_then(Json::as_array_mut)
+        {
+            templates.push(
+                TemplateJson {
+                    ord: self.ord,
+                    name: &self.name,
+                    mtime_secs: self.mtime_secs,
+                    usn: self.usn,
+                    config: &self.config,
+                }
+                .build(),
+            );
+        }
+    }
 }
 
 fn add_templates(
     conn: &Connection,
     prefix: &str,
-    models: &mut BTreeMap<i64, NoteModel>,
-    raw_json: &mut BTreeMap<i64, Json>,
+    tables: &mut ModelTables,
 ) -> Result<(), StoreError> {
     let sql = format!(
         "SELECT ntid, ord, name, mtime_secs, usn, config FROM {prefix}.templates ORDER BY ntid, ord"
@@ -622,38 +707,23 @@ fn add_templates(
     let rows = statement
         .query_map([], |row| {
             let config = config_blob(&row.get::<_, Value>(5)?);
-            Ok((
-                row.get::<_, i64>(0)?,
-                u16::try_from(row.get::<_, i64>(1)?).unwrap_or_default(),
-                text(row.get::<_, Value>(2)?),
-                row.get::<_, i64>(3)?,
-                i32::try_from(row.get::<_, i64>(4)?).unwrap_or_default(),
+            let question =
+                anki::protobuf_string(&config, 1).unwrap_or_default();
+            let answer = anki::protobuf_string(&config, 2).unwrap_or_default();
+            Ok(TemplateRow {
+                id: row.get::<_, i64>(0)?,
+                ord: u16::try_from(row.get::<_, i64>(1)?).unwrap_or_default(),
+                name: text(row.get::<_, Value>(2)?),
+                mtime_secs: row.get::<_, i64>(3)?,
+                usn: i32::try_from(row.get::<_, i64>(4)?).unwrap_or_default(),
                 config,
-            ))
+                question,
+                answer,
+            })
         })
         .map_err(crate::backend)?;
     for row in rows {
-        let (id, ord, name, mtime, usn, config) =
-            row.map_err(crate::backend)?;
-        let question = anki::protobuf_string(&config, 1).unwrap_or_default();
-        let answer = anki::protobuf_string(&config, 2).unwrap_or_default();
-        if let Some(model) = models.get_mut(&id) {
-            model.templates.push(CardTemplate {
-                name: name.clone(),
-                question_format: question,
-                answer_format: answer,
-                ord,
-            });
-            model.template_ordinals.push(ord);
-        }
-        if let Some(entry) = raw_json.get_mut(&id).and_then(Json::as_object_mut)
-        {
-            if let Some(templates) =
-                entry.get_mut("tmpls").and_then(Json::as_array_mut)
-            {
-                templates.push(template_json(ord, &name, mtime, usn, &config));
-            }
-        }
+        row.map_err(crate::backend)?.apply(tables);
     }
     Ok(())
 }
@@ -678,8 +748,8 @@ fn json_string(entry: &Json, key: &str) -> Option<String> {
 }
 
 fn put_string(bytes: &mut Vec<u8>, field: u32, value: Option<String>) {
-    if let Some(value) = value {
-        anki::put_bytes(bytes, field, value.as_bytes());
+    if let Some(text) = value {
+        anki::put_bytes(bytes, field, text.as_bytes());
     }
 }
 
@@ -722,16 +792,20 @@ fn put_reqs(bytes: &mut Vec<u8>, model: &NoteModel) {
         let mut message = Vec::new();
         anki::put_varint(&mut message, 1, card_ord);
         anki::put_varint(&mut message, 2, kind);
-        let mut fields = Vec::new();
+        let mut field_ords = Vec::new();
         if let Some(ords) = parts.get(2).and_then(Json::as_array) {
-            for ord in ords.iter().filter_map(Json::as_u64) {
-                anki::append_varint(&mut fields, ord);
-            }
+            append_req_ords(&mut field_ords, ords);
         }
-        if !fields.is_empty() {
-            anki::put_bytes(&mut message, 3, &fields);
+        if !field_ords.is_empty() {
+            anki::put_bytes(&mut message, 3, &field_ords);
         }
         anki::put_bytes(bytes, 8, &message);
+    }
+}
+
+fn append_req_ords(fields: &mut Vec<u8>, ords: &[Json]) {
+    for ord in ords.iter().filter_map(Json::as_u64) {
+        anki::append_varint(fields, ord);
     }
 }
 
@@ -747,7 +821,7 @@ fn filled_latex(
     json_string(entry, key).map_or_else(|| fallback.map(str::to_owned), Some)
 }
 // Anki drops _ranki* keys when it rewrites schema 11 JSON, so Ranki preserves them on its side of that layout.
-pub(crate) fn notetype_config_for(model: &NoteModel) -> Vec<u8> {
+pub fn notetype_config_for(model: &NoteModel) -> Vec<u8> {
     let mut bytes = Vec::new();
     anki::put_varint(
         &mut bytes,
@@ -787,16 +861,16 @@ pub(crate) fn notetype_config_for(model: &NoteModel) -> Vec<u8> {
             anki::put_varint(&mut bytes, 9, u64::try_from(stock).unwrap_or(0));
         }
     }
-    if let Some(raw) = &model.raw_config {
-        if !raw.is_empty() {
-            anki::put_bytes(&mut bytes, 255, raw);
-        }
+    if let Some(raw) = &model.raw_config
+        && !raw.is_empty()
+    {
+        anki::put_bytes(&mut bytes, 255, raw);
     }
     put_reqs(&mut bytes, model);
     bytes
 }
 
-pub(crate) fn field_config_for(
+pub fn field_config_for(
     model: &NoteModel,
     ord: usize,
     tag: Option<u32>,
@@ -819,51 +893,61 @@ pub(crate) fn field_config_for(
             anki::put_varint(&mut bytes, 4, size);
         }
         put_string(&mut bytes, 5, json_string(entry, "description"));
-        for (field, key) in [
-            (6, "plainText"),
-            (7, "collapsed"),
-            (8, "excludeFromSearch"),
-            (11, "preventDeletion"),
-        ] {
-            if json_bool(entry, key) {
-                anki::put_varint(&mut bytes, field, 1);
-            }
-        }
+        write_field_flags(&mut bytes, entry);
         if let Some(id) = json_u64(entry, "id") {
             anki::put_varint(&mut bytes, 9, id);
         }
         put_other(&mut bytes, entry, "_rankiOther");
         put_unknown(&mut bytes, entry, "_rankiUnknown");
     }
-    if let Some(tag) = tag.or_else(|| {
-        parsed_raw_entry(model)
-            .as_ref()
-            .and_then(|entry| entry.get("flds"))
-            .and_then(Json::as_array)
-            .and_then(|fields| fields.get(ord))
-            .and_then(|entry| entry.get("tag"))
-            .and_then(Json::as_u64)
-            .and_then(|tag| u32::try_from(tag).ok())
-    }) {
-        anki::put_varint(&mut bytes, 10, u64::from(tag));
+    let fallback_tag = parsed_raw_entry(model)
+        .as_ref()
+        .and_then(|entry| entry.get("flds"))
+        .and_then(Json::as_array)
+        .and_then(|fields| fields.get(ord))
+        .and_then(|entry| entry.get("tag"))
+        .and_then(Json::as_u64)
+        .and_then(|value| u32::try_from(value).ok());
+    if let Some(resolved) = tag.or(fallback_tag) {
+        anki::put_varint(&mut bytes, 10, u64::from(resolved));
     }
     bytes
 }
 
-pub(crate) fn template_config_for(
+#[derive(Clone, Copy)]
+pub struct TemplatePayload<'a> {
+    pub position: usize,
+    pub question: &'a str,
+    pub answer: &'a str,
+}
+
+impl<'a> TemplatePayload<'a> {
+    #[must_use]
+    pub const fn new(
+        position: usize,
+        question: &'a str,
+        answer: &'a str,
+    ) -> Self {
+        Self {
+            position,
+            question,
+            answer,
+        }
+    }
+}
+
+pub fn template_config_for(
     model: &NoteModel,
-    position: usize,
-    question: &str,
-    answer: &str,
+    payload: TemplatePayload<'_>,
 ) -> Vec<u8> {
     let mut bytes = Vec::new();
-    anki::put_bytes(&mut bytes, 1, question.as_bytes());
-    anki::put_bytes(&mut bytes, 2, answer.as_bytes());
+    anki::put_bytes(&mut bytes, 1, payload.question.as_bytes());
+    anki::put_bytes(&mut bytes, 2, payload.answer.as_bytes());
     if let Some(entry) = parsed_raw_entry(model)
         .as_ref()
         .and_then(|entry| entry.get("tmpls"))
         .and_then(Json::as_array)
-        .and_then(|templates| templates.get(position))
+        .and_then(|templates| templates.get(payload.position))
     {
         put_string(&mut bytes, 3, json_string(entry, "bqfmt"));
         put_string(&mut bytes, 4, json_string(entry, "bafmt"));
@@ -881,6 +965,19 @@ pub(crate) fn template_config_for(
         put_unknown(&mut bytes, entry, "_rankiUnknown");
     }
     bytes
+}
+
+fn write_field_flags(bytes: &mut Vec<u8>, entry: &Json) {
+    for (field, key) in [
+        (6, "plainText"),
+        (7, "collapsed"),
+        (8, "excludeFromSearch"),
+        (11, "preventDeletion"),
+    ] {
+        if json_bool(entry, key) {
+            anki::put_varint(bytes, field, 1);
+        }
+    }
 }
 
 #[must_use]
@@ -953,80 +1050,114 @@ fn default_field_json(name: &str, ord: usize, tag: Option<u32>) -> Json {
 }
 
 fn overlay_model(entry: &mut Json, model: &NoteModel) {
-    if let Some(object) = entry.as_object_mut() {
-        let _ = object.insert("id".into(), json!(model.id));
-        let _ = object.insert("name".into(), json!(model.name));
-        let _ = object.insert("type".into(), json!(model.kind.code()));
-        let _ = object.insert("sortf".into(), json!(model.sort_field_index));
-        let _ = object.insert("css".into(), json!(model.css));
-        let _ = object.entry("mod").or_insert(json!(0));
-        let _ = object.entry("usn").or_insert(json!(0));
-        let stock = stock_latex(model);
-        for (key, fallback) in [
-            ("latexPre", stock.map_or("", |(pre, _post)| pre)),
-            ("latexPost", stock.map_or("", |(_pre, post)| post)),
-        ] {
-            let missing = object.get(key).is_none_or(Json::is_null);
-            if missing {
-                let _ = object.insert(key.into(), json!(fallback));
-            }
-        }
-        let _ = object.entry("req").or_insert(json!([]));
-        if let Some(kind) = model.original_stock_kind {
-            let _ = object.insert("originalStockKind".into(), json!(kind));
-        }
-        if let Some(raw) = &model.raw_config {
-            let _ =
-                object.insert("_rankiRawConfig".into(), json!(encode_hex(raw)));
+    overlay_model_meta(entry, model);
+    overlay_model_fields(entry, model);
+    overlay_model_templates(entry, model);
+}
+
+fn overlay_model_meta(entry: &mut Json, model: &NoteModel) {
+    let Some(object) = entry.as_object_mut() else {
+        return;
+    };
+    let _ = object.insert("id".into(), json!(model.id));
+    let _ = object.insert("name".into(), json!(model.name));
+    let _ = object.insert("type".into(), json!(model.kind.code()));
+    let _ = object.insert("sortf".into(), json!(model.sort_field_index));
+    let _ = object.insert("css".into(), json!(model.css));
+    let _ = object.entry("mod").or_insert(json!(0));
+    let _ = object.entry("usn").or_insert(json!(0));
+    fill_latex_defaults(object, stock_latex(model));
+    let _ = object.entry("req").or_insert(json!([]));
+    if let Some(kind) = model.original_stock_kind {
+        let _ = object.insert("originalStockKind".into(), json!(kind));
+    }
+    if let Some(raw) = &model.raw_config {
+        let _ = object.insert("_rankiRawConfig".into(), json!(encode_hex(raw)));
+    }
+}
+
+fn fill_latex_defaults(
+    object: &mut Map<String, Json>,
+    stock: Option<(&str, &str)>,
+) {
+    for (key, fallback) in [
+        ("latexPre", stock.map_or("", |(pre, _post)| pre)),
+        ("latexPost", stock.map_or("", |(_pre, post)| post)),
+    ] {
+        if object.get(key).is_none_or(Json::is_null) {
+            let _ = object.insert(key.into(), json!(fallback));
         }
     }
-    if let Some(object) = entry.as_object_mut() {
-        let fields = object.entry("flds").or_insert(json!([]));
-        if let Some(fields) = fields.as_array_mut() {
-            fields.truncate(model.fields.len());
-            for (ord, name) in model.fields.iter().enumerate() {
-                let tag = model.field_tags.get(ord).copied().flatten();
-                if fields.len() <= ord {
-                    fields.push(default_field_json(name, ord, tag));
-                } else if let Some(field) =
-                    fields.get_mut(ord).and_then(Json::as_object_mut)
-                {
-                    let _ = field.insert("name".into(), json!(name));
-                    let _ = field.insert("ord".into(), json!(ord));
-                    let _ = field.insert("tag".into(), json!(tag));
-                }
-            }
-        }
+}
+
+fn overlay_model_fields(entry: &mut Json, model: &NoteModel) {
+    let Some(object) = entry.as_object_mut() else {
+        return;
+    };
+    let value = object.entry("flds").or_insert_with(|| json!([]));
+    let Some(fields) = value.as_array_mut() else {
+        return;
+    };
+    fields.truncate(model.fields.len());
+    for ord in 0..model.fields.len() {
+        overlay_field_entry(fields, ord, model);
     }
-    if let Some(object) = entry.as_object_mut() {
-        let templates = object.entry("tmpls").or_insert(json!([]));
-        if let Some(templates) = templates.as_array_mut() {
-            templates.truncate(model.templates.len());
-            for (position, template) in model.templates.iter().enumerate() {
-                let value = json!({
-                    "name": template.name,
-                    "ord": template.ord,
-                    "qfmt": template.question_format,
-                    "afmt": template.answer_format,
-                });
-                if templates.len() <= position {
-                    let mut value = value;
-                    if let Some(object) = value.as_object_mut() {
-                        let _ = object.insert("bqfmt".into(), json!(""));
-                        let _ = object.insert("bafmt".into(), json!(""));
-                        let _ = object.insert("did".into(), Json::Null);
-                    }
-                    templates.push(value);
-                } else if let Some(object) =
-                    templates.get_mut(position).and_then(Json::as_object_mut)
-                {
-                    if let Some(source) = value.as_object() {
-                        for (key, field) in source {
-                            let _ = object.insert(key.clone(), field.clone());
-                        }
-                    }
-                }
-            }
+}
+
+fn overlay_field_entry(fields: &mut Vec<Json>, ord: usize, model: &NoteModel) {
+    let name = model.fields.get(ord).map_or("", String::as_str);
+    let tag = model.field_tags.get(ord).copied().flatten();
+    if fields.len() <= ord {
+        fields.push(default_field_json(name, ord, tag));
+        return;
+    }
+    if let Some(field) = fields.get_mut(ord).and_then(Json::as_object_mut) {
+        let _ = field.insert("name".into(), json!(name));
+        let _ = field.insert("ord".into(), json!(ord));
+        let _ = field.insert("tag".into(), json!(tag));
+    }
+}
+
+fn overlay_model_templates(entry: &mut Json, model: &NoteModel) {
+    let Some(object) = entry.as_object_mut() else {
+        return;
+    };
+    let value = object.entry("tmpls").or_insert_with(|| json!([]));
+    let Some(templates) = value.as_array_mut() else {
+        return;
+    };
+    templates.truncate(model.templates.len());
+    for (position, template) in model.templates.iter().enumerate() {
+        overlay_template_entry(templates, position, template);
+    }
+}
+
+fn overlay_template_entry(
+    templates: &mut Vec<Json>,
+    position: usize,
+    template: &CardTemplate,
+) {
+    let mut value = json!({
+        "name": template.name,
+        "ord": template.ord,
+        "qfmt": template.question_format,
+        "afmt": template.answer_format,
+    });
+    if templates.len() <= position {
+        if let Some(object) = value.as_object_mut() {
+            let _ = object.insert("bqfmt".into(), json!(""));
+            let _ = object.insert("bafmt".into(), json!(""));
+            let _ = object.insert("did".into(), Json::Null);
+        }
+        templates.push(value);
+        return;
+    }
+    if let Some(object) =
+        templates.get_mut(position).and_then(Json::as_object_mut)
+        && let Some(source) = value.as_object()
+    {
+        for (key, field) in source {
+            let _ = object.insert(key.clone(), field.clone());
         }
     }
 }
@@ -1169,11 +1300,11 @@ mod tests {
         assert!(contains(&field_config_for(model, 0, None), &field_unknown));
         assert!(contains(&field_config_for(model, 0, None), b"field-other"));
         assert!(contains(
-            &template_config_for(model, 0, "q", "a"),
+            &template_config_for(model, TemplatePayload::new(0, "q", "a"),),
             &template_unknown
         ));
         assert!(contains(
-            &template_config_for(model, 0, "q", "a"),
+            &template_config_for(model, TemplatePayload::new(0, "q", "a"),),
             b"template-other"
         ));
         let model = NoteModel {
@@ -1209,7 +1340,10 @@ mod tests {
             b"field-other"
         ));
         assert!(contains(
-            &template_config_for(&restored[0], 0, "q", "a"),
+            &template_config_for(
+                &restored[0],
+                TemplatePayload::new(0, "q", "a"),
+            ),
             b"template-other"
         ));
     }

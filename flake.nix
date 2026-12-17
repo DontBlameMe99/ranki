@@ -294,6 +294,7 @@
               rustToolchain
               pkgs.pkg-config
               pkgs.cargo-nextest
+              pkgs.python3
             ]
             ++ checkTools;
 

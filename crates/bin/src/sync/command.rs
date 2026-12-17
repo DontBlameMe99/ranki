@@ -14,7 +14,7 @@ use super::credentials::configured_key_unusable;
 use super::credentials::has_stored_key;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SyncMode {
+pub enum SyncMode {
     Safe,
     Status,
     FullUpload,
@@ -22,7 +22,7 @@ pub(crate) enum SyncMode {
 }
 
 #[derive(Debug, Error)]
-pub(crate) enum ManualSyncError {
+pub enum ManualSyncError {
     #[error(
         "no sync credentials are available. Set RANKI_SYNC_HKEY, set RANKI_SYNC_USERNAME and RANKI_SYNC_PASSWORD, or pass --sync-hkey-file <path>"
     )]
@@ -36,7 +36,7 @@ pub(crate) enum ManualSyncError {
 }
 
 #[derive(Debug)]
-pub(crate) struct ManualSyncReport {
+pub struct ManualSyncReport {
     pub text: String,
     pub media_error: Option<SyncError>,
     pub json: Option<serde_json::Value>,
@@ -52,89 +52,101 @@ impl fmt::Display for ManualSyncReport {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "transport, settings, credentials and mode are distinct inputs"
-)]
-pub(crate) fn manual_sync<T: SyncTransport>(
-    transport: T,
-    settings: &Settings,
-    auth: Option<&SyncAuth>,
-    mode: SyncMode,
-) -> Result<ManualSyncReport, ManualSyncError> {
-    let has_host_key =
-        auth.is_some_and(|credentials| credentials.host_key.is_some());
-    if (configured_key_unusable(settings) && !has_host_key)
-        || (auth.is_none() && !has_stored_key(settings))
-    {
-        return Err(ManualSyncError::NoCredentials);
-    }
-    let mut client = build_client(transport, settings, auth)?;
-    match mode {
-        SyncMode::Status => {
-            let info = client.status()?;
-            Ok(ManualSyncReport {
-                text: format!(
-                    "remote mod={} scm={} usn={} empty={}",
-                    info.mod_time, info.schema_mod_time, info.usn, info.empty
-                ),
-                media_error: None,
-                json: Some(serde_json::json!({
-                    "remote_mod": info.mod_time,
-                    "scm": info.schema_mod_time,
-                    "usn": info.usn,
-                    "empty": info.empty
-                })),
-            })
+pub struct ManualSync<'a> {
+    pub settings: &'a Settings,
+    pub auth: Option<&'a SyncAuth>,
+    pub mode: SyncMode,
+}
+
+impl ManualSync<'_> {
+    pub fn run<T: SyncTransport>(
+        self,
+        transport: T,
+    ) -> Result<ManualSyncReport, ManualSyncError> {
+        let has_host_key = self
+            .auth
+            .is_some_and(|credentials| credentials.host_key.is_some());
+        if (configured_key_unusable(self.settings) && !has_host_key)
+            || (self.auth.is_none() && !has_stored_key(self.settings))
+        {
+            return Err(ManualSyncError::NoCredentials);
         }
-        SyncMode::FullUpload => {
-            client.full_upload()?;
-            Ok(ManualSyncReport {
-                text: String::from("uploaded"),
-                media_error: client.sync_media().err(),
-                json: None,
-            })
-        }
-        SyncMode::FullDownload => {
-            client.full_download()?;
-            Ok(ManualSyncReport {
-                text: String::from("downloaded"),
-                media_error: client.sync_media().err(),
-                json: None,
-            })
-        }
-        SyncMode::Safe => {
-            let synced = client.sync_with_media_usn(
-                auth.and_then(|credentials| credentials.login.clone()),
-            )?;
-            let outcome = synced.outcome;
-            match &outcome {
-                SyncOutcome::Conflict { reason } => {
-                    return Err(ManualSyncError::Conflict(reason.clone()));
-                }
-                SyncOutcome::Offline => {
-                    return Err(ManualSyncError::Sync(SyncError::Offline));
-                }
-                SyncOutcome::RetryLater { reason } => {
-                    return Err(ManualSyncError::RetryLater(reason.clone()));
-                }
-                SyncOutcome::Disabled
-                | SyncOutcome::NoChanges
-                | SyncOutcome::Uploaded
-                | SyncOutcome::Downloaded
-                | SyncOutcome::Merged => {}
+        let mut client = build_client(transport, self.settings, self.auth)?;
+        match self.mode {
+            SyncMode::Status => {
+                let info = client.status()?;
+                Ok(ManualSyncReport {
+                    text: format!(
+                        "remote mod={} scm={} usn={} empty={}",
+                        info.mod_time,
+                        info.schema_mod_time,
+                        info.usn,
+                        info.empty
+                    ),
+                    media_error: None,
+                    json: Some(serde_json::json!({
+                        "remote_mod": info.mod_time,
+                        "scm": info.schema_mod_time,
+                        "usn": info.usn,
+                        "empty": info.empty
+                    })),
+                })
             }
-            Ok(ManualSyncReport {
-                text: outcome_text(&outcome),
-                media_error: refresh_media(
-                    &mut client,
-                    &outcome,
-                    synced.media_usn,
-                )
-                .err(),
-                json: None,
-            })
+            SyncMode::FullUpload => {
+                client.full_upload()?;
+                Ok(ManualSyncReport {
+                    text: String::from("uploaded"),
+                    media_error: client.sync_media().err(),
+                    json: None,
+                })
+            }
+            SyncMode::FullDownload => {
+                client.full_download()?;
+                Ok(ManualSyncReport {
+                    text: String::from("downloaded"),
+                    media_error: client.sync_media().err(),
+                    json: None,
+                })
+            }
+            SyncMode::Safe => {
+                let synced =
+                    client
+                        .sync_with_media_usn(self.auth.and_then(
+                            |credentials| credentials.login.clone(),
+                        ))?;
+                let outcome = synced.outcome;
+                ensure_settled_outcome(&outcome)?;
+                Ok(ManualSyncReport {
+                    text: outcome_text(&outcome),
+                    media_error: refresh_media(
+                        &mut client,
+                        &outcome,
+                        synced.media_usn,
+                    )
+                    .err(),
+                    json: None,
+                })
+            }
         }
+    }
+}
+
+fn ensure_settled_outcome(
+    outcome: &SyncOutcome,
+) -> Result<(), ManualSyncError> {
+    match outcome {
+        SyncOutcome::Conflict { reason } => {
+            Err(ManualSyncError::Conflict(reason.clone()))
+        }
+        SyncOutcome::Offline => Err(ManualSyncError::Sync(SyncError::Offline)),
+        SyncOutcome::RetryLater { reason } => {
+            Err(ManualSyncError::RetryLater(reason.clone()))
+        }
+        SyncOutcome::Disabled
+        | SyncOutcome::NoChanges
+        | SyncOutcome::Uploaded
+        | SyncOutcome::Downloaded
+        | SyncOutcome::Merged => Ok(()),
     }
 }
 
@@ -150,7 +162,7 @@ fn refresh_media<T: SyncTransport>(
 }
 
 #[must_use]
-pub(super) fn outcome_text(outcome: &SyncOutcome) -> String {
+pub fn outcome_text(outcome: &SyncOutcome) -> String {
     match outcome {
         SyncOutcome::Disabled => String::from("sync disabled"),
         SyncOutcome::NoChanges => String::from("no changes"),
@@ -171,9 +183,9 @@ mod tests {
 
     use ranki_sync::MockTransport;
 
+    use super::ManualSync;
     use super::ManualSyncError;
     use super::SyncMode;
-    use super::manual_sync;
     use crate::sync::TransportRef;
 
     use crate::sync::fixtures::seed_state;
@@ -191,12 +203,12 @@ mod tests {
         settings.sync.hkey_file = Some(path);
         let mut transport = MockTransport::new();
 
-        let error = manual_sync(
-            TransportRef(&mut transport),
-            &settings,
-            None,
-            SyncMode::Status,
-        )
+        let error = ManualSync {
+            settings: &settings,
+            auth: None,
+            mode: SyncMode::Status,
+        }
+        .run(TransportRef(&mut transport))
         .unwrap_err();
 
         assert!(matches!(error, ManualSyncError::NoCredentials));

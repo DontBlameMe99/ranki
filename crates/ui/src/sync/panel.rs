@@ -4,7 +4,7 @@ use rune_kit as kit;
 
 use crate::{
     app::{self, State as AppState, UiAction},
-    components::{self, Tone},
+    components::{self, BuildButton as _, Tone},
     icons,
     settings::widgets,
     sync::State as SyncState,
@@ -24,33 +24,32 @@ pub fn view(state: &AppState, _cx: &mut Cx<AppState>) -> El {
     let sync = &state.sync;
     let compact = state.width <= 860.0;
 
-    let header = if sync.signed_in && !sync.busy() {
-        let sign_out_button = widgets::button(
-            "sync-sign-out",
-            &icons::LOG_OUT,
-            "Sign out",
-            Tone::Ghost,
-            style,
-            None,
-            None,
-            |s: &mut AppState, _tx: &mut Tx| sign_out(s),
-        );
-        components::card_header(
-            colors,
-            &icons::REFRESH_CW,
-            "AnkiWeb sync",
-            Some(sign_out_button),
-        )
+    let header = if sync.signed_in() && !sync.busy() {
+        let sign_out_button =
+            components::Button::new(style, Tone::Ghost, &icons::LOG_OUT)
+                .app("Sign out")
+                .key("sync-sign-out")
+                .on_press_tx(|s: &mut AppState, _tx: &mut Tx| {
+                    sign_out(s);
+                });
+        components::CardHeader::new(colors, &icons::REFRESH_CW, "AnkiWeb sync")
+            .trailing(sign_out_button)
+            .build()
     } else {
-        components::card_header(
-            colors,
-            &icons::REFRESH_CW,
-            "AnkiWeb sync",
-            None,
-        )
+        components::CardHeader::new(colors, &icons::REFRESH_CW, "AnkiWeb sync")
+            .build()
     };
 
-    let mut children = vec![header, sync_body(state, style, &kit, compact)];
+    let mut children = vec![
+        header,
+        SyncPanel {
+            state,
+            style,
+            kit: &kit,
+            compact,
+        }
+        .body(),
+    ];
     if let Some(error) = sync.error.as_deref()
         && !sync.busy()
     {
@@ -61,13 +60,10 @@ pub fn view(state: &AppState, _cx: &mut Cx<AppState>) -> El {
                 .child(status_line(error, colors.red)),
         );
     }
-    widgets::card(colors, "settings-sync", "AnkiWeb sync", children)
+    widgets::SettingsView { colors, compact }
+        .card(widgets::SettingsCardKind::Sync, children)
 }
 
-#[expect(
-    clippy::integer_division,
-    reason = "status labels bucket whole hours and days"
-)]
 pub fn relative_time(now: i64, timestamp: i64) -> String {
     let elapsed = now.saturating_sub(timestamp).max(0);
     if elapsed < 60 {
@@ -81,162 +77,175 @@ pub fn relative_time(now: i64, timestamp: i64) -> String {
         );
     }
     if elapsed < 86_400 {
-        return format!("{}h ago", elapsed / 3_600);
+        return format!("{}h ago", elapsed.div_euclid(3_600));
     }
-    let days = i32::try_from(elapsed / 86_400).unwrap_or(i32::MAX);
+    let days = i32::try_from(elapsed.div_euclid(86_400)).unwrap_or(i32::MAX);
     format!("{} ago", theme::interval_label(days))
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the sync body is keyed by state, appearance, kit, and wrapping mode"
-)]
-fn sync_body(
-    state: &AppState,
+struct SyncPanel<'a> {
+    state: &'a AppState,
     style: Style,
-    kit: &kit::Kit,
+    kit: &'a kit::Kit,
     compact: bool,
-) -> El {
-    let colors = style.colors;
-    let sync = &state.sync;
+}
 
-    if let Some(activity) = sync.running
-        && (!sync.signed_in || sync.conflict.is_some())
-    {
-        return col()
+impl SyncPanel<'_> {
+    fn body(&self) -> El {
+        let state = self.state;
+        let style = self.style;
+        let kit = self.kit;
+        let compact = self.compact;
+        let colors = style.colors;
+        let sync = &state.sync;
+
+        if let Some(activity) = sync.running
+            && (!sync.signed_in() || sync.conflict.is_some())
+        {
+            return col()
+                .pad_b(widgets::ROW_PADDING_Y)
+                .child(activity_pill(activity, colors));
+        }
+        if !sync.signed_in() {
+            return self.sign_in_body();
+        }
+
+        let status = sync_status(sync);
+        let last_label = row()
+            .items_center()
+            .child(text(status).font(TEXT_LABEL).color(colors.text));
+        let sync_now =
+            components::Button::new(style, Tone::Primary, &icons::REFRESH_CW)
+                .app("Sync now")
+                .key("sync-now")
+                .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+                    start_sync(s, tx);
+                });
+        let auto_sync =
+            kit::Switch::new(state.options.sync.auto && !sync.auto_disabled())
+                .label("Auto sync")
+                .hide_label()
+                .on_toggle_tx(|s: &mut AppState, tx: &mut Tx| {
+                    app::dispatch(s, &UiAction::ToggleAutoSync, tx);
+                })
+                .build(kit)
+                .cursor(Cursor::Pointer)
+                .key("sync-auto");
+
+        let view = widgets::SettingsView { colors, compact };
+        col()
+            .child(view.row_shell(last_label, sync_now))
+            .child(view.row(widgets::SettingCopy::AutoSync, auto_sync))
+    }
+
+    fn sign_in_body(&self) -> El {
+        let style = self.style;
+        let colors = style.colors;
+        col()
+            .gap_by(Space::BLOCK)
             .pad_b(widgets::ROW_PADDING_Y)
-            .child(activity_pill(activity, colors));
-    }
-    if !sync.signed_in {
-        return sign_in_body(sync, style, kit);
+            .child(widgets::note(
+                "Sign in to keep this collection in step with AnkiWeb.",
+                colors,
+                0.0,
+            ))
+            .child(self.input_field(SignInField::Username))
+            .child(self.input_field(SignInField::Password))
+            .child(
+                components::Button::new(style, Tone::Primary, &icons::LOG_IN)
+                    .app("Sign in")
+                    .key("sync-sign-in")
+                    .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+                        sign_in(s, tx);
+                    }),
+            )
     }
 
+    fn input_field(&self, field: SignInField) -> El {
+        let sync = &self.state.sync;
+        let kit = self.kit;
+        let edit = match field {
+            SignInField::Username => &sync.username,
+            SignInField::Password => &sync.password,
+        };
+        let mut input = kit::TextInput::new(edit)
+            .label(field.label())
+            .placeholder(field.placeholder())
+            .width(None)
+            .on_edit(move |s: &mut AppState| field.edit(&mut s.sync));
+        if field.secure() {
+            input = input.secure().autofill(rune::Autofill::CurrentPassword);
+        } else {
+            input = input
+                .input_mode(rune::InputMode::Email)
+                .autofill(rune::Autofill::Username);
+        }
+        components::text_field(
+            kit::Field::new()
+                .label(field.label())
+                .control(input.build(kit))
+                .build(kit),
+        )
+        .tip(field.help())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum SignInField {
+    Username,
+    Password,
+}
+
+impl SignInField {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Username => "Username",
+            Self::Password => "Password",
+        }
+    }
+
+    const fn help(self) -> &'static str {
+        match self {
+            Self::Username => "The email address for your AnkiWeb account.",
+            Self::Password => {
+                "Your AnkiWeb password. It signs you in and is not saved."
+            }
+        }
+    }
+
+    const fn placeholder(self) -> &'static str {
+        match self {
+            Self::Username => "AnkiWeb username",
+            Self::Password => "AnkiWeb password",
+        }
+    }
+
+    const fn secure(self) -> bool {
+        matches!(self, Self::Password)
+    }
+
+    const fn edit(self, sync: &mut SyncState) -> &mut TextEdit {
+        match self {
+            Self::Username => &mut sync.username,
+            Self::Password => &mut sync.password,
+        }
+    }
+}
+fn sync_status(sync: &SyncState) -> String {
     let syncing = sync
         .running
         .is_some_and(|activity| activity != SyncActivity::DownloadingMedia);
-    let status = if syncing {
-        String::from("Syncing...")
-    } else {
-        sync.last_success.map_or_else(
-            || String::from("Not synced yet"),
-            |stamp| format!("Last synced {}", relative_time(now_secs(), stamp)),
-        )
-    };
-    let last_label = row()
-        .items_center()
-        .child(text(status).font(TEXT_LABEL).color(colors.text));
-    let sync_now = widgets::button(
-        "sync-now",
-        &icons::REFRESH_CW,
-        "Sync now",
-        Tone::Primary,
-        style,
-        None,
-        None,
-        |s: &mut AppState, tx: &mut Tx| start_sync(s, false, None, tx),
-    );
-    let auto_sync =
-        kit::Switch::new(state.options.sync.auto && !sync.auto_disabled)
-            .label("Auto sync")
-            .hide_label()
-            .on_toggle_tx(|s: &mut AppState, tx: &mut Tx| {
-                app::dispatch(s, UiAction::ToggleAutoSync, tx);
-            })
-            .build(kit)
-            .cursor(Cursor::Pointer)
-            .key("sync-auto");
-
-    col()
-        .child(widgets::row_shell(compact, last_label, sync_now, colors))
-        .child(widgets::setting_row(
-            compact,
-            "Auto sync",
-            Some("Keep this collection up to date automatically."),
-            auto_sync,
-            colors,
-        ))
-}
-
-fn sign_in_body(sync: &SyncState, style: Style, kit: &kit::Kit) -> El {
-    let colors = style.colors;
-    col()
-        .gap_by(Space::BLOCK)
-        .pad_b(widgets::ROW_PADDING_Y)
-        .child(widgets::note(
-            "Sign in to keep this collection in step with AnkiWeb.",
-            colors,
-            0.0,
-        ))
-        .child(input_field(
-            "Username",
-            "The email address for your AnkiWeb account.",
-            &sync.username,
-            false,
-            kit,
-        ))
-        .child(input_field(
-            "Password",
-            "Your AnkiWeb password. It signs you in and is not saved.",
-            &sync.password,
-            true,
-            kit,
-        ))
-        .child(widgets::button(
-            "sync-sign-in",
-            &icons::LOG_IN,
-            "Sign in",
-            Tone::Primary,
-            style,
-            None,
-            None,
-            |s: &mut AppState, tx: &mut Tx| sign_in(s, tx),
-        ))
+    if syncing {
+        return String::from("Syncing...");
+    }
+    sync.last_success.map_or_else(
+        || String::from("Not synced yet"),
+        |stamp| format!("Last synced {}", relative_time(now_secs(), stamp)),
+    )
 }
 
 fn status_line(message: impl Into<String>, color: Color) -> El {
     text(message).font(TEXT_CAPTION).color(color).wrap()
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a text field is defined by its label, help, edit buffer, secrecy, and kit"
-)]
-fn input_field(
-    label: &'static str,
-    help: &'static str,
-    edit: &TextEdit,
-    secure: bool,
-    kit: &kit::Kit,
-) -> El {
-    let mut input = kit::TextInput::new(edit)
-        .label(label)
-        .placeholder(if secure {
-            "AnkiWeb password"
-        } else {
-            "AnkiWeb username"
-        })
-        .width(None)
-        .on_edit(move |s: &mut AppState| {
-            if secure {
-                &mut s.sync.password
-            } else {
-                &mut s.sync.username
-            }
-        });
-    if secure {
-        input = input.secure().autofill(rune::Autofill::CurrentPassword);
-    } else {
-        input = input
-            .input_mode(rune::InputMode::Email)
-            .autofill(rune::Autofill::Username);
-    }
-    components::text_field(
-        kit::Field::new()
-            .label(label)
-            .control(input.build(kit))
-            .build(kit),
-    )
-    .tip(help)
 }
 
 fn activity_pill(activity: SyncActivity, colors: Palette) -> El {

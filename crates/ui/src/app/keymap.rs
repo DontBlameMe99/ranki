@@ -416,7 +416,7 @@ impl Refusal {
 }
 
 pub fn capture(state: &mut State, event: &KeyEvent) -> bool {
-    let Some(listening) = state.nav.help_capture.clone() else {
+    let Some(listening) = state.nav.help.capture.clone() else {
         return false;
     };
     if listening.typed {
@@ -424,11 +424,11 @@ pub fn capture(state: &mut State, event: &KeyEvent) -> bool {
     }
     let action = listening.action;
     if matches!(event.key, Key::Escape) {
-        state.nav.help_capture = None;
+        state.nav.help.capture = None;
         return true;
     }
     if matches!(event.key, Key::Tab) {
-        state.nav.help_capture = None;
+        state.nav.help.capture = None;
         return false;
     }
     let plain = !event.mods.cmd
@@ -437,16 +437,21 @@ pub fn capture(state: &mut State, event: &KeyEvent) -> bool {
         && !event.mods.shift;
     if plain && matches!(event.key, Key::Backspace | Key::Delete) {
         set_key(state, action, "");
-        state.nav.help_capture = None;
+        state.nav.help.capture = None;
         return true;
     }
     let Some(sequence) = sequence(event) else {
         return true;
     };
     if let Some(refusal) = bind(state, action, &sequence) {
-        return refuse(state, action, false, refusal);
+        state.nav.help.capture = Some(Capture {
+            action,
+            refusal: Some(refusal),
+            typed: false,
+        });
+        return true;
     }
-    state.nav.help_capture = None;
+    state.nav.help.capture = None;
     true
 }
 
@@ -502,48 +507,31 @@ pub fn bind(state: &mut State, action: Action, text: &str) -> Option<Refusal> {
 }
 
 pub fn submit_typed(state: &mut State, action: Action) {
-    let typed = state.nav.help_draft.text.trim().to_owned();
+    let typed = state.nav.help.draft.text.trim().to_owned();
     if typed.is_empty() {
         set_key(state, action, "");
-        state.nav.help_capture = None;
+        state.nav.help.capture = None;
         return;
     }
     if let Some(refusal) = bind(state, action, &typed) {
-        state.nav.help_capture = Some(Capture {
+        state.nav.help.capture = Some(Capture {
             action,
             refusal: Some(refusal),
             typed: true,
         });
     } else {
-        state.nav.help_capture = None;
-        state.nav.help_draft = rune::TextEdit::new(String::new());
+        state.nav.help.capture = None;
+        state.nav.help.draft = rune::TextEdit::new(String::new());
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a refusal knows its action, its mode, and why it was refused"
-)]
-fn refuse(
-    state: &mut State,
-    action: Action,
-    typed: bool,
-    refusal: Refusal,
-) -> bool {
-    state.nav.help_capture = Some(Capture {
-        action,
-        refusal: Some(refusal),
-        typed,
-    });
-    true
-}
-
 pub fn listen(state: &mut State, action: Action, typed: bool) {
-    state.nav.help_draft = rune::TextEdit::new(String::new());
-    state.nav.help_capture = (state.nav.help_capture.is_none()
+    state.nav.help.draft = rune::TextEdit::new(String::new());
+    state.nav.help.capture = (state.nav.help.capture.is_none()
         || state
             .nav
-            .help_capture
+            .help
+            .capture
             .as_ref()
             .map(|listening| listening.action)
             != Some(action))
@@ -555,10 +543,6 @@ pub fn listen(state: &mut State, action: Action, typed: bool) {
 }
 
 #[must_use]
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "a key the sheet cannot name cannot be bound either"
-)]
 fn sequence(event: &KeyEvent) -> Option<String> {
     let mut parts = Vec::new();
     if event.mods.cmd || matches!(event.key, Key::Command(_)) {
@@ -567,41 +551,57 @@ fn sequence(event: &KeyEvent) -> Option<String> {
     if event.mods.alt {
         parts.push(String::from("alt"));
     }
-    let symbol = match &event.key {
-        Key::Text(text) => single_char(text)
-            .filter(|ch| !ch.is_ascii_alphanumeric() && *ch != ' '),
-        Key::Command(ch) => (!ch.is_ascii_alphanumeric()).then_some(*ch),
-        _ => None,
+    let symbol = if let Key::Text(text) = &event.key {
+        single_char(text).filter(|ch| !ch.is_ascii_alphanumeric() && *ch != ' ')
+    } else if let Key::Command(ch) = &event.key {
+        (!ch.is_ascii_alphanumeric()).then_some(*ch)
+    } else {
+        None
     };
     if event.mods.shift && symbol.is_none() {
         parts.push(String::from("shift"));
     }
-    parts.push(match &event.key {
-        Key::Text(text) => {
-            let ch = single_char(text)?;
-            if ch == ' ' {
-                String::from("space")
-            } else {
-                ch.to_string()
-            }
+    let pressed = if let Key::Text(text) = &event.key {
+        let ch = single_char(text)?;
+        if ch == ' ' {
+            String::from("space")
+        } else {
+            ch.to_string()
         }
-        Key::Command(ch) => ch.to_string(),
-        Key::Function(number) => format!("f{number}"),
-        Key::Enter => String::from("enter"),
-        Key::Escape => String::from("escape"),
-        Key::Tab => String::from("tab"),
-        Key::Backspace => String::from("backspace"),
-        Key::Delete => String::from("delete"),
-        Key::Up => String::from("up"),
-        Key::Down => String::from("down"),
-        Key::Left => String::from("left"),
-        Key::Right => String::from("right"),
-        Key::Home => String::from("home"),
-        Key::End => String::from("end"),
-        Key::PageUp => String::from("pageup"),
-        Key::PageDown => String::from("pagedown"),
-        _ => return None,
-    });
+    } else if let Key::Command(ch) = &event.key {
+        ch.to_string()
+    } else if let Key::Function(number) = &event.key {
+        format!("f{number}")
+    } else if matches!(&event.key, Key::Enter) {
+        String::from("enter")
+    } else if matches!(&event.key, Key::Escape) {
+        String::from("escape")
+    } else if matches!(&event.key, Key::Tab) {
+        String::from("tab")
+    } else if matches!(&event.key, Key::Backspace) {
+        String::from("backspace")
+    } else if matches!(&event.key, Key::Delete) {
+        String::from("delete")
+    } else if matches!(&event.key, Key::Up) {
+        String::from("up")
+    } else if matches!(&event.key, Key::Down) {
+        String::from("down")
+    } else if matches!(&event.key, Key::Left) {
+        String::from("left")
+    } else if matches!(&event.key, Key::Right) {
+        String::from("right")
+    } else if matches!(&event.key, Key::Home) {
+        String::from("home")
+    } else if matches!(&event.key, Key::End) {
+        String::from("end")
+    } else if matches!(&event.key, Key::PageUp) {
+        String::from("pageup")
+    } else if matches!(&event.key, Key::PageDown) {
+        String::from("pagedown")
+    } else {
+        return None;
+    };
+    parts.push(pressed);
     Some(parts.join("+"))
 }
 
@@ -641,7 +641,7 @@ fn parse_modifiers(parts: &[&str]) -> Option<Mods> {
             "shift" => mods.shift = true,
             "alt" | "option" => mods.alt = true,
             "cmd" | "meta" | "command" => mods.cmd = true,
-            _ => return None,
+            _key => return None,
         }
     }
     Some(mods)
@@ -813,10 +813,6 @@ pub fn is_key(sequence: &str) -> bool {
     function_key_number(&lower).is_some() || named_key(&lower).is_some()
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "only the named keys can match; every other key falls through"
-)]
 pub fn matches(sequence: &str, event: &KeyEvent) -> bool {
     let Some((wanted, key)) = split_sequence(sequence) else {
         return false;
@@ -836,10 +832,12 @@ pub fn matches(sequence: &str, event: &KeyEvent) -> bool {
         {
             return false;
         }
-        return match &event.key {
-            Key::Text(text) => single_char(text) == wanted_char,
-            Key::Command(ch) => Some(*ch) == wanted_char,
-            _ => false,
+        return if let Key::Text(text) = &event.key {
+            single_char(text) == wanted_char
+        } else if let Key::Command(ch) = &event.key {
+            Some(*ch) == wanted_char
+        } else {
+            false
         };
     }
     if event.mods.shift != wanted.shift || event.mods.alt != wanted.alt {

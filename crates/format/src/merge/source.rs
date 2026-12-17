@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
 use rusqlite::types::Value as SqlValue;
@@ -6,18 +8,17 @@ use serde_json::Value;
 use serde_json::json;
 
 use ranki_model::DeckPreset;
-use ranki_model::EffectiveDeck;
-use ranki_model::NoteModel;
 
 use crate::FormatError;
+use crate::error::Query;
+use crate::error::QueryExt as _;
 use crate::error::db_error;
 use crate::error::json_error;
-use crate::error::query_all;
 
 use super::ColMeta;
 use super::Layout;
 use super::Metadata;
-use super::SourceBlobs;
+use super::TemplateBlobMap;
 use super::has_table;
 use super::raw_stamps;
 
@@ -96,10 +97,16 @@ pub(super) fn read_metadata(
     prefix: &str,
     col: ColMeta,
 ) -> Result<Metadata, FormatError> {
-    let mut metadata = Metadata::default();
-    metadata.presets = read_presets(connection, prefix, col, &mut metadata)?;
-    metadata.decks = read_decks(connection, prefix, col, &mut metadata)?;
-    metadata.models = read_models(connection, prefix, col)?;
+    let mut reader = MetadataReader {
+        connection,
+        prefix,
+        col,
+        metadata: Metadata::default(),
+    };
+    reader.read_presets()?;
+    reader.read_decks()?;
+    reader.read_models()?;
+    let mut metadata = reader.metadata;
     metadata.model_mtimes = metadata
         .models
         .iter()
@@ -108,138 +115,214 @@ pub(super) fn read_metadata(
     Ok(metadata)
 }
 
-fn preset_entries(json: &Value) -> Result<Vec<(String, Value)>, FormatError> {
+struct MetadataReader<'a> {
+    connection: &'a Connection,
+    prefix: &'a str,
+    col: ColMeta,
+    metadata: Metadata,
+}
+
+struct PresetEntry {
+    key: String,
+    value: Value,
+}
+
+struct PresetRow {
+    id: i64,
+    name: String,
+    mtime: i64,
+    usn: i64,
+    config: Vec<u8>,
+}
+
+fn preset_entries(json: &Value) -> Result<Vec<PresetEntry>, FormatError> {
     let object = as_object(json, "deck config")?;
     if object.keys().any(|key| key.parse::<i64>().is_ok()) {
-        return Ok(object.into_iter().collect());
+        return Ok(object
+            .into_iter()
+            .map(|(key, value)| PresetEntry { key, value })
+            .collect());
     }
     if object.contains_key("id") || object.contains_key("name") {
-        return Ok(vec![(
-            object
-                .get("id")
-                .and_then(Value::as_i64)
-                .unwrap_or(1)
-                .to_string(),
-            Value::Object(object),
-        )]);
+        let key = object
+            .get("id")
+            .and_then(Value::as_i64)
+            .unwrap_or(1)
+            .to_string();
+        return Ok(vec![PresetEntry {
+            key,
+            value: Value::Object(object),
+        }]);
     }
     Ok(Vec::new())
 }
 
-fn read_presets(
-    connection: &Connection,
-    prefix: &str,
-    col: ColMeta,
-    metadata: &mut Metadata,
-) -> Result<Vec<DeckPreset>, FormatError> {
-    let mut presets = Vec::new();
-    if col.layout == Layout::Legacy {
-        let json = read_json_column(connection, prefix, "dconf")?;
-        for (key, value) in preset_entries(&json)? {
-            let id = entry_id(&key, &value, "deck config")?;
-            let mut preset = ranki_storage::preset_from_json(id, &value);
-            if let Some(hex) =
-                value.get("_rankiRawConfig").and_then(Value::as_str)
-                && let Some(bytes) = ranki_model::decode_hex(hex)
-            {
-                preset.raw = bytes;
-            }
-            presets.push(preset);
-        }
-    } else if has_table(connection, prefix, "deck_config")? {
-        let sql = format!(
-            "SELECT id, name, mtime_secs, usn, config FROM {prefix}.deck_config ORDER BY id"
-        );
-        let rows = query_all(
-            connection,
-            &sql,
-            "cannot read package deck presets",
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, i64>(3)?,
-                    row.get::<_, Vec<u8>>(4)?,
-                ))
-            },
-        )?;
-        for (id, name, mtime, usn, config) in rows {
-            let _ = metadata.preset_blobs.insert(id, config.clone());
-            let mut preset = ranki_storage::preset_from_proto(
-                id,
-                name,
-                mtime,
-                i32::try_from(usn)
-                    .map_err(|_| FormatError::new("preset usn out of range"))?,
-                &config,
-            );
-            if !preset.raw.is_empty() {
-                let mut entry = ranki_storage::preset_to_json(&preset);
-                if let Some(object) = entry.as_object_mut() {
-                    let _ = object.insert(
-                        "_rankiRawConfig".to_owned(),
-                        json!(ranki_model::encode_hex(&preset.raw)),
-                    );
-                    preset.raw_json = serde_json::to_string(&entry).ok();
-                }
-            }
-            presets.push(preset);
-        }
-    }
-    presets.sort_unstable_by_key(|preset| preset.id);
-    Ok(presets)
+fn apply_legacy_raw_config(preset: &mut DeckPreset, value: &Value) {
+    let Some(hex) = value.get("_rankiRawConfig").and_then(Value::as_str) else {
+        return;
+    };
+    let Some(bytes) = ranki_model::decode_hex(hex) else {
+        return;
+    };
+    preset.raw = bytes;
 }
 
-fn read_decks(
-    connection: &Connection,
-    prefix: &str,
-    col: ColMeta,
-    metadata: &mut Metadata,
-) -> Result<Vec<EffectiveDeck>, FormatError> {
-    let mut decks = Vec::new();
-    if col.layout == Layout::Legacy {
-        let json = read_json_column(connection, prefix, "decks")?;
+fn decode_proto_preset(row: PresetRow) -> Result<DeckPreset, FormatError> {
+    let PresetRow {
+        id,
+        name,
+        mtime,
+        usn: raw_usn,
+        config,
+    } = row;
+    let usn = i32::try_from(raw_usn)
+        .map_err(|_| FormatError::new("preset usn out of range"))?;
+    let mut preset =
+        ranki_storage::preset_from_proto(ranki_storage::StoredPreset {
+            id,
+            name,
+            mtime_secs: mtime,
+            usn,
+            bytes: &config,
+        });
+    enrich_proto_raw_json(&mut preset);
+    Ok(preset)
+}
+
+fn enrich_proto_raw_json(preset: &mut DeckPreset) {
+    if preset.raw.is_empty() {
+        return;
+    }
+    let mut entry = ranki_storage::preset_to_json(preset);
+    let Some(object) = entry.as_object_mut() else {
+        return;
+    };
+    let _ = object.insert(
+        "_rankiRawConfig".to_owned(),
+        json!(ranki_model::encode_hex(&preset.raw)),
+    );
+    preset.raw_json = serde_json::to_string(&entry).ok();
+}
+
+impl MetadataReader<'_> {
+    fn read_presets(&mut self) -> Result<(), FormatError> {
+        if self.col.layout == Layout::Legacy {
+            self.read_legacy_presets()?;
+        } else if has_table(self.connection, self.prefix, "deck_config")? {
+            self.read_proto_presets()?;
+        }
+        self.metadata
+            .presets
+            .sort_unstable_by_key(|preset| preset.id);
+        Ok(())
+    }
+
+    fn read_legacy_presets(&mut self) -> Result<(), FormatError> {
+        let json = read_json_column(self.connection, self.prefix, "dconf")?;
+        for entry in preset_entries(&json)? {
+            let id = entry_id(&entry.key, &entry.value, "deck config")?;
+            let mut preset = ranki_storage::preset_from_json(id, &entry.value);
+            apply_legacy_raw_config(&mut preset, &entry.value);
+            self.metadata.presets.push(preset);
+        }
+        Ok(())
+    }
+
+    fn read_proto_presets(&mut self) -> Result<(), FormatError> {
+        let sql = format!(
+            "SELECT id, name, mtime_secs, usn, config FROM {}.deck_config ORDER BY id",
+            self.prefix
+        );
+        let rows = self.connection.query_all(
+            Query::new(&sql, "cannot read package deck presets"),
+            |row| {
+                Ok(PresetRow {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    mtime: row.get(2)?,
+                    usn: row.get(3)?,
+                    config: row.get(4)?,
+                })
+            },
+        )?;
+        for row in rows {
+            let _ = self
+                .metadata
+                .preset_blobs
+                .insert(row.id, row.config.clone());
+            let preset = decode_proto_preset(row)?;
+            self.metadata.presets.push(preset);
+        }
+        Ok(())
+    }
+
+    fn read_decks(&mut self) -> Result<(), FormatError> {
+        if self.col.layout == Layout::Legacy {
+            self.read_legacy_decks()?;
+        } else if has_table(self.connection, self.prefix, "decks")? {
+            self.read_proto_decks()?;
+        }
+        self.metadata.decks.sort_unstable_by_key(|deck| deck.id);
+        Ok(())
+    }
+
+    fn read_legacy_decks(&mut self) -> Result<(), FormatError> {
+        let json = read_json_column(self.connection, self.prefix, "decks")?;
         for (key, value) in as_object(&json, "decks")? {
             let id = entry_id(&key, &value, "deck")?;
             let deck = ranki_storage::deck_from_json(id, &value);
             let (_, kind) = ranki_storage::deck_to_proto(&deck);
-            let _ = metadata.kind_blobs.insert(id, kind);
-            decks.push(deck);
+            let _ = self.metadata.kind_blobs.insert(id, kind);
+            self.metadata.decks.push(deck);
         }
-    } else if has_table(connection, prefix, "decks")? {
+        Ok(())
+    }
+
+    fn read_proto_decks(&mut self) -> Result<(), FormatError> {
         let sql = format!(
-            "SELECT id, name, common, kind FROM {prefix}.decks ORDER BY id"
+            "SELECT id, name, common, kind FROM {}.decks ORDER BY id",
+            self.prefix
         );
-        let rows =
-            query_all(connection, &sql, "cannot read package decks", |row| {
+        let rows = self.connection.query_all(
+            Query::new(&sql, "cannot read package decks"),
+            |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, Vec<u8>>(2)?,
                     row.get::<_, Vec<u8>>(3)?,
                 ))
-            })?;
+            },
+        )?;
         for (id, name, common, kind) in rows {
-            let _ = metadata.kind_blobs.insert(id, kind.clone());
-            let _ = metadata.common_blobs.insert(id, common.clone());
-            decks.push(ranki_storage::deck_from_proto(
-                id, &name, &common, &kind,
-            ));
+            let _ = self.metadata.kind_blobs.insert(id, kind.clone());
+            let _ = self.metadata.common_blobs.insert(id, common.clone());
+            let deck =
+                ranki_storage::deck_from_proto(ranki_storage::StoredDeck {
+                    id,
+                    name: &name,
+                    common: &common,
+                    kind: &kind,
+                });
+            self.metadata.decks.push(deck);
         }
+        Ok(())
     }
-    decks.sort_unstable_by_key(|deck| deck.id);
-    Ok(decks)
-}
 
-fn read_models(
-    connection: &Connection,
-    prefix: &str,
-    col: ColMeta,
-) -> Result<Vec<NoteModel>, FormatError> {
-    if col.layout == Layout::Legacy {
-        let sql = format!("SELECT models FROM {prefix}.col WHERE id = 1");
-        let stored: Option<SqlValue> = connection
+    fn read_models(&mut self) -> Result<(), FormatError> {
+        if self.col.layout == Layout::Legacy {
+            self.read_legacy_models()?;
+        } else if has_table(self.connection, self.prefix, "notetypes")? {
+            self.read_table_models()?;
+        }
+        Ok(())
+    }
+
+    fn read_legacy_models(&mut self) -> Result<(), FormatError> {
+        let sql =
+            format!("SELECT models FROM {}.col WHERE id = 1", self.prefix);
+        let stored: Option<SqlValue> = self
+            .connection
             .query_row(&sql, [], |row| row.get(0))
             .optional()
             .map_err(db_error("cannot read package note types"))?
@@ -251,33 +334,40 @@ fn read_models(
             }
             _ => String::new(),
         };
-        ranki_storage::models_from_json(&json).map_err(|error| {
-            FormatError::with_source("cannot decode note types", error)
-        })
-    } else if has_table(connection, prefix, "notetypes")? {
-        ranki_storage::models_from_tables_with_prefix(connection, prefix)
-            .map_err(|error| {
+        self.metadata.models =
+            ranki_storage::models_from_json(&json).map_err(|error| {
                 FormatError::with_source("cannot decode note types", error)
-            })
-    } else {
-        Ok(Vec::new())
+            })?;
+        Ok(())
+    }
+
+    fn read_table_models(&mut self) -> Result<(), FormatError> {
+        self.metadata.models = ranki_storage::models_from_tables_with_prefix(
+            self.connection,
+            self.prefix,
+        )
+        .map_err(|error| {
+            FormatError::with_source("cannot decode note types", error)
+        })?;
+        Ok(())
     }
 }
 
 pub(super) fn read_source_blobs(
     connection: &Connection,
     layout: Layout,
-) -> Result<SourceBlobs, FormatError> {
-    let mut blobs = SourceBlobs::default();
+) -> Result<TemplateBlobMap, FormatError> {
+    let mut blobs = BTreeMap::new();
     if layout != Layout::Normalized
         || !has_table(connection, "incoming", "templates")?
     {
         return Ok(blobs);
     }
-    let rows = query_all(
-        connection,
-        "SELECT ntid, ord, config FROM incoming.templates ORDER BY ntid, ord",
-        "cannot read package templates",
+    let rows = connection.query_all(
+        Query::new(
+            "SELECT ntid, ord, config FROM incoming.templates ORDER BY ntid, ord",
+            "cannot read package templates",
+        ),
         |row| {
             Ok((
                 row.get::<_, i64>(0)?,
@@ -287,7 +377,7 @@ pub(super) fn read_source_blobs(
         },
     )?;
     for (ntid, ord, config) in rows {
-        let _ = blobs.template_blobs.insert((ntid, ord), config);
+        let _ = blobs.insert((ntid, ord), config);
     }
     Ok(blobs)
 }

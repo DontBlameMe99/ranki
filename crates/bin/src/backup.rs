@@ -1,5 +1,6 @@
+use ranki_format::CollectionFiles;
 use ranki_format::backup::BackupRun;
-use ranki_format::backup::backup;
+use ranki_format::backup::BackupStore;
 use ranki_format::backup::data_dir;
 
 use crate::config;
@@ -11,13 +12,13 @@ pub fn at_launch(
     if !config.backup.enabled {
         return Ok(BackupRun::Skipped);
     }
-    backup(
-        &paths.collection,
-        &paths.media_dir,
+    let source = CollectionFiles::new(&paths.collection, &paths.media_dir);
+    BackupStore::new(
         data_dir(&paths.collection),
         config.backup.keep,
         config.backup.include_media,
     )
+    .run(&source)
     .map_err(|error| error.to_string())
 }
 
