@@ -544,7 +544,10 @@ impl McpSession {
             "method": "tools/call",
             "params": {"name": "list_decks", "arguments": {}}
         }))?;
-        let text = response.get("result").map_or_default(Value::to_string);
+        let text = response
+            .get("result")
+            .map(Value::to_string)
+            .unwrap_or_default();
         if !text.contains("Default") {
             return Err(message("MCP list_decks returned no decks"));
         }
