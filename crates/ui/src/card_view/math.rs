@@ -1,7 +1,7 @@
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque, hash_map::Entry},
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use latex_rust::{
@@ -10,7 +10,7 @@ use latex_rust::{
 };
 use ranki_math::NEW_COMPUTER_MODERN_MATH_OTF;
 use rune::text::primary_extents;
-use rune::{Color as RuneColor, El, ImageCache, TextStyle, text};
+use rune::{Color as RuneColor, El, ImageCache, InlineImage, TextStyle, text};
 
 use super::content::MathKind;
 use crate::theme::Pad;
@@ -29,12 +29,30 @@ struct MathKey {
     display: bool,
 }
 
+type TintMap = HashMap<[u32; 4], Arc<[u8]>>;
+
+#[derive(Clone, Debug, Default)]
+struct TintCache(Arc<Mutex<TintMap>>);
+
+impl TintCache {
+    fn get(&self, key: &[u32; 4]) -> Option<Arc<[u8]>> {
+        self.0.lock().ok()?.get(key).cloned()
+    }
+
+    fn insert(&self, key: [u32; 4], svg: Arc<[u8]>) {
+        if let Ok(mut tints) = self.0.lock() {
+            tints.insert(key, svg);
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct CachedMath {
     svg: Arc<[u8]>,
     width: f32,
     height: f32,
     baseline: f32,
+    tints: TintCache,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -147,6 +165,7 @@ pub(super) fn prepare(source: &str, kind: MathKind) -> Option<CachedMath> {
         width: dim_value(&rendered.width_pt),
         height: dim_value(&rendered.height_pt),
         baseline: dim_value(&rendered.baseline_pt),
+        tints: TintCache::default(),
     };
 
     CACHE.with(|cell| {
@@ -232,7 +251,7 @@ impl<'a> MathView<'a> {
 
     fn image_element(&self, cached: &CachedMath) -> Option<El> {
         let images = self.images?;
-        let (width, height, offset) =
+        let (width, height, baseline) =
             fitted_box(cached, self.style, self.max_width);
         let pixels = images
             .load_scaled(Arc::clone(&cached.svg), width.max(height), self.scale)
@@ -241,9 +260,30 @@ impl<'a> MathView<'a> {
         Some(
             rune::el()
                 .size(width, height)
-                .margin_t(Space::nearest(offset))
+                .margin_t(Space::nearest(text_baseline(self.style) - baseline))
                 .pixels_fit(&pixels, rune::SurfaceFit::Fit)
                 .pixels_tint(self.color),
+        )
+    }
+
+    pub(super) fn inline_image(self) -> Option<InlineImage> {
+        let images = self.images?;
+        let cached = cached_math(self.prepared, self.source, self.kind)?;
+        let (width, height, baseline) =
+            fitted_box(&cached, self.style, self.max_width);
+        let svg = tinted_svg(&cached, self.color);
+        let pixels = images
+            .load_scaled(svg, width.max(height), self.scale)
+            .pixels()
+            .clone();
+        Some(
+            InlineImage::new(
+                pixels,
+                width,
+                baseline,
+                (height - baseline).max(0.0),
+            )
+            .label(self.source),
         )
     }
 
@@ -274,6 +314,24 @@ fn cached_global(key: &MathKey) -> Option<CachedMath> {
     CACHE.with(|cache| cache.borrow().items.get(key).cloned())
 }
 
+fn tinted_svg(cached: &CachedMath, color: RuneColor) -> Arc<[u8]> {
+    let key = [
+        color.r.to_bits(),
+        color.g.to_bits(),
+        color.b.to_bits(),
+        color.a.to_bits(),
+    ];
+    if let Some(svg) = cached.tints.get(&key) {
+        return svg;
+    }
+    let hex = color.hex();
+    let color = hex.get(..7).unwrap_or(&hex);
+    let source = String::from_utf8_lossy(&cached.svg);
+    let svg: Arc<[u8]> = source.replace("#ffffff", color).into_bytes().into();
+    cached.tints.insert(key, Arc::clone(&svg));
+    svg
+}
+
 fn text_baseline(style: TextStyle) -> f32 {
     let (ascent, descent) = primary_extents(style).unwrap_or((0.8, 0.2));
     let ascent_px = (ascent * style.size).round();
@@ -296,9 +354,37 @@ fn fitted_box(
         };
     let height = cached.height * scale;
     let baseline = cached.baseline * scale;
-    (
-        cached.width * scale,
-        height,
-        text_baseline(style) - baseline,
-    )
+    (cached.width * scale, height, baseline)
+}
+#[cfg(test)]
+mod tests {
+    use rune::Color as RuneColor;
+
+    use super::{CachedMath, TintCache, tinted_svg};
+
+    #[test]
+    fn an_inline_math_raster_uses_the_text_color() {
+        let cached = CachedMath {
+            svg: r##"<g fill="#ffffff" stroke="#ffffff"></g>"##
+                .as_bytes()
+                .into(),
+            width: 1.0,
+            height: 1.0,
+            baseline: 1.0,
+            tints: TintCache::default(),
+        };
+        let svg = tinted_svg(
+            &cached,
+            RuneColor {
+                r: 1.0,
+                g: 0.0,
+                b: 0.0,
+                a: 1.0,
+            },
+        );
+        let text = String::from_utf8_lossy(&svg);
+        assert!(text.contains(r##"fill="#ff0000""##), "{text}");
+        assert!(text.contains(r##"stroke="#ff0000""##), "{text}");
+        assert!(!text.contains("#ffffff"), "{text}");
+    }
 }

@@ -1,3 +1,8 @@
+use std::{
+    sync::{Arc, mpsc},
+    time::Duration,
+};
+
 use super::{
     Fixture, Rt, STEP, by_key, no_save, press, seed, start_review, text,
     typing_seed,
@@ -6,9 +11,10 @@ use crate::{
     app::{Action, View},
     browse::Queue,
     review::{self, Phase},
+    theme,
 };
 use ranki_model::{CardQueue, Id, Rating};
-use rune::{Key, Mods};
+use rune::{Key, Mods, render::KIND_IMAGE};
 
 #[test]
 #[expect(
@@ -485,5 +491,108 @@ fn a_typing_card_takes_an_answer_and_compares_it_on_reveal()
 
     press(&mut f.rt, Key::Text("3".into()), Mods::default());
     assert_eq!(f.rt.state.review.answered, 1, "grading stays manual");
+    Ok(())
+}
+
+#[test]
+fn a_math_question_fits_without_scrolling() -> Result<(), String> {
+    let front = r"Let A and B be two finite sets, and let \(f \subseteq A \times B\) be a left-total relation. What is \(f\)?";
+    let back = "A function from A to B";
+    for viewport in [(1280.0, 800.0), (390.0, 844.0)] {
+        let mut f = super::question_seed(front, back)?;
+        let state = f.rt.state;
+        f.rt = super::runtime_at(state, viewport);
+        let decoded = install_image_cache(&mut f.rt);
+        start_review(&mut f);
+        settle_images(&mut f.rt, &decoded, 2)?;
+        assert_stage_fits(&f.rt, viewport, false);
+        press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+        assert_stage_fits(&f.rt, viewport, true);
+    }
+    Ok(())
+}
+
+fn install_image_cache(rt: &mut Rt) -> mpsc::Receiver<()> {
+    let (tx, rx) = mpsc::channel();
+    let waker: rune::Waker = Arc::new(move || {
+        let _ = tx.send(());
+    });
+    rt.update(|state, _| {
+        state.images = Some(rune::ImageCache::new(waker));
+    });
+    rx
+}
+
+fn settle_images(
+    rt: &mut Rt,
+    decoded: &mpsc::Receiver<()>,
+    expected: usize,
+) -> Result<(), String> {
+    for _ in 0..80 {
+        let drawn = rt
+            .instances
+            .iter()
+            .filter(|instance| instance.params[1] == KIND_IMAGE)
+            .count();
+        if drawn >= expected {
+            return Ok(());
+        }
+        let _ = decoded.recv_timeout(Duration::from_millis(50));
+        rt.frame(STEP);
+    }
+    Err(format!(
+        "waited for {expected} decoded inline math images, saw {}",
+        rt.instances
+            .iter()
+            .filter(|instance| instance.params[1] == KIND_IMAGE)
+            .count()
+    ))
+}
+
+fn assert_stage_fits(rt: &Rt, viewport: (f32, f32), revealed: bool) {
+    let stage = by_key(rt, "review-stage-scroll").rect;
+    let content = by_key(rt, "review-stage-content").rect;
+    assert!(
+        content[3] <= stage[3] + 0.01,
+        "a {viewport:?} stage scrolls {}pt with revealed {revealed}",
+        content[3] - stage[3]
+    );
+}
+#[test]
+fn a_tall_answer_reveals_from_its_start() -> Result<(), String> {
+    let answer = "long word ".repeat(200);
+    let mut f = super::question_seed("front", &answer)?;
+    start_review(&mut f);
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    let stage = by_key(&f.rt, "review-stage-scroll").rect;
+    let revealed = by_key(&f.rt, "review-answer").rect;
+    let margin = theme::Space::BLOCK.px();
+    assert!(
+        (revealed[1] - (stage[1] + margin)).abs() <= 1.0,
+        "a tall answer starts {margin}pt below the stage top: answer top {}, stage top {}",
+        revealed[1],
+        stage[1]
+    );
+    Ok(())
+}
+#[test]
+fn a_media_question_fits_without_scrolling() -> Result<(), String> {
+    let front = "<video src=\"clip.mp4\"></video><audio src=\"tone.mp3\"></audio>The subjunctive mood survives in subordinate clauses.";
+    for viewport in [(1280.0, 800.0), (390.0, 844.0)] {
+        let mut f = super::question_seed(front, "answer")?;
+        let state = f.rt.state;
+        f.rt = super::runtime_at(state, viewport);
+        start_review(&mut f);
+        assert_stage_fits(&f.rt, viewport, false);
+        for key in ["video-clip.mp4", "sound-tone.mp3"] {
+            let row = by_key(&f.rt, key).rect;
+            assert!(
+                row[3] >= 56.0 && row[2] >= 160.0,
+                "{viewport:?} {key} draws at {}x{}, large enough to read and press",
+                row[2],
+                row[3]
+            );
+        }
+    }
     Ok(())
 }

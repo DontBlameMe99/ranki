@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use crate::components::Tip;
 use crate::theme::{
     Bordered, PAGE_X, Pad, Palette, Rounding, STAGE_PADDING, Space, stage_width,
@@ -255,92 +257,12 @@ impl<'a> BodyView<'a> {
     }
 
     fn styled_line(&self, spans: &[SpanStyle<'_>]) -> El {
-        if !spans.iter().any(has_math_source) {
-            return self.plain_line(spans);
-        }
-        self.math_line(spans)
-    }
-
-    fn plain_line(&self, spans: &[SpanStyle<'_>]) -> El {
         let rich = RichContent::from_spans(spans);
         if rich.is_empty() {
             return row().w_full();
         }
-        rich.aligned(self, RichWidth::Full)
+        rich.aligned(self)
     }
-
-    fn math_line(&self, spans: &[SpanStyle<'_>]) -> El {
-        let mut builder = StyledLine::new(self, aligned_row(self.align));
-        for span in spans {
-            builder = builder.push(span);
-        }
-        builder.finish()
-    }
-}
-
-fn aligned_row(align: Align) -> El {
-    let line = row().w_full().flex_wrap().gap_by(Space::NONE).items_start();
-    match align {
-        Align::Start => line.justify_start(),
-        Align::End => line.justify_end(),
-        Align::Center => line.justify_center(),
-    }
-}
-
-struct StyledLine<'v, 'a> {
-    view: &'v BodyView<'a>,
-    line: El,
-    rich: RichContent,
-}
-
-impl<'v, 'a> StyledLine<'v, 'a> {
-    const fn new(view: &'v BodyView<'a>, line: El) -> Self {
-        Self {
-            view,
-            line,
-            rich: RichContent::new(),
-        }
-    }
-
-    fn push(mut self, span: &SpanStyle<'_>) -> Self {
-        if has_math_source(span) {
-            self = self.flush();
-            self.line = self.line.child(math_element(self.view, span));
-            return self;
-        }
-        self.rich.push(span);
-        self
-    }
-
-    fn flush(mut self) -> Self {
-        if self.rich.is_empty() {
-            return self;
-        }
-        self.line = self
-            .line
-            .child(self.rich.aligned(self.view, RichWidth::Shrink));
-        self.rich.clear();
-        self
-    }
-
-    fn finish(mut self) -> El {
-        self = self.flush();
-        self.line
-    }
-}
-
-fn math_element(view: &BodyView<'_>, span: &SpanStyle<'_>) -> El {
-    math::MathView::new(
-        view.state.images.as_ref(),
-        &view.rendered.math,
-        span.source,
-    )
-    .kind(span.kind)
-    .color(span.color)
-    .font(view.style)
-    .width(view.width)
-    .scale(view.state.scale)
-    .build()
 }
 
 const fn has_math_source(span: &SpanStyle<'_>) -> bool {
@@ -858,11 +780,19 @@ struct Strike {
     color: Option<Color>,
 }
 
+struct MathPlacement {
+    range: Range<usize>,
+    source: String,
+    kind: MathKind,
+    color: Color,
+}
+
 struct RichContent {
     content: String,
     ranges: Vec<Span>,
     links: Vec<Link>,
     strikes: Vec<Strike>,
+    math: Vec<MathPlacement>,
 }
 
 impl RichContent {
@@ -872,6 +802,7 @@ impl RichContent {
             ranges: Vec::new(),
             links: Vec::new(),
             strikes: Vec::new(),
+            math: Vec::new(),
         }
     }
 
@@ -892,11 +823,16 @@ impl RichContent {
         self.ranges.clear();
         self.links.clear();
         self.strikes.clear();
+        self.math.clear();
     }
 
     fn push(&mut self, span: &SpanStyle<'_>) {
         let start = self.content.len();
-        self.content.push_str(span.text);
+        if span.text.is_empty() && has_math_source(span) {
+            self.content.push_str(span.source);
+        } else {
+            self.content.push_str(span.text);
+        }
         let end = self.content.len();
         if start == end {
             return;
@@ -932,9 +868,17 @@ impl RichContent {
             self.links.push(Link::new(start..end, href).href(href));
         }
         self.ranges.push(range);
+        if has_math_source(span) {
+            self.math.push(MathPlacement {
+                range: start..end,
+                source: span.source.to_owned(),
+                kind: span.kind,
+                color: span.color,
+            });
+        }
     }
 
-    fn aligned(&self, ctx: &impl TextRender, width: RichWidth) -> El {
+    fn aligned(&self, ctx: &BodyView<'_>) -> El {
         let base = rich(self.content.clone(), self.ranges.clone())
             .strikes(
                 self.strikes
@@ -944,12 +888,26 @@ impl RichContent {
             .font(ctx.style())
             .color(ctx.base())
             .wrap_anywhere()
-            .align(ctx.align());
-        let sized = match width {
-            RichWidth::Full => base.w_full(),
-            RichWidth::Shrink => base.shrink(),
-        };
-        linked(sized, &self.links, ctx.colors())
+            .align(ctx.align())
+            .w_full();
+        let line = linked(base, &self.links, ctx.colors());
+        self.math.iter().fold(line, |el, placed| {
+            let inline = math::MathView::new(
+                ctx.state.images.as_ref(),
+                &ctx.rendered.math,
+                &placed.source,
+            )
+            .kind(placed.kind)
+            .color(placed.color)
+            .font(ctx.style())
+            .width(ctx.width)
+            .scale(ctx.state.scale)
+            .inline_image();
+            match inline {
+                Some(pixels) => el.inline_image(placed.range.clone(), pixels),
+                None => el,
+            }
+        })
     }
 
     fn field_element(&self, ctx: &impl TextRender, width: RichWidth) -> El {
