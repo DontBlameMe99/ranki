@@ -48,6 +48,12 @@ pub static PLAY: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 4 13 8-13 8V4z"/></g>"#,
 };
 
+pub static PLAY_FILLED: Icon = Icon {
+    name: "icon-play-filled",
+    view: 24.0,
+    body: r#"<g fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"><path d="M7 5.5 19 12 7 18.5z"/></g>"#,
+};
+
 pub static CHECK: Icon = Icon {
     name: "icon-check",
     view: 24.0,

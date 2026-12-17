@@ -12,9 +12,11 @@ use crate::components;
 use crate::icons;
 use crate::theme::Pad;
 use crate::theme::Space;
-use crate::theme::{Bordered, Palette, Rounding};
+use crate::theme::{self, Bordered, Palette, Rounding};
 
 type SizeMap = HashMap<PathBuf, (u32, u32)>;
+
+pub(super) const ROW_HEIGHT: f32 = 56.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MediaRef {
@@ -132,27 +134,50 @@ impl<'a> MediaView<'a> {
             format!("{}: {name}.", kind.unavailable())
         };
         let on_press = path.as_deref().map(|resolved| self.press(resolved));
+        let width = self.max_width.clamp(0.0, 360.0);
         let mut row_el = row()
             .items_center()
-            .min_h(44.0)
-            .gap_by(Space::GROUP)
-            .pad_x(Space::RELATED)
-            .pad_y(Space::INLINE)
-            .rounded(Rounding::Pill)
-            .fill(self.colors.surface0)
+            .w(width)
+            .min_h(ROW_HEIGHT)
+            .gap_by(Space::RELATED)
+            .pad_x(Space::BLOCK)
+            .pad_y(Space::GROUP)
+            .rounded(Rounding::Control)
+            .fill(self.colors.surface1)
             .cursor(Cursor::Pointer)
             .help(help)
             .key(format!("{}-{name}", kind.prefix()))
-            .child(components::icon(&icons::PLAY, 14.0, self.colors.mauve))
             .child(
-                text(kind.label().to_owned())
-                    .font(TextStyle::new(12.0, 400.0))
-                    .color(self.colors.subtext),
+                row()
+                    .size(40.0, 40.0)
+                    .items_center()
+                    .justify_center()
+                    .rounded(Rounding::Pill)
+                    .fill(theme::alpha(self.colors.mauve, 0.16))
+                    .child(components::icon(
+                        &icons::PLAY_FILLED,
+                        18.0,
+                        self.colors.mauve,
+                    )),
             )
             .child(
-                text(name.to_owned())
-                    .font(TextStyle::new(12.0, 400.0))
-                    .color(self.colors.mauve),
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .items_start()
+                    .gap_by(Space::NONE)
+                    .child(
+                        text(name.to_owned())
+                            .font(TextStyle::new(15.0, 600.0))
+                            .color(self.colors.text)
+                            .truncate()
+                            .help_when_truncated(name),
+                    )
+                    .child(
+                        text(kind.label().to_owned())
+                            .font(TextStyle::new(12.0, 500.0))
+                            .color(self.colors.subtext),
+                    ),
             );
         if let Some(handler) = on_press {
             row_el = row_el.on_press_tx(handler);
@@ -178,8 +203,8 @@ enum MediaRow {
 impl MediaRow {
     const fn label(self) -> &'static str {
         match self {
-            Self::Sound => "[sound]",
-            Self::Video => "[video]",
+            Self::Sound => "Sound",
+            Self::Video => "Video",
         }
     }
 

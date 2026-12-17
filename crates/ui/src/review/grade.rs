@@ -3,6 +3,8 @@ use std::slice;
 use ranki_model::{Card, Id, Rating, ReviewDecision, Store, StoreError};
 use rune::Tx;
 
+use crate::theme::Space;
+
 use crate::app::{SetAside, State as AppState, ToastKind, View, now_secs};
 use crate::browse::{AfterWrite, FailedGrade, Outcome, UndoBack, queue_write};
 
@@ -32,7 +34,7 @@ pub fn reveal(state: &mut AppState, tx: &mut Tx) {
                 autoplay(state, answer, card.deck_id);
             }
             state.review.last_tick = Some(state.clock);
-            tx.scroll_into_view("review-answer");
+            scroll_to_answer(state, tx);
         }
         Phase::Answer => grade(state, Rating::Good, tx),
     }
@@ -55,9 +57,17 @@ pub fn toggle_reveal(state: &mut AppState, tx: &mut Tx) {
         {
             autoplay(state, answer, card.deck_id);
         }
-        tx.scroll_into_view("review-answer");
+        scroll_to_answer(state, tx);
     }
     state.review.last_tick = Some(state.clock);
+}
+
+fn scroll_to_answer(state: &AppState, tx: &mut Tx) {
+    if super::view::answer_taller_than_stage(state) {
+        tx.scroll_key_to("review-answer", Space::BLOCK.px());
+    } else {
+        tx.scroll_into_view("review-answer");
+    }
 }
 
 pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {

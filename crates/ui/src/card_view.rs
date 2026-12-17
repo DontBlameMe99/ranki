@@ -15,7 +15,9 @@ mod fixtures;
 
 pub use content::Side;
 pub use media::{MediaKind, MediaView, media_path, media_refs, picture_size};
-pub use metrics::{MIN_STAGE_TEXT_SIZE, StageSizing};
+pub use metrics::{
+    MIN_READABLE_STAGE_TEXT_SIZE, MIN_STAGE_TEXT_SIZE, StageSizing,
+};
 pub use occlusion::OcclusionView;
 pub use render::{Cache, CardView, Rendered};
 pub use view::{BodyView, FieldView, StageView, TypingComparison, typing_box};

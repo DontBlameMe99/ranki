@@ -18,6 +18,15 @@ mod summary;
 
 pub(super) const NARROW_REVIEW_WIDTH: f32 = 400.0;
 pub(super) const CARD_TEXT_SCALE: f32 = 0.96;
+
+fn stage_text_size(size: f32) -> f32 {
+    let floor = if size >= card_view::MIN_READABLE_STAGE_TEXT_SIZE {
+        card_view::MIN_READABLE_STAGE_TEXT_SIZE
+    } else {
+        card_view::MIN_STAGE_TEXT_SIZE
+    };
+    (size * CARD_TEXT_SCALE).max(floor)
+}
 pub(super) const COMPACT_RATING_CELL_HEIGHT: f32 = theme::BUTTON_HEIGHT;
 
 pub(super) fn compact_review(width: f32) -> bool {
@@ -60,6 +69,19 @@ fn fitted_stage_height(viewport_height: f32, width: f32) -> f32 {
         - rating_control_height(width)
         - reserve)
         .clamp(0.0, theme::STAGE_HEIGHT)
+}
+
+pub(super) fn answer_taller_than_stage(state: &AppState) -> bool {
+    let stage_height = fitted_stage_height(state.height, state.width);
+    let card_width = theme::stage_width(state.width);
+    card_view::StageSizing::new(
+        state.review.question.as_ref(),
+        state.review.answer.as_ref(),
+        stage_height,
+    )
+    .width(card_width)
+    .answer_visible(true)
+    .answer_taller_than_stage()
 }
 
 fn reading_label(state: &AppState) -> Option<String> {
@@ -334,8 +356,7 @@ impl<'a> ReviewScreen<'a> {
             state: self.state,
             card_id: metrics.card_id,
             rendered,
-            size: (metrics.question_size * CARD_TEXT_SCALE)
-                .max(card_view::MIN_STAGE_TEXT_SIZE),
+            size: stage_text_size(metrics.question_size),
             stage_height: self.stage_height,
             reveal: metrics.mode.is_answer(),
             id: "review-question-body",
@@ -356,8 +377,7 @@ impl<'a> ReviewScreen<'a> {
             state: self.state,
             card_id: metrics.card_id,
             rendered,
-            size: (metrics.answer_size.unwrap_or(32.0) * CARD_TEXT_SCALE)
-                .max(card_view::MIN_STAGE_TEXT_SIZE),
+            size: stage_text_size(metrics.answer_size.unwrap_or(32.0)),
             stage_height: self.stage_height,
             reveal: true,
             id: "review-answer-body",
@@ -416,7 +436,13 @@ impl<'a> ReviewScreen<'a> {
             .gap_by(Space::SECTION)
             .child(separator(self.colors))
             .child(answer);
-        Some(answer_group.w_full().items_center().child(answer_body))
+        Some(
+            answer_group
+                .w_full()
+                .items_center()
+                .pad_b(Space::BLOCK)
+                .child(answer_body),
+        )
     }
 
     fn stage_panel(&self, metrics: &StageMetrics, content: El) -> El {
@@ -429,6 +455,8 @@ impl<'a> ReviewScreen<'a> {
             .grow(1.0)
             .min_h(0.0)
             .scroll(ScrollSpec::default())
+            .scroll_margin(Space::BLOCK.px())
+            .scroll_edge_fade(Space::BLOCK.px())
             .child(content);
         let scroll = rune_kit::scroll_bar(
             &kit,
@@ -459,5 +487,19 @@ impl<'a> ReviewScreen<'a> {
 impl State {
     pub fn view(state: &AppState, cx: &Cx<AppState>) -> El {
         ReviewScreen::new(state, cx).render()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CARD_TEXT_SCALE, stage_text_size};
+    use crate::card_view::{MIN_READABLE_STAGE_TEXT_SIZE, MIN_STAGE_TEXT_SIZE};
+
+    #[test]
+    fn readable_floor_applies_after_card_text_scale() {
+        let floor = MIN_READABLE_STAGE_TEXT_SIZE;
+        assert_eq!(stage_text_size(floor), floor);
+        assert_eq!(stage_text_size(MIN_STAGE_TEXT_SIZE), MIN_STAGE_TEXT_SIZE);
+        assert!((stage_text_size(40.0) - 40.0 * CARD_TEXT_SCALE).abs() < 0.001);
     }
 }
