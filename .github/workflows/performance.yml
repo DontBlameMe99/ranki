@@ -268,10 +268,12 @@ jobs:
           set -euo pipefail
           nix develop --command bash -c '
             shopt -s nullglob
+            : > "$1"
             for binary in performance/build/*/ranki-bench performance/build/*/ranki; do
-              patchelf --print-interpreter "$binary"
+              patchelf --print-interpreter "$binary" >> "$1"
             done
-          ' | sed 's#/lib/.*##' | sort -u |
+          ' _ "$RUNNER_TEMP/interpreters.txt"
+          sed 's#/lib/.*##' "$RUNNER_TEMP/interpreters.txt" | sort -u |
             while IFS= read -r loader; do
               if [ -n "$loader" ] && [ ! -e "$loader/lib" ]; then
                 nix copy --from https://cache.nixos.org "$loader"
