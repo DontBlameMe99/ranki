@@ -32,18 +32,19 @@ pub enum ShutdownSync {
     Blocked,
 }
 
+#[cfg(feature = "desktop")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartupSyncDelivery {
     RunNow,
     DeferredToWindow,
 }
 
+#[cfg(feature = "desktop")]
 impl StartupSyncDelivery {
     const fn defers_to_window(self) -> bool {
         matches!(self, Self::DeferredToWindow)
     }
 }
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum QuitSync {
     Inline,
@@ -57,6 +58,7 @@ pub struct SyncRun {
     startup_sync: Option<SyncOutcome>,
     pub startup_sync_result: Arc<Mutex<Option<SyncOutcome>>>,
     shutdown_allowed: ShutdownSync,
+    #[cfg(feature = "desktop")]
     pub startup_delivery: StartupSyncDelivery,
     pub import_plan: Option<ImportPlan>,
     #[cfg(feature = "desktop")]
@@ -155,13 +157,12 @@ impl CliRunner<'_> {
         } else {
             StartupSyncDelivery::RunNow
         };
-        #[cfg(not(feature = "desktop"))]
-        let startup_delivery = StartupSyncDelivery::RunNow;
         let startup_sync_result = Arc::new(Mutex::new(None::<SyncOutcome>));
         let (startup_sync, shutdown_allowed) = StartupSyncRun {
             settings: &settings,
             auth: auth.as_ref(),
             auto_sync,
+            #[cfg(feature = "desktop")]
             delivery: startup_delivery,
             result: &startup_sync_result,
         }
@@ -188,6 +189,7 @@ impl CliRunner<'_> {
                 startup_sync,
                 startup_sync_result,
                 shutdown_allowed,
+                #[cfg(feature = "desktop")]
                 startup_delivery,
                 import_plan,
                 #[cfg(feature = "desktop")]
@@ -272,6 +274,7 @@ struct StartupSyncRun<'a> {
     settings: &'a config::Settings,
     auth: Option<&'a sync::SyncAuth>,
     auto_sync: bool,
+    #[cfg(feature = "desktop")]
     delivery: StartupSyncDelivery,
     result: &'a Arc<Mutex<Option<SyncOutcome>>>,
 }
@@ -289,7 +292,11 @@ impl StartupSyncRun<'_> {
         self,
         transport: &mut dyn SyncTransport,
     ) -> (Option<SyncOutcome>, ShutdownSync) {
-        if !self.auto_sync || self.delivery.defers_to_window() {
+        if !self.auto_sync {
+            return (None, shutdown_sync(self.auto_sync));
+        }
+        #[cfg(feature = "desktop")]
+        if self.delivery.defers_to_window() {
             return (None, shutdown_sync(self.auto_sync));
         }
         let (startup_sync, startup_auth_failed) = sync::SyncAttempt {

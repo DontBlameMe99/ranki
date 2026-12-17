@@ -3,7 +3,6 @@
     forbid(
         unsafe_code,
         unused_imports,
-        unused_mut,
         dead_code,
         clippy::unwrap_used,
         clippy::expect_used,

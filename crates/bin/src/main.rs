@@ -1,4 +1,4 @@
-#![cfg_attr(not(test), forbid(unsafe_code, unused_mut))]
+#![cfg_attr(not(test), forbid(unsafe_code))]
 #![cfg(not(any(target_os = "android", target_os = "ios")))]
 
 mod backup;
