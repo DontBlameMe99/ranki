@@ -16,8 +16,9 @@ fn commit() -> String {
         .output()
         .ok()
         .filter(|git| git.status.success())
-        .map(|git| String::from_utf8_lossy(&git.stdout).trim().to_owned())
-        .unwrap_or_default();
+        .map_or_default(|git| {
+            String::from_utf8_lossy(&git.stdout).trim().to_owned()
+        });
     if found.is_empty() {
         "unknown".to_owned()
     } else {

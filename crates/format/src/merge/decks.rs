@@ -270,17 +270,16 @@ fn ensure_parents(
         match position {
             Some(position) if decks[position].kind == DeckKind::Filtered => {
                 let key = prefix.to_lowercase();
-                let renamed =
-                    if let Some(existing) = state.parent_renames.get(&key) {
-                        existing.clone()
-                    } else {
-                        let candidate =
-                            unique_deck_name(decks, &prefix, state.now_secs);
-                        let _ = state
-                            .parent_renames
-                            .insert(key.clone(), candidate.clone());
-                        candidate
-                    };
+                let renamed = if let Some(existing) =
+                    state.parent_renames.get(&key)
+                {
+                    existing.clone()
+                } else {
+                    let candidate =
+                        unique_deck_name(decks, &prefix, state.now_secs);
+                    let _ = state.parent_renames.insert(key, candidate.clone());
+                    candidate
+                };
                 if !decks
                     .iter()
                     .any(|entry| entry.name.eq_ignore_ascii_case(&renamed))

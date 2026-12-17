@@ -133,10 +133,10 @@ pub fn add_note(
     ) {
         Ok(ids) => ids,
         Err(error) => {
-            let rollback = rollback_media(&published)
-                .err()
-                .map(|detail| format!("; media rollback failed: {detail}"))
-                .unwrap_or_default();
+            let rollback =
+                rollback_media(&published).err().map_or_default(|detail| {
+                    format!("; media rollback failed: {detail}")
+                });
             return Err(format!("{error}{rollback}").into());
         }
     };

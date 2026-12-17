@@ -174,10 +174,7 @@ fn save(editor: &str) -> Option<String> {
 
 fn open(stored: &str) -> String {
     let loaded = to_editor(MathSyntax::Typst, &[stored.to_owned()]);
-    loaded
-        .first()
-        .map(|field| field.editor.clone())
-        .unwrap_or_default()
+    loaded.first().map_or_default(|field| field.editor.clone())
 }
 
 fn inline(body: &str) -> String {
