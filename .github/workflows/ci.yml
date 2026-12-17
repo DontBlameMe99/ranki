@@ -236,22 +236,313 @@ jobs:
 
       - run: nix build .#checks.x86_64-linux.vendor --print-build-logs
 
+  nix:
+    name: Nix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - id: nix-store
+        uses: actions/cache@v6
+        with:
+          path: nix-store.zst
+          key: nix-store-${{ hashFiles('flake.lock', 'flake.nix') }}
+
+      - name: Import the development shell
+        if: steps.nix-store.outputs.cache-hit == 'true'
+        run: zstd -dc nix-store.zst | sudo nix-store --import || true
+
+      - run: |
+          nix develop .#ci --command bash <<'SH'
+          set -euo pipefail
+          alejandra --check .
+          deadnix --fail .
+          SH
+
+      - name: Export the development shell
+        if: steps.nix-store.outputs.cache-hit != 'true'
+        run: |
+          shell="$(nix build --no-link --print-out-paths .#devShells.x86_64-linux.ci)"
+          nix path-info -r "$shell" | xargs nix-store --export | zstd -3 -T0 > nix-store.zst
+
+  hygiene:
+    name: Repository checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - id: nix-store
+        uses: actions/cache@v6
+        with:
+          path: nix-store.zst
+          key: nix-store-${{ hashFiles('flake.lock', 'flake.nix') }}
+
+      - name: Import the development shell
+        if: steps.nix-store.outputs.cache-hit == 'true'
+        run: zstd -dc nix-store.zst | sudo nix-store --import || true
+
+      - name: Run repository checks
+        run: |
+          nix develop .#ci --command bash <<'SH'
+          set -euo pipefail
+          git grep -Ilz "" | xargs -0 -r trailing-whitespace-fixer
+          git ls-files -z | xargs -0 -r check-merge-conflict --assume-in-merge
+          git ls-files -z '*.json' | xargs -0 -r check-json
+          git ls-files -z '*.toml' | xargs -0 -r check-toml
+          git ls-files -z '*.yml' '*.yaml' | xargs -0 -r check-yaml --multi
+          git ls-files -z | xargs -0 -r check-symlinks
+          git ls-files --stage |
+            awk '$1 == "100755" { sub(/^[^\t]*\t/, ""); print }' |
+            xargs -r check-executables-have-shebangs
+          if git ls-files --stage |
+            awk '$1 == "160000" { found = 1 } END { exit !found }'; then
+            echo 'Submodules are not allowed' >&2
+            exit 1
+          fi
+          git ls-files -z -- . ':(exclude)crates/math/fonts/**' |
+            xargs -0 -r check-added-large-files --enforce-all
+          git ls-files -z '*.sh' '.envrc' 'android/gradlew' |
+            xargs -0 -r shellcheck
+          typos --force-exclude .
+          ripsecrets --strict-ignore .
+          git ls-files -z '*.md' |
+            xargs -0 -r comrak --inplace --extension tasklist
+          git diff --exit-code
+          SH
+
+      - name: Export the development shell
+        if: steps.nix-store.outputs.cache-hit != 'true'
+        run: |
+          shell="$(nix build --no-link --print-out-paths .#devShells.x86_64-linux.ci)"
+          nix path-info -r "$shell" | xargs nix-store --export | zstd -3 -T0 > nix-store.zst
+
+  links:
+    name: Links
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - id: nix-store
+        uses: actions/cache@v6
+        with:
+          path: nix-store.zst
+          key: nix-store-${{ hashFiles('flake.lock', 'flake.nix') }}
+
+      - name: Import the development shell
+        if: steps.nix-store.outputs.cache-hit == 'true'
+        run: zstd -dc nix-store.zst | sudo nix-store --import || true
+
+      - run: nix develop .#ci --command lychee --config lychee.toml .
+
+      - name: Export the development shell
+        if: steps.nix-store.outputs.cache-hit != 'true'
+        run: |
+          shell="$(nix build --no-link --print-out-paths .#devShells.x86_64-linux.ci)"
+          nix path-info -r "$shell" | xargs nix-store --export | zstd -3 -T0 > nix-store.zst
+
+  commits:
+    name: Commit messages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - id: nix-store
+        uses: actions/cache@v6
+        with:
+          path: nix-store.zst
+          key: nix-store-${{ hashFiles('flake.lock', 'flake.nix') }}
+
+      - name: Import the development shell
+        if: steps.nix-store.outputs.cache-hit == 'true'
+        run: zstd -dc nix-store.zst | sudo nix-store --import || true
+
+      - name: Lint commit messages
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: |
+          nix develop .#ci --command bash <<'SH'
+          set -euo pipefail
+          if [ "$EVENT" = "pull_request" ]; then
+            range="$BASE_SHA..HEAD"
+          elif [ -n "${BEFORE:-}" ] &&
+            [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            range="$BEFORE..$AFTER"
+          else
+            gitlint --commit HEAD --ignore body-is-missing --ignore-stdin
+            exit 0
+          fi
+          gitlint --commits "$range" --ignore body-is-missing --ignore-stdin
+          SH
+
+      - name: Export the development shell
+        if: steps.nix-store.outputs.cache-hit != 'true'
+        run: |
+          shell="$(nix build --no-link --print-out-paths .#devShells.x86_64-linux.ci)"
+          nix path-info -r "$shell" | xargs nix-store --export | zstd -3 -T0 > nix-store.zst
+
+  audit:
+    name: Cargo audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - id: nix-store
+        uses: actions/cache@v6
+        with:
+          path: nix-store.zst
+          key: nix-store-${{ hashFiles('flake.lock', 'flake.nix') }}
+
+      - name: Import the development shell
+        if: steps.nix-store.outputs.cache-hit == 'true'
+        run: zstd -dc nix-store.zst | sudo nix-store --import || true
+
+      - run: nix develop .#ci --command cargo audit
+
+      - name: Export the development shell
+        if: steps.nix-store.outputs.cache-hit != 'true'
+        run: |
+          shell="$(nix build --no-link --print-out-paths .#devShells.x86_64-linux.ci)"
+          nix path-info -r "$shell" | xargs nix-store --export | zstd -3 -T0 > nix-store.zst
+
+  deny:
+    name: Cargo deny
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - id: nix-store
+        uses: actions/cache@v6
+        with:
+          path: nix-store.zst
+          key: nix-store-${{ hashFiles('flake.lock', 'flake.nix') }}
+
+      - name: Import the development shell
+        if: steps.nix-store.outputs.cache-hit == 'true'
+        run: zstd -dc nix-store.zst | sudo nix-store --import || true
+
+      - run: nix develop .#ci --command cargo deny check
+
+      - name: Export the development shell
+        if: steps.nix-store.outputs.cache-hit != 'true'
+        run: |
+          shell="$(nix build --no-link --print-out-paths .#devShells.x86_64-linux.ci)"
+          nix path-info -r "$shell" | xargs nix-store --export | zstd -3 -T0 > nix-store.zst
+
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "1"
+      CARGO_PROFILE_TEST_DEBUG: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - id: nix-store
+        uses: actions/cache@v6
+        with:
+          path: nix-store.zst
+          key: nix-store-${{ hashFiles('flake.lock', 'flake.nix') }}
+
+      - name: Import the development shell
+        if: steps.nix-store.outputs.cache-hit == 'true'
+        run: zstd -dc nix-store.zst | sudo nix-store --import || true
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-coverage-${{ hashFiles('Cargo.lock', 'flake.lock') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-coverage-${{ hashFiles('Cargo.lock', 'flake.lock') }}-
+            cargo-coverage-
+
+      - run: nix develop .#ci --command cargo tarpaulin --exclude-files 'crates/bench/src/*'
+
+      - name: Export the development shell
+        if: steps.nix-store.outputs.cache-hit != 'true'
+        run: |
+          shell="$(nix build --no-link --print-out-paths .#devShells.x86_64-linux.ci)"
+          nix path-info -r "$shell" | xargs nix-store --export | zstd -3 -T0 > nix-store.zst
+
   ci:
     name: CI
     if: always()
-    needs: [lint, test, cli, android, vendor]
+    needs: [lint, nix, hygiene, links, commits, audit, deny, coverage, test, cli, android, vendor]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - env:
           LINT: ${{ needs.lint.result }}
+          NIX: ${{ needs.nix.result }}
+          HYGIENE: ${{ needs.hygiene.result }}
+          LINKS: ${{ needs.links.result }}
+          COMMITS: ${{ needs.commits.result }}
+          AUDIT: ${{ needs.audit.result }}
+          DENY: ${{ needs.deny.result }}
+          COVERAGE: ${{ needs.coverage.result }}
           TEST: ${{ needs.test.result }}
           CLI: ${{ needs.cli.result }}
           ANDROID: ${{ needs.android.result }}
           VENDOR: ${{ needs.vendor.result }}
         run: |
           failed=0
-          for result in "$LINT" "$TEST" "$CLI" "$ANDROID" "$VENDOR"; do
+          for result in "$LINT" "$NIX" "$HYGIENE" "$LINKS" "$COMMITS" "$AUDIT" "$DENY" "$COVERAGE" "$TEST" "$CLI" "$ANDROID" "$VENDOR"; do
             if [ "$result" != "success" ]; then
               echo "::error::a job reported $result"
               failed=1

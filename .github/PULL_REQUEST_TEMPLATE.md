@@ -27,7 +27,6 @@ Please ensure your pull request meets the following criteria:
 - [ ] Code follows the project's style (formatting, clippy, etc.)
 - [ ] Tests have been added or updated for new functionality
 - [ ] Documentation has been updated if necessary
-- [ ] All pre-commit hooks pass
 
 ## Additional Notes
 
