@@ -146,6 +146,7 @@ struct Dirs {
     data_root: Option<OsString>,
     #[cfg(feature = "desktop")]
     cache_root: Option<OsString>,
+    #[cfg(not(windows))]
     home: Option<OsString>,
 }
 
@@ -156,6 +157,7 @@ impl Dirs {
             data_root: platform_var("XDG_DATA_HOME", "LOCALAPPDATA"),
             #[cfg(feature = "desktop")]
             cache_root: platform_var("XDG_CACHE_HOME", "LOCALAPPDATA"),
+            #[cfg(not(windows))]
             home: env_dir("HOME"),
         }
     }
