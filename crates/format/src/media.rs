@@ -80,20 +80,13 @@ pub struct MediaFile {
     pub path: PathBuf,
 }
 
-#[expect(
-    clippy::manual_pattern_char_comparison,
-    reason = "an array pattern matches a sequence, not either separator"
-)]
 pub fn sanitize_filename(name: &str) -> String {
     let normalized: Cow<'_, str> = if is_nfc(name) {
         Cow::Borrowed(name)
     } else {
         Cow::Owned(name.nfc().collect())
     };
-    let base = normalized
-        .rsplit(|character| character == '/' || character == '\\')
-        .next()
-        .unwrap_or(&normalized);
+    let base = normalized.rsplit(['/', '\\']).next().unwrap_or(&normalized);
     let cleaned: String = base
         .chars()
         .filter(|character| !is_disallowed_char(*character))
@@ -219,10 +212,6 @@ pub fn collect_media_files(
     Ok(files)
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    reason = "media copying has a fixed set of filename and collision cases"
-)]
 pub fn copy_media_with_db(
     media_dir: &Path,
     media_db: &Path,
@@ -246,43 +235,79 @@ pub fn copy_media_with_db(
                 entry.name
             )));
         }
-        let lowercase = normalized.to_lowercase();
+        let normalized_lower = normalized.to_lowercase();
         let hash = sha1_bytes(&entry.bytes);
-        let final_name = unique_name(&normalized, hash, &mut cache)?;
-        let destination = media_dir.join(&final_name);
-        if !cache.contains(&final_name) {
+        let prepared = PreparedMedia {
+            normalized,
+            lowercase: normalized_lower,
+            hash,
+            final_name: String::new(),
+        }
+        .resolve(&mut cache)?;
+        let destination = media_dir.join(&prepared.final_name);
+        if !cache.contains(&prepared.final_name) {
             write_new_file(
                 &destination,
                 &entry.bytes,
                 &destination.display().to_string(),
             )?;
-            cache.record(&final_name, hash);
+            cache.record(&prepared.final_name, prepared.hash);
             copied.created.push(destination.clone());
         }
         records.push(MediaRecord {
-            name: final_name.clone(),
-            sha1: hash,
+            name: prepared.final_name.clone(),
+            sha1: prepared.hash,
             mtime: file_mtime(&destination)?,
             dirty: true,
         });
 
-        let mut sources = vec![entry.name.as_str()];
-        for alias in [normalized.as_str(), lowercase.as_str()] {
-            if !sources.contains(&alias) && !exact_names.contains(alias) {
-                sources.push(alias);
-            }
-        }
-        for source in sources {
-            if source != final_name {
-                copied.renames.push(MediaRename {
-                    from: source.to_owned(),
-                    to: final_name.clone(),
-                });
-            }
-        }
+        let sources = prepared.sources(entry.name.as_str(), &exact_names);
+        copied
+            .renames
+            .extend(sources.into_iter().map(|source| MediaRename {
+                from: source.to_owned(),
+                to: prepared.final_name.clone(),
+            }));
     }
     record_media(media_db, &records)?;
     Ok(copied)
+}
+
+struct PreparedMedia {
+    normalized: String,
+    lowercase: String,
+    hash: [u8; 20],
+    final_name: String,
+}
+
+impl PreparedMedia {
+    fn resolve(mut self, cache: &mut MediaCache) -> Result<Self, FormatError> {
+        self.final_name = unique_name(&self.normalized, self.hash, cache)?;
+        Ok(self)
+    }
+
+    fn sources<'a>(
+        &'a self,
+        original: &'a str,
+        exact_names: &HashSet<&str>,
+    ) -> Vec<&'a str> {
+        let mut sources = vec![original];
+        for alias in [self.normalized.as_str(), self.lowercase.as_str()] {
+            push_alias(&mut sources, alias, exact_names);
+        }
+        sources.retain(|source| *source != self.final_name);
+        sources
+    }
+}
+
+fn push_alias<'a>(
+    sources: &mut Vec<&'a str>,
+    alias: &'a str,
+    exact_names: &HashSet<&str>,
+) {
+    if !sources.contains(&alias) && !exact_names.contains(alias) {
+        sources.push(alias);
+    }
 }
 
 fn file_mtime(path: &Path) -> Result<i64, FormatError> {
@@ -480,10 +505,21 @@ pub fn restore_media(pruned: &[PrunedMedia]) -> Result<(), FormatError> {
     Ok(())
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    reason = "each field contributes ordinary and LaTeX references"
-)]
+fn known_reference(
+    media_dir: &Path,
+    reference: &str,
+    seen: &mut HashSet<String>,
+) -> Option<String> {
+    let name = sanitize_filename(reference);
+    if name.is_empty()
+        || !seen.insert(name.clone())
+        || !media_dir.join(&name).is_file()
+    {
+        return None;
+    }
+    Some(name)
+}
+
 fn named_files(media_dir: &Path, fields: &[String]) -> Vec<String> {
     let mut names = Vec::new();
     let mut seen = HashSet::new();
@@ -492,15 +528,9 @@ fn named_files(media_dir: &Path, fields: &[String]) -> Vec<String> {
             .into_iter()
             .filter(|reference| !is_remote_reference(reference))
             .chain(latex_media_names(field));
-        for reference in references {
-            let name = sanitize_filename(&reference);
-            let known = !name.is_empty()
-                && seen.insert(name.clone())
-                && media_dir.join(&name).is_file();
-            if known {
-                names.push(name);
-            }
-        }
+        names.extend(references.filter_map(|reference| {
+            known_reference(media_dir, &reference, &mut seen)
+        }));
     }
     names
 }
@@ -684,43 +714,62 @@ pub struct ReferenceMatcher {
     lowercase: HashMap<String, String>,
 }
 
-impl ReferenceMatcher {
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "rename keys and their encoded forms are added together"
-    )]
-    pub fn new(renames: &[MediaRename]) -> Self {
+fn lowercase_counts(renames: &[MediaRename]) -> HashMap<String, usize> {
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for rename in renames {
+        let count = counts.entry(rename.from.to_lowercase()).or_default();
+        *count = count.saturating_add(1);
+    }
+    counts
+}
+
+struct MatcherBuilder<'a> {
+    exact: HashSet<&'a str>,
+    lower_counts: HashMap<String, usize>,
+    matcher: ReferenceMatcher,
+}
+
+impl<'a> MatcherBuilder<'a> {
+    fn new(renames: &'a [MediaRename]) -> Self {
         let exact: HashSet<&str> =
             renames.iter().map(|rename| rename.from.as_str()).collect();
-        let mut lower_counts: HashMap<String, usize> = HashMap::new();
-        for rename in renames {
-            let count =
-                lower_counts.entry(rename.from.to_lowercase()).or_default();
-            *count = count.saturating_add(1);
-        }
-        let mut map = HashMap::new();
-        let mut lowercase = HashMap::new();
-        for rename in renames {
-            let _ = map.insert(rename.from.clone(), rename.to.clone());
-            let key = rename.from.to_lowercase();
-            if lower_counts.get(&key).copied().unwrap_or_default() == 1 {
-                let _ = lowercase.insert(key, rename.to.clone());
-            }
-            let encoded = percent_encode(&rename.from);
-            if encoded != rename.from && !exact.contains(encoded.as_str()) {
-                let _ = map.insert(encoded.clone(), rename.to.clone());
-                let encoded_key = encoded.to_lowercase();
-                if lower_counts.get(&encoded_key).copied().unwrap_or_default()
-                    == 1
-                {
-                    let _ = lowercase.insert(encoded_key, rename.to.clone());
-                }
-            }
-        }
+        let lower_counts = lowercase_counts(renames);
         Self {
-            renames: map,
-            lowercase,
+            exact,
+            lower_counts,
+            matcher: ReferenceMatcher::default(),
         }
+    }
+
+    fn insert(&mut self, from: String, to: &str) {
+        let key = from.to_lowercase();
+        if self.lower_counts.get(&key).copied().unwrap_or_default() == 1 {
+            let _ = self.matcher.lowercase.insert(key, to.to_owned());
+        }
+        let _ = self.matcher.renames.insert(from, to.to_owned());
+    }
+
+    fn insert_encoded(&mut self, rename: &MediaRename) {
+        let encoded = percent_encode(&rename.from);
+        if encoded != rename.from && !self.exact.contains(encoded.as_str()) {
+            self.insert(encoded, &rename.to);
+        }
+    }
+
+    fn finish(self) -> ReferenceMatcher {
+        self.matcher
+    }
+}
+
+impl ReferenceMatcher {
+    #[must_use]
+    pub fn new(renames: &[MediaRename]) -> Self {
+        let mut builder = MatcherBuilder::new(renames);
+        for rename in renames {
+            builder.insert(rename.from.clone(), &rename.to);
+            builder.insert_encoded(rename);
+        }
+        builder.finish()
     }
 
     pub fn rewrite_css<'a>(&self, text: &'a str) -> Cow<'a, str> {

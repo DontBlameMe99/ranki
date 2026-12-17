@@ -4,8 +4,8 @@ use crate::app::State as AppState;
 use crate::theme;
 
 use super::aggregate::{Trend, TrendBucket, short_date};
-use super::chart::{PLOT_HEIGHT, bar, bar_hue, gap_for, plot};
-use super::{State, card, grouped};
+use super::chart::{Bar, PLOT_HEIGHT, bar_hue, gap_for, plot};
+use super::{StatCard, State, card, grouped};
 
 impl State {
     pub(super) fn trends(&self, state: &AppState, trend: &Trend) -> El {
@@ -31,22 +31,27 @@ impl State {
             );
             let picked = self.selected_bar.as_deref() == Some(key.as_str());
             shown = picked.then(|| label.clone()).or(shown);
-            bars = bars.child(bar(
-                key,
-                bucket.reviews,
-                peak,
-                bar_hue(bucket.reviews, colors.surface0, colors.mauve),
-                label,
-                picked,
-                colors.text,
-            ));
+            bars = bars.child(
+                Bar {
+                    key,
+                    value: bucket.reviews,
+                    peak,
+                    hue: bar_hue(bucket.reviews, colors.surface0, colors.mauve),
+                    label,
+                    selected: picked,
+                    ink: colors.text,
+                }
+                .build(),
+            );
         }
         card(
             colors,
-            "stats-card-trends",
-            "Review trends",
-            Some(shown.unwrap_or_else(|| trend_summary(trend))),
-            None,
+            StatCard {
+                key: "stats-card-trends",
+                title: "Review trends",
+                subtitle: Some(shown.unwrap_or_else(|| trend_summary(trend))),
+                side: None,
+            },
         )
         .child(bars)
     }

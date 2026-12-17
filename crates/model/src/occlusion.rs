@@ -3,7 +3,7 @@ use std::io;
 use std::path::Path;
 
 use crate::image_occlusion::ShapeKind;
-use crate::media::import;
+use crate::media::{MediaKind, import};
 
 pub const MIN_MASK_SIZE: f32 = 0.01;
 
@@ -97,10 +97,6 @@ impl OcclusionMask {
     }
 
     #[must_use]
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "shape properties are written in one pass"
-    )]
     pub fn marker(&self, hides_inactive: bool) -> String {
         let mut marker = format!(
             "{{{{c{}::image-occlusion:{}:left={}:top={}",
@@ -109,52 +105,8 @@ impl OcclusionMask {
             ratio(self.rect.left),
             ratio(self.rect.top),
         );
-        match self.shape {
-            ShapeKind::Rect => {
-                let _ = write!(
-                    marker,
-                    ":width={}:height={}",
-                    ratio(self.rect.width),
-                    ratio(self.rect.height)
-                );
-            }
-            ShapeKind::Ellipse => {
-                let _ = write!(
-                    marker,
-                    ":rx={}:ry={}",
-                    ratio(self.rect.width / 2.0),
-                    ratio(self.rect.height / 2.0)
-                );
-            }
-            ShapeKind::Polygon => {
-                let points = self
-                    .points
-                    .iter()
-                    .map(|(x, y)| format!("{},{}", ratio(*x), ratio(*y)))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                let _ = write!(marker, ":points={points}");
-            }
-            ShapeKind::Text => {
-                let _ = write!(
-                    marker,
-                    ":text={}:scale=1:fs={}",
-                    escape_property(&self.text),
-                    ratio(self.font_size)
-                );
-            }
-        }
-        for (key, value) in &self.extra_properties {
-            if key.is_empty() {
-                continue;
-            }
-            let _ = write!(
-                marker,
-                ":{}={}",
-                escape_property(key),
-                escape_property(value)
-            );
-        }
+        write_shape_properties(self, &mut marker);
+        write_extra_properties(&self.extra_properties, &mut marker);
         if hides_inactive {
             marker.push_str(":oi=1");
         }
@@ -168,6 +120,69 @@ impl OcclusionMask {
             self.rect.left + self.rect.width / 2.0,
             self.rect.top + self.rect.height / 2.0,
         )
+    }
+}
+
+fn write_shape_properties(mask: &OcclusionMask, marker: &mut String) {
+    match mask.shape {
+        ShapeKind::Rect => write_rect(mask, marker),
+        ShapeKind::Ellipse => write_ellipse(mask, marker),
+        ShapeKind::Polygon => write_polygon(mask, marker),
+        ShapeKind::Text => write_text(mask, marker),
+    }
+}
+
+fn write_rect(mask: &OcclusionMask, marker: &mut String) {
+    let _ = write!(
+        marker,
+        ":width={}:height={}",
+        ratio(mask.rect.width),
+        ratio(mask.rect.height)
+    );
+}
+
+fn write_ellipse(mask: &OcclusionMask, marker: &mut String) {
+    let _ = write!(
+        marker,
+        ":rx={}:ry={}",
+        ratio(mask.rect.width / 2.0),
+        ratio(mask.rect.height / 2.0)
+    );
+}
+
+fn write_polygon(mask: &OcclusionMask, marker: &mut String) {
+    let points = mask
+        .points
+        .iter()
+        .map(|(x, y)| format!("{},{}", ratio(*x), ratio(*y)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let _ = write!(marker, ":points={points}");
+}
+
+fn write_text(mask: &OcclusionMask, marker: &mut String) {
+    let _ = write!(
+        marker,
+        ":text={}:scale=1:fs={}",
+        escape_property(&mask.text),
+        ratio(mask.font_size)
+    );
+}
+
+fn write_extra_properties(
+    properties: &[(String, String)],
+    marker: &mut String,
+) {
+    for (key, value) in properties {
+        if key.is_empty() {
+            continue;
+        }
+        let _ = write!(
+            marker,
+            ":{}={}",
+            escape_property(key),
+            escape_property(value)
+        );
     }
 }
 
@@ -210,26 +225,27 @@ pub fn image_field(name: &str) -> String {
     format!("<img src=\"{escaped}\">")
 }
 
-#[must_use]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the five stock fields belong together"
-)]
-pub fn image_occlusion_fields(
-    header: &str,
-    back_extra: &str,
-    comments: &str,
-    image: &str,
-    masks: &[OcclusionMask],
-    hides_inactive: bool,
-) -> Vec<String> {
-    vec![
-        occlusion_field(masks, hides_inactive),
-        image_field(image),
-        header.to_owned(),
-        back_extra.to_owned(),
-        comments.to_owned(),
-    ]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ImageOcclusionDraft {
+    pub header: String,
+    pub back_extra: String,
+    pub comments: String,
+    pub image: String,
+    pub masks: Vec<OcclusionMask>,
+    pub hides_inactive: bool,
+}
+
+impl ImageOcclusionDraft {
+    #[must_use]
+    pub fn into_fields(self) -> Vec<String> {
+        vec![
+            occlusion_field(&self.masks, self.hides_inactive),
+            image_field(&self.image),
+            self.header,
+            self.back_extra,
+            self.comments,
+        ]
+    }
 }
 
 pub const IMAGE_EXTENSIONS: [&str; 8] =
@@ -245,7 +261,7 @@ pub fn is_image_name(name: &str) -> bool {
 }
 
 pub fn import_image(source: &Path, media_dir: &Path) -> io::Result<String> {
-    import(source, media_dir, &IMAGE_EXTENSIONS, "choose an image file")
+    import(source, media_dir, MediaKind::Image)
 }
 
 #[must_use]
@@ -296,11 +312,8 @@ pub fn label_rect(
     text: &str,
     font_size: f32,
 ) -> NormalizedRect {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "labels are short, so their character count stays exact"
-    )]
-    let glyphs = text.chars().count() as f32;
+    let glyphs =
+        f32::from(u16::try_from(text.chars().count()).unwrap_or(u16::MAX));
     NormalizedRect {
         left: corner.0,
         top: corner.1,

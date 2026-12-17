@@ -143,6 +143,17 @@ pub fn queue_result(state: &AppState, payload: QueryResult) {
     publish(&state.browse.result, payload);
 }
 
+fn clear_browse_results(state: &mut AppState, clear_expanded: bool) {
+    state.browse.hits.clear();
+    state.browse.entries.clear();
+    state.browse.rows.clear();
+    if clear_expanded {
+        state.browse.expanded.clear();
+    }
+    state.browse.set_selecting(false);
+    state.browse.selection.clear();
+    state.browse.loading = false;
+}
 fn apply_query(state: &mut AppState, generation: u64, payload: QueryResult) {
     let QueryResult {
         query,
@@ -159,19 +170,11 @@ fn apply_query(state: &mut AppState, generation: u64, payload: QueryResult) {
     let mut matches = match result {
         Ok(found) => found,
         Err(error) => {
-            state.browse.hits.clear();
-            state.browse.entries.clear();
-            state.browse.rows.clear();
-            if query_changed {
-                state.browse.expanded.clear();
-            }
-            state.browse.selecting = false;
-            state.browse.selection.clear();
+            clear_browse_results(state, query_changed);
             state.browse.error =
                 Some(format!("Could not search cards: {error}"));
             state.browse.query = Some(query);
             state.browse.modified = Some(modified);
-            state.browse.loading = false;
             return;
         }
     };
@@ -206,7 +209,11 @@ fn apply_query(state: &mut AppState, generation: u64, payload: QueryResult) {
     if !sourced && let Some(first) = hits.first() {
         state.browse.selection.select(first.card_id);
     }
-    state.browse.selecting &= sourced && !state.browse.selection.is_empty();
+    state.browse.set_selecting(
+        state.browse.selecting()
+            && sourced
+            && !state.browse.selection.is_empty(),
+    );
     state.browse.hits = hits;
     if query_changed {
         state.browse.expanded.clear();

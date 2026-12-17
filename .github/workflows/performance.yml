@@ -139,12 +139,15 @@ jobs:
             mkdir -p "$dir/crates/bench"
             cp -R "$GITHUB_WORKSPACE/crates/bench/." "$dir/crates/bench/"
           fi
+          if [ "$SHA" != "$HEAD_SHA" ]; then
+            python3 .github/scripts/bench_compat.py "$dir"
+          fi
           if grep -q 'pub enum BenchKey' "$dir/crates/ui/src/bench.rs" 2>/dev/null; then
             sed -i 's/\.frame()/.frame(None)/g' "$dir/crates/bench/src/measure.rs"
           fi
           skip_gui=0
           if [ "$SHA" != "$HEAD_SHA" ]; then
-            if grep -q 'ranki_ui::BenchKey' "$GITHUB_WORKSPACE/crates/bench/src/measure.rs"; then
+            if grep -rq 'ranki_ui::BenchKey' "$GITHUB_WORKSPACE/crates/bench/src"; then
               grep -q 'pub enum BenchKey' "$dir/crates/ui/src/bench.rs" 2>/dev/null || skip_gui=1
             else
               grep -q 'pub struct BenchApp' "$dir/crates/ui/src/bench.rs" "$dir/crates/ui/src/app.rs" 2>/dev/null || skip_gui=1
@@ -153,8 +156,6 @@ jobs:
           legacy_api=0
           if [ "$SHA" != "$HEAD_SHA" ] && grep -q 'pub trait Scheduler' "$dir/crates/core/src/lib.rs"; then
             legacy_api=1
-            sed -i '/^use ranki_core::FsrsPreset;/i use ranki_core::Scheduler;' \
-              "$dir/crates/bench/src/measure.rs"
           fi
           key="$(cat "$dir/Cargo.lock" "$dir/flake.lock" | sha256sum | cut -d' ' -f1)"
           {

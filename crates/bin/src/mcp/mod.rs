@@ -1,8 +1,3 @@
-#![expect(
-    clippy::unused_async_trait_impl,
-    reason = "rmcp's tool_handler macro generates async ServerHandler methods"
-)]
-
 mod error;
 mod inputs;
 #[cfg(test)]
@@ -11,11 +6,13 @@ mod tools;
 mod views;
 
 use std::fs;
-use std::future::Future as _;
+use std::future::Future;
+use std::future::ready;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 use std::path::Path;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::Arc;
 #[cfg(test)]
 use std::sync::Condvar;
@@ -29,6 +26,8 @@ use std::task::Waker;
 
 use ranki_core::FsrsScheduler;
 use ranki_model::DataPaths;
+use ranki_model::MathSyntax;
+use ranki_model::Settings;
 use ranki_storage::Collection;
 use rmcp::ErrorData;
 use rmcp::RoleServer;
@@ -68,7 +67,7 @@ struct RankiMcp {
     paths: Arc<DataPaths>,
     root: Arc<Path>,
     scheduler: Arc<FsrsScheduler>,
-    math_syntax: ranki_model::MathSyntax,
+    math_syntax: MathSyntax,
     blocking: Arc<Semaphore>,
     #[cfg(test)]
     package_gate: Option<Arc<PackageGate>>,
@@ -105,16 +104,12 @@ impl Drop for PackageGate {
 }
 
 impl RankiMcp {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the server owns the store, paths, scheduler, and math syntax"
-    )]
     fn new(
         collection: Collection,
-        paths: DataPaths,
+        settings: &Settings,
         scheduler: FsrsScheduler,
-        math_syntax: ranki_model::MathSyntax,
     ) -> Self {
+        let paths = settings.paths.clone();
         let parent =
             paths.collection.parent().unwrap_or_else(|| Path::new("."));
         let root =
@@ -124,7 +119,7 @@ impl RankiMcp {
             paths: Arc::new(paths),
             root: Arc::from(root),
             scheduler: Arc::new(scheduler),
-            math_syntax,
+            math_syntax: settings.math_syntax,
             blocking: Arc::new(Semaphore::new(MAX_BLOCKING_TOOLS)),
             #[cfg(test)]
             package_gate: None,
@@ -202,75 +197,46 @@ fn shared_router() -> &'static ToolRouter<RankiMcp> {
     ROUTER.get_or_init(RankiMcp::tool_router)
 }
 
+fn first_poll<F: Future>(
+    future: &mut Pin<Box<F>>,
+) -> Result<Poll<F::Output>, ()> {
+    let mut context = Context::from_waker(Waker::noop());
+    catch_unwind(AssertUnwindSafe(|| future.as_mut().poll(&mut context)))
+        .map_err(|_| ())
+}
+
 #[tool_handler(
     name = "Ranki",
     instructions = "Ranki manages an Anki-compatible collection. Use list_models to find note types, due_cards to study, and confirm: true for writes. Package paths are relative to the collection directory."
 )]
 impl rmcp::ServerHandler for RankiMcp {
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "the blocking branch and the guarded first poll stay together"
-    )]
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let router = shared_router();
         if needs_blocking(request.name.as_ref()) {
-            let job = move |server: &Self| {
-                let call = ToolCallContext::new(server, request, context);
-                Handle::current()
-                    .block_on(router.call(call))
-                    .map_err(ToolError::Protocol)
-            };
-            match self.run_blocking(job).await {
-                Ok(result) => Ok(result),
-                Err(error) => error.into_call_tool_result(),
-            }
-        } else {
-            let call = ToolCallContext::new(self, request, context);
-            let mut future = Box::pin(router.call(call));
-            let first = {
-                let waker = Waker::noop();
-                let mut poll_context = Context::from_waker(waker);
-                catch_unwind(AssertUnwindSafe(|| {
-                    future.as_mut().poll(&mut poll_context)
-                }))
-            };
-            let result = match first {
-                Err(_) => {
-                    return ToolError::call("tool failed")
-                        .into_call_tool_result();
-                }
-                Ok(Poll::Ready(ready)) => ready,
-                Ok(Poll::Pending) => future.await,
-            };
-            match result {
-                Ok(answered) => Ok(answered),
-                Err(error) => {
-                    ToolError::Protocol(error).into_call_tool_result()
-                }
-            }
+            return self.call_blocking(request, context).await;
         }
+        self.call_inline(request, context).await
     }
 
-    async fn list_tools(
+    fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
-    ) -> Result<ListToolsResult, ErrorData> {
+    ) -> impl Future<Output = Result<ListToolsResult, ErrorData>> {
         let supports_cache_hints = context
             .protocol_version()
             .is_some_and(|version| version >= ProtocolVersion::V_2026_07_28);
-        Ok(ListToolsResult {
+        ready(Ok(ListToolsResult {
             result_type: Some(ResultType::COMPLETE),
             tools: shared_router().list_all(),
             meta: None,
             next_cursor: None,
             ttl_ms: supports_cache_hints.then_some(0),
             cache_scope: supports_cache_hints.then_some(CacheScope::Public),
-        })
+        }))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
@@ -278,21 +244,59 @@ impl rmcp::ServerHandler for RankiMcp {
     }
 }
 
-pub fn serve(
-    paths: &DataPaths,
-    scheduler: FsrsScheduler,
-    math_syntax: ranki_model::MathSyntax,
-) -> CliResult<()> {
-    let collection = store::open_or_create(&paths.collection)?;
-    let path = fs::canonicalize(&paths.collection).map_err(|error| {
-        CliError::Message(format!(
-            "collection not found: {}: {error}",
-            paths.collection.display()
-        ))
-    })?;
-    let resolved_paths = DataPaths {
+impl RankiMcp {
+    async fn call_blocking(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let router = shared_router();
+        let job = move |server: &Self| {
+            let call = ToolCallContext::new(server, request, context);
+            Handle::current()
+                .block_on(router.call(call))
+                .map_err(ToolError::Protocol)
+        };
+        match self.run_blocking(job).await {
+            Ok(result) => Ok(result),
+            Err(error) => error.into_call_tool_result(),
+        }
+    }
+
+    async fn call_inline(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let call = ToolCallContext::new(self, request, context);
+        let mut future = Box::pin(shared_router().call(call));
+        let result = match first_poll(&mut future) {
+            Err(()) => {
+                return ToolError::call("tool failed").into_call_tool_result();
+            }
+            Ok(Poll::Ready(ready)) => ready,
+            Ok(Poll::Pending) => future.await,
+        };
+        match result {
+            Ok(answered) => Ok(answered),
+            Err(error) => ToolError::Protocol(error).into_call_tool_result(),
+        }
+    }
+}
+
+pub fn serve(settings: &Settings, scheduler: FsrsScheduler) -> CliResult<()> {
+    let collection = store::open_or_create(&settings.paths.collection)?;
+    let path =
+        fs::canonicalize(&settings.paths.collection).map_err(|error| {
+            CliError::Message(format!(
+                "collection not found: {}: {error}",
+                settings.paths.collection.display()
+            ))
+        })?;
+    let mut resolved_settings = settings.clone();
+    resolved_settings.paths = DataPaths {
         collection: path,
-        ..paths.clone()
+        ..settings.paths.clone()
     };
     let runtime = Builder::new_multi_thread()
         .worker_threads(2)
@@ -301,8 +305,7 @@ pub fn serve(
         .build()
         .map_err(|error| CliError::Message(error.to_string()))?;
     let result = runtime.block_on(async move {
-        let server =
-            RankiMcp::new(collection, resolved_paths, scheduler, math_syntax);
+        let server = RankiMcp::new(collection, &resolved_settings, scheduler);
         let service = server.serve(stdio()).await.map_err(|error| {
             CliError::Message(format!("mcp server: {error}"))
         })?;

@@ -48,38 +48,31 @@ pub(super) fn choose_tag(state: &mut AppState, index: usize) {
     }
 }
 
-#[expect(clippy::wildcard_enum_match_arm, reason = "Key is non_exhaustive")]
 pub(super) fn tag_key(state: &mut AppState, event: &KeyEvent) -> bool {
     let count = tag_suggestions(state).len();
-    match event.key {
-        Key::Down if count > 0 => {
-            state.add.tag_suggestions_dismissed = false;
-            state.add.tag_suggestion = state
-                .add
-                .tag_suggestion
-                .saturating_add(1)
-                .min(count.saturating_sub(1));
-            true
-        }
-        Key::Up if count > 0 => {
-            state.add.tag_suggestions_dismissed = false;
-            state.add.tag_suggestion =
-                state.add.tag_suggestion.saturating_sub(1);
-            true
-        }
-        Key::Enter => {
-            let index = state.add.tag_suggestion.min(count.saturating_sub(1));
-            choose_tag(state, index);
-            count > 0
-        }
-        Key::Backspace => {
-            components::tags::pop(&state.add.tags, &mut state.add.tag_chips)
-        }
-        Key::Escape => {
-            state.add.tag_suggestions_dismissed = true;
-            true
-        }
-        _ => false,
+    if matches!(&event.key, Key::Down) && count > 0 {
+        state.add.tag_suggestions_dismissed = false;
+        state.add.tag_suggestion = state
+            .add
+            .tag_suggestion
+            .saturating_add(1)
+            .min(count.saturating_sub(1));
+        true
+    } else if matches!(&event.key, Key::Up) && count > 0 {
+        state.add.tag_suggestions_dismissed = false;
+        state.add.tag_suggestion = state.add.tag_suggestion.saturating_sub(1);
+        true
+    } else if matches!(&event.key, Key::Enter) {
+        let index = state.add.tag_suggestion.min(count.saturating_sub(1));
+        choose_tag(state, index);
+        count > 0
+    } else if matches!(&event.key, Key::Backspace) {
+        components::tags::pop(&state.add.tags, &mut state.add.tag_chips)
+    } else if matches!(&event.key, Key::Escape) {
+        state.add.tag_suggestions_dismissed = true;
+        true
+    } else {
+        false
     }
 }
 
@@ -121,16 +114,12 @@ pub(super) fn tags_group(
             .gap_by(Space::GROUP)
             .child(text("Tags").font(s::field_label()).color(colors.subtext))
             .child(
-                components::tags::field(
-                    colors,
-                    &add.tag_chips,
-                    add.tags.focused,
-                    entry,
-                    |s: &mut AppState, index| {
+                components::tags::TagField::new(colors, &add.tag_chips, entry)
+                    .focus(add.tags.focused)
+                    .build::<AppState>(|s: &mut AppState, index| {
                         let _ = s.add.tag_chips.remove(index);
-                    },
-                )
-                .key("add-tags"),
+                    })
+                    .key("add-tags"),
             )
             .children(
                 add.errors
@@ -197,9 +186,11 @@ pub(super) fn tag_popup(state: &AppState) -> Option<El> {
         components::popup(
             colors,
             "add-tag-popup",
-            x,
-            y + h + Space::GROUP.px(),
-            width,
+            components::PopupPlacement::new(
+                x,
+                y + h + Space::GROUP.px(),
+                width,
+            ),
         )
         .pad(Space::INLINE)
         .rounded(theme::Rounding::Control)

@@ -16,22 +16,65 @@ pub struct Csv {
     pub has_header: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HtmlMode {
+    #[default]
+    Plain,
+    Html,
+    Escape,
+}
+
+impl HtmlMode {
+    fn from_directive(value: &str) -> Self {
+        match value.to_ascii_lowercase().as_str() {
+            "true" => Self::Html,
+            "false" => Self::Escape,
+            _ => Self::Plain,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TagsColumn {
+    #[default]
+    None,
+    Header(usize),
+    Directive(usize),
+}
+
+impl TagsColumn {
+    #[must_use]
+    pub const fn index(self) -> Option<usize> {
+        match self {
+            Self::None => None,
+            Self::Header(index) | Self::Directive(index) => Some(index),
+        }
+    }
+
+    #[must_use]
+    pub const fn inferred_from_header(self) -> bool {
+        matches!(self, Self::Header(_))
+    }
+
+    #[must_use]
+    pub const fn clear_header_inference(self) -> Self {
+        match self {
+            Self::Header(_) => Self::None,
+            other @ (Self::None | Self::Directive(_)) => other,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "the two flags record independent directive facts"
-)]
 pub struct Directives {
-    /// #html: Some(true) treats field text as HTML; Some(false) escapes it on the way in;
-    /// None keeps plain handling.
-    pub html: Option<bool>,
+    /// `#html` directive: plain, HTML field text, or escape plain text on the way in.
+    pub html: HtmlMode,
     pub tags: Vec<String>,
     pub deck: Option<String>,
     pub notetype: Option<String>,
     pub deck_column: Option<usize>,
     pub notetype_column: Option<usize>,
-    pub tags_column: Option<usize>,
-    pub header_tags_column: bool,
+    pub tags_column: TagsColumn,
     pub named_columns: bool,
 }
 
@@ -55,8 +98,15 @@ pub fn parse(bytes: &[u8]) -> Result<Csv, FormatError> {
     let decoded = str::from_utf8(bytes)
         .map_err(|_| FormatError::new("the file is not UTF-8 text"))?;
     let text = decoded.strip_prefix('\u{feff}').unwrap_or(decoded);
-    let (body, mut directives, named, columns) = annotations(text);
-    let delimiter = named.unwrap_or_else(|| detect_delimiter(body));
+    let mut parsed = Annotations::new(text);
+    parsed.read_directives();
+    let Annotations {
+        body,
+        mut directives,
+        delimiter: named_delimiter,
+        columns,
+    } = parsed;
+    let delimiter = named_delimiter.unwrap_or_else(|| detect_delimiter(body));
     let mut records = split(body, delimiter)?.into_iter();
     let (header, mut rows, has_header) = if let Some(raw_columns) = columns {
         directives.named_columns = true;
@@ -74,13 +124,13 @@ pub fn parse(bytes: &[u8]) -> Result<Csv, FormatError> {
     if rows.is_empty() && header.is_empty() {
         return Err(FormatError::new("the file has no rows"));
     }
-    if directives.tags_column.is_none() {
+    if directives.tags_column.index().is_none() {
         directives.tags_column = header
             .iter()
-            .position(|name| name.trim().eq_ignore_ascii_case("tags"));
-        directives.header_tags_column = directives.tags_column.is_some();
+            .position(|name| name.trim().eq_ignore_ascii_case("tags"))
+            .map_or(TagsColumn::None, TagsColumn::Header);
     }
-    if directives.html == Some(false) {
+    if directives.html == HtmlMode::Escape {
         for field in rows.iter_mut().flatten() {
             escape_plain_text(field);
         }
@@ -103,76 +153,78 @@ pub fn escape_plain_text(field: &mut String) {
     }
 }
 
-#[expect(
-    clippy::type_complexity,
-    reason = "the annotation pass returns body, directives, and two options"
-)]
-fn annotations(text: &str) -> (&str, Directives, Option<char>, Option<String>) {
-    let mut body = text;
-    let mut directives = Directives::default();
-    let mut named = None;
-    let mut columns = None;
-    while let Some(line) = body.strip_prefix('#') {
-        let (text, rest) = line.split_once('\n').unwrap_or((line, ""));
-        let trimmed = text.trim_end().trim_end_matches('\r');
-        apply_directive(trimmed, &mut directives, &mut named, &mut columns);
-        body = rest;
-    }
-    (body, directives, named, columns)
+struct Annotations<'a> {
+    body: &'a str,
+    directives: Directives,
+    delimiter: Option<char>,
+    columns: Option<String>,
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one directive updates the shared parse state"
-)]
-fn apply_directive(
-    text: &str,
-    directives: &mut Directives,
-    named: &mut Option<char>,
-    columns: &mut Option<String>,
-) {
-    let Some((raw_key, raw_value)) = text.split_once(':') else {
-        return;
-    };
-    let key = raw_key.trim().to_ascii_lowercase();
-    let value = raw_value.trim();
-    match key.as_str() {
-        "separator" => *named = separator_named(value),
-        "html" => {
-            directives.html = match value.to_ascii_lowercase().as_str() {
-                "true" => Some(true),
-                "false" => Some(false),
-                _ => None,
-            };
+impl<'a> Annotations<'a> {
+    const fn new(body: &'a str) -> Self {
+        Self {
+            body,
+            directives: Directives {
+                html: HtmlMode::Plain,
+                tags: Vec::new(),
+                deck: None,
+                notetype: None,
+                deck_column: None,
+                notetype_column: None,
+                tags_column: TagsColumn::None,
+                named_columns: false,
+            },
+            delimiter: None,
+            columns: None,
         }
-        "tags" => {
-            directives.tags =
-                value.split_whitespace().map(str::to_owned).collect();
-        }
-        "tags column" => {
-            directives.tags_column = column_directive(value);
-        }
-        "deck" => {
-            if !value.is_empty() {
-                directives.deck = Some(value.to_owned());
-            }
-        }
-        "deck column" => {
-            directives.deck_column = column_directive(value);
-        }
-        "notetype" => {
-            if !value.is_empty() {
-                directives.notetype = Some(value.to_owned());
-            }
-        }
-        "notetype column" => {
-            directives.notetype_column = column_directive(value);
-        }
-        "columns" => {
-            *columns = Some(value.to_owned());
-        }
-        _ => {}
     }
+
+    fn read_directives(&mut self) {
+        while let Some(line) = self.body.strip_prefix('#') {
+            let (directive, rest) = line.split_once('\n').unwrap_or((line, ""));
+            self.body = rest;
+            let trimmed = directive.trim_end().trim_end_matches('\r');
+            self.apply_directive(trimmed);
+        }
+    }
+
+    fn apply_directive(&mut self, text: &str) {
+        let Some((raw_key, raw_value)) = text.split_once(':') else {
+            return;
+        };
+        let key = raw_key.trim().to_ascii_lowercase();
+        let value = raw_value.trim();
+        match key.as_str() {
+            "separator" => self.delimiter = separator_named(value),
+            "html" => {
+                self.directives.html = HtmlMode::from_directive(value);
+            }
+            "tags" => {
+                self.directives.tags =
+                    value.split_whitespace().map(str::to_owned).collect();
+            }
+            "tags column" => {
+                self.directives.tags_column = column_directive(value)
+                    .map_or(TagsColumn::None, TagsColumn::Directive);
+            }
+            "deck" => self.directives.deck = nonempty_value(value),
+            "deck column" => {
+                self.directives.deck_column = column_directive(value);
+            }
+            "notetype" => self.directives.notetype = nonempty_value(value),
+            "notetype column" => {
+                self.directives.notetype_column = column_directive(value);
+            }
+            "columns" => {
+                self.columns = Some(value.to_owned());
+            }
+            _ => {}
+        }
+    }
+}
+
+fn nonempty_value(value: &str) -> Option<String> {
+    (!value.is_empty()).then(|| value.to_owned())
 }
 
 fn column_directive(value: &str) -> Option<usize> {
@@ -422,7 +474,7 @@ pub fn row_tags(csv: &Csv, row: &[String]) -> Vec<String> {
     for tag in &csv.directives.tags {
         push(tag);
     }
-    if let Some(column) = csv.directives.tags_column
+    if let Some(column) = csv.directives.tags_column.index()
         && let Some(cell) = row.get(column)
     {
         for tag in cell.split_whitespace() {
@@ -434,6 +486,8 @@ pub fn row_tags(csv: &Csv, row: &[String]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::HtmlMode;
+    use super::TagsColumn;
     use super::parse;
     use super::row_tags;
 
@@ -444,7 +498,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(csv.delimiter, '\t');
-        assert_eq!(csv.directives.html, Some(false));
+        assert_eq!(csv.directives.html, HtmlMode::Escape);
         assert_eq!(csv.directives.tags, ["spanish", "verbs"]);
         assert_eq!(csv.directives.notetype.as_deref(), Some("Basic"));
         assert_eq!(csv.directives.deck_column, Some(2));
@@ -468,7 +522,7 @@ mod tests {
         assert_eq!(piped.header, ["Front", "Back"]);
         assert!(piped.directives.named_columns);
         let csv = parse(b"Front,Back,Tags\nuno,one,spanish verbs\n").unwrap();
-        assert_eq!(csv.directives.tags_column, Some(2));
+        assert_eq!(csv.directives.tags_column, TagsColumn::Header(2));
         assert_eq!(row_tags(&csv, &csv.rows[0]), ["spanish", "verbs"]);
     }
 }

@@ -1,15 +1,15 @@
 use crate::components::Tip;
 use crate::theme::Pad;
 use crate::theme::Space;
-use rune::{Cx, El, TextEdit, Tx, col, el, row, text};
-use rune_kit as kit;
-
 use crate::{
     app::{Confirmation, State as AppState, UiAction, dispatch, now_secs},
-    components::{self, Tone, toolbar_button},
-    icons, menu,
+    components::{self, BuildButton as _, BuildToolbarButton as _, Tone},
+    deck_options, exam, filtered_deck, icons, menu,
     theme::{self, Bordered, Style},
 };
+use ranki_model::Id;
+use rune::{Cx, El, TextEdit, Tx, col, el, row, text};
+use rune_kit as kit;
 
 use super::{
     State,
@@ -20,34 +20,28 @@ use super::{
     archive::{export_dialog, import_deck, import_dialog, open_export},
     csv_import, refresh, state_colors,
     tree::{due_total, forecast_segments},
+    view::ScreenLayout,
 };
+
+fn refresh_layout(s: &mut AppState, _: [f32; 4], tx: &mut Tx) {
+    if s.decks_ui.stale {
+        refresh(s);
+    } else {
+        tx.live_only();
+    }
+}
 
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 impl State {
     pub fn view(&self, state: &AppState, _cx: &mut Cx<AppState>) -> El {
-        let colors = state.colors();
-        let style = Style::new(colors, state.theme());
-        let kit = state.kit();
-        let nav_width = state.nav.width(state);
-        let width = theme::page_width(state.width, nav_width);
-        let compact = theme::compact_content(state.width);
-        let (px, _, _) = theme::page_padding(compact);
-        let content = state.width
-            - theme::visible_nav_width(state.width, nav_width)
-            - px.times(2).px();
-        components::Page::new(style, "decks-scroll", compact)
-            .on_layout(|s: &mut AppState, _, tx| {
-                if s.decks_ui.stale {
-                    refresh(s);
-                } else {
-                    tx.live_only();
-                }
-            })
-            .child(self.header(&kit, style, state.width))
-            .child(self.summary(state, style, compact, width))
-            .child(self.table(state, style, compact, content))
-            .build(&kit)
+        let page = ScreenLayout::new(state);
+        components::Page::new(page.style, "decks-scroll", page.compact())
+            .on_layout(refresh_layout)
+            .child(self.header(&page))
+            .child(self.summary(&page))
+            .child(self.table(&page))
+            .build(&page.kit)
             .on_key_preview(navigation_keys)
     }
 }
@@ -56,12 +50,6 @@ pub fn menu_overlay(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
     let Some(menu) = state.decks_ui.menu else {
         return;
     };
-    let filtered = state.store.filtered_deck(menu.id).ok().flatten().is_some();
-    let today = crate::exam::local_day(now_secs());
-    let planned = state.decks_ui.exam.iter().any(|status| {
-        status.plan.deck == menu.id
-            && crate::exam::cram_allowed(&status.plan, today)
-    });
     let mut builder = kit::Menu::new(format!("decks-menu-{}", menu.id))
         .label("Deck actions")
         .open(true)
@@ -72,59 +60,11 @@ pub fn menu_overlay(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
                 start_rename(s, menu.id);
             },
         ));
-    if filtered {
-        builder = builder
-            .item(menu::item("Edit filter", &icons::FILTER).on_select_tx(
-                move |s: &mut AppState, _tx: &mut Tx| {
-                    s.decks_ui.menu = None;
-                    crate::filtered_deck::open_edit(s, menu.id);
-                },
-            ))
-            .item(
-                menu::item("Rebuild cards", &icons::REFRESH_CW)
-                    .help("Empty this deck and refill it from its search.")
-                    .on_select_tx(
-                        move |s: &mut AppState, _tx: &mut Tx| {
-                            s.decks_ui.menu = None;
-                            crate::filtered_deck::rebuild(s, menu.id);
-                        },
-                    ),
-            )
-            .item(
-                menu::item("Return cards", &icons::ERASER)
-                    .help("Empty this deck and return its cards to their home decks.")
-                    .on_select_tx(
-                        move |s: &mut AppState, _tx: &mut Tx| {
-                            s.decks_ui.menu = None;
-                            crate::filtered_deck::empty(s, menu.id);
-                        },
-                    ),
-            );
+    builder = if state.store.filtered_deck(menu.id).ok().flatten().is_some() {
+        filtered_menu(builder, menu.id)
     } else {
-        builder = builder
-            .item(menu::item("Options", &icons::SETTINGS).on_select_tx(
-                move |s: &mut AppState, _tx: &mut Tx| {
-                    s.decks_ui.menu = None;
-                    crate::deck_options::open(s, menu.id);
-                },
-            ))
-            .item(menu::item("Exam date", &icons::CALENDAR_DAYS).on_select_tx(
-                move |s: &mut AppState, _tx: &mut Tx| {
-                    s.decks_ui.menu = None;
-                    crate::exam::open(s, menu.id);
-                },
-            ));
-        if planned {
-            builder = builder.item(
-                menu::item("Study by exam date", &icons::PLAY).on_select_tx(
-                    move |s: &mut AppState, _tx: &mut Tx| {
-                        s.decks_ui.menu = None;
-                        crate::exam::start_cram(s, menu.id);
-                    },
-                ),
-            );
-        }
-    }
+        regular_menu(builder, state, menu.id)
+    };
     builder = builder
         .separator()
         .item(menu::item("Export .apkg", &icons::ARCHIVE).on_select_tx(
@@ -154,98 +94,148 @@ pub fn menu_overlay(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
     let _ = builder.build(kit, layer);
 }
 
+fn filtered_menu(mut builder: kit::Menu, id: ranki_model::Id) -> kit::Menu {
+    builder = builder
+        .item(menu::item("Edit filter", &icons::FILTER).on_select_tx(
+            move |s: &mut AppState, _tx: &mut Tx| {
+                s.decks_ui.menu = None;
+                filtered_deck::open_edit(s, id);
+            },
+        ))
+        .item(
+            menu::item("Rebuild cards", &icons::REFRESH_CW)
+                .help("Empty this deck and refill it from its search.")
+                .on_select_tx(move |s: &mut AppState, _tx: &mut Tx| {
+                    s.decks_ui.menu = None;
+                    filtered_deck::rebuild(s, id);
+                }),
+        )
+        .item(
+            menu::item("Return cards", &icons::ERASER)
+                .help(
+                    "Empty this deck and return its cards to their home decks.",
+                )
+                .on_select_tx(move |s: &mut AppState, _tx: &mut Tx| {
+                    s.decks_ui.menu = None;
+                    filtered_deck::empty(s, id);
+                }),
+        );
+    builder
+}
+
+fn regular_menu(
+    mut builder: kit::Menu,
+    state: &AppState,
+    id: ranki_model::Id,
+) -> kit::Menu {
+    builder = builder
+        .item(menu::item("Options", &icons::SETTINGS).on_select_tx(
+            move |s: &mut AppState, _tx: &mut Tx| {
+                s.decks_ui.menu = None;
+                deck_options::open(s, id);
+            },
+        ))
+        .item(menu::item("Exam date", &icons::CALENDAR_DAYS).on_select_tx(
+            move |s: &mut AppState, _tx: &mut Tx| {
+                s.decks_ui.menu = None;
+                exam::open(s, id);
+            },
+        ));
+    let today = exam::local_day(now_secs());
+    let planned = state.decks_ui.exam.iter().any(|status| {
+        status.plan.deck == id && exam::cram_allowed(&status.plan, today)
+    });
+    if planned {
+        builder = builder.item(
+            menu::item("Study by exam date", &icons::PLAY).on_select_tx(
+                move |s: &mut AppState, _tx: &mut Tx| {
+                    s.decks_ui.menu = None;
+                    exam::start_cram(s, id);
+                },
+            ),
+        );
+    }
+    builder
+}
+
 pub fn dialogs_overlay(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
     if state.decks_ui.create_open {
-        dialog(
+        DeckDialog {
             state,
             kit,
             layer,
-            "decks-create",
-            "Create deck",
-            &state.decks_ui.create_edit,
-            state.decks_ui.create_error.as_deref(),
-            "Create deck",
-            &icons::PLUS,
-            |s: &mut AppState| &mut s.decks_ui.create_edit,
-            |s: &mut AppState, tx: &mut Tx| submit_create(s, tx),
-            |s: &mut AppState| s.decks_ui.create_open = false,
-        );
+            kind: DeckDialogKind::Create,
+        }
+        .show();
     }
     csv_import::dialog(state, kit, layer);
     export_dialog(state, kit, layer);
     import_dialog(state, kit, layer);
     if let Some(id) = state.decks_ui.rename {
-        dialog(
+        DeckDialog {
             state,
             kit,
             layer,
-            "decks-rename",
-            "Rename deck",
-            &state.decks_ui.rename_edit,
-            None,
-            "Save",
-            &icons::SAVE,
-            |s: &mut AppState| &mut s.decks_ui.rename_edit,
-            move |s: &mut AppState, tx: &mut Tx| submit_rename(s, id, tx),
-            |s: &mut AppState| s.decks_ui.rename = None,
-        );
+            kind: DeckDialogKind::Rename(id),
+        }
+        .show();
     }
 }
 
 impl State {
-    fn header(&self, kit: &kit::Kit, style: Style, viewport: f32) -> El {
+    fn header(&self, page: &ScreenLayout<'_>) -> El {
+        let style = page.style;
+        let kit = &page.kit;
         let colors = style.colors;
-        let compact = theme::compact_content(viewport);
-        let mobile = theme::is_mobile_width(viewport);
+        let compact = page.compact();
+        let mobile = page.mobile();
         let title = components::page_title("Decks", colors.text);
-        let search = components::SearchBar::new(
-            kit,
-            style,
-            "decks-search",
-            &self.search,
-            mobile,
-        )
-        .on_edit(|s: &mut AppState| &mut s.decks_ui.search)
-        .on_change(|s: &mut AppState, _| on_search_change(s))
-        .build();
-        let import = toolbar_button(
+        let search = components::SearchBar::new(kit, style, &self.search)
+            .key("decks-search")
+            .layout(if mobile {
+                components::SearchLayout::Mobile
+            } else {
+                components::SearchLayout::Desktop
+            })
+            .on_edit(|s: &mut AppState| &mut s.decks_ui.search)
+            .on_change(|s: &mut AppState, _| on_search_change(s))
+            .build();
+        let import = components::ToolbarButton::new(
             style,
             &icons::DECK_UPLOAD,
             "Import deck",
-            "decks-import",
-            import_deck,
-        );
-        let create = components::button(
-            style,
-            Tone::Primary,
-            &icons::PLUS_THIN,
-            "Create deck",
         )
-        .key("decks-create-button")
-        .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
-            open_create(state);
-        });
-        let filtered = toolbar_button(
+        .app("decks-import", import_deck);
+        let create =
+            components::Button::new(style, Tone::Primary, &icons::PLUS_THIN)
+                .app("Create deck")
+                .key("decks-create-button")
+                .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
+                    open_create(state);
+                });
+        let filtered = components::ToolbarButton::new(
             style,
             &icons::DECK_SEARCH,
             "Filtered deck",
+        )
+        .app(
             "decks-filtered-button",
             |state: &mut AppState, _tx: &mut Tx| {
-                crate::filtered_deck::open_create(state);
+                filtered_deck::open_create(state);
             },
         );
-        let filtered = filtered.tip(
+        let filtered_button = filtered.tip(
             "A deck built from a search. Its cards are the ones that match.",
         );
-        let actions = row()
+        let base_actions = row()
             .flex_wrap()
             .items_center()
             .gap_by(Space::RELATED)
             .min_w(0.0);
-        let actions = if compact {
-            actions.w_full().justify_start()
+        let action_bar = if compact {
+            base_actions.w_full().justify_start()
         } else {
-            actions.justify_end()
+            base_actions.justify_end()
         };
         row()
             .w_full()
@@ -255,21 +245,38 @@ impl State {
             .gap_by(Space::BLOCK)
             .child(title)
             .child(
-                actions
+                action_bar
                     .child(search)
                     .child(import)
-                    .child(filtered)
+                    .child(filtered_button)
                     .child(create),
             )
     }
 
-    fn summary(
-        &self,
-        state: &AppState,
-        style: Style,
-        compact: bool,
-        width: f32,
-    ) -> El {
+    fn summary(&self, page: &ScreenLayout<'_>) -> El {
+        let compact = page.compact();
+        let width = page.width;
+        let due_panel = self.due_panel(page);
+        let forecast_panel = self.forecast_panel(page);
+        if compact {
+            col()
+                .w_full()
+                .gap_by(Space::SECTION)
+                .child(due_panel)
+                .child(forecast_panel.w_full())
+        } else {
+            row()
+                .w_full()
+                .gap_by(Space::SECTION)
+                .items_stretch()
+                .child(due_panel)
+                .child(forecast_panel.w(width.min(380.0)))
+        }
+    }
+
+    fn due_panel(&self, page: &ScreenLayout<'_>) -> El {
+        let style = page.style;
+        let compact = page.compact();
         let colors = style.colors;
         let due = due_total(self.totals);
         let big_size = if compact { 56.0 } else { 72.0 };
@@ -278,69 +285,45 @@ impl State {
                 .font(theme::text_style(big_size, 700.0).lh(big_size))
                 .color(colors.mauve),
         );
-        let due_label = text("Due today")
+        let due_caption = text("Due today")
             .font(theme::text_style(15.0, 400.0))
             .color(colors.subtext);
         let due_label = if compact {
-            due_label.wrap().max_w(110.0)
+            due_caption.wrap().max_w(110.0)
         } else {
-            due_label
+            due_caption
         };
-        let study_all = components::interaction(
-            components::shades(Tone::Primary, style),
-            row()
-                .key("decks-study-all")
-                .h(56.0)
-                .items_center()
-                .justify_center()
-                .gap_by(Space::GROUP)
-                .pad_x(Space::units(7))
-                .rounded(theme::Rounding::Pill)
-                .fill(colors.mauve)
-                .font(theme::text_style(16.0, 600.0))
-                .color(colors.crust)
-                .cursor(rune::Cursor::Pointer)
-                .child(components::icon(&icons::DECK_PLAY, 18.0, colors.crust))
-                .child({
-                    let label = text("Study")
-                        .font(theme::text_style(16.0, 600.0))
-                        .color(colors.crust);
-                    if compact {
-                        label.wrap().max_w(40.0)
-                    } else {
-                        label
-                    }
-                }),
-        )
-        .rim(colors.mauve)
-        .focus_ring(2.0, 2.0, colors.mauve)
-        .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
-            dispatch(state, UiAction::StartStudy, tx)
-        });
+        let study_all = study_button(style, compact);
         let queues = row()
             .w_full()
             .gap_by(Space::BLOCK)
             .pad_t(Space::units(5))
             .rim_on(theme::Edge::Top, colors.surface1)
             .child(queue_stat(
+                QueueStat {
+                    label: "New",
+                    value: self.totals.new_cards,
+                    color: colors.blue,
+                },
                 colors,
-                "New",
-                self.totals.new_cards,
-                colors.blue,
             ))
             .child(queue_stat(
+                QueueStat {
+                    label: "Learning",
+                    value: self.totals.learning_cards,
+                    color: colors.red,
+                },
                 colors,
-                "Learning",
-                self.totals.learning_cards,
-                colors.red,
             ))
             .child(queue_stat(
+                QueueStat {
+                    label: "Review",
+                    value: self.totals.review_cards,
+                    color: colors.green,
+                },
                 colors,
-                "Review",
-                self.totals.review_cards,
-                colors.green,
             ));
-        let due_panel = col()
+        col()
             .grow(1.0)
             .min_w(0.0)
             .gap_by(Space::SECTION)
@@ -360,108 +343,15 @@ impl State {
                         .child(study_all),
                 ),
             )
-            .child(queues);
-        let forecast_panel = self.forecast_panel(state);
-        if compact {
-            col()
-                .w_full()
-                .gap_by(Space::SECTION)
-                .child(due_panel)
-                .child(forecast_panel.w_full())
-        } else {
-            row()
-                .w_full()
-                .gap_by(Space::SECTION)
-                .items_stretch()
-                .child(due_panel)
-                .child(forecast_panel.w(width.min(380.0)))
-        }
+            .child(queues)
     }
 
-    fn forecast_panel(&self, state: &AppState) -> El {
-        let colors = state.colors();
+    fn forecast_panel(&self, page: &ScreenLayout<'_>) -> El {
+        let colors = page.style.colors;
         let total = self
             .forecast
             .iter()
             .fold(0usize, |sum, count| sum.saturating_add(*count));
-        let mut bars =
-            row().w_full().h(172.0).items_end().gap_by(Space::RELATED);
-        for (index, count) in self.forecast.iter().enumerate() {
-            let day = self
-                .today
-                .saturating_add(i64::try_from(index).unwrap_or(i64::MAX));
-            let absolute =
-                self.collection_start.div_euclid(86_400).saturating_add(day);
-            let weekday =
-                usize::try_from(absolute.saturating_add(4).rem_euclid(7))
-                    .ok()
-                    .and_then(|index| WEEKDAYS.get(index))
-                    .copied()
-                    .unwrap_or("Sun");
-            let done = if index == 0 {
-                self.forecast_done_today
-            } else {
-                0
-            };
-            let shown = count.saturating_add(done);
-            let (remaining_height, done_height) =
-                forecast_segments(*count, done);
-            bars = bars.child(
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .items_center()
-                    .justify_end()
-                    .gap_by(Space::GROUP)
-                    .tip(if done > 0 {
-                        format!(
-                            "{}: {} due, {} done.",
-                            crate::exam::date_label(absolute),
-                            count,
-                            done
-                        )
-                    } else {
-                        format!(
-                            "{}: {} due.",
-                            crate::exam::date_label(absolute),
-                            count
-                        )
-                    })
-                    .child(
-                        text(shown.to_string())
-                            .font(theme::text_style(12.0, 600.0))
-                            .color(colors.text),
-                    )
-                    .child(
-                        col()
-                            .w_full()
-                            .h(remaining_height + done_height)
-                            .rounded(theme::Rounding::Chip)
-                            .clipped(theme::Rounding::Chip)
-                            .child(el().w_full().h(remaining_height).fill(
-                                if *count == 0 {
-                                    colors.surface0
-                                } else {
-                                    colors.mauve
-                                },
-                            ))
-                            .child(
-                                el().w_full().h(done_height).fill(colors.green),
-                            ),
-                    )
-                    .child(
-                        text(weekday)
-                            .font(theme::text_style(11.0, 400.0))
-                            .color(if index == 0 {
-                                colors.mauve
-                            } else {
-                                colors.subtext
-                            })
-                            .min_w(0.0)
-                            .truncate(),
-                    ),
-            );
-        }
         col()
             .pad(Space::SECTION)
             .rounded(theme::Rounding::Panel)
@@ -502,17 +392,146 @@ impl State {
                             .color(colors.overlay),
                     )
             } else {
-                bars.margin_t(Space::units(5))
+                self.forecast_bars(colors).margin_t(Space::units(5))
             })
+    }
+
+    fn forecast_bars(&self, colors: theme::Palette) -> El {
+        let mut bars =
+            row().w_full().h(172.0).items_end().gap_by(Space::RELATED);
+        let chart = ForecastBars {
+            state: self,
+            colors,
+        };
+        for (index, count) in self.forecast.iter().enumerate() {
+            bars = bars.child(chart.bar(index, *count));
+        }
+        bars
     }
 }
 
-fn queue_stat(
+struct ForecastBars<'a> {
+    state: &'a State,
     colors: theme::Palette,
+}
+
+impl ForecastBars<'_> {
+    fn bar(&self, index: usize, count: usize) -> El {
+        let state = self.state;
+        let colors = self.colors;
+        let day = state
+            .today
+            .saturating_add(i64::try_from(index).unwrap_or(i64::MAX));
+        let absolute = state
+            .collection_start
+            .div_euclid(86_400)
+            .saturating_add(day);
+        let weekday = usize::try_from(absolute.saturating_add(4).rem_euclid(7))
+            .ok()
+            .and_then(|index| WEEKDAYS.get(index))
+            .copied()
+            .unwrap_or("Sun");
+        let done = if index == 0 {
+            state.forecast_done_today
+        } else {
+            0
+        };
+        let shown = count.saturating_add(done);
+        let (remaining_height, done_height) = forecast_segments(count, done);
+        let tip = if done > 0 {
+            format!(
+                "{}: {} due, {} done.",
+                exam::date_label(absolute),
+                count,
+                done
+            )
+        } else {
+            format!("{}: {} due.", exam::date_label(absolute), count)
+        };
+        col()
+            .grow(1.0)
+            .min_w(0.0)
+            .items_center()
+            .justify_end()
+            .gap_by(Space::GROUP)
+            .tip(tip)
+            .child(
+                text(shown.to_string())
+                    .font(theme::text_style(12.0, 600.0))
+                    .color(colors.text),
+            )
+            .child(
+                col()
+                    .w_full()
+                    .h(remaining_height + done_height)
+                    .rounded(theme::Rounding::Chip)
+                    .clipped(theme::Rounding::Chip)
+                    .child(el().w_full().h(remaining_height).fill(
+                        if count == 0 {
+                            colors.surface0
+                        } else {
+                            colors.mauve
+                        },
+                    ))
+                    .child(el().w_full().h(done_height).fill(colors.green)),
+            )
+            .child(
+                text(weekday)
+                    .font(theme::text_style(11.0, 400.0))
+                    .color(if index == 0 {
+                        colors.mauve
+                    } else {
+                        colors.subtext
+                    })
+                    .min_w(0.0)
+                    .truncate(),
+            )
+    }
+}
+
+fn study_button(style: Style, compact: bool) -> El {
+    let colors = style.colors;
+    components::interaction(
+        components::shades(Tone::Primary, style),
+        row()
+            .key("decks-study-all")
+            .h(56.0)
+            .items_center()
+            .justify_center()
+            .gap_by(Space::GROUP)
+            .pad_x(Space::units(7))
+            .rounded(theme::Rounding::Pill)
+            .fill(colors.mauve)
+            .font(theme::text_style(16.0, 600.0))
+            .color(colors.crust)
+            .cursor(rune::Cursor::Pointer)
+            .child(components::icon(&icons::DECK_PLAY, 18.0, colors.crust))
+            .child({
+                let label = text("Study")
+                    .font(theme::text_style(16.0, 600.0))
+                    .color(colors.crust);
+                if compact {
+                    label.wrap().max_w(40.0)
+                } else {
+                    label
+                }
+            }),
+    )
+    .rim(colors.mauve)
+    .focus_ring(2.0, 2.0, colors.mauve)
+    .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
+        dispatch(state, &UiAction::StartStudy, tx);
+    })
+}
+
+#[derive(Clone, Copy)]
+struct QueueStat {
     label: &'static str,
     value: usize,
     color: rune::Color,
-) -> El {
+}
+
+fn queue_stat(stat: QueueStat, colors: theme::Palette) -> El {
     col()
         .grow(1.0)
         .gap_by(Space::INLINE)
@@ -523,81 +542,160 @@ fn queue_stat(
                 .child(
                     el().size(8.0, 8.0)
                         .rounded(theme::Rounding::Pill)
-                        .fill(color),
+                        .fill(stat.color),
                 )
                 .child(
-                    text(label)
+                    text(stat.label)
                         .font(theme::text_style(14.0, 400.0))
                         .color(colors.subtext),
                 ),
         )
         .child(
-            text(value.to_string())
+            text(stat.value.to_string())
                 .font(theme::text_style(24.0, 700.0))
                 .color(colors.text),
         )
 }
 
-fn dialog<F, C, S>(
-    state: &AppState,
-    kit: &kit::Kit,
-    layer: &mut Vec<El>,
-    key: &'static str,
-    title: &'static str,
-    edit: &TextEdit,
-    error: Option<&str>,
-    submit_label: &'static str,
-    glyph: &'static rune::Icon,
-    access: F,
-    submit: C,
-    close: S,
-) where
-    F: for<'a> Fn(&'a mut AppState) -> &'a mut TextEdit + 'static,
-    C: Fn(&mut AppState, &mut Tx) + 'static,
-    S: Fn(&mut AppState) + Clone + 'static,
-{
-    let on_close = close.clone();
-    let mut body = col()
-        .w_full()
-        .pad(Space::SECTION)
-        .pad_t(Space::NONE)
-        .gap_by(Space::BLOCK)
-        .child(
-            components::LabelledField::new(kit, "Name", edit)
-                .input_label("Deck name")
-                .placeholder("Deck name")
-                .on_edit(access)
-                .build(),
-        );
-    if let Some(error) = error {
-        body = body.child(
-            text(error)
-                .font(theme::text_style(12.0, 400.0))
-                .color(state.colors().red),
-        );
+#[derive(Clone, Copy)]
+enum DeckDialogKind {
+    Create,
+    Rename(Id),
+}
+
+impl DeckDialogKind {
+    const fn key(self) -> &'static str {
+        match self {
+            Self::Create => "decks-create",
+            Self::Rename(_) => "decks-rename",
+        }
     }
-    let commit_key = format!("{key}-submit");
-    let commit = submit;
-    body = body.child(
-        row().w_full().justify_end().gap_by(Space::RELATED).child(
-            components::button(
-                state_colors(state),
-                Tone::Primary,
-                glyph,
-                submit_label,
-            )
-            .key(commit_key)
-            .on_press_tx(
-                move |state: &mut AppState, tx: &mut Tx| commit(state, tx),
+
+    const fn title(self) -> &'static str {
+        match self {
+            Self::Create => "Create deck",
+            Self::Rename(_) => "Rename deck",
+        }
+    }
+
+    const fn submit_label(self) -> &'static str {
+        match self {
+            Self::Create => "Create deck",
+            Self::Rename(_) => "Save",
+        }
+    }
+
+    const fn glyph(self) -> &'static rune::Icon {
+        match self {
+            Self::Create => &icons::PLUS,
+            Self::Rename(_) => &icons::SAVE,
+        }
+    }
+
+    const fn edit(self, state: &AppState) -> &TextEdit {
+        match self {
+            Self::Create => &state.decks_ui.create_edit,
+            Self::Rename(_) => &state.decks_ui.rename_edit,
+        }
+    }
+
+    const fn access(self) -> EditAccess {
+        match self {
+            Self::Create => create_edit,
+            Self::Rename(_) => rename_edit,
+        }
+    }
+
+    fn error(self, state: &AppState) -> Option<&str> {
+        match self {
+            Self::Create => state.decks_ui.create_error.as_deref(),
+            Self::Rename(_) => None,
+        }
+    }
+
+    fn submit(self, state: &mut AppState, tx: &mut Tx) {
+        match self {
+            Self::Create => submit_create(state, tx),
+            Self::Rename(id) => submit_rename(state, id, tx),
+        }
+    }
+
+    const fn close(self, state: &mut AppState) {
+        match self {
+            Self::Create => state.decks_ui.create_open = false,
+            Self::Rename(_) => state.decks_ui.rename = None,
+        }
+    }
+}
+
+type EditAccess = for<'s> fn(&'s mut AppState) -> &'s mut TextEdit;
+
+const fn create_edit(state: &mut AppState) -> &mut TextEdit {
+    &mut state.decks_ui.create_edit
+}
+
+const fn rename_edit(state: &mut AppState) -> &mut TextEdit {
+    &mut state.decks_ui.rename_edit
+}
+
+struct DeckDialog<'a> {
+    state: &'a AppState,
+    kit: &'a kit::Kit,
+    layer: &'a mut Vec<El>,
+    kind: DeckDialogKind,
+}
+
+impl DeckDialog<'_> {
+    fn show(self) {
+        let DeckDialog {
+            state,
+            kit,
+            layer,
+            kind,
+        } = self;
+        let mut body = col()
+            .w_full()
+            .pad(Space::SECTION)
+            .pad_t(Space::NONE)
+            .gap_by(Space::BLOCK)
+            .child(
+                components::LabelledField::new(kit, "Name", kind.edit(state))
+                    .input_label("Deck name")
+                    .placeholder("Deck name")
+                    .on_edit(kind.access())
+                    .build(),
+            );
+        if let Some(message) = kind.error(state) {
+            body = body.child(
+                text(message)
+                    .font(theme::text_style(12.0, 400.0))
+                    .color(state.colors().red),
+            );
+        }
+        let commit_key = format!("{}-submit", kind.key());
+        body = body.child(
+            row().w_full().justify_end().gap_by(Space::RELATED).child(
+                components::Button::new(
+                    state_colors(state),
+                    Tone::Primary,
+                    kind.glyph(),
+                )
+                .app(kind.submit_label())
+                .key(commit_key)
+                .on_press_tx(
+                    move |app: &mut AppState, tx: &mut Tx| {
+                        kind.submit(app, tx);
+                    },
+                ),
             ),
-        ),
-    );
-    kit::Dialog::new(key, title)
-        .width(420.0)
-        .preserve_focus_on_body_press(false)
-        .fit()
-        .open(true)
-        .on_close(on_close)
-        .child(components::dialog_body(body))
-        .build(kit, layer);
+        );
+        kit::Dialog::new(kind.key(), kind.title())
+            .width(420.0)
+            .preserve_focus_on_body_press(false)
+            .fit()
+            .open(true)
+            .on_close(move |state| kind.close(state))
+            .child(components::dialog_body(body))
+            .build(kit, layer);
+    }
 }

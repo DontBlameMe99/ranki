@@ -1,10 +1,10 @@
 use ranki_model::Id;
 use ranki_model::Store;
-use ranki_storage::Collection;
 use ranki_storage::DeckPreset;
 use serde_json::Value;
 use serde_json::json;
 
+use crate::connect::dispatch::ActionContext;
 use crate::connect::params::param_str;
 use crate::connect::rpc::RpcError;
 use crate::error::ErrorCode;
@@ -12,8 +12,8 @@ use crate::error::InterfaceError;
 use crate::store::find_deck_named;
 use crate::store::validate_daily_limit;
 
-pub fn deck_names(store: &Collection) -> Result<Value, RpcError> {
-    let decks = store.decks()?;
+pub fn deck_names(ctx: &ActionContext<'_>) -> Result<Value, RpcError> {
+    let decks = ctx.store.decks()?;
     Ok(json!(
         decks
             .iter()
@@ -22,8 +22,8 @@ pub fn deck_names(store: &Collection) -> Result<Value, RpcError> {
     ))
 }
 
-pub fn deck_names_and_ids(store: &Collection) -> Result<Value, RpcError> {
-    let decks = store.deck_list()?;
+pub fn deck_names_and_ids(ctx: &ActionContext<'_>) -> Result<Value, RpcError> {
+    let decks = ctx.store.deck_list()?;
     Ok(json!(
         decks
             .iter()
@@ -33,11 +33,11 @@ pub fn deck_names_and_ids(store: &Collection) -> Result<Value, RpcError> {
 }
 
 pub fn create_deck(
-    store: &mut Collection,
+    ctx: &mut ActionContext<'_>,
     params: &Value,
 ) -> Result<Value, RpcError> {
     let name = param_str(params, "deck")?;
-    Ok(json!(store.create_deck(name)?.id))
+    Ok(json!(ctx.store.create_deck(name)?.id))
 }
 
 fn required_string<'a>(
@@ -61,53 +61,57 @@ fn named_deck_id(
         })
 }
 // Reads the full deck list so the empty Default deck stays reachable by name.
-fn deck_id_param(store: &Collection, params: &Value) -> Result<Id, RpcError> {
+fn deck_id_param(
+    ctx: &ActionContext<'_>,
+    params: &Value,
+) -> Result<Id, RpcError> {
     if let Some(id) = params.get("id").and_then(Value::as_i64) {
         return Ok(id);
     }
     let name = required_string(params, "deck")?;
-    named_deck_id(&store.deck_list()?, name)
+    named_deck_id(&ctx.store.deck_list()?, name)
 }
 
 pub fn rename_deck(
-    store: &mut Collection,
+    ctx: &mut ActionContext<'_>,
     params: &Value,
 ) -> Result<Value, RpcError> {
-    let id = deck_id_param(store, params)?;
+    let id = deck_id_param(ctx, params)?;
     let new_name = required_string(params, "newName")?;
-    store.rename_deck(id, new_name)?;
+    ctx.store.rename_deck(id, new_name)?;
     Ok(Value::Null)
 }
 
 pub fn delete_deck(
-    store: &mut Collection,
+    ctx: &mut ActionContext<'_>,
     params: &Value,
 ) -> Result<Value, RpcError> {
-    let id = deck_id_param(store, params)?;
-    store.remove_deck(id)?;
+    let id = deck_id_param(ctx, params)?;
+    ctx.store.remove_deck(id)?;
     Ok(Value::Null)
 }
 
 fn deck_preset(
-    store: &Collection,
+    ctx: &ActionContext<'_>,
     deck_id: Id,
 ) -> Result<Option<DeckPreset>, RpcError> {
-    let decks = store.effective_decks()?;
+    let decks = ctx.store.effective_decks()?;
     let Some(deck) = decks.iter().find(|deck| deck.id == deck_id) else {
         return Ok(None);
     };
-    Ok(store
+    Ok(ctx
+        .store
         .deck_presets()?
         .into_iter()
         .find(|preset| preset.id == deck.preset_id))
 }
 
 pub fn get_deck_config(
-    store: &Collection,
+    ctx: &ActionContext<'_>,
     params: &Value,
 ) -> Result<Value, RpcError> {
-    let deck_id = deck_id_param(store, params)?;
-    let preset = deck_preset(store, deck_id)?.ok_or_else(|| {
+    let deck_id = deck_id_param(ctx, params)?;
+    let preset = deck_preset(ctx, deck_id)?.ok_or_else(|| {
         ranki_model::StoreError::NotFound(format!(
             "deck config for deck {deck_id}"
         ))
@@ -126,54 +130,65 @@ const WRITTEN_CONFIG_PATHS: [&str; 6] = [
 
 const SERVER_STAMPED_PATHS: [&str; 3] = ["id", "mod", "usn"];
 
-#[expect(
-    clippy::excessive_nesting,
-    clippy::too_many_arguments,
-    reason = "the walk nests by config shape, not by choice"
-)]
 fn collect_unsupported(
     incoming: &Value,
     current: Option<&Value>,
     path: &str,
-    out: &mut Vec<String>,
-) {
-    if let Some(object) = incoming.as_object() {
-        for (key, value) in object {
-            let child = if path.is_empty() {
-                key.clone()
-            } else {
-                format!("{path}.{key}")
-            };
-            let current_child = current.and_then(|value| value.get(key));
-            collect_unsupported(value, current_child, &child, out);
-        }
-        return;
+) -> Vec<String> {
+    let Some(object) = incoming.as_object() else {
+        return unsupported_leaf(incoming, current, path);
+    };
+    let mut found = Vec::new();
+    for (key, value) in object {
+        let child = join_field_path(path, key);
+        let current_child = current.and_then(|value| value.get(key));
+        found.extend(collect_unsupported(value, current_child, &child));
     }
+    found
+}
+
+fn join_field_path(path: &str, key: &str) -> String {
+    if path.is_empty() {
+        key.to_owned()
+    } else {
+        format!("{path}.{key}")
+    }
+}
+
+fn unsupported_leaf(
+    incoming: &Value,
+    current: Option<&Value>,
+    path: &str,
+) -> Vec<String> {
     if WRITTEN_CONFIG_PATHS.contains(&path)
         || SERVER_STAMPED_PATHS.contains(&path)
         || path == "name"
     {
-        return;
+        return Vec::new();
     }
-    if current.is_none_or(|value| !json_equal(value, incoming)) {
-        out.push(if path.is_empty() {
-            String::from("config")
-        } else {
-            format!("config.{path}")
-        });
+    if current.is_some_and(|value| json_equal(value, incoming)) {
+        return Vec::new();
     }
+    let label = if path.is_empty() {
+        String::from("config")
+    } else {
+        format!("config.{path}")
+    };
+    vec![label]
 }
 
-#[expect(
-    clippy::float_cmp,
-    reason = "whole floats must compare equal after a client round trip"
-)]
 fn json_equal(left: &Value, right: &Value) -> bool {
     match (left, right) {
         (Value::Number(a), Value::Number(b)) => {
-            a.as_i64().zip(b.as_i64()).is_some_and(|(x, y)| x == y)
-                || a.as_u64().zip(b.as_u64()).is_some_and(|(x, y)| x == y)
-                || a.as_f64().zip(b.as_f64()).is_some_and(|(x, y)| x == y)
+            if let (Some(x), Some(y)) = (a.as_i64(), b.as_i64()) {
+                return x == y;
+            }
+            if let (Some(x), Some(y)) = (a.as_u64(), b.as_u64()) {
+                return x == y;
+            }
+            a.as_f64()
+                .zip(b.as_f64())
+                .is_some_and(|(x, y)| x.total_cmp(&y).is_eq())
         }
         (Value::Array(a), Value::Array(b)) => {
             a.len() == b.len()
@@ -189,10 +204,13 @@ fn json_equal(left: &Value, right: &Value) -> bool {
     }
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "FSRS weights are stored as f32"
-)]
+fn f32_param(number: f64) -> Option<f32> {
+    if !number.is_finite() {
+        return None;
+    }
+    number.to_string().parse::<f32>().ok()
+}
+
 fn config_weights(
     config: &Value,
     key: &str,
@@ -211,11 +229,14 @@ fn config_weights(
     };
     let mut weights = Vec::with_capacity(items.len());
     for item in items {
-        let Some(number) = item.as_f64().filter(|number| number.is_finite())
+        let Some(number) = item
+            .as_f64()
+            .filter(|number| number.is_finite())
+            .and_then(f32_param)
         else {
             return Err(invalid());
         };
-        weights.push(number as f32);
+        weights.push(number);
     }
     Ok(Some(weights))
 }
@@ -244,12 +265,30 @@ fn apply_config_name(
     text.clone_into(&mut preset.name);
     Ok(())
 }
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "desired retention is stored as f32"
-)]
+
+fn apply_retention(
+    config: &Value,
+    preset: &mut DeckPreset,
+) -> Result<(), RpcError> {
+    let Some(value) = config.get("desiredRetention") else {
+        return Ok(());
+    };
+    let retention = value
+        .as_f64()
+        .filter(|number| number.is_finite() && (0.7..=0.99).contains(number))
+        .and_then(f32_param)
+        .ok_or_else(|| {
+            RpcError::from(InterfaceError::new(
+                ErrorCode::InvalidData,
+                String::from("invalid parameter: config.desiredRetention"),
+            ))
+        })?;
+    preset.desired_retention = retention;
+    Ok(())
+}
+
 pub fn save_deck_config(
-    store: &mut Collection,
+    ctx: &mut ActionContext<'_>,
     params: &Value,
 ) -> Result<Value, RpcError> {
     let config = params.get("config").ok_or_else(|| {
@@ -264,7 +303,7 @@ pub fn save_deck_config(
             String::from("missing parameter: config.id"),
         )
     })?;
-    let mut presets = store.deck_presets()?;
+    let mut presets = ctx.store.deck_presets()?;
     let Some(position) = presets.iter().position(|preset| preset.id == id)
     else {
         return Err(ranki_model::StoreError::NotFound(format!(
@@ -274,8 +313,7 @@ pub fn save_deck_config(
     };
     let mut preset = presets.remove(position);
     let current = ranki_storage::preset_to_json(&preset);
-    let mut unsupported = Vec::new();
-    collect_unsupported(config, Some(&current), "", &mut unsupported);
+    let unsupported = collect_unsupported(config, Some(&current), "");
     if !unsupported.is_empty() {
         return Err(InterfaceError::new(
             ErrorCode::InvalidData,
@@ -292,20 +330,7 @@ pub fn save_deck_config(
         preset.reviews_per_day = limit;
     }
     apply_config_name(config, &presets, &mut preset)?;
-    if let Some(value) = config.get("desiredRetention") {
-        let retention = value
-            .as_f64()
-            .filter(|number| {
-                number.is_finite() && (0.7..=0.99).contains(number)
-            })
-            .ok_or_else(|| {
-                RpcError::from(InterfaceError::new(
-                    ErrorCode::InvalidData,
-                    String::from("invalid parameter: config.desiredRetention"),
-                ))
-            })?;
-        preset.desired_retention = retention as f32;
-    }
+    apply_retention(config, &mut preset)?;
     if let Some(weights) = config_weights(config, "fsrsWeights")? {
         preset.fsrs_params_4 = weights;
     }
@@ -315,7 +340,7 @@ pub fn save_deck_config(
     if let Some(weights) = config_weights(config, "fsrsParams6")? {
         preset.fsrs_params_6 = weights;
     }
-    store.write_preset(&preset)?;
+    ctx.store.write_preset(&preset)?;
     Ok(json!(true))
 }
 
@@ -341,9 +366,9 @@ fn config_per_day(
     )
 }
 
-pub fn deck_config_names(store: &Collection) -> Result<Value, RpcError> {
+pub fn deck_config_names(ctx: &ActionContext<'_>) -> Result<Value, RpcError> {
     Ok(json!(
-        store
+        ctx.store
             .deck_presets()?
             .iter()
             .map(|preset| preset.name.clone())
@@ -390,11 +415,11 @@ fn stamp_new_preset(preset: &mut DeckPreset, name: String) -> Id {
 }
 
 pub fn create_deck_config(
-    store: &mut Collection,
+    ctx: &mut ActionContext<'_>,
     params: &Value,
 ) -> Result<Value, RpcError> {
     let name = preset_name_param(params)?;
-    let presets = store.deck_presets()?;
+    let presets = ctx.store.deck_presets()?;
     check_preset_name_free(&presets, &name)?;
     let mut preset = presets
         .iter()
@@ -403,12 +428,12 @@ pub fn create_deck_config(
         .cloned()
         .unwrap_or_default();
     let id = stamp_new_preset(&mut preset, name);
-    store.write_preset(&preset)?;
+    ctx.store.write_preset(&preset)?;
     Ok(json!(id))
 }
 
 pub fn clone_deck_config(
-    store: &mut Collection,
+    ctx: &mut ActionContext<'_>,
     params: &Value,
 ) -> Result<Value, RpcError> {
     let source_id = params
@@ -421,7 +446,7 @@ pub fn clone_deck_config(
             ))
         })?;
     let name = preset_name_param(params)?;
-    let presets = store.deck_presets()?;
+    let presets = ctx.store.deck_presets()?;
     check_preset_name_free(&presets, &name)?;
     let mut preset = presets
         .into_iter()
@@ -432,12 +457,12 @@ pub fn clone_deck_config(
             ))
         })?;
     let id = stamp_new_preset(&mut preset, name);
-    store.write_preset(&preset)?;
+    ctx.store.write_preset(&preset)?;
     Ok(json!(id))
 }
 
 pub fn set_deck_config_id(
-    store: &Collection,
+    ctx: &ActionContext<'_>,
     params: &Value,
 ) -> Result<Value, RpcError> {
     let deck_id =
@@ -459,7 +484,8 @@ pub fn set_deck_config_id(
                 String::from("invalid parameter: deckConfigId"),
             ))
         })?;
-    if !store
+    if !ctx
+        .store
         .deck_presets()?
         .iter()
         .any(|preset| preset.id == config_id)
@@ -469,7 +495,7 @@ pub fn set_deck_config_id(
         ))
         .into());
     }
-    let mut decks = store.effective_decks()?;
+    let mut decks = ctx.store.effective_decks()?;
     let deck = decks
         .iter_mut()
         .find(|deck| deck.id == deck_id)
@@ -477,6 +503,6 @@ pub fn set_deck_config_id(
             ranki_model::StoreError::NotFound(format!("deck {deck_id}"))
         })?;
     deck.preset_id = config_id;
-    store.write_deck(deck)?;
+    ctx.store.write_deck(deck)?;
     Ok(Value::Null)
 }

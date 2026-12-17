@@ -64,32 +64,41 @@ pub(super) fn plot(key: &'static str, gap: Space, height: f32) -> El {
         .instant_changes()
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a bar carries its key, value, ceiling, hue, and caption"
-)]
-pub(super) fn bar(
-    key: String,
-    value: usize,
-    peak: usize,
-    hue: Color,
-    label: String,
-    selected: bool,
-    ink: Color,
-) -> El {
-    let press_key = key.clone();
-    let mut filled = el()
-        .key(key)
-        .w_full()
-        .max_w(BAR_MAX)
-        .h(bar_height(value, peak))
-        .rounded(Rounding::Mark)
-        .fill(hue)
-        .label(label.clone());
-    if selected {
-        filled = filled.outline(2.0, -2.0, ink);
+pub(super) struct Bar {
+    pub(super) key: String,
+    pub(super) value: usize,
+    pub(super) peak: usize,
+    pub(super) hue: Color,
+    pub(super) label: String,
+    pub(super) selected: bool,
+    pub(super) ink: Color,
+}
+
+impl Bar {
+    pub(super) fn build(self) -> El {
+        let Self {
+            key,
+            value,
+            peak,
+            hue,
+            label,
+            selected,
+            ink,
+        } = self;
+        let press_key = key.clone();
+        let mut filled = el()
+            .key(key)
+            .w_full()
+            .max_w(BAR_MAX)
+            .h(bar_height(value, peak))
+            .rounded(Rounding::Mark)
+            .fill(hue)
+            .label(label.clone());
+        if selected {
+            filled = filled.outline(2.0, -2.0, ink);
+        }
+        bar_column(press_key, label).child(filled)
     }
-    bar_column(press_key, label).child(filled)
 }
 
 fn bar_column(key: String, label: String) -> El {
@@ -108,39 +117,50 @@ fn bar_column(key: String, label: String) -> El {
                 .then(|| key.clone());
         })
 }
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a split bar carries its key, counts, ceiling, hues, and caption"
-)]
-pub(super) fn bar_split(
-    key: String,
-    due: usize,
-    done: usize,
-    peak: usize,
-    hue: Color,
-    done_hue: Color,
-    label: String,
-    selected: bool,
-    ink: Color,
-) -> El {
-    let total = due.saturating_add(done);
-    let height = bar_height(total, peak);
-    let done_height = height * part(done, total) / 1_000.0;
-    let press_key = key.clone();
-    let mut filled = col()
-        .key(key)
-        .w_full()
-        .max_w(BAR_MAX)
-        .h(height)
-        .rounded(Rounding::Mark)
-        .clipped(Rounding::Mark)
-        .child(el().w_full().h(height - done_height).fill(hue))
-        .child(el().w_full().h(done_height).fill(done_hue))
-        .label(label.clone());
-    if selected {
-        filled = filled.outline(2.0, -2.0, ink);
+pub(super) struct SplitBar {
+    pub(super) key: String,
+    pub(super) due: usize,
+    pub(super) done: usize,
+    pub(super) peak: usize,
+    pub(super) hue: Color,
+    pub(super) done_hue: Color,
+    pub(super) label: String,
+    pub(super) selected: bool,
+    pub(super) ink: Color,
+}
+
+impl SplitBar {
+    pub(super) fn build(self) -> El {
+        let Self {
+            key,
+            due,
+            done,
+            peak,
+            hue,
+            done_hue,
+            label,
+            selected,
+            ink,
+        } = self;
+        let total = due.saturating_add(done);
+        let height = bar_height(total, peak);
+        let done_height = height * part(done, total) / 1_000.0;
+        let press_key = key.clone();
+        let mut filled = col()
+            .key(key)
+            .w_full()
+            .max_w(BAR_MAX)
+            .h(height)
+            .rounded(Rounding::Mark)
+            .clipped(Rounding::Mark)
+            .child(el().w_full().h(height - done_height).fill(hue))
+            .child(el().w_full().h(done_height).fill(done_hue))
+            .label(label.clone());
+        if selected {
+            filled = filled.outline(2.0, -2.0, ink);
+        }
+        bar_column(press_key, label).child(filled)
     }
-    bar_column(press_key, label).child(filled)
 }
 
 pub(super) fn axis_row(key: &'static str, gap: Space) -> El {
@@ -160,33 +180,41 @@ pub(super) fn axis_cell(
     )
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "an end axis is its key, both captions, their help, and ink"
-)]
-pub(super) fn axis_ends(
-    key: &'static str,
-    first: String,
-    last: String,
-    first_help: &'static str,
-    last_help: &'static str,
-    colors: Palette,
-) -> El {
-    row()
-        .key(key)
-        .w_full()
-        .h(AXIS_HEIGHT)
-        .justify_between()
-        .child(
-            text(first)
-                .font(theme::text_style(11.0, 400.0))
-                .color(colors.subtext)
-                .help(first_help),
-        )
-        .child(
-            text(last)
-                .font(theme::text_style(11.0, 400.0))
-                .color(colors.subtext)
-                .help(last_help),
-        )
+pub(super) struct AxisEnds {
+    pub(super) key: &'static str,
+    pub(super) first: String,
+    pub(super) last: String,
+    pub(super) first_help: &'static str,
+    pub(super) last_help: &'static str,
+    pub(super) colors: Palette,
+}
+
+impl AxisEnds {
+    pub(super) fn build(self) -> El {
+        let Self {
+            key,
+            first,
+            last,
+            first_help,
+            last_help,
+            colors,
+        } = self;
+        row()
+            .key(key)
+            .w_full()
+            .h(AXIS_HEIGHT)
+            .justify_between()
+            .child(
+                text(first)
+                    .font(theme::text_style(11.0, 400.0))
+                    .color(colors.subtext)
+                    .help(first_help),
+            )
+            .child(
+                text(last)
+                    .font(theme::text_style(11.0, 400.0))
+                    .color(colors.subtext)
+                    .help(last_help),
+            )
+    }
 }

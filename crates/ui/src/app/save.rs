@@ -16,11 +16,10 @@ impl State {
             .is_some_and(|(due, _)| self.clock + CLOCK_SLACK >= *due);
         if self.options == self.last_saved {
             self.pending_ui_write = None;
-            self.save_failed = false;
+            self.save_retry = None;
             return None;
         }
-        if self.save_failed
-            && let Some(at) = self.pending_ui_write.as_ref().map(|(at, _)| *at)
+        if let Some(at) = self.save_retry
             && self.clock + CLOCK_SLACK < at
         {
             return Some(at);
@@ -63,7 +62,7 @@ impl State {
     fn save_captured(&mut self) {
         if let Err(error) = self.write() {
             eprintln!("ranki: cannot save settings: {error}");
-            self.save_failed = true;
+            self.save_retry = Some(self.clock + UI_WRITE_DELAY);
             self.pending_ui_write = Some((
                 self.clock + UI_WRITE_DELAY,
                 self.options.ui_state.clone(),
@@ -86,7 +85,7 @@ impl State {
         (self.save_settings)(&self.options)?;
         self.last_saved.clone_from(&self.options);
         self.pending_ui_write = None;
-        self.save_failed = false;
+        self.save_retry = None;
         Ok(())
     }
 }

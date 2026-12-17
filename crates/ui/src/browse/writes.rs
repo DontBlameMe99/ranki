@@ -17,10 +17,6 @@ use crate::app::ToastKind;
 pub type RetryCards = (Vec<Card>, Vec<Card>);
 
 #[derive(Default)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each flag marks one kind of report a write can carry"
-)]
 pub struct Outcome {
     pub cards: Vec<Id>,
     pub restored: Vec<Card>,
@@ -29,6 +25,7 @@ pub struct Outcome {
     pub tags: Vec<(Id, Vec<String>)>,
     pub removed: Option<RemovedCards>,
     pub pruned: Vec<ranki_format::PrunedMedia>,
+    pub undo_landed: bool,
     pub reshaped: bool,
     pub log: Option<(Id, Id)>,
     pub select_deck: Option<Id>,
@@ -40,7 +37,6 @@ pub struct Outcome {
     pub reschedule: Option<Id>,
     pub undo_back: Option<UndoBack>,
     pub grade_failed: Option<FailedGrade>,
-    pub undo_landed: bool,
     pub error: Option<StoreError>,
     pub failed: Option<&'static str>,
     pub after: AfterWrite,

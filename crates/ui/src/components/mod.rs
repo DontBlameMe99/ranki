@@ -1,7 +1,8 @@
+use std::rc::Rc;
+
 use crate::app::State as AppState;
-use ranki_components::theme::MOBILE_TOUCH_TARGET;
-use ranki_components::theme::Style;
-use rune::{Cursor, Cx, El, Icon, Tx};
+use crate::theme::{MOBILE_NAV_HEIGHT, Pad as _, Space, is_mobile_width};
+use rune::{Cursor, Cx, El, Tx};
 
 pub use ranki_components::*;
 
@@ -13,85 +14,38 @@ pub type Segmented = ranki_components::Segmented<AppState>;
 
 pub type SearchBar<'a> = ranki_components::SearchBar<'a, AppState>;
 
-#[must_use]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a component takes its style, tone, glyph, label, and handler"
-)]
-pub fn button(
-    style: Style,
-    tone: Tone,
-    glyph: &'static Icon,
-    label: impl Into<String>,
-) -> El {
-    ranki_components::button::<AppState>(style, tone, glyph, label)
+pub trait BuildButton {
+    fn app(self, label: impl Into<String>) -> El;
 }
 
-#[must_use]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a component takes its style, tone, glyph, label, and handler"
-)]
-pub fn toolbar_button(
-    style: Style,
-    glyph: &'static Icon,
-    label: &'static str,
-    key: &'static str,
-    handler: impl Fn(&mut AppState, &mut Tx) + 'static,
-) -> El {
-    ranki_components::toolbar_button::<AppState>(
-        style, glyph, label, key, handler,
-    )
+impl BuildButton for Button {
+    fn app(self, label: impl Into<String>) -> El {
+        self.build::<AppState>(label)
+    }
 }
 
-#[must_use]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a component takes its style, tone, glyph, label, and handler"
-)]
-pub fn dialog_button(
-    style: Style,
-    tone: Tone,
-    glyph: &'static Icon,
-    key: impl Into<String>,
-    label: impl Into<String>,
-    keycap: Option<&'static str>,
-) -> El {
-    ranki_components::dialog_button::<AppState>(
-        style, tone, glyph, key, label, keycap,
-    )
+impl BuildButton for IconButton {
+    fn app(self, label: impl Into<String>) -> El {
+        self.build::<AppState>(label)
+    }
 }
 
-#[must_use]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a component takes its style, tone, glyph, label, and handler"
-)]
-pub fn icon_button(
-    style: Style,
-    tone: Tone,
-    glyph: &'static Icon,
-    label: impl Into<String>,
-) -> El {
-    ranki_components::icon_button::<AppState>(style, tone, glyph, label)
+pub trait BuildToolbarButton {
+    fn app(
+        self,
+        key: &'static str,
+        handler: impl Fn(&mut AppState, &mut Tx) + 'static,
+    ) -> El;
 }
 
-#[must_use]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a component takes its style, tone, glyph, label, and handler"
-)]
-pub fn icon_action(
-    style: Style,
-    key: impl Into<String>,
-    glyph: &'static Icon,
-    label: &'static str,
-    handler: impl Fn(&mut AppState, &mut Tx) + 'static,
-) -> El {
-    icon_button(style, Tone::Ghost, glyph, label)
-        .key(key)
-        .size(MOBILE_TOUCH_TARGET, MOBILE_TOUCH_TARGET)
-        .on_press_tx(handler)
+impl BuildToolbarButton for ToolbarButton {
+    fn app(
+        self,
+        key: &'static str,
+        handler: impl Fn(&mut AppState, &mut Tx) + 'static,
+    ) -> El {
+        self.build::<AppState>(key, handler)
+    }
 }
 
 #[must_use]
@@ -121,18 +75,20 @@ pub fn land(control: El) -> El {
     control.motion(rune::Spring::NONE)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the window, its context, and the two caps are separate inputs"
-)]
+#[derive(Clone, Copy)]
+pub struct DialogBounds {
+    pub max_width: f32,
+    pub max_height: f32,
+}
+
 #[must_use]
 pub fn dialog_size(
     state: &AppState,
     cx: &Cx<AppState>,
-    max_width: f32,
-    max_height: f32,
+    bounds: DialogBounds,
 ) -> (f32, f32, bool) {
-    use crate::theme::{MOBILE_NAV_HEIGHT, is_mobile_width};
+    let max_width = bounds.max_width;
+    let max_height = bounds.max_height;
 
     let mobile = is_mobile_width(state.width);
     let reserved = if mobile { MOBILE_NAV_HEIGHT } else { 0.0 };
@@ -142,26 +98,29 @@ pub fn dialog_size(
     (width, height, mobile)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a toggle row takes its kit, style, key, label, help, state and action"
-)]
-#[must_use]
-pub fn toggle_row(
-    kit: &rune_kit::Kit,
-    key: impl Into<String>,
-    label: &'static str,
-    label_el: El,
-    help: &'static str,
-    on: bool,
-    toggle: impl Fn(&mut AppState, &mut Tx) + 'static,
-) -> El {
-    use crate::theme::Pad as _;
-    use crate::theme::Space;
-    use std::sync::Arc;
+pub type ToggleHandler = Box<dyn Fn(&mut AppState, &mut Tx)>;
 
-    let shared = Arc::new(toggle);
-    let row_toggle = Arc::clone(&shared);
+pub struct ToggleRow<'a> {
+    pub kit: &'a rune_kit::Kit,
+    pub key: String,
+    pub label: &'static str,
+    pub label_el: El,
+    pub help: &'static str,
+    pub on: bool,
+    pub toggle: ToggleHandler,
+}
+
+#[must_use]
+pub fn toggle_row(spec: ToggleRow<'_>) -> El {
+    let kit = spec.kit;
+    let key = spec.key;
+    let label = spec.label;
+    let label_el = spec.label_el;
+    let help = spec.help;
+    let on = spec.on;
+    let toggle = spec.toggle;
+    let shared = Rc::new(toggle);
+    let row_toggle = Rc::clone(&shared);
     rune::row()
         .on_press_tx(move |state, tx| row_toggle(state, tx))
         .min_h(44.0)
@@ -179,6 +138,6 @@ pub fn toggle_row(
                 .on_toggle_tx(move |state, tx| shared(state, tx))
                 .build(kit)
                 .cursor(Cursor::Pointer)
-                .key(key.into()),
+                .key(key),
         )
 }

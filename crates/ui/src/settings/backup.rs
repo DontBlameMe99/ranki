@@ -1,17 +1,19 @@
-use ranki_format::backup::{BackupRun, LATEST_BACKUP, backup, data_dir};
+use ranki_format::backup::{BackupRun, BackupStore, LATEST_BACKUP, data_dir};
 use ranki_model::config::MAX_BACKUP_KEEP;
 use rune::{Cursor, El, Tx};
 use rune_kit as kit;
 
 use crate::{
     app::{State as AppState, ToastKind},
-    components::{self, Tip, Tone},
+    components::{self, BuildButton as _, Tip, Tone},
     icons,
     theme::{BUTTON_HEIGHT, Palette, Style},
 };
 
 use super::export;
-use super::widgets::{STEPPER_WIDTH, button, card, card_kit, setting_row};
+use super::widgets::{
+    STEPPER_WIDTH, SettingCopy, SettingsCardKind, SettingsView, card_kit,
+};
 
 pub(super) fn backup_card(
     state: &AppState,
@@ -20,12 +22,11 @@ pub(super) fn backup_card(
 ) -> El {
     let style = Style::new(colors, state.theme());
     let kit = card_kit(state);
-    let mut rows = vec![components::card_header(
-        colors,
-        &icons::ARCHIVE,
-        "Export data",
-        None,
-    )];
+    let view = SettingsView { colors, compact };
+    let mut rows = vec![
+        components::CardHeader::new(colors, &icons::ARCHIVE, "Export data")
+            .build(),
+    ];
     if !cfg!(target_os = "android") {
         let enabled = state.options.backup.enabled;
         let enabled_control = kit::Switch::new(enabled)
@@ -35,7 +36,6 @@ pub(super) fn backup_card(
             .build(&kit)
             .cursor(Cursor::Pointer)
             .key("backup-enabled");
-        let include_media = state.options.backup.include_media;
         let keep_control =
             components::land(keep_field(state, &kit)).key("backup-keep");
         let copy = [
@@ -45,65 +45,33 @@ pub(super) fn backup_card(
                 .to_string(),
         ];
         rows.push(
-            setting_row(
-                compact,
-                "Back up on launch",
-                Some("Automatically exports your collection."),
-                enabled_control,
-                colors,
-            )
-            .on_press_tx(move |s: &mut AppState, _tx| {
-                set_enabled(s, !enabled);
-            })
-            .tip_rows(copy.clone()),
+            view.row(SettingCopy::BackUpOnLaunch, enabled_control)
+                .on_press_tx(move |s: &mut AppState, _tx| {
+                    set_enabled(s, !enabled);
+                })
+                .tip_rows(copy.clone()),
         );
-        rows.push(include_media_row(state, &kit, compact, colors));
-        rows.push(components::text_field(setting_row(
-            compact,
-            "Keep backups",
-            Some(
-                "Older copies rotate out once this many are kept beside the newest one.",
-            ),
-            keep_control,
-            colors,
-        )));
-        rows.push(
-            setting_row(
-                compact,
-                "Back up now",
-                Some(if include_media {
-                    "Writes a copy of the collection and its media."
-                } else {
-                    "Writes a copy of the collection."
-                }),
-                button(
-                    "backup-now",
-                    &icons::ARCHIVE,
-                    "Back up now",
-                    Tone::Neutral,
-                    style,
-                    None,
-                    None,
-                    |s: &mut AppState, _tx: &mut Tx| back_up_now(s),
-                ),
-                colors,
-            )
-            .tip_rows(copy),
-        );
+        rows.push(include_media_row(&view, state, &kit));
+        rows.push(components::text_field(
+            view.row(SettingCopy::KeepBackups, keep_control),
+        ));
+        let back_up =
+            components::Button::new(style, Tone::Neutral, &icons::ARCHIVE)
+                .app("Back up now")
+                .key("backup-now")
+                .on_press_tx(|s: &mut AppState, _tx: &mut Tx| {
+                    back_up_now(s);
+                });
+        rows.push(view.row(SettingCopy::BackUpNow, back_up).tip_rows(copy));
     }
     rows.push(export::export_row(state, compact, colors));
-    card(colors, "settings-backup", "Export data", rows)
+    view.card(SettingsCardKind::Backup, rows)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a row is its state, kit, wrapping mode, and palette"
-)]
 fn include_media_row(
+    view: &SettingsView,
     state: &AppState,
     kit: &kit::Kit,
-    compact: bool,
-    colors: Palette,
 ) -> El {
     let include_media = state.options.backup.include_media;
     let control = kit::Switch::new(include_media)
@@ -113,18 +81,11 @@ fn include_media_row(
         .build(kit)
         .cursor(Cursor::Pointer)
         .key("backup-include-media");
-    setting_row(
-        compact,
-        "Include media",
-        Some(
-            "Include media in automatic backups. May result in lots of storage used.",
-        ),
-        control,
-        colors,
+    view.row(SettingCopy::IncludeMedia, control).on_press_tx(
+        move |s: &mut AppState, _tx| {
+            set_include_media(s, !include_media);
+        },
     )
-    .on_press_tx(move |s: &mut AppState, _tx| {
-        set_include_media(s, !include_media);
-    })
 }
 
 fn keep_field(state: &AppState, kit: &kit::Kit) -> El {
@@ -193,12 +154,13 @@ pub fn back_up_now(state: &mut AppState) {
 
 fn write_now(state: &AppState) -> Result<BackupRun, String> {
     let paths = &state.options.paths;
-    backup(
-        &paths.collection,
-        &paths.media_dir,
+    let source =
+        ranki_format::CollectionFiles::new(&paths.collection, &paths.media_dir);
+    BackupStore::new(
         data_dir(&paths.collection),
         state.options.backup.keep,
         state.options.backup.include_media,
     )
+    .run(&source)
     .map_err(|error| error.to_string())
 }

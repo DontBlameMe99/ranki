@@ -6,12 +6,11 @@ use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 
+use ranki_format::CollectionFiles;
 use ranki_format::ExportOptions;
 use ranki_format::ImportOptions;
-use ranki_format::export_apkg_with_options;
 use ranki_format::export_colpkg;
 use ranki_format::import_apkg;
-use ranki_format::import_apkg_with_options;
 use ranki_format::restore_colpkg;
 use ranki_model::NewNote;
 use ranki_model::Store as _;
@@ -243,15 +242,12 @@ fn latest_package_uses_zstd_and_validates_media_metadata() {
 
     let collection = fixture.dir.path().join("skip-bad.anki2");
     let media = fixture.dir.path().join("skip-bad.media");
-    let report = import_apkg_with_options(
-        &bad,
-        &collection,
-        &media,
-        ImportOptions {
-            with_media: false,
-            ..ImportOptions::default()
-        },
-    )
+    let target = CollectionFiles::new(&collection, &media);
+    let report = ImportOptions {
+        with_media: false,
+        ..ImportOptions::default()
+    }
+    .import_apkg(&bad, &target)
     .unwrap();
     assert_eq!(report.media, 0);
     assert!(!media.join("pic.png").exists());
@@ -286,13 +282,12 @@ fn export_keeps_latex_images_and_underscored_template_media() {
     }
 
     let package = fixture.dir.path().join("references.apkg");
-    export_apkg_with_options(
-        &fixture.collection,
-        &fixture.media,
-        &package,
-        ExportOptions::default(),
-    )
-    .unwrap();
+    ExportOptions::default()
+        .export_apkg(
+            &CollectionFiles::new(&fixture.collection, &fixture.media),
+            &package,
+        )
+        .unwrap();
 
     let mapping: serde_json::Value =
         serde_json::from_slice(&zip_bytes(&package, "media")).unwrap();
@@ -321,13 +316,12 @@ fn schema11_export_has_legacy_envelope_and_referenced_media_only() {
     fs::write(fixture.media.join("pic.png"), b"image").unwrap();
     fs::write(fixture.media.join("unused.png"), b"unused").unwrap();
     let package = fixture.dir.path().join("legacy.apkg");
-    export_apkg_with_options(
-        &fixture.collection,
-        &fixture.media,
-        &package,
-        ExportOptions::default(),
-    )
-    .unwrap();
+    ExportOptions::default()
+        .export_apkg(
+            &CollectionFiles::new(&fixture.collection, &fixture.media),
+            &package,
+        )
+        .unwrap();
 
     assert_eq!(zip_bytes(&package, "meta"), vec![0x08, 0x02]);
     assert!(zip_bytes(&package, "collection.anki21").starts_with(b"SQLite"));

@@ -1,3 +1,4 @@
+use ranki_model::num::u16_from_f32_saturating;
 use rune::El;
 
 const UNIT: f32 = 4.0;
@@ -30,13 +31,9 @@ impl Space {
     }
 
     #[must_use]
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "clamped to a whole, non-negative count of 4 px units"
-    )]
     pub fn nearest(px: f32) -> Self {
-        Self((px.max(0.0) / UNIT).round().min(f32::from(u16::MAX)) as u16)
+        let units = (px.max(0.0) / UNIT).round().min(f32::from(u16::MAX));
+        Self(u16_from_f32_saturating(units))
     }
 }
 

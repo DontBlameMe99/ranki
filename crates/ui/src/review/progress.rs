@@ -3,64 +3,43 @@ use std::collections::VecDeque;
 use ranki_model::{Card, CardType, DeckStats, DeckSteps, Rating};
 
 use crate::app::{State as AppState, View};
+use ranki_model::num::{
+    f32_from_usize, u32_from_f64_saturating, u64_from_f64_saturating,
+};
 
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "session time is clamped to a non-negative whole second"
-)]
 pub(super) fn whole_seconds(seconds: f64) -> u64 {
     if seconds <= 0.0 {
         0
     } else {
-        seconds.floor() as u64
+        u64_from_f64_saturating(seconds.floor())
     }
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "answer time is capped at the deck's 60 second maximum"
-)]
 pub(super) fn answer_millis(elapsed: f64) -> u32 {
     let millis = (elapsed.max(0.0) * 1000.0).round();
-    u32::try_from(millis as u64).unwrap_or(u32::MAX)
+    u32_from_f64_saturating(millis)
 }
 
-#[expect(
-    clippy::integer_division,
-    reason = "duration labels divide whole seconds"
-)]
 pub(super) fn duration_label(seconds: f64) -> String {
     let total = whole_seconds(seconds);
     if total < 60 {
         return format!("{total}s");
     }
     if total < 3_600 {
-        return format!("{}m {}s", total / 60, total % 60);
+        let minutes = total.div_euclid(60);
+        let remainder = total.rem_euclid(60);
+        return format!("{minutes}m {remainder}s");
     }
-    format!("{}h {}m", total / 3_600, (total % 3_600) / 60)
+    let hours = total.div_euclid(3_600);
+    let minutes = total.rem_euclid(3_600).div_euclid(60);
+    format!("{hours}h {minutes}m")
 }
 
 fn session_progress(done: usize, total: usize) -> f32 {
     if total == 0 {
         return 0.0;
     }
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a session weight ratio stays exact enough in f64"
-    )]
-    let graded = done.min(total) as f64;
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a session weight ratio stays exact enough in f64"
-    )]
-    let whole = total as f64;
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "the clamped ratio fits f32"
-    )]
-    let ratio = (graded / whole) as f32;
+    let ratio = f32_from_usize(done.min(total)) / f32_from_usize(total);
     ratio.clamp(0.0, 1.0)
 }
 
@@ -78,7 +57,7 @@ pub(super) fn card_weight(card: &Card, steps: &DeckSteps) -> usize {
 }
 
 fn stored_steps(card: &Card) -> usize {
-    usize::try_from(card.left % 1_000).unwrap_or(0)
+    usize::try_from(card.left.rem_euclid(1_000)).unwrap_or(0)
 }
 
 fn remaining_weight(state: &AppState) -> usize {

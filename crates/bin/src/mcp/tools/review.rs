@@ -12,7 +12,7 @@ use crate::mcp::inputs::require_confirm;
 use crate::mcp::views::ReviewResult;
 use crate::mcp::views::card_view;
 use crate::mcp::views::revlog_view;
-use crate::store;
+use crate::store::CardAnswer;
 
 pub(super) fn answer_card(
     server: &RankiMcp,
@@ -31,14 +31,13 @@ pub(super) fn answer_card(
         ))
         .into());
     }
-    let decision = store::answer_card(
-        &mut *store,
-        input.card_id,
-        Rating::from(input.rating),
+    let decision = CardAnswer {
+        card_id: input.card_id,
+        rating: Rating::from(input.rating),
         now,
-        &server.scheduler,
         answer_ms,
-    )?;
+    }
+    .submit(&mut *store, &server.scheduler)?;
     Ok(Json(ReviewResult {
         card: card_view(&decision.card),
         revlog: revlog_view(&decision.revlog),

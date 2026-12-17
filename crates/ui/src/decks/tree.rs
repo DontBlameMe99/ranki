@@ -2,6 +2,26 @@ use std::collections::{HashMap, HashSet};
 
 use ranki_model::{Deck, DeckStats, Id};
 
+use crate::theme;
+use ranki_model::num::f32_from_usize;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum FoldState {
+    #[default]
+    Leaf,
+    Collapsed,
+    Expanded,
+}
+
+impl FoldState {
+    pub const fn has_children(self) -> bool {
+        !matches!(self, Self::Leaf)
+    }
+    pub const fn is_expanded(self) -> bool {
+        matches!(self, Self::Expanded)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct DeckRow {
     pub(super) id: Option<Id>,
@@ -9,8 +29,7 @@ pub(super) struct DeckRow {
     pub(super) name: String,
     pub(super) depth: usize,
     pub(super) stats: DeckStats,
-    pub(super) has_children: bool,
-    pub(super) expanded: bool,
+    pub(super) fold: FoldState,
     pub(super) meta: String,
 }
 
@@ -25,46 +44,18 @@ pub(super) fn build_rows(
 }
 
 fn collect_nodes<'a>(decks: &'a [Deck], stats: &[DeckStats]) -> DeckTree<'a> {
-    let mut nodes = Vec::<Node>::new();
-    let mut during = HashMap::<&'a str, usize>::new();
-    for (deck, stat) in decks.iter().zip(stats.iter()) {
-        if deck.name.is_empty() {
-            continue;
-        }
-        let mut prefix_end = 0usize;
-        let mut segments = deck.name.split("::").peekable();
-        while let Some(segment) = segments.next() {
-            if prefix_end > 0 {
-                prefix_end = prefix_end.saturating_add(2);
-            }
-            prefix_end = prefix_end.saturating_add(segment.len());
-            let Some(prefix) = deck.name.get(..prefix_end) else {
-                break;
-            };
-            let leaf = segments.peek().is_none();
-            match during.get(prefix).copied() {
-                Some(position) if leaf => {
-                    if let Some(node) = nodes.get_mut(position)
-                        && node.deck.is_none()
-                    {
-                        node.deck = Some(deck);
-                        node.own = *stat;
-                    }
-                }
-                Some(_) => {}
-                None => {
-                    let position = nodes.len();
-                    nodes.push(Node {
-                        path: prefix.to_owned(),
-                        deck: leaf.then_some(deck),
-                        own: if leaf { *stat } else { DeckStats::default() },
-                        total: DeckStats::default(),
-                    });
-                    let _ = during.insert(prefix, position);
-                }
-            }
-        }
+    let mut builder = TreeBuilder {
+        nodes: Vec::new(),
+        during: HashMap::new(),
+    };
+    for (deck, stat) in decks
+        .iter()
+        .zip(stats.iter())
+        .filter(|(deck, _)| !deck.name.is_empty())
+    {
+        builder.add_deck(deck, *stat);
     }
+    let TreeBuilder { mut nodes, .. } = builder;
     nodes.sort_by(|left, right| left.path.cmp(&right.path));
     let positions: HashMap<String, usize> = nodes
         .iter()
@@ -78,7 +69,7 @@ fn collect_nodes<'a>(decks: &'a [Deck], stats: &[DeckStats]) -> DeckTree<'a> {
             .path
             .rsplit_once("::")
             .and_then(|(parent, _)| positions.get(parent).copied());
-        match parent.and_then(|parent| children.get_mut(parent)) {
+        match parent.and_then(|index| children.get_mut(index)) {
             Some(list) => list.push(position),
             None => roots.push(position),
         }
@@ -91,6 +82,84 @@ fn collect_nodes<'a>(decks: &'a [Deck], stats: &[DeckStats]) -> DeckTree<'a> {
     }
 }
 
+fn deck_prefixes(name: &str) -> Vec<(&str, bool)> {
+    let mut prefixes = name
+        .match_indices("::")
+        .filter_map(|(index, _)| name.get(..index))
+        .map(|prefix| (prefix, false))
+        .collect::<Vec<_>>();
+    prefixes.push((name, true));
+    prefixes
+}
+
+fn leaf_own(leaf: Leaf<'_>) -> DeckStats {
+    if leaf.terminal {
+        leaf.stat
+    } else {
+        DeckStats::default()
+    }
+}
+
+struct TreeBuilder<'a> {
+    nodes: Vec<Node<'a>>,
+    during: HashMap<&'a str, usize>,
+}
+
+#[derive(Clone, Copy)]
+struct Leaf<'a> {
+    deck: &'a Deck,
+    stat: DeckStats,
+    prefix: &'a str,
+    terminal: bool,
+}
+
+impl<'a> TreeBuilder<'a> {
+    fn add_deck(&mut self, deck: &'a Deck, stat: DeckStats) {
+        for (prefix, leaf) in deck_prefixes(&deck.name) {
+            self.add_node(Leaf {
+                deck,
+                stat,
+                prefix,
+                terminal: leaf,
+            });
+        }
+    }
+
+    fn add_node(&mut self, leaf: Leaf<'a>) {
+        match self.during.get(leaf.prefix).copied() {
+            Some(position) if leaf.terminal => self.attach_leaf(position, leaf),
+            Some(_) => {}
+            None => {
+                let position = self.nodes.len();
+                self.nodes.push(Node {
+                    path: leaf.prefix.to_owned(),
+                    deck: leaf.terminal.then_some(leaf.deck),
+                    own: leaf_own(leaf),
+                    total: DeckStats::default(),
+                });
+                let _ = self.during.insert(leaf.prefix, position);
+            }
+        }
+    }
+
+    fn attach_leaf(&mut self, position: usize, leaf: Leaf<'a>) {
+        if let Some(node) = self.nodes.get_mut(position)
+            && node.deck.is_none()
+        {
+            node.deck = Some(leaf.deck);
+            node.own = leaf.stat;
+        }
+    }
+}
+
+const fn node_total(node: &Node<'_>) -> DeckStats {
+    if node.deck.is_some() {
+        node.own
+    } else {
+        node.total
+    }
+}
+
 struct DeckTree<'a> {
     nodes: Vec<Node<'a>>,
     positions: HashMap<String, usize>,
@@ -100,13 +169,9 @@ struct DeckTree<'a> {
 
 fn roll_up_totals(nodes: &mut [Node<'_>], positions: &HashMap<String, usize>) {
     for position in (0..nodes.len()).rev() {
-        let total = nodes.get(position).map_or(DeckStats::default(), |node| {
-            if node.deck.is_some() {
-                node.own
-            } else {
-                node.total
-            }
-        });
+        let total = nodes
+            .get(position)
+            .map_or_else(DeckStats::default, node_total);
         if let Some(node) = nodes.get_mut(position) {
             node.total = total;
         }
@@ -114,7 +179,7 @@ fn roll_up_totals(nodes: &mut [Node<'_>], positions: &HashMap<String, usize>) {
             .get(position)
             .and_then(|node| node.path.rsplit_once("::"))
             .and_then(|(parent, _)| positions.get(parent).copied());
-        if let Some(node) = parent.and_then(|parent| nodes.get_mut(parent)) {
+        if let Some(node) = parent.and_then(|index| nodes.get_mut(index)) {
             add_stats(&mut node.total, total);
         }
     }
@@ -151,19 +216,32 @@ fn flatten_rows(
             name,
             depth,
             stats: node.total,
-            has_children,
-            expanded: expanded.contains(&node.path),
-            meta: crate::theme::counted(node.total.total_cards, "card"),
+            fold: if !has_children {
+                FoldState::Leaf
+            } else if expanded.contains(&node.path) {
+                FoldState::Expanded
+            } else {
+                FoldState::Collapsed
+            },
+            meta: theme::counted(node.total.total_cards, "card"),
         });
         if expanded.contains(&node.path)
             && let Some(list) = tree.children.get(position)
         {
-            for child in list.iter().rev() {
-                stack.push((*child, depth.saturating_add(1)));
-            }
+            push_children(&mut stack, list, depth);
         }
     }
     rows
+}
+
+fn push_children(
+    stack: &mut Vec<(usize, usize)>,
+    list: &[usize],
+    depth: usize,
+) {
+    for child in list.iter().rev() {
+        stack.push((*child, depth.saturating_add(1)));
+    }
 }
 
 struct Node<'a> {
@@ -173,7 +251,7 @@ struct Node<'a> {
     total: DeckStats,
 }
 
-pub(super) fn add_stats(total: &mut DeckStats, value: DeckStats) {
+pub(super) const fn add_stats(total: &mut DeckStats, value: DeckStats) {
     total.new_cards = total.new_cards.saturating_add(value.new_cards);
     total.learning_cards =
         total.learning_cards.saturating_add(value.learning_cards);
@@ -190,24 +268,16 @@ pub(super) const fn due_total(stats: DeckStats) -> usize {
 
 const FORECAST_STUB: f32 = 5.0;
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "forecast bar heights fit in f32"
-)]
 pub(super) fn forecast_height(count: usize) -> f32 {
-    (count.saturating_mul(6).min(126) as f32).max(FORECAST_STUB)
+    f32_from_usize(count.saturating_mul(6).min(126)).max(FORECAST_STUB)
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "forecast bar heights fit in f32"
-)]
 pub(super) fn forecast_segments(count: usize, done: usize) -> (f32, f32) {
     let total = count.saturating_add(done);
     if total == 0 {
         return (FORECAST_STUB, 0.0);
     }
     let height = forecast_height(total);
-    let done_height = height * done as f32 / total as f32;
+    let done_height = height * f32_from_usize(done) / f32_from_usize(total);
     (height - done_height, done_height)
 }

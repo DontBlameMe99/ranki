@@ -9,7 +9,7 @@ use rune_kit as kit;
 use crate::app::{State as AppState, ToastKind};
 use crate::browse::{Outcome, queue_write};
 use crate::components::Tip;
-use crate::components::{self, Tone};
+use crate::components::{self, BuildButton as _, Tone};
 use crate::icons;
 use crate::review;
 use crate::theme::Pad;
@@ -111,7 +111,7 @@ fn deck_name(store: &dyn Store, deck: Id) -> Option<String> {
         .map(|item| item.name)
 }
 pub fn offer(state: &AppState) -> Option<Id> {
-    if state.review.scope_all {
+    if state.review.scope_all() {
         return None;
     }
     let deck = state.selected?;
@@ -249,13 +249,16 @@ pub fn submit(state: &mut AppState, tx: &mut Tx) {
         };
         let deck_name = format!("Study ahead: {name}");
         let search = search(&name, days);
-        let request = CreateRequest {
-            name: &deck_name,
-            search: &search,
-            limit,
+        let definition = FilteredDeck {
             reschedule,
+            terms: vec![FilteredSearchTerm {
+                search,
+                limit,
+                order: FilteredOrder::Due,
+            }],
+            ..FilteredDeck::default()
         };
-        match create_deck(store, &request) {
+        match create_deck(store, &deck_name, &definition) {
             Ok((created, cards)) => Outcome {
                 study: Some((created, generation)),
                 toast: Some((
@@ -277,35 +280,20 @@ pub fn submit(state: &mut AppState, tx: &mut Tx) {
     }
 }
 
-struct CreateRequest<'a> {
-    name: &'a str,
-    search: &'a str,
-    limit: u32,
-    reschedule: bool,
-}
-
 fn create_deck(
     store: &mut dyn Store,
-    request: &CreateRequest<'_>,
+    name: &str,
+    definition: &FilteredDeck,
 ) -> Result<(Id, usize), String> {
-    let definition = FilteredDeck {
-        reschedule: request.reschedule,
-        terms: vec![FilteredSearchTerm {
-            search: request.search.to_owned(),
-            limit: request.limit,
-            order: FilteredOrder::Due,
-        }],
-        ..FilteredDeck::default()
-    };
     let existing = store
         .decks()
         .map_err(|error| error.to_string())?
         .into_iter()
-        .find(|deck| deck.name == request.name)
+        .find(|deck| deck.name == name)
         .map(|deck| deck.id);
     let Some(deck) = existing else {
         return store
-            .create_filtered_deck(request.name, &definition, false)
+            .create_filtered_deck(name, definition)
             .map_err(|error| error.to_string());
     };
     let filtered = store
@@ -313,24 +301,26 @@ fn create_deck(
         .map_err(|error| error.to_string())?
         .is_some();
     if !filtered {
-        return Err(format!("A deck named {} already exists", request.name));
+        return Err(format!("A deck named {name} already exists"));
     }
     store
-        .update_filtered_deck(deck, &definition, false)
+        .update_filtered_deck(deck, definition)
         .map(|cards| (deck, cards))
         .map_err(|error| error.to_string())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the scene fixture passes the deck and the counts it draws"
-)]
-pub fn seed_scene(
-    state: &mut AppState,
-    deck: Id,
-    per_day: Vec<usize>,
-    matched: usize,
-) {
+pub struct SceneSeed {
+    pub deck: Id,
+    pub per_day: Vec<usize>,
+    pub matched: usize,
+}
+
+pub fn seed_scene(state: &mut AppState, seed: SceneSeed) {
+    let SceneSeed {
+        deck,
+        per_day,
+        matched,
+    } = seed;
     open(state, deck);
     if state.study_ahead.is_open() {
         state.study_ahead.preview = Preview {
@@ -348,8 +338,14 @@ pub fn overlays(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     let colors = state.colors();
     let style = Style::new(colors, state.theme());
     let kit = state.kit();
-    let (width, height, mobile) =
-        components::dialog_size(state, cx, 460.0, 720.0);
+    let (width, height, mobile) = components::dialog_size(
+        state,
+        cx,
+        components::DialogBounds {
+            max_width: 460.0,
+            max_height: 720.0,
+        },
+    );
     let title = format!("Study ahead: {}", state.study_ahead.name);
 
     let mut body = col()
@@ -375,18 +371,13 @@ pub fn overlays(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
                 .wrap(),
         );
     }
-    let dialog = components::Modal::new(
-        "study-ahead",
-        title,
-        width,
-        height,
-        body,
-        close,
-    )
-    .fit()
-    .footer(footer(state, style))
-    .inset_if_mobile(mobile);
-    dialog.build(style, &kit, layer);
+    let dialog = components::Modal::new("study-ahead", title, close)
+        .size(width, height)
+        .body(body)
+        .fit()
+        .footer(footer(state, style))
+        .inset_if_mobile(mobile);
+    layer.extend(dialog.build(style, &kit));
 }
 
 fn fields(app: &AppState, kit: &kit::Kit) -> El {
@@ -467,7 +458,13 @@ fn chart(state: &AppState, style: Style) -> El {
         .items_end()
         .gap_by(Space::RELATED);
     for (key, label, count) in buckets {
-        bars = bars.child(count_bar(colors, key, &label, count, peak));
+        bars = bars.child(count_bar(CountBar {
+            colors,
+            key,
+            label: &label,
+            count,
+            peak,
+        }));
     }
     let summary = if *matched == 0 {
         String::from("Nothing matches in those days")
@@ -494,17 +491,22 @@ fn day_label(day: u32) -> String {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a bar is its colors, key, label, count, and the row's peak"
-)]
-fn count_bar(
+struct CountBar<'a> {
     colors: theme::Palette,
     key: String,
-    label: &str,
+    label: &'a str,
     count: usize,
     peak: usize,
-) -> El {
+}
+
+fn count_bar(spec: CountBar<'_>) -> El {
+    let CountBar {
+        colors,
+        key,
+        label,
+        count,
+        peak,
+    } = spec;
     let tip = if label == "Later" {
         format!(
             "{} due after the shown days.",
@@ -546,12 +548,11 @@ fn count_bar(
         .child(
             el().w_full()
                 .max_w(CHART_BAR_WIDTH)
-                .h(theme::bar_height(
-                    count,
-                    peak,
+                .h(theme::BarScale::new(
                     CHART_PEAK_HEIGHT,
                     CHART_MIN_BAR_HEIGHT,
-                ))
+                )
+                .height(count, peak))
                 .rounded(Rounding::Chip)
                 .fill(if count == 0 {
                     colors.surface0
@@ -634,17 +635,12 @@ fn footer(state: &AppState, style: Style) -> El {
         gathered => format!("Study {gathered} cards"),
     };
     row().w_full().justify_end().gap_by(Space::RELATED).child(
-        components::dialog_button(
-            style,
-            Tone::Primary,
-            &icons::PLAY,
-            "study-ahead-start",
-            label,
-            None,
-        )
-        .disabled(gathered == 0)
-        .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-            submit(state, tx);
-        }),
+        components::Button::new(style, Tone::Primary, &icons::PLAY)
+            .key("study-ahead-start")
+            .app(label)
+            .disabled(gathered == 0)
+            .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+                submit(state, tx);
+            }),
     )
 }

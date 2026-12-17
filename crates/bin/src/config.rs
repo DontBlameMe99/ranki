@@ -141,30 +141,7 @@ fn ui_state_path(dir: &Path) -> PathBuf {
     dir.join("ui-state.json")
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "each target constructs one variant")
-)]
-#[cfg_attr(
-    test,
-    expect(dead_code, reason = "each target constructs one variant")
-)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Platform {
-    Linux,
-    MacOs,
-    Windows,
-}
-
-#[cfg(windows)]
-const PLATFORM: Platform = Platform::Windows;
-#[cfg(target_os = "macos")]
-const PLATFORM: Platform = Platform::MacOs;
-#[cfg(not(any(windows, target_os = "macos")))]
-const PLATFORM: Platform = Platform::Linux;
-
 struct Dirs {
-    platform: Platform,
     config_root: Option<OsString>,
     data_root: Option<OsString>,
     #[cfg(feature = "desktop")]
@@ -175,7 +152,6 @@ struct Dirs {
 impl Dirs {
     fn from_env() -> Self {
         Self {
-            platform: PLATFORM,
             config_root: platform_var("XDG_CONFIG_HOME", "APPDATA"),
             data_root: platform_var("XDG_DATA_HOME", "LOCALAPPDATA"),
             #[cfg(feature = "desktop")]
@@ -207,49 +183,70 @@ fn first_root(roots: &[(Option<&OsStr>, &str)]) -> Option<PathBuf> {
     })
 }
 
+#[cfg(windows)]
 fn config_base(dirs: &Dirs) -> Option<PathBuf> {
-    let root = dirs.config_root.as_deref();
-    let home = dirs.home.as_deref();
-    match dirs.platform {
-        Platform::Linux => {
-            first_root(&[(root, "ranki"), (home, ".config/ranki")])
-        }
-        Platform::MacOs => first_root(&[
-            (root, "ranki"),
-            (home, "Library/Application Support/ranki"),
-        ]),
-        Platform::Windows => first_root(&[(root, "ranki")]),
-    }
+    first_root(&[(dirs.config_root.as_deref(), "ranki")])
 }
 
+#[cfg(target_os = "macos")]
+fn config_base(dirs: &Dirs) -> Option<PathBuf> {
+    first_root(&[
+        (dirs.config_root.as_deref(), "ranki"),
+        (dirs.home.as_deref(), "Library/Application Support/ranki"),
+    ])
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn config_base(dirs: &Dirs) -> Option<PathBuf> {
+    first_root(&[
+        (dirs.config_root.as_deref(), "ranki"),
+        (dirs.home.as_deref(), ".config/ranki"),
+    ])
+}
+
+#[cfg(windows)]
 fn data_base(dirs: &Dirs) -> Option<PathBuf> {
-    let root = dirs.data_root.as_deref();
-    let home = dirs.home.as_deref();
-    match dirs.platform {
-        Platform::Linux => {
-            first_root(&[(root, "ranki"), (home, ".local/share/ranki")])
-        }
-        Platform::MacOs => first_root(&[
-            (root, "ranki"),
-            (home, "Library/Application Support/ranki"),
-        ]),
-        Platform::Windows => first_root(&[(root, "ranki")]),
-    }
+    first_root(&[(dirs.data_root.as_deref(), "ranki")])
+}
+
+#[cfg(target_os = "macos")]
+fn data_base(dirs: &Dirs) -> Option<PathBuf> {
+    first_root(&[
+        (dirs.data_root.as_deref(), "ranki"),
+        (dirs.home.as_deref(), "Library/Application Support/ranki"),
+    ])
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn data_base(dirs: &Dirs) -> Option<PathBuf> {
+    first_root(&[
+        (dirs.data_root.as_deref(), "ranki"),
+        (dirs.home.as_deref(), ".local/share/ranki"),
+    ])
 }
 
 #[cfg(feature = "desktop")]
+#[cfg(windows)]
 fn cache_base(dirs: &Dirs) -> Option<PathBuf> {
-    let root = dirs.cache_root.as_deref();
-    let home = dirs.home.as_deref();
-    match dirs.platform {
-        Platform::Linux => {
-            first_root(&[(root, "ranki"), (home, ".cache/ranki")])
-        }
-        Platform::MacOs => {
-            first_root(&[(root, "ranki"), (home, "Library/Caches/ranki")])
-        }
-        Platform::Windows => first_root(&[(root, "ranki")]),
-    }
+    first_root(&[(dirs.cache_root.as_deref(), "ranki")])
+}
+
+#[cfg(feature = "desktop")]
+#[cfg(target_os = "macos")]
+fn cache_base(dirs: &Dirs) -> Option<PathBuf> {
+    first_root(&[
+        (dirs.cache_root.as_deref(), "ranki"),
+        (dirs.home.as_deref(), "Library/Caches/ranki"),
+    ])
+}
+
+#[cfg(feature = "desktop")]
+#[cfg(not(any(windows, target_os = "macos")))]
+fn cache_base(dirs: &Dirs) -> Option<PathBuf> {
+    first_root(&[
+        (dirs.cache_root.as_deref(), "ranki"),
+        (dirs.home.as_deref(), ".cache/ranki"),
+    ])
 }
 
 #[cfg(feature = "desktop")]
@@ -334,17 +331,11 @@ pub fn resolve_settings(
         hkey_file: cli.sync_hkey_file.clone(),
         endpoint: cli.sync_endpoint.clone(),
     };
-    if cli.sync {
-        settings.sync.enabled = true;
+    if let Some(enabled) = cli.sync_enabled() {
+        settings.sync.enabled = enabled;
     }
-    if cli.no_sync {
-        settings.sync.enabled = false;
-    }
-    if cli.sync_auto {
-        settings.sync.auto = true;
-    }
-    if cli.no_sync_auto {
-        settings.sync.auto = false;
+    if let Some(auto) = cli.auto_sync() {
+        settings.sync.auto = auto;
     }
     if let Some(username) = &overrides.username {
         settings.sync.username = Some(username.clone());

@@ -6,8 +6,8 @@ use crate::{
 };
 
 use super::aggregate::{DueBar, due_bars, short_date};
-use super::chart::{PLOT_HEIGHT, bar, bar_split, gap_for, plot};
-use super::{State, card, grouped};
+use super::chart::{Bar, PLOT_HEIGHT, SplitBar, gap_for, plot};
+use super::{StatCard, State, card, grouped};
 
 impl State {
     pub(super) fn forecast(&self, state: &AppState) -> El {
@@ -33,57 +33,38 @@ impl State {
             let key = format!("stats-forecast-bar-{index}");
             let picked = self.selected_bar.as_deref() == Some(key.as_str());
             shown = picked.then(|| label.clone()).or(shown);
-            plot_row = plot_row.child(Self::bar_for(
-                key, due, index, done, peak, colors, label, picked,
-            ));
+            plot_row = plot_row.child(
+                ForecastBar {
+                    key,
+                    due,
+                    index,
+                    done,
+                    peak,
+                    colors,
+                    label,
+                    picked,
+                }
+                .build(),
+            );
         }
         card(
             colors,
-            "stats-card-forecast",
-            "Forecast",
-            Some(shown.unwrap_or_else(|| {
-                format!(
-                    "next {}, {} cards due",
-                    theme::counted(horizon, "day"),
-                    grouped(total)
-                )
-            })),
-            None,
+            StatCard {
+                key: "stats-card-forecast",
+                title: "Forecast",
+                subtitle: Some(shown.unwrap_or_else(|| {
+                    format!(
+                        "next {}, {} cards due",
+                        theme::counted(horizon, "day"),
+                        grouped(total)
+                    )
+                })),
+                side: None,
+            },
         )
         .child(plot_row)
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one bar needs its day, done count, ceiling, and palette"
-    )]
-    fn bar_for(
-        key: String,
-        due: &DueBar,
-        index: usize,
-        done: usize,
-        peak: usize,
-        colors: Palette,
-        label: String,
-        picked: bool,
-    ) -> El {
-        let hue = due_hue(due, index, colors);
-        if done == 0 {
-            bar(key, due.due, peak, hue, label, picked, colors.text)
-        } else {
-            bar_split(
-                key,
-                due.due,
-                done,
-                peak,
-                hue,
-                colors.green,
-                label,
-                picked,
-                colors.text,
-            )
-        }
-    }
     fn bar_span(&self, due: &DueBar) -> String {
         if due.is_day() {
             return short_date(due.first_day, self.collection_start);
@@ -122,4 +103,46 @@ const fn done_for(index: usize, done_today: usize) -> usize {
 
 const fn shown(due: &DueBar, index: usize, done_today: usize) -> usize {
     due.due.saturating_add(done_for(index, done_today))
+}
+
+struct ForecastBar<'a> {
+    key: String,
+    due: &'a DueBar,
+    index: usize,
+    done: usize,
+    peak: usize,
+    colors: Palette,
+    label: String,
+    picked: bool,
+}
+
+impl ForecastBar<'_> {
+    fn build(self) -> El {
+        let hue = due_hue(self.due, self.index, self.colors);
+        if self.done == 0 {
+            Bar {
+                key: self.key,
+                value: self.due.due,
+                peak: self.peak,
+                hue,
+                label: self.label,
+                selected: self.picked,
+                ink: self.colors.text,
+            }
+            .build()
+        } else {
+            SplitBar {
+                key: self.key,
+                due: self.due.due,
+                done: self.done,
+                peak: self.peak,
+                hue,
+                done_hue: self.colors.green,
+                label: self.label,
+                selected: self.picked,
+                ink: self.colors.text,
+            }
+            .build()
+        }
+    }
 }

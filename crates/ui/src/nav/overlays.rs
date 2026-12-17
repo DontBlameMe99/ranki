@@ -11,7 +11,7 @@ use crate::{
         keymap::{Action, Group, Refusal},
     },
     browse,
-    components::{self, Tone},
+    components::{self, BuildButton as _, Tone},
     deck_options, decks, icons, note_types, tags,
     theme::{self, Bordered, Rounding},
 };
@@ -22,103 +22,145 @@ pub fn overlays(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     super::tabs::more_sheet(state, layer);
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the dialog wording reads best as one match over every confirmation"
-)]
-fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
-    let Some(confirmation) = &state.confirmation else {
-        return;
-    };
-    let (title, detail, accept, tone) = match confirmation {
-        Confirmation::RemoveCards { ids, front } if ids.len() == 1 => (
-            String::from("Remove card?"),
-            format!("{front} will be deleted with its review history."),
-            String::from("Remove card"),
-            Tone::Destructive,
-        ),
-        Confirmation::RemoveCards { ids, .. } => (
-            format!("Remove {} cards?", ids.len()),
-            String::from("They will be deleted with their review history."),
-            format!("Remove {} cards", ids.len()),
-            Tone::Destructive,
-        ),
-        Confirmation::RemoveDeck { name, .. } => (
-            String::from("Remove deck?"),
-            format!(
+struct ConfirmCopy {
+    title: String,
+    detail: String,
+    accept: String,
+    tone: Tone,
+}
+
+fn removal_copy(confirmation: &Confirmation) -> Option<ConfirmCopy> {
+    match confirmation {
+        Confirmation::RemoveCards { ids, front } if ids.len() == 1 => {
+            Some(ConfirmCopy {
+                title: String::from("Remove card?"),
+                detail: format!(
+                    "{front} will be deleted with its review history."
+                ),
+                accept: String::from("Remove card"),
+                tone: Tone::Destructive,
+            })
+        }
+        Confirmation::RemoveCards { ids, .. } => Some(ConfirmCopy {
+            title: format!("Remove {} cards?", ids.len()),
+            detail: String::from(
+                "They will be deleted with their review history.",
+            ),
+            accept: format!("Remove {} cards", ids.len()),
+            tone: Tone::Destructive,
+        }),
+        Confirmation::RemoveDeck { name, .. } => Some(ConfirmCopy {
+            title: String::from("Remove deck?"),
+            detail: format!(
                 "{} and every card in it will be deleted.",
                 components::deck_label(name)
             ),
-            String::from("Remove deck"),
-            Tone::Destructive,
-        ),
-        Confirmation::RemoveNoteType { names, .. } if names.len() == 1 => (
-            String::from("Remove note type?"),
-            format!(
-                "{} and every note and card of it will be deleted.",
-                names.first().map_or("", String::as_str)
-            ),
-            String::from("Remove note type"),
-            Tone::Destructive,
-        ),
-        Confirmation::RemoveNoteType { names, .. } => (
-            format!("Remove {} note types?", names.len()),
-            String::from(
+            accept: String::from("Remove deck"),
+            tone: Tone::Destructive,
+        }),
+        Confirmation::RemoveNoteType { names, .. } if names.len() == 1 => {
+            Some(ConfirmCopy {
+                title: String::from("Remove note type?"),
+                detail: format!(
+                    "{} and every note and card of it will be deleted.",
+                    names.first().map_or("", String::as_str)
+                ),
+                accept: String::from("Remove note type"),
+                tone: Tone::Destructive,
+            })
+        }
+        Confirmation::RemoveNoteType { names, .. } => Some(ConfirmCopy {
+            title: format!("Remove {} note types?", names.len()),
+            detail: String::from(
                 "They will be deleted with every note and card of them.",
             ),
-            format!("Remove {} note types", names.len()),
-            Tone::Destructive,
-        ),
-        Confirmation::RemoveUnusedNoteTypes { ids } if ids.len() == 1 => (
-            String::from("Delete unused note type?"),
-            String::from("No card uses it, so it is deleted."),
-            String::from("Delete note type"),
-            Tone::Destructive,
-        ),
-        Confirmation::RemoveUnusedNoteTypes { ids } => (
-            format!("Delete {} unused note types?", ids.len()),
-            String::from("No card uses them, so they are deleted."),
-            format!("Delete {} note types", ids.len()),
-            Tone::Destructive,
-        ),
+            accept: format!("Remove {} note types", names.len()),
+            tone: Tone::Destructive,
+        }),
+        Confirmation::RemoveUnusedNoteTypes { ids } if ids.len() == 1 => {
+            Some(ConfirmCopy {
+                title: String::from("Delete unused note type?"),
+                detail: String::from("No card uses it, so it is deleted."),
+                accept: String::from("Delete note type"),
+                tone: Tone::Destructive,
+            })
+        }
+        Confirmation::RemoveUnusedNoteTypes { ids } => Some(ConfirmCopy {
+            title: format!("Delete {} unused note types?", ids.len()),
+            detail: String::from("No card uses them, so they are deleted."),
+            accept: format!("Delete {} note types", ids.len()),
+            tone: Tone::Destructive,
+        }),
+        Confirmation::RemoveTag { .. }
+        | Confirmation::RemoveUnusedTags { .. }
+        | Confirmation::RescheduleDeck { .. } => None,
+    }
+}
+
+fn other_copy(confirmation: &Confirmation) -> ConfirmCopy {
+    match confirmation {
         Confirmation::RemoveTag {
             names,
             notes,
             children,
-        } if names.len() == 1 => (
-            String::from("Remove tag?"),
-            removed_detail(
+        } if names.len() == 1 => ConfirmCopy {
+            title: String::from("Remove tag?"),
+            detail: removed_detail(
                 names.first().map_or("", String::as_str),
                 *notes,
                 *children,
             ),
-            String::from("Remove tag"),
-            Tone::Destructive,
-        ),
-        Confirmation::RemoveTag { names, .. } => (
-            format!("Remove {} tags?", names.len()),
-            String::from(
+            accept: String::from("Remove tag"),
+            tone: Tone::Destructive,
+        },
+        Confirmation::RemoveTag { names, .. } => ConfirmCopy {
+            title: format!("Remove {} tags?", names.len()),
+            detail: String::from(
                 "They and the tags under them will be removed from your notes.",
             ),
-            format!("Remove {} tags", names.len()),
-            Tone::Destructive,
-        ),
-        Confirmation::RemoveUnusedTags { tags } => (
-            String::from("Delete unused tags?"),
-            unused_tags_detail(*tags),
-            String::from("Delete unused tags"),
-            Tone::Destructive,
-        ),
-        Confirmation::RescheduleDeck { .. } => (
-            String::from("Reschedule cards?"),
-            String::from(
+            accept: format!("Remove {} tags", names.len()),
+            tone: Tone::Destructive,
+        },
+        Confirmation::RemoveUnusedTags { tags } => ConfirmCopy {
+            title: String::from("Delete unused tags?"),
+            detail: unused_tags_detail(*tags),
+            accept: String::from("Delete unused tags"),
+            tone: Tone::Destructive,
+        },
+        Confirmation::RescheduleDeck { .. } => ConfirmCopy {
+            title: String::from("Reschedule cards?"),
+            detail: String::from(
                 "Due dates in this deck are recomputed from each card last review at the new retention.",
             ),
-            String::from("Reschedule"),
-            Tone::Primary,
-        ),
-    };
+            accept: String::from("Reschedule"),
+            tone: Tone::Primary,
+        },
+        Confirmation::RemoveCards { .. }
+        | Confirmation::RemoveDeck { .. }
+        | Confirmation::RemoveNoteType { .. }
+        | Confirmation::RemoveUnusedNoteTypes { .. } => ConfirmCopy {
+            title: String::from("Confirm"),
+            detail: String::new(),
+            accept: String::from("Confirm"),
+            tone: Tone::Primary,
+        },
+    }
+}
 
+fn confirmation_copy(confirmation: &Confirmation) -> ConfirmCopy {
+    removal_copy(confirmation).unwrap_or_else(|| other_copy(confirmation))
+}
+
+fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
+    let Some(confirmation) = &state.confirmation else {
+        return;
+    };
+    let ConfirmCopy {
+        title,
+        detail,
+        accept,
+        tone,
+    } = confirmation_copy(confirmation);
     let colors = state.colors();
     let kit = state.kit();
     let style = theme::Style::new(colors, state.theme());
@@ -128,18 +170,14 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
     } else {
         &icons::CHECK
     };
-    let accept_button = components::dialog_button(
-        style,
-        tone,
-        glyph,
-        "confirm-primary",
-        accept,
-        hints.then_some("Enter"),
-    )
-    .autofocus()
-    .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
-        dispatch(state, UiAction::Confirm, tx);
-    });
+    let accept_button = components::Button::new(style, tone, glyph)
+        .key("confirm-primary")
+        .keycap(hints.then_some("Enter"))
+        .app(accept)
+        .autofocus()
+        .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
+            dispatch(state, &UiAction::Confirm, tx);
+        });
     let actions = row()
         .gap_by(Space::GROUP)
         .justify_end()
@@ -160,20 +198,26 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
 }
 
 pub fn close_help(state: &mut AppState) {
-    state.help_open = false;
-    state.nav.help_capture = None;
-    state.nav.help_draft = rune::TextEdit::new(String::new());
+    state.set_help_open(false);
+    state.nav.help.capture = None;
+    state.nav.help.draft = rune::TextEdit::new(String::new());
 }
 
 fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
-    if !state.help_open {
+    if !state.help_open() {
         return;
     }
     let colors = state.colors();
     let style = theme::Style::new(colors, state.theme());
     let kit = state.kit();
-    let (width, height, mobile) =
-        components::dialog_size(state, cx, 560.0, 640.0);
+    let (width, height, mobile) = components::dialog_size(
+        state,
+        cx,
+        components::DialogBounds {
+            max_width: 560.0,
+            max_height: 640.0,
+        },
+    );
     let rows = col()
         .key("help-rows")
         .w_full()
@@ -185,7 +229,8 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
         .justify_end()
         .gap_by(Space::GROUP)
         .child(
-            components::button(style, Tone::Primary, &icons::CHECK, "Done")
+            components::Button::new(style, Tone::Primary, &icons::CHECK)
+                .app("Done")
                 .key("help-done")
                 .on_press_tx(|state: &mut AppState, _tx| close_help(state)),
         );
@@ -208,27 +253,22 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
         .gap_by(Space::GROUP)
         .child(components::divider(colors.surface0))
         .child(actions);
-    let dialog = components::Modal::new(
-        "help",
-        "Shortcuts",
-        width,
-        height,
-        body,
-        close_help,
-    )
-    .keys(|app: &mut AppState, event: &rune::KeyEvent, tx: &mut Tx| {
-        if app.nav.help_capture.is_none() {
-            return false;
-        }
-        let consumed = keymap::capture(app, event);
-        if consumed {
-            tx.instant();
-        }
-        consumed
-    })
-    .footer(footer)
-    .inset_if_mobile(mobile);
-    dialog.build(style, &kit, layer);
+    let dialog = components::Modal::new("help", "Shortcuts", close_help)
+        .size(width, height)
+        .body(body)
+        .keys(|app: &mut AppState, event: &rune::KeyEvent, tx: &mut Tx| {
+            if app.nav.help.capture.is_none() {
+                return false;
+            }
+            let consumed = keymap::capture(app, event);
+            if consumed {
+                tx.instant();
+            }
+            consumed
+        })
+        .footer(footer)
+        .inset_if_mobile(mobile);
+    layer.extend(dialog.build(style, &kit));
 }
 
 fn shortcut_sections(state: &AppState, colors: theme::Palette) -> Vec<El> {
@@ -271,7 +311,8 @@ fn shortcut_row(
     let changed = state.options.shortcuts.get(action.id()).is_some();
     let capture = state
         .nav
-        .help_capture
+        .help
+        .capture
         .as_ref()
         .filter(|live| live.action == action);
     let mut line = row()
@@ -290,12 +331,12 @@ fn shortcut_row(
     if let Some(listening) = capture {
         if listening.typed {
             line = line
-                .child(typed_field(
+                .child(typed_field(TypedField {
                     state,
                     colors,
                     action,
-                    listening.refusal.is_some(),
-                ))
+                    refused: listening.refusal.is_some(),
+                }))
                 .child(cancel_capture(colors));
         } else if let Some(refusal) = &listening.refusal {
             line = line
@@ -435,19 +476,22 @@ fn refusal_text(colors: theme::Palette, reason: String) -> El {
         .help_when_truncated(reason)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the field needs its state, palette, action, and refused flag"
-)]
-fn typed_field(
-    state: &AppState,
+#[derive(Clone, Copy)]
+struct TypedField<'a> {
+    state: &'a AppState,
     colors: theme::Palette,
     action: Action,
     refused: bool,
-) -> El {
+}
+
+fn typed_field(spec: TypedField<'_>) -> El {
+    let state = spec.state;
+    let colors = spec.colors;
+    let action = spec.action;
+    let refused = spec.refused;
     let current = keymap::key(&state.options.shortcuts, action);
     let field = rune::text_input(
-        &state.nav.help_draft,
+        &state.nav.help.draft,
         TextStyle::new(13.0, 500.0).mono(),
     )
     .single_line()
@@ -462,10 +506,10 @@ fn typed_field(
     .min_w(90.0)
     .h(44.0)
     .on_edit(edit_access(|state: &mut AppState| {
-        &mut state.nav.help_draft
+        &mut state.nav.help.draft
     }))
     .on_input_change(|app: &mut AppState, _tx| {
-        if let Some(listening) = app.nav.help_capture.as_mut() {
+        if let Some(listening) = app.nav.help.capture.as_mut() {
             listening.refusal = None;
         }
     })
@@ -499,7 +543,7 @@ fn cancel_capture(colors: theme::Palette) -> El {
             .rounded(Rounding::Chip)
             .items_center()
             .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
-                state.nav.help_capture = None;
+                state.nav.help.capture = None;
                 tx.instant();
             })
             .child(
@@ -516,23 +560,18 @@ fn reset_button(
     action: Action,
 ) -> El {
     let style = theme::Style::new(colors, state.theme());
-    ranki_components::icon_button_sized::<AppState>(
-        style,
-        Tone::Ghost,
-        &icons::UNDO,
-        44.0,
-        13.0,
-        format!(
+    components::IconButton::new(style, Tone::Ghost, &icons::UNDO)
+        .sized(44.0, 13.0)
+        .app(format!(
             "Reset {} to {}",
             action.label(),
             keycap_text(action.default_key())
-        ),
-    )
-    .key(format!("help-reset-{}", action.id()))
-    .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-        keymap::reset(state, action);
-        tx.instant();
-    })
+        ))
+        .key(format!("help-reset-{}", action.id()))
+        .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+            keymap::reset(state, action);
+            tx.instant();
+        })
 }
 
 fn capture_shades(accent: rune::Color) -> components::Shades {

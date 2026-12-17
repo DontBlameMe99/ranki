@@ -11,8 +11,8 @@ use rune::{
 use rune_kit::{self as kit, Dialog};
 
 use crate::{
-    app::{Confirmation, State as AppState, on_deck_row, on_row},
-    components::{self, Tone},
+    app::{Confirmation, State as AppState, TablePress, on_deck_row, on_row},
+    components::{self, BuildButton as _, Tone},
     decks,
     icons::{
         BURY, CALENDAR_DAYS, CARD_BASIC, DECK_BOOK, ERASER, PAUSE, PENCIL,
@@ -25,20 +25,21 @@ use crate::{
 use super::{
     MIN_WIDE_TABLE_WIDTH, Prompt,
     actions::{
-        bury_cards, change_note_types, edit_card, edit_tags, forget_cards,
-        move_cards, navigation_keys, open_card_menu, open_deck_menu,
-        reschedule_cards, set_due_cards, shortcut_keys, suspend_cards,
+        bury_cards, change_note_types, forget_cards, move_cards,
+        navigation_keys, open_card_menu, reschedule_cards, set_due_cards,
+        shortcut_keys, suspend_cards,
     },
     data::{BrowseEntry, load_rows, load_visible_rows},
+    detail::DetailLayout,
     metrics::{
-        FIELD_PAD_X, GRID_GAP, HEADER_GAP, MOBILE_PREVIEW_MAX_RATIO,
+        Columns, FIELD_PAD_X, GRID_GAP, HEADER_GAP, MOBILE_PREVIEW_MAX_RATIO,
         MOBILE_PREVIEW_MIN_HEIGHT, PAGE_GAP, PAGE_PAD_BOTTOM_DESKTOP,
         PAGE_PAD_BOTTOM_MOBILE, PAGE_PAD_TOP_DESKTOP, PAGE_PAD_TOP_MOBILE,
         PREVIEW_WIDTH, ROW_MIN_HEIGHT, TABLE_MIN_HEIGHT, TITLE_SIZE,
-        TITLE_TRACKING, columns, is_wide,
+        TITLE_TRACKING, is_wide,
     },
     query::schedule_refresh,
-    table::{card_row, empty_state, group_row, header_row, row_offsets},
+    table::{HeaderStyle, RowView, empty_state, header_row, row_offsets},
 };
 
 const DISABLED_ALPHA: f32 = 0.45;
@@ -51,19 +52,112 @@ fn content_width(state: &AppState, pad_x: f32) -> f32 {
         .max(0.0)
 }
 
-impl super::State {
-    #[expect(
-        clippy::too_many_lines,
-        clippy::needless_pass_by_ref_mut,
-        reason = "the shell builds header, table, preview, and responsive body, and the module contract passes the view context"
-    )]
-    pub fn view(&self, state: &AppState, cx: &mut Cx<AppState>) -> El {
-        let colors = state.colors();
-        let style = Style::new(colors, state.theme());
-        let kit = state.kit();
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HeaderLayout {
+    Stacked,
+    Inline,
+}
+
+fn open_deck_row(state: &mut AppState, id: Id, at: rune::PointerPress) {
+    state.open_deck_menu(id, Some(at));
+}
+
+struct BrowseRows {
+    columns: Columns,
+    colors: theme::Palette,
+    fold_offsets: Vec<f32>,
+}
+
+impl BrowseRows {
+    fn row(&self, app: &AppState, index: usize) -> El {
+        let Some(entry) = app.browse.entries.get(index) else {
+            return el();
+        };
+        let fold_offset = self.fold_offsets.get(index).copied().unwrap_or(0.0);
+        RowView {
+            state: app,
+            columns: self.columns,
+            colors: self.colors,
+            fold_offset,
+            animations: app.animations(),
+        }
+        .entry(entry)
+    }
+}
+
+fn entry_key(app: &AppState, index: usize) -> Cow<'_, str> {
+    let Some(entry) = app.browse.entries.get(index) else {
+        return Cow::Borrowed("browse-row-missing");
+    };
+    match entry {
+        BrowseEntry::Group(group) => {
+            Cow::Owned(format!("browse-group-{}", group.path))
+        }
+        BrowseEntry::Card { row } => Cow::Owned(format!(
+            "browse-row-{}",
+            app.browse.hits.get(*row).map_or(0, |hit| hit.card_id)
+        )),
+    }
+}
+
+use std::ops::Range;
+fn visible_rows(app: &mut AppState, range: Range<usize>) -> bool {
+    load_visible_rows(app, range)
+}
+
+fn reschedule_click(state: &mut AppState, _tx: &mut Tx) {
+    save_reschedule(state);
+}
+fn table_press(state: &AppState, press: TablePress<'_>, tx: &mut Tx) {
+    if !theme::is_mobile_width(state.width) {
+        on_row(tx, press, open_card_menu);
+    }
+    on_deck_row(tx, press, open_deck_row);
+}
+
+fn choose_deck_prompt(s: &mut AppState, name: &str) {
+    let chosen = s
+        .decks
+        .iter()
+        .find(|deck| components::deck_label(&deck.name) == name)
+        .map(|deck| deck.id);
+    if let Some(Prompt::Deck { choice, .. }) = &mut s.browse.prompt {
+        *choice = chosen;
+    }
+    close_dropdown(s);
+}
+
+fn choose_note_type_prompt(s: &mut AppState, name: &str) {
+    let chosen = note_type_choices(s)
+        .iter()
+        .find(|model| model.name == name)
+        .map(|model| model.id);
+    if let Some(Prompt::NoteType { choice, .. }) = &mut s.browse.prompt {
+        *choice = chosen;
+    }
+    close_dropdown(s);
+}
+
+struct PageLayout<'a> {
+    state: &'a AppState,
+    kit: kit::Kit,
+    style: Style,
+    header: HeaderLayout,
+    page_scroll: bool,
+    columns: Columns,
+    preview_max: f32,
+    field_width: f32,
+    pad_x: Space,
+    pad_top: Space,
+    pad_bottom: Space,
+}
+
+impl<'a> PageLayout<'a> {
+    fn new(state: &'a AppState, cx: &Cx<AppState>) -> Self {
+        let style = Style::new(state.colors(), state.theme());
         let compact = theme::compact_content(state.width);
-        let (pad_x, pt, pb) = theme::page_padding(compact);
         let mobile = theme::is_mobile_width(state.width);
+        let (pad_x, pad_top, pad_bottom) = theme::page_padding(compact);
         let content_width = content_width(state, pad_x.px());
         let header_inline = !mobile
             && content_width
@@ -75,7 +169,6 @@ impl super::State {
         } else {
             35.0 + HEADER_GAP.px() + theme::BUTTON_HEIGHT
         };
-        let table_columns = columns(wide);
         let height =
             (state.height - cx.keyboard_inset() - cx.safe_area()[0]).max(0.0);
         let nav_height = if mobile {
@@ -104,9 +197,39 @@ impl super::State {
         };
         let table_room = body_height - GRID_GAP.px() - preview_max;
         let page_scroll = !wide && table_room < TABLE_MIN_HEIGHT;
-        let title = Self::title(colors);
-        let search = self.search_field(&kit, style, mobile);
-        let header = if header_inline {
+        let panel_width = if wide { PREVIEW_WIDTH } else { content_width };
+        let field_width = (panel_width
+            - 2.0 * theme::PANEL_PADDING.px()
+            - 2.0 * FIELD_PAD_X.px()
+            - 2.0 * theme::BORDER_WIDTH)
+            .max(0.0);
+        Self {
+            state,
+            kit: state.kit(),
+            style,
+            header: if header_inline {
+                HeaderLayout::Inline
+            } else {
+                HeaderLayout::Stacked
+            },
+            page_scroll,
+            columns: Columns::for_width(wide),
+            preview_max,
+            field_width,
+            pad_x,
+            pad_top,
+            pad_bottom,
+        }
+    }
+
+    fn header(&self, browse: &super::State) -> El {
+        let colors = self.style.colors;
+        let title = components::page_title("Browse", colors.text)
+            .key("browse-title")
+            .font(TextStyle::new(TITLE_SIZE, 700.0).tracking(TITLE_TRACKING))
+            .color(colors.text);
+        let search = self.search_field(browse);
+        if self.header == HeaderLayout::Inline {
             row()
                 .w_full()
                 .items_center()
@@ -116,25 +239,45 @@ impl super::State {
                 .child(search)
         } else {
             col().w_full().gap_by(HEADER_GAP).child(title).child(search)
-        };
-        let table = self.table(state, &kit, table_columns, page_scroll);
-        let panel_width = if wide { PREVIEW_WIDTH } else { content_width };
-        let field_width = (panel_width
-            - 2.0 * theme::PANEL_PADDING.px()
-            - 2.0 * FIELD_PAD_X.px()
-            - 2.0 * theme::BORDER_WIDTH)
-            .max(0.0);
-        let detail = self.detail(state, wide, preview_max, field_width);
+        }
+    }
+
+    fn search_field(&self, browse: &super::State) -> El {
+        components::SearchBar::new(&self.kit, self.style, &browse.search)
+            .key("browse-search")
+            .layout(if theme::is_mobile_width(self.state.width) {
+                components::SearchLayout::Mobile
+            } else {
+                components::SearchLayout::Desktop
+            })
+            .hint("Search cards, e.g. tag:verbs")
+            .on_edit(|state: &mut AppState| &mut state.browse.search)
+            .on_change(schedule_refresh)
+            .build()
+    }
+
+    fn render(&self, browse: &super::State) -> El {
+        let colors = self.style.colors;
+        let header = self.header(browse);
+        let table = self.table(browse);
+        let detail = browse.detail(
+            self.state,
+            &DetailLayout {
+                wide: self.columns.is_wide(),
+                max_height: self.preview_max,
+                field_width: self.field_width,
+            },
+        );
         let mut stack = col()
             .w_full()
             .grow(1.0)
             .min_h(0.0)
             .min_w(0.0)
             .gap_by(GRID_GAP);
-        if page_scroll {
+        if self.page_scroll {
             stack = stack.scroll(ScrollSpec::default());
         }
-        let body = if wide {
+        let body = if self.columns.is_wide() {
             row()
                 .w_full()
                 .grow(1.0)
@@ -159,9 +302,9 @@ impl super::State {
             .w_full()
             .h_full()
             .fill(colors.mantle)
-            .pad_x(pad_x)
-            .pad_t(pt)
-            .pad_b(pb)
+            .pad_x(self.pad_x)
+            .pad_t(self.pad_top)
+            .pad_b(self.pad_bottom)
             .gap_by(PAGE_GAP)
             .focusable(true)
             .on_key(shortcut_keys)
@@ -169,200 +312,92 @@ impl super::State {
             .child(page.child(body))
     }
 
-    fn title(colors: theme::Palette) -> El {
-        components::page_title("Browse", colors.text)
-            .key("browse-title")
-            .font(TextStyle::new(TITLE_SIZE, 700.0).tracking(TITLE_TRACKING))
-            .color(colors.text)
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "a search field is its kit, style, and density"
-    )]
-    fn search_field(&self, kit: &kit::Kit, style: Style, mobile: bool) -> El {
-        components::SearchBar::new(
-            kit,
-            style,
-            "browse-search",
-            &self.search,
-            mobile,
-        )
-        .hint("Search cards, e.g. tag:verbs")
-        .on_edit(|state: &mut AppState| &mut state.browse.search)
-        .on_change(schedule_refresh)
-        .build()
-    }
-
-    #[expect(
-        clippy::excessive_nesting,
-        clippy::too_many_lines,
-        reason = "each table line is built from one grouped result entry"
-    )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the table needs the precomputed column widths"
-    )]
-    fn table(
-        &self,
-        state: &AppState,
-        kit: &kit::Kit,
-        columns: (f32, f32, f32, f32, f32),
-        page_scroll: bool,
-    ) -> El {
-        let style = Style::new(state.colors(), state.theme());
-        let colors = style.colors;
-        let mut table = col()
+    fn table(&self, browse: &super::State) -> El {
+        let table = col()
             .key("browse-table")
             .w_full()
             .min_h(TABLE_MIN_HEIGHT)
             .min_w(0.0)
-            .on_any_press(move |state: &mut AppState, button, press, tx| {
-                if !theme::is_mobile_width(state.width) {
-                    on_row(tx, "browse-table", button, press, open_card_menu);
-                }
-                on_deck_row(
+            .on_any_press(|state: &mut AppState, button, press, tx| {
+                table_press(
+                    state,
+                    TablePress {
+                        table: "browse-table",
+                        button,
+                        press,
+                    },
                     tx,
-                    "browse-table",
-                    button,
-                    press,
-                    |state, id, at| open_deck_menu(state, id, Some(at), false),
                 );
             });
+        self.with_rows(table, browse)
+    }
+
+    fn with_rows(&self, mut table: El, browse: &super::State) -> El {
+        let colors = self.style.colors;
+        let style = self.style;
+        let state = self.state;
+        let columns = self.columns;
+        let page_scroll = self.page_scroll;
         if !page_scroll {
             table = table.grow(1.0).scroll(ScrollSpec::default());
         }
-        if !self.hits.is_empty() {
+        if !browse.hits.is_empty() {
             table = table.child(header_row(
                 columns,
-                colors,
+                HeaderStyle {
+                    colors,
+                    active: browse.sort,
+                    descending: browse.sort_descending,
+                },
                 !page_scroll,
-                self.sort,
-                self.sort_descending,
             ));
         }
-        let line_columns = columns;
-        let fold_offsets = row_offsets(state);
-        let rows = col()
+        let rows = BrowseRows {
+            columns,
+            colors,
+            fold_offsets: row_offsets(state),
+        };
+        let list = col()
             .key("browse-rows")
             .w_full()
             .growth(GrowthSpec::default())
             .virtual_rows(
-                state.browse.entries.len(),
+                browse.entries.len(),
                 ROW_MIN_HEIGHT,
-                |app: &AppState, index| {
-                    let Some(entry) = app.browse.entries.get(index) else {
-                        return Cow::Borrowed("browse-row-missing");
-                    };
-                    match entry {
-                        BrowseEntry::Group(group) => {
-                            Cow::Owned(format!("browse-group-{}", group.path))
-                        }
-                        BrowseEntry::Card { row } => Cow::Owned(format!(
-                            "browse-row-{}",
-                            app.browse
-                                .hits
-                                .get(*row)
-                                .map_or(0, |hit| hit.card_id)
-                        )),
-                    }
-                },
-                move |app: &AppState, index| {
-                    let Some(entry) = app.browse.entries.get(index) else {
-                        return el();
-                    };
-                    let colors = app.colors();
-                    let fold_offset =
-                        fold_offsets.get(index).copied().unwrap_or(0.0);
-                    match entry {
-                        BrowseEntry::Group(group) => {
-                            let deck_id = group.deck_id;
-                            let menu_lit = deck_id.is_some_and(|id| {
-                                app.decks_ui
-                                    .menu
-                                    .is_some_and(|menu| menu.lit_for(id))
-                            });
-                            group_row(
-                                group,
-                                deck_id,
-                                menu_lit,
-                                line_columns,
-                                colors,
-                                fold_offset,
-                                app.animations(),
-                            )
-                        }
-                        BrowseEntry::Card { row } => {
-                            let Some(id) = app
-                                .browse
-                                .hits
-                                .get(*row)
-                                .map(|hit| hit.card_id)
-                            else {
-                                return el();
-                            };
-                            let Some(row) = app.browse.rows.get(&id) else {
-                                return el().h(ROW_MIN_HEIGHT).w_full();
-                            };
-                            card_row(
-                                id,
-                                row,
-                                app.browse.selection.contains(&id),
-                                line_columns,
-                                colors,
-                                fold_offset,
-                                app.animations(),
-                            )
-                        }
-                    }
-                },
+                entry_key,
+                move |app: &AppState, index| rows.row(app, index),
             )
-            .virtual_rows_version(self.revision)
-            .on_visible_rows(|app: &mut AppState, range| {
-                load_visible_rows(app, range)
-            });
-        table.push_child(rows);
-        if self.hits.is_empty() {
-            table.push_child(empty_state(state, style, self.error.as_deref()));
+            .virtual_rows_version(browse.revision)
+            .on_visible_rows(visible_rows);
+        table.push_child(list);
+        if browse.hits.is_empty() {
+            table.push_child(empty_state(
+                state,
+                style,
+                browse.error.as_deref(),
+            ));
         }
-        if page_scroll {
-            components::panel_frame(style, table)
-        } else {
-            components::scrolling_panel(kit, style, table)
-        }
+        table
+    }
+}
+
+impl super::State {
+    pub fn view(&self, state: &AppState, cx: &Cx<AppState>) -> El {
+        PageLayout::new(state, cx).render(self)
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the module contract fixes the overlay signature"
-    )]
-    pub fn overlays(
-        &self,
-        state: &AppState,
-        _cx: &mut Cx<AppState>,
-        layer: &mut Vec<El>,
-        kit: &kit::Kit,
-    ) {
-        self.card_menu(layer, kit);
-        decks::menu_overlay(state, kit, layer);
-        decks::dialogs_overlay(state, kit, layer);
-        match &self.prompt {
-            Some(Prompt::Deck { ids, choice, open }) => {
-                deck_prompt(state, ids, *choice, *open, layer, kit);
-            }
-            Some(Prompt::NoteType { ids, choice, open }) => {
-                note_type_prompt(state, ids, *choice, *open, layer, kit);
-            }
-            Some(Prompt::Tags { .. }) => {
-                tag_prompt(state, layer, kit);
-            }
-            Some(Prompt::Reschedule { ids }) => {
-                reschedule_prompt(state, ids, layer, kit);
-            }
-            Some(Prompt::SetDue { ids }) => {
-                set_due_prompt(state, ids, layer, kit);
-            }
-            None => {}
+    pub fn overlays(&self, state: &AppState, layer: &mut Vec<El>) {
+        let kit = state.kit();
+        self.card_menu(layer, &kit);
+        decks::menu_overlay(state, &kit, layer);
+        decks::dialogs_overlay(state, &kit, layer);
+        if let Some(prompt) = &self.prompt {
+            let mut host = PromptHost {
+                state,
+                layer,
+                kit: &kit,
+            };
+            host.show(prompt);
         }
     }
 
@@ -381,8 +416,11 @@ impl super::State {
         }
         let _ = card_menu
             .separator()
-            .item(suspend_item(ids.clone(), !menu.unsuspend))
-            .item(bury_item(ids.clone(), !menu.unbury))
+            .item(suspend_item(
+                ids.clone(),
+                menu.suspend == super::SuspendChoice::Suspend,
+            ))
+            .item(bury_item(ids.clone(), menu.bury == super::BuryChoice::Bury))
             .separator()
             .item(tags_item(ids.clone()))
             .item(deck_item(ids.clone()))
@@ -427,157 +465,445 @@ const fn toggle_dropdown(state: &mut AppState) {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a prompt is its dialog, select, choices, footer, and handler"
-)]
-fn select_prompt(
-    state: &AppState,
-    layer: &mut Vec<El>,
-    kit: &kit::Kit,
-    dialog_key: &'static str,
-    title: &'static str,
-    description: &'static str,
-    select_key: &'static str,
-    label: &'static str,
-    names: &[String],
-    current: Option<&str>,
-    placeholder: &'static str,
-    open: bool,
-    footer: El,
-    on_choose: impl Fn(&mut AppState, &str, &mut Tx) + Clone + 'static,
-) {
-    let width = prompt_width(state);
-    let mut popups = Vec::new();
-    let select = kit::Select::new(select_key, names)
-        .label(label)
-        .appearance(kit::SelectAppearance::Field)
-        .fill()
-        .current(current)
-        .placeholder(placeholder)
-        .open(open)
-        .menu_width(width - 2.0 * Space::SECTION.px())
-        .on_toggle(toggle_dropdown)
-        .on_close(close_dropdown)
-        .on_choose(on_choose);
-    let field = kit::Field::new()
-        .label(label)
-        .control(select.build(kit, &mut popups))
-        .build(kit);
-    let body = col()
-        .w_full()
-        .pad_x(Space::SECTION)
-        .pad_b(Space::SECTION)
-        .gap_by(Space::BLOCK)
-        .child(field)
-        .child(footer);
-    Dialog::new(dialog_key, title)
-        .preserve_focus_on_body_press(false)
-        .description(description)
-        .width(width)
-        .fit()
-        .open(true)
-        .on_close(|app: &mut AppState| app.browse.prompt = None)
-        .child(body)
-        .build(kit, layer);
-    layer.append(&mut popups);
+#[derive(Clone, Copy)]
+enum SelectKind {
+    Deck,
+    NoteType,
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a footer action is its style, glyph, key, label, and handler"
-)]
-fn prompt_actions(
+impl SelectKind {
+    const fn dialog_key(self) -> &'static str {
+        match self {
+            Self::Deck => "browse-deck-prompt",
+            Self::NoteType => "browse-note-type-prompt",
+        }
+    }
+
+    const fn title(self) -> &'static str {
+        match self {
+            Self::Deck => "Move to deck",
+            Self::NoteType => "Change note type",
+        }
+    }
+
+    const fn description(self) -> &'static str {
+        match self {
+            Self::Deck => "Choose the deck the selected cards move to.",
+            Self::NoteType => {
+                "The selected notes become this type. Fields carry over by \
+                 position, and a note that would make no cards is skipped."
+            }
+        }
+    }
+
+    const fn select_key(self) -> &'static str {
+        match self {
+            Self::Deck => "browse-deck-select",
+            Self::NoteType => "browse-note-type-select",
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Deck => "Deck",
+            Self::NoteType => "Note type",
+        }
+    }
+
+    const fn placeholder(self) -> &'static str {
+        match self {
+            Self::Deck => "Choose a deck",
+            Self::NoteType => "Choose a type",
+        }
+    }
+
+    fn choose(self, state: &mut AppState, name: &str) {
+        match self {
+            Self::Deck => choose_deck_prompt(state, name),
+            Self::NoteType => choose_note_type_prompt(state, name),
+        }
+    }
+}
+
+struct SelectPrompt<'a> {
+    state: &'a AppState,
+    layer: &'a mut Vec<El>,
+    kit: &'a kit::Kit,
+    kind: SelectKind,
+    names: &'a [String],
+    current: Option<&'a str>,
+    open: bool,
+    footer: El,
+}
+
+impl SelectPrompt<'_> {
+    fn show(self) {
+        let kind = self.kind;
+        let width = prompt_width(self.state);
+        let mut popups = Vec::new();
+        let select = kit::Select::new(kind.select_key(), self.names)
+            .label(kind.label())
+            .appearance(kit::SelectAppearance::Field)
+            .fill()
+            .current(self.current)
+            .placeholder(kind.placeholder())
+            .open(self.open)
+            .menu_width(width - 2.0 * Space::SECTION.px())
+            .on_toggle(toggle_dropdown)
+            .on_close(close_dropdown)
+            .on_choose(move |app: &mut AppState, name: &str, _tx: &mut Tx| {
+                kind.choose(app, name);
+            });
+        let field = kit::Field::new()
+            .label(kind.label())
+            .control(select.build(self.kit, &mut popups))
+            .build(self.kit);
+        let body = col()
+            .w_full()
+            .pad_x(Space::SECTION)
+            .pad_b(Space::SECTION)
+            .gap_by(Space::BLOCK)
+            .child(field)
+            .child(self.footer);
+        Dialog::new(kind.dialog_key(), kind.title())
+            .preserve_focus_on_body_press(false)
+            .description(kind.description())
+            .width(width)
+            .fit()
+            .open(true)
+            .on_close(|app: &mut AppState| app.browse.prompt = None)
+            .child(body)
+            .build(self.kit, self.layer);
+        self.layer.append(&mut popups);
+    }
+}
+
+struct PromptAction<F> {
     style: Style,
     glyph: &'static rune::Icon,
     key: &'static str,
     label: &'static str,
     enabled: bool,
-    on_confirm: impl Fn(&mut AppState, &mut Tx) + 'static,
-) -> El {
-    let button = components::dialog_button(
-        style,
-        Tone::Primary,
-        glyph,
-        key,
-        label,
-        None,
-    );
-    let confirm = if enabled {
-        button.on_press_tx(on_confirm)
-    } else {
-        button.disabled(true).dim(DISABLED_ALPHA)
-    };
-    row()
-        .w_full()
-        .gap_by(Space::GROUP)
-        .justify_end()
-        .child(confirm)
+    on_confirm: F,
 }
-#[expect(
-    clippy::too_many_arguments,
-    reason = "an overlay needs its state, cards, choice, open state, layer,
-              and kit"
-)]
-fn deck_prompt(
-    state: &AppState,
-    ids: &[Id],
-    choice: Option<Id>,
-    open: bool,
-    layer: &mut Vec<El>,
-    kit: &kit::Kit,
-) {
-    let names = state
-        .decks
-        .iter()
-        .map(|deck| components::deck_label(&deck.name))
-        .collect::<Vec<_>>();
-    let current = choice
-        .and_then(|id| state.decks.iter().find(|deck| deck.id == id))
-        .map(|deck| components::deck_label(&deck.name));
-    select_prompt(
-        state,
-        layer,
-        kit,
-        "browse-deck-prompt",
-        "Move to deck",
-        "Choose the deck the selected cards move to.",
-        "browse-deck-select",
-        "Deck",
-        &names,
-        current.as_deref(),
-        "Choose a deck",
-        open,
-        deck_actions(state, ids.to_vec(), choice),
-        |s: &mut AppState, name: &str, _tx: &mut Tx| {
-            let chosen = s
-                .decks
-                .iter()
-                .find(|deck| components::deck_label(&deck.name) == name)
-                .map(|deck| deck.id);
-            if let Some(Prompt::Deck { choice, .. }) = &mut s.browse.prompt {
-                *choice = chosen;
-            }
-            close_dropdown(s);
-        },
-    );
+
+impl<F> PromptAction<F>
+where
+    F: Fn(&mut AppState, &mut Tx) + 'static,
+{
+    fn build(self) -> El {
+        let button =
+            components::Button::new(self.style, Tone::Primary, self.glyph)
+                .key(self.key)
+                .app(self.label);
+        let confirm = if self.enabled {
+            button.on_press_tx(self.on_confirm)
+        } else {
+            button.disabled(true).dim(DISABLED_ALPHA)
+        };
+        row()
+            .w_full()
+            .gap_by(Space::GROUP)
+            .justify_end()
+            .child(confirm)
+    }
+}
+
+struct PromptHost<'a> {
+    state: &'a AppState,
+    layer: &'a mut Vec<El>,
+    kit: &'a kit::Kit,
+}
+
+impl PromptHost<'_> {
+    fn show(&mut self, prompt: &Prompt) {
+        match prompt {
+            Prompt::Deck { .. } => self.deck_prompt(prompt),
+            Prompt::NoteType { .. } => self.note_type_prompt(prompt),
+            Prompt::Tags { .. } => self.tags_prompt(),
+            Prompt::Reschedule { .. } => self.reschedule_prompt(),
+            Prompt::SetDue { .. } => self.set_due_prompt(),
+        }
+    }
+
+    fn deck_prompt(&mut self, prompt: &Prompt) {
+        let Prompt::Deck { ids, choice, open } = prompt else {
+            return;
+        };
+        let state = self.state;
+        let kit = self.kit;
+        let names = state
+            .decks
+            .iter()
+            .map(|deck| components::deck_label(&deck.name))
+            .collect::<Vec<_>>();
+        let current = choice
+            .and_then(|id| state.decks.iter().find(|deck| deck.id == id))
+            .map(|deck| components::deck_label(&deck.name));
+        let footer = deck_actions(state, ids.clone(), *choice);
+        SelectPrompt {
+            state,
+            layer: self.layer,
+            kit,
+            kind: SelectKind::Deck,
+            names: &names,
+            current: current.as_deref(),
+            open: *open,
+            footer,
+        }
+        .show();
+    }
+
+    fn note_type_prompt(&mut self, prompt: &Prompt) {
+        let Prompt::NoteType { ids, choice, open } = prompt else {
+            return;
+        };
+        let state = self.state;
+        let kit = self.kit;
+        let models = note_type_choices(state);
+        let names = models
+            .iter()
+            .map(|model| model.name.clone())
+            .collect::<Vec<_>>();
+        let current = choice
+            .and_then(|id| models.iter().find(|model| model.id == id))
+            .map(|model| model.name.clone());
+        let footer = note_type_actions(state, ids.clone(), *choice);
+        SelectPrompt {
+            state,
+            layer: self.layer,
+            kit,
+            kind: SelectKind::NoteType,
+            names: &names,
+            current: current.as_deref(),
+            open: *open,
+            footer,
+        }
+        .show();
+    }
+
+    fn tags_prompt(&mut self) {
+        let state = self.state;
+        let kit = self.kit;
+        let layer = &mut *self.layer;
+        let colors = state.colors();
+        let style = Style::new(colors, state.theme());
+        let entry = col()
+            .key("browse-tags-input")
+            .grow(1.0)
+            .min_w(components::tags::INPUT_MIN_W)
+            .child(
+                kit::TextInput::new(&state.browse.tag_input)
+                    .plain()
+                    .width(None)
+                    .text_style(theme::text_style(15.0, 400.0))
+                    .height(components::tags::CHIP_H)
+                    .placeholder("Add a tag")
+                    .label("Tags")
+                    .on_edit(|s: &mut AppState| &mut s.browse.tag_input)
+                    .on_change(|s: &mut AppState, _| {
+                        components::tags::sync(
+                            &mut s.browse.tag_input,
+                            &mut s.browse.tag_chips,
+                        );
+                    })
+                    .on_key(
+                        |s: &mut AppState, event: &KeyEvent, _tx: &mut Tx| {
+                            tag_key(s, event)
+                        },
+                    )
+                    .on_submit(move |s: &mut AppState, _tx: &mut Tx| {
+                        save_tags(s);
+                    })
+                    .build(kit),
+            );
+        let save = components::Button::new(style, Tone::Primary, &SAVE)
+            .key("browse-tags-save")
+            .keycap((!theme::is_mobile_width(state.width)).then_some("Enter"))
+            .app("Save")
+            .on_press_tx(move |s: &mut AppState, _tx: &mut Tx| save_tags(s));
+        let body = col()
+            .w_full()
+            .pad(Space::SECTION)
+            .pad_t(Space::NONE)
+            .gap_by(Space::SECTION)
+            .child(
+                components::tags::TagField::new(
+                    colors,
+                    &state.browse.tag_chips,
+                    entry,
+                )
+                .focus(state.browse.tag_input.focused)
+                .build::<AppState>(
+                    |s: &mut AppState, index| {
+                        let _ = s.browse.tag_chips.remove(index);
+                    },
+                ),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .gap_by(Space::GROUP)
+                    .justify_end()
+                    .child(save),
+            );
+        Dialog::new("browse-tag-prompt", "Edit tags")
+            .preserve_focus_on_body_press(false)
+            .description(
+                "Remove a chip or type a new tag. Tags belong to the note, so \
+                 every card it makes gets them.",
+            )
+            .width(prompt_width(state))
+            .fit()
+            .open(true)
+            .on_close(|app: &mut AppState| close_tags(app))
+            .child(components::dialog_body(body))
+            .build(kit, layer);
+    }
+
+    fn reschedule_prompt(&mut self) {
+        let state = self.state;
+        let kit = self.kit;
+        let layer = &mut *self.layer;
+        let style = Style::new(state.colors(), state.theme());
+        let entry = col().key("browse-reschedule-input").child(
+            kit::TextInput::new(&state.browse.schedule_input)
+                .width(None)
+                .label("Interval in days")
+                .placeholder("30")
+                .on_edit(|s: &mut AppState| &mut s.browse.schedule_input)
+                .on_submit(|s: &mut AppState, _tx: &mut Tx| save_reschedule(s))
+                .build(kit),
+        );
+        let field = col()
+            .key("browse-reschedule-field")
+            .w_full()
+            .min_w(0.0)
+            .gap_by(Space::GROUP)
+            .child(
+                text("Interval in days")
+                    .font(TextStyle::new(13.0, 600.0))
+                    .color(state.colors().text),
+            )
+            .child(entry);
+        let button = components::Button::new(style, Tone::Primary, &REFRESH_CW)
+            .key("browse-reschedule-save")
+            .app("Reschedule");
+        let confirm = if schedule_days(state).is_some() {
+            button.on_press_tx(reschedule_click)
+        } else {
+            button.disabled(true).dim(DISABLED_ALPHA)
+        };
+        let body = col()
+            .w_full()
+            .pad_x(Space::SECTION)
+            .pad_b(Space::SECTION)
+            .gap_by(Space::BLOCK)
+            .child(field)
+            .child(
+                row()
+                    .w_full()
+                    .gap_by(Space::GROUP)
+                    .justify_end()
+                    .child(confirm),
+            );
+        Dialog::new("browse-reschedule-prompt", "Reschedule cards")
+            .preserve_focus_on_body_press(false)
+            .description(
+                "The selected cards come due this many days from today.",
+            )
+            .width(prompt_width(state))
+            .fit()
+            .open(true)
+            .on_close(|app: &mut AppState| {
+                app.browse.prompt = None;
+                app.browse.schedule_input.clear();
+            })
+            .child(components::dialog_body(body))
+            .build(kit, layer);
+    }
+
+    fn set_due_prompt(&mut self) {
+        let state = self.state;
+        let kit = self.kit;
+        let layer = &mut *self.layer;
+        let style = Style::new(state.colors(), state.theme());
+        let entry = col().key("browse-set-due-input").child(
+            kit::TextInput::new(&state.browse.due_input)
+                .width(None)
+                .label("Due date")
+                .placeholder("2026-12-25")
+                .on_edit(|s: &mut AppState| &mut s.browse.due_input)
+                .on_submit(|s: &mut AppState, _tx: &mut Tx| save_set_due(s))
+                .build(kit),
+        );
+        let field = col()
+            .key("browse-set-due-field")
+            .w_full()
+            .min_w(0.0)
+            .gap_by(Space::GROUP)
+            .child(
+                text("Due date")
+                    .font(TextStyle::new(13.0, 600.0))
+                    .color(state.colors().text),
+            )
+            .child(entry);
+        let button =
+            components::Button::new(style, Tone::Primary, &CALENDAR_DAYS)
+                .key("browse-set-due-save")
+                .app("Set due date");
+        let confirm = if due_date(state).is_some() {
+            button.on_press_tx(|s: &mut AppState, _tx: &mut Tx| save_set_due(s))
+        } else {
+            button.disabled(true).dim(DISABLED_ALPHA)
+        };
+        let body = col()
+            .w_full()
+            .pad_x(Space::SECTION)
+            .pad_b(Space::SECTION)
+            .gap_by(Space::BLOCK)
+            .child(field)
+            .child(
+                row()
+                    .w_full()
+                    .gap_by(Space::GROUP)
+                    .justify_end()
+                    .child(confirm),
+            );
+        Dialog::new("browse-set-due-prompt", "Set due date")
+            .preserve_focus_on_body_press(false)
+            .description("The selected cards become review cards due on this date, as YYYY-MM-DD.")
+            .width(prompt_width(state))
+            .fit()
+            .open(true)
+            .on_close(|app: &mut AppState| {
+                app.browse.prompt = None;
+                app.browse.due_input.clear();
+            })
+            .child(components::dialog_body(body))
+            .build(kit, layer);
+    }
+}
+
+fn prompt_actions_style(state: &AppState) -> Style {
+    Style::new(state.colors(), state.theme())
 }
 
 fn deck_actions(state: &AppState, ids: Vec<Id>, choice: Option<Id>) -> El {
-    let style = Style::new(state.colors(), state.theme());
-    prompt_actions(
-        style,
-        &DECK_BOOK,
-        "browse-deck-move",
-        "Move",
-        choice.is_some(),
-        move |state: &mut AppState, _tx: &mut Tx| {
+    PromptAction {
+        style: prompt_actions_style(state),
+        glyph: &DECK_BOOK,
+        key: "browse-deck-move",
+        label: "Move",
+        enabled: choice.is_some(),
+        on_confirm: move |state: &mut AppState, _tx: &mut Tx| {
             state.browse.prompt = None;
             if let Some(deck_id) = choice {
                 move_cards(state, &ids, deck_id);
             }
         },
-    )
+    }
+    .build()
 }
 
 fn note_type_choices(state: &AppState) -> Vec<&NoteModel> {
@@ -588,158 +914,31 @@ fn note_type_choices(state: &AppState) -> Vec<&NoteModel> {
         .collect()
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "an overlay needs its state, cards, choice, open state, layer,
-              and kit"
-)]
-fn note_type_prompt(
-    state: &AppState,
-    ids: &[Id],
-    choice: Option<Id>,
-    open: bool,
-    layer: &mut Vec<El>,
-    kit: &kit::Kit,
-) {
-    let models = note_type_choices(state);
-    let names = models
-        .iter()
-        .map(|model| model.name.clone())
-        .collect::<Vec<_>>();
-    let current = choice
-        .and_then(|id| models.iter().find(|model| model.id == id))
-        .map(|model| model.name.clone());
-    select_prompt(
-        state,
-        layer,
-        kit,
-        "browse-note-type-prompt",
-        "Change note type",
-        "The selected notes become this type. Fields carry over by \
-         position, and a note that would make no cards is skipped.",
-        "browse-note-type-select",
-        "Note type",
-        &names,
-        current.as_deref(),
-        "Choose a type",
-        open,
-        note_type_actions(state, ids.to_vec(), choice),
-        |s: &mut AppState, name: &str, _tx: &mut Tx| {
-            let chosen = note_type_choices(s)
-                .iter()
-                .find(|model| model.name == name)
-                .map(|model| model.id);
-            if let Some(Prompt::NoteType { choice, .. }) = &mut s.browse.prompt
-            {
-                *choice = chosen;
-            }
-            close_dropdown(s);
-        },
-    );
-}
-
 fn note_type_actions(state: &AppState, ids: Vec<Id>, choice: Option<Id>) -> El {
-    let style = Style::new(state.colors(), state.theme());
-    prompt_actions(
-        style,
-        &CARD_BASIC,
-        "browse-note-type-change",
-        "Change",
-        choice.is_some(),
-        move |state: &mut AppState, _tx: &mut Tx| {
+    PromptAction {
+        style: prompt_actions_style(state),
+        glyph: &CARD_BASIC,
+        key: "browse-note-type-change",
+        label: "Change",
+        enabled: choice.is_some(),
+        on_confirm: move |state: &mut AppState, _tx: &mut Tx| {
             state.browse.prompt = None;
             if let Some(model_id) = choice {
                 change_note_types(state, &ids, model_id);
             }
         },
-    )
+    }
+    .build()
 }
 
-fn tag_prompt(state: &AppState, layer: &mut Vec<El>, kit: &kit::Kit) {
-    let colors = state.colors();
-    let style = Style::new(colors, state.theme());
-    let title = "Edit tags";
-    let entry = col()
-        .key("browse-tags-input")
-        .grow(1.0)
-        .min_w(components::tags::INPUT_MIN_W)
-        .child(
-            kit::TextInput::new(&state.browse.tag_input)
-                .plain()
-                .width(None)
-                .text_style(theme::text_style(15.0, 400.0))
-                .height(components::tags::CHIP_H)
-                .placeholder("Add a tag")
-                .label("Tags")
-                .on_edit(|s: &mut AppState| &mut s.browse.tag_input)
-                .on_change(|s: &mut AppState, _| {
-                    components::tags::sync(
-                        &mut s.browse.tag_input,
-                        &mut s.browse.tag_chips,
-                    );
-                })
-                .on_key(|s: &mut AppState, event: &KeyEvent, _tx: &mut Tx| {
-                    tag_key(s, event)
-                })
-                .on_submit(move |s: &mut AppState, _tx: &mut Tx| {
-                    save_tags(s);
-                })
-                .build(kit),
-        );
-    let save = components::dialog_button(
-        style,
-        Tone::Primary,
-        &SAVE,
-        "browse-tags-save",
-        "Save",
-        (!theme::is_mobile_width(state.width)).then_some("Enter"),
-    )
-    .on_press_tx(move |s: &mut AppState, _tx: &mut Tx| {
-        save_tags(s);
-    });
-    let body = col()
-        .w_full()
-        .pad(Space::SECTION)
-        .pad_t(Space::NONE)
-        .gap_by(Space::SECTION)
-        .child(components::tags::field(
-            colors,
-            &state.browse.tag_chips,
-            state.browse.tag_input.focused,
-            entry,
-            |s: &mut AppState, index| {
-                let _ = s.browse.tag_chips.remove(index);
-            },
-        ))
-        .child(
-            row()
-                .w_full()
-                .gap_by(Space::GROUP)
-                .justify_end()
-                .child(save),
-        );
-    Dialog::new("browse-tag-prompt", title)
-        .preserve_focus_on_body_press(false)
-        .description(
-            "Remove a chip or type a new tag. Tags belong to the note, so \
-             every card it makes gets them.",
-        )
-        .width(prompt_width(state))
-        .fit()
-        .open(true)
-        .on_close(|app: &mut AppState| close_tags(app))
-        .child(components::dialog_body(body))
-        .build(kit, layer);
-}
-
-#[expect(clippy::wildcard_enum_match_arm, reason = "Key is non_exhaustive")]
 fn tag_key(state: &mut AppState, event: &KeyEvent) -> bool {
-    match event.key {
-        Key::Backspace => components::tags::pop(
+    if matches!(&event.key, Key::Backspace) {
+        components::tags::pop(
             &state.browse.tag_input,
             &mut state.browse.tag_chips,
-        ),
-        _ => false,
+        )
+    } else {
+        false
     }
 }
 
@@ -781,13 +980,15 @@ fn save_tags(state: &mut AppState) {
     if add.is_empty() && remove.is_empty() {
         return;
     }
-    edit_tags(state, &ids, &add, &remove);
+    super::actions::TagEdit::new(ids, add, remove).apply(state);
 }
 
 fn edit_item(id: Id, note_id: Id) -> kit::MenuItem {
     menu::item("Edit", &PENCIL).key("browse-edit").on_select_tx(
         move |state: &mut AppState, tx: &mut Tx| {
-            edit_card(state, id, note_id, tx);
+            if state.edit_card(id, note_id) {
+                tx.instant();
+            }
         },
     )
 }
@@ -798,14 +999,14 @@ fn suspend_item(ids: Vec<Id>, suspend: bool) -> kit::MenuItem {
     } else {
         ("Unsuspend", "browse-unsuspend", &PLAY)
     };
-    menu::toggle_item(
-        label,
+    menu::toggle_item(menu::ToggleItem {
+        label: label.into(),
         key,
         icon,
-        move |state: &mut AppState, _tx: &mut Tx| {
+        handler: Box::new(move |state: &mut AppState, _tx: &mut Tx| {
             suspend_cards(state, &ids, suspend);
-        },
-    )
+        }),
+    })
     .help(if suspend {
         "Stop them appearing in study until unsuspended."
     } else {
@@ -819,14 +1020,14 @@ fn bury_item(ids: Vec<Id>, bury: bool) -> kit::MenuItem {
     } else {
         ("Unbury", "browse-unbury", &UNBURY)
     };
-    menu::toggle_item(
-        label,
+    menu::toggle_item(menu::ToggleItem {
+        label: label.into(),
         key,
         icon,
-        move |state: &mut AppState, _tx: &mut Tx| {
+        handler: Box::new(move |state: &mut AppState, _tx: &mut Tx| {
             bury_cards(state, &ids, bury);
-        },
-    )
+        }),
+    })
     .help(if bury {
         "Hide them until tomorrow."
     } else {
@@ -835,11 +1036,11 @@ fn bury_item(ids: Vec<Id>, bury: bool) -> kit::MenuItem {
 }
 
 fn tags_item(ids: Vec<Id>) -> kit::MenuItem {
-    menu::toggle_item(
-        "Edit tags",
-        "browse-edit-tags",
-        &TAG_THIN,
-        move |state: &mut AppState, tx: &mut Tx| {
+    menu::toggle_item(menu::ToggleItem {
+        label: String::from("Edit tags"),
+        key: "browse-edit-tags",
+        icon: &TAG_THIN,
+        handler: Box::new(move |state: &mut AppState, tx: &mut Tx| {
             let original = selection_tags(state, &ids);
             state.browse.tag_input.clear();
             state.browse.tag_chips.clone_from(&original);
@@ -848,8 +1049,8 @@ fn tags_item(ids: Vec<Id>) -> kit::MenuItem {
                 original,
             });
             tx.focus("browse-tags-input", true);
-        },
-    )
+        }),
+    })
 }
 
 fn selection_tags(state: &mut AppState, ids: &[Id]) -> Vec<String> {
@@ -884,33 +1085,33 @@ fn selection_tags(state: &mut AppState, ids: &[Id]) -> Vec<String> {
 }
 
 fn deck_item(ids: Vec<Id>) -> kit::MenuItem {
-    menu::toggle_item(
-        "Move to deck",
-        "browse-move",
-        &DECK_BOOK,
-        move |state: &mut AppState, _tx: &mut Tx| {
+    menu::toggle_item(menu::ToggleItem {
+        label: String::from("Move to deck"),
+        key: "browse-move",
+        icon: &DECK_BOOK,
+        handler: Box::new(move |state: &mut AppState, _tx: &mut Tx| {
             state.browse.prompt = Some(Prompt::Deck {
                 ids: ids.clone(),
                 choice: None,
                 open: false,
             });
-        },
-    )
+        }),
+    })
 }
 
 fn note_type_item(ids: Vec<Id>) -> kit::MenuItem {
-    menu::toggle_item(
-        "Change note type",
-        "browse-note-type",
-        &CARD_BASIC,
-        move |state: &mut AppState, _tx: &mut Tx| {
+    menu::toggle_item(menu::ToggleItem {
+        label: String::from("Change note type"),
+        key: "browse-note-type",
+        icon: &CARD_BASIC,
+        handler: Box::new(move |state: &mut AppState, _tx: &mut Tx| {
             state.browse.prompt = Some(Prompt::NoteType {
                 ids: ids.clone(),
                 choice: None,
                 open: false,
             });
-        },
-    )
+        }),
+    })
 }
 
 fn remove_item(ids: Vec<Id>, front: String) -> kit::MenuItem {
@@ -1019,150 +1220,4 @@ fn save_set_due(state: &mut AppState) {
     state.browse.prompt = None;
     state.browse.due_input.clear();
     set_due_cards(state, &ids, target);
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a prompt needs state, cards, layer, and kit"
-)]
-fn reschedule_prompt(
-    state: &AppState,
-    ids: &[Id],
-    layer: &mut Vec<El>,
-    kit: &kit::Kit,
-) {
-    let style = Style::new(state.colors(), state.theme());
-    let entry = col().key("browse-reschedule-input").child(
-        kit::TextInput::new(&state.browse.schedule_input)
-            .width(None)
-            .label("Interval in days")
-            .placeholder("30")
-            .on_edit(|s: &mut AppState| &mut s.browse.schedule_input)
-            .on_submit(|s: &mut AppState, _tx: &mut Tx| save_reschedule(s))
-            .build(kit),
-    );
-    let field = col()
-        .key("browse-reschedule-field")
-        .w_full()
-        .min_w(0.0)
-        .gap_by(Space::GROUP)
-        .child(
-            text("Interval in days")
-                .font(TextStyle::new(13.0, 600.0))
-                .color(state.colors().text),
-        )
-        .child(entry);
-    let button = components::dialog_button(
-        style,
-        Tone::Primary,
-        &REFRESH_CW,
-        "browse-reschedule-save",
-        "Reschedule",
-        None,
-    );
-    let confirm = if schedule_days(state).is_some() {
-        button.on_press_tx(|s: &mut AppState, _tx: &mut Tx| save_reschedule(s))
-    } else {
-        button.disabled(true).dim(DISABLED_ALPHA)
-    };
-    let _ = ids;
-    let body = col()
-        .w_full()
-        .pad_x(Space::SECTION)
-        .pad_b(Space::SECTION)
-        .gap_by(Space::BLOCK)
-        .child(field)
-        .child(
-            row()
-                .w_full()
-                .gap_by(Space::GROUP)
-                .justify_end()
-                .child(confirm),
-        );
-    Dialog::new("browse-reschedule-prompt", "Reschedule cards")
-        .preserve_focus_on_body_press(false)
-        .description("The selected cards come due this many days from today.")
-        .width(prompt_width(state))
-        .fit()
-        .open(true)
-        .on_close(|app: &mut AppState| {
-            app.browse.prompt = None;
-            app.browse.schedule_input.clear();
-        })
-        .child(components::dialog_body(body))
-        .build(kit, layer);
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a prompt needs state, cards, layer, and kit"
-)]
-fn set_due_prompt(
-    state: &AppState,
-    ids: &[Id],
-    layer: &mut Vec<El>,
-    kit: &kit::Kit,
-) {
-    let style = Style::new(state.colors(), state.theme());
-    let entry = col().key("browse-set-due-input").child(
-        kit::TextInput::new(&state.browse.due_input)
-            .width(None)
-            .label("Due date")
-            .placeholder("2026-12-25")
-            .on_edit(|s: &mut AppState| &mut s.browse.due_input)
-            .on_submit(|s: &mut AppState, _tx: &mut Tx| save_set_due(s))
-            .build(kit),
-    );
-    let field = col()
-        .key("browse-set-due-field")
-        .w_full()
-        .min_w(0.0)
-        .gap_by(Space::GROUP)
-        .child(
-            text("Due date")
-                .font(TextStyle::new(13.0, 600.0))
-                .color(state.colors().text),
-        )
-        .child(entry);
-    let button = components::dialog_button(
-        style,
-        Tone::Primary,
-        &CALENDAR_DAYS,
-        "browse-set-due-save",
-        "Set due date",
-        None,
-    );
-    let confirm = if due_date(state).is_some() {
-        button.on_press_tx(|s: &mut AppState, _tx: &mut Tx| save_set_due(s))
-    } else {
-        button.disabled(true).dim(DISABLED_ALPHA)
-    };
-    let _ = ids;
-    let body = col()
-        .w_full()
-        .pad_x(Space::SECTION)
-        .pad_b(Space::SECTION)
-        .gap_by(Space::BLOCK)
-        .child(field)
-        .child(
-            row()
-                .w_full()
-                .gap_by(Space::GROUP)
-                .justify_end()
-                .child(confirm),
-        );
-    Dialog::new("browse-set-due-prompt", "Set due date")
-        .preserve_focus_on_body_press(false)
-        .description(
-            "The selected cards become review cards due on this date, as YYYY-MM-DD.",
-        )
-        .width(prompt_width(state))
-        .fit()
-        .open(true)
-        .on_close(|app: &mut AppState| {
-            app.browse.prompt = None;
-            app.browse.due_input.clear();
-        })
-        .child(components::dialog_body(body))
-        .build(kit, layer);
 }

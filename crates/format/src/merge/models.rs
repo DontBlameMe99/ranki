@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::hash::Hash;
+use std::mem;
 use std::rc::Rc;
 
 use ranki_model::NoteKind;
@@ -18,8 +19,9 @@ use crate::FormatError;
 use crate::ImportCounts;
 
 use super::MergeState;
-use super::SourceBlobs;
+use super::Metadata;
 use super::claim_id;
+use super::ords::TemplateBlobTarget;
 use super::ords::existing_templates;
 use super::ords::final_field_map;
 use super::ords::identity_templates;
@@ -48,6 +50,13 @@ struct ModelIdentity {
     mtime: i64,
 }
 
+#[derive(Clone, Copy)]
+struct ModelSlot<'a> {
+    position: usize,
+    id: i64,
+    identity: &'a ModelIdentity,
+}
+
 #[derive(Default)]
 struct ModelIndex {
     ids: HashMap<i64, BTreeSet<usize>>,
@@ -61,50 +70,54 @@ impl ModelIndex {
         let identities: Vec<ModelIdentity> =
             models.iter().map(model_identity).collect();
         let mut index = Self::default();
-        for (position, model) in models.iter().enumerate() {
-            index.insert(position, model.id, &identities[position]);
+        for (position, (model, identity)) in
+            models.iter().zip(&identities).enumerate()
+        {
+            index.insert(&ModelSlot {
+                position,
+                id: model.id,
+                identity,
+            });
         }
         (identities, index)
     }
 
-    fn insert(
-        &mut self,
-        position: usize,
-        model_id: i64,
-        identity: &ModelIdentity,
-    ) {
-        let _ = self.ids.entry(model_id).or_default().insert(position);
-        if let Some(original) = identity.original_id {
+    fn insert(&mut self, slot: &ModelSlot<'_>) {
+        let _ = self.ids.entry(slot.id).or_default().insert(slot.position);
+        if let Some(original) = slot.identity.original_id {
             let _ = self
                 .original_ids
                 .entry(original)
                 .or_default()
-                .insert(position);
+                .insert(slot.position);
         }
         let _ = self
             .schemas
-            .entry(Rc::clone(&identity.schema))
+            .entry(Rc::clone(&slot.identity.schema))
             .or_default()
-            .insert(position);
+            .insert(slot.position);
         let _ = self
             .names
-            .entry(identity.ascii_name.clone())
+            .entry(slot.identity.ascii_name.clone())
             .or_default()
-            .insert(position);
+            .insert(slot.position);
     }
 
-    fn remove(
-        &mut self,
-        position: usize,
-        model_id: i64,
-        identity: &ModelIdentity,
-    ) {
-        remove_position(&mut self.ids, &model_id, position);
-        if let Some(original) = identity.original_id {
-            remove_position(&mut self.original_ids, &original, position);
+    fn remove(&mut self, slot: &ModelSlot<'_>) {
+        remove_position(&mut self.ids, &slot.id, slot.position);
+        if let Some(original) = slot.identity.original_id {
+            remove_position(&mut self.original_ids, &original, slot.position);
         }
-        remove_position(&mut self.schemas, &identity.schema, position);
-        remove_position(&mut self.names, &identity.ascii_name, position);
+        remove_position(
+            &mut self.schemas,
+            &slot.identity.schema,
+            slot.position,
+        );
+        remove_position(
+            &mut self.names,
+            &slot.identity.ascii_name,
+            slot.position,
+        );
     }
 
     fn first_id(&self, id: i64) -> Option<usize> {
@@ -129,18 +142,6 @@ impl ModelIndex {
         let by_id = self.ids.get(&id)?;
         let by_schema = self.schemas.get(schema)?;
         by_id.intersection(by_schema).next().copied()
-    }
-
-    fn first_same_name(
-        &self,
-        name: &str,
-        schema: &SchemaKey,
-        identities: &[ModelIdentity],
-    ) -> Option<usize> {
-        self.names.get(name)?.iter().copied().find(|position| {
-            let identity = &identities[*position];
-            *identity.schema == *schema
-        })
     }
 
     fn first_original_or_id(&self, id: i64) -> Option<usize> {
@@ -251,7 +252,7 @@ fn stock_latex_intact(model: &NoteModel) -> bool {
     let Some(raw) = model.raw_json.as_deref() else {
         return true;
     };
-    let Ok(raw) = serde_json::from_str::<Value>(raw) else {
+    let Ok(parsed) = serde_json::from_str::<Value>(raw) else {
         return false;
     };
     [
@@ -259,365 +260,505 @@ fn stock_latex_intact(model: &NoteModel) -> bool {
         ("latexPost", STOCK_LATEX_POST),
     ]
     .into_iter()
-    .all(|(key, expected)| match raw.get(key) {
+    .all(|(key, expected)| match parsed.get(key) {
         None | Some(Value::Null) => true,
         Some(Value::String(text)) => text.as_str() == expected,
         Some(_) => false,
     })
 }
 
-fn find_model_match(
-    index: &ModelIndex,
-    identities: &[ModelIdentity],
-    source: &NoteModel,
-    source_identity: &ModelIdentity,
+struct ModelCandidate<'a> {
+    source: &'a NoteModel,
+    identity: &'a ModelIdentity,
     original: i64,
-    merge_notetypes: bool,
-) -> Option<usize> {
-    let direct = index.first_id(source.id);
-    let direct_match = direct.is_some_and(|position| {
-        let target = &identities[position];
-        same_names_identity(target, source_identity)
-            || target.schema == source_identity.schema
-    });
-    if direct_match {
-        direct
-    } else if source.kind != NoteKind::Cloze {
-        let sibling =
-            index.first_original_with_schema(original, &source_identity.schema);
-        let former_id =
-            index.first_id_with_schema(original, &source_identity.schema);
-        let same_name = index.first_same_name(
-            &source_identity.ascii_name,
-            &source_identity.schema,
-            identities,
+}
+
+impl ModelCandidate<'_> {
+    fn conflicts_with(&self, destination: &[NoteModel]) -> bool {
+        let opposite = match self.source.kind {
+            NoteKind::Normal => NoteKind::Cloze,
+            NoteKind::Cloze => NoteKind::Normal,
+        };
+        destination.iter().any(|model| {
+            model.kind == opposite
+                && model.name.eq_ignore_ascii_case(&self.source.name)
+        })
+    }
+}
+
+struct ModelMatch<'a, 'c> {
+    candidate: &'c ModelCandidate<'a>,
+    position: usize,
+    target_id: i64,
+    stock_match: bool,
+    compatible: bool,
+    will_update: bool,
+}
+
+struct ModelMergeResult {
+    template_map: BTreeMap<i64, i64>,
+    committed: Option<NoteModel>,
+}
+
+struct FinalizeEntry<'a> {
+    source_id: i64,
+    target_id: i64,
+    source_model: &'a NoteModel,
+}
+
+struct ModelMerger<'a> {
+    destination: &'a mut Vec<NoteModel>,
+    source: &'a Metadata,
+    identities: Vec<ModelIdentity>,
+    index: ModelIndex,
+    used: HashSet<i64>,
+    mapping: BTreeMap<i64, i64>,
+    effective_mtimes: BTreeMap<i64, i64>,
+    state: &'a mut MergeState,
+}
+
+impl ModelMerger<'_> {
+    fn run(mut self) -> Result<BTreeMap<i64, i64>, FormatError> {
+        let incoming = self.source.models.clone();
+        for incoming_model in &incoming {
+            self.merge_one(incoming_model)?;
+        }
+        self.finalize_maps();
+        Ok(self.mapping)
+    }
+
+    fn merge_one(&mut self, incoming: &NoteModel) -> Result<(), FormatError> {
+        let mut source = incoming.clone();
+        if !self.state.deck_map.is_empty() {
+            remap_model_decks(&mut source, &self.state.deck_map);
+        }
+        let source_identity = model_identity(&source);
+        let original = source_identity.original_id.unwrap_or(source.id);
+        let candidate = ModelCandidate {
+            source: &source,
+            identity: &source_identity,
+            original,
+        };
+        let position = self.find_match(&candidate);
+        if source.kind == NoteKind::Cloze {
+            let _ = self.state.cloze_models.insert(source.id);
+        }
+        if let Some(matched) = position {
+            return self.merge_matching(&candidate, matched);
+        }
+        let conflicting = candidate.conflicts_with(self.destination);
+        let id = self.insert_new(&candidate, conflicting)?;
+        let _ = self.mapping.insert(source.id, id);
+        Ok(())
+    }
+
+    fn find_match(&self, candidate: &ModelCandidate<'_>) -> Option<usize> {
+        let direct = self.index.first_id(candidate.source.id);
+        let direct_match = direct
+            .is_some_and(|position| self.direct_matches(position, candidate));
+        if direct_match {
+            return direct;
+        }
+        if candidate.source.kind == NoteKind::Cloze {
+            return None;
+        }
+        let sibling = self.index.first_original_with_schema(
+            candidate.original,
+            &candidate.identity.schema,
         );
-        let same_stock = identities.iter().position(|identity| {
-            same_stock_identity(identity, source_identity)
+        let former_id = self.index.first_id_with_schema(
+            candidate.original,
+            &candidate.identity.schema,
+        );
+        let same_name = self.first_same_name(candidate);
+        let same_stock = self.identities.iter().position(|identity| {
+            same_stock_identity(identity, candidate.identity)
         });
         sibling
             .or(former_id)
             .or(same_name)
             .or(same_stock)
-            .or_else(|| {
-                if merge_notetypes {
-                    direct.or_else(|| index.first_original_or_id(original))
-                } else {
-                    None
-                }
-            })
-    } else {
-        None
-    }
-}
-
-fn insert_new_model(
-    destination: &mut Vec<NoteModel>,
-    identities: &mut Vec<ModelIdentity>,
-    index: &mut ModelIndex,
-    source: &NoteModel,
-    source_identity: &ModelIdentity,
-    original: i64,
-    used: &mut HashSet<i64>,
-    effective_mtimes: &mut BTreeMap<i64, i64>,
-    source_blobs: &SourceBlobs,
-    state: &mut MergeState,
-    conflicting: bool,
-) -> Result<i64, FormatError> {
-    let count = if conflicting {
-        &mut state.report.notetype_outcomes.conflicting
-    } else {
-        &mut state.report.notetype_outcomes.new
-    };
-    ImportCounts::increment(count)?;
-
-    let id = claim_id(state, used, source.id)?;
-    let mut added = source.clone();
-    added.id = id;
-    set_original_id(&mut added, original);
-    added.name = unique_model_name(index, &added.name);
-    set_requirements(&mut added);
-    set_field_tags(&mut added);
-    let accepted = source_identity.mtime;
-    let _ = effective_mtimes.insert(id, accepted);
-    let _ = state.accepted_mtimes.insert(id, accepted);
-    record_template_blobs(
-        state,
-        source.id,
-        id,
-        &identity_templates(source),
-        source_blobs,
-    );
-    let _ = state.changed_models.insert(id);
-    push_model(destination, identities, index, added);
-    Ok(id)
-}
-
-fn merge_matching_model(
-    destination: &mut Vec<NoteModel>,
-    identities: &mut Vec<ModelIdentity>,
-    index: &mut ModelIndex,
-    source: &NoteModel,
-    source_identity: &ModelIdentity,
-    original: i64,
-    position: usize,
-    mapping: &mut BTreeMap<i64, i64>,
-    used: &mut HashSet<i64>,
-    effective_mtimes: &mut BTreeMap<i64, i64>,
-    source_blobs: &SourceBlobs,
-    state: &mut MergeState,
-) -> Result<(), FormatError> {
-    let target_id = destination[position].id;
-    let _ = mapping.insert(source.id, target_id);
-    let stock_match =
-        same_stock_identity(&identities[position], source_identity);
-    let compatible = templates_match(&destination[position], source)
-        && (identities[position].schema == source_identity.schema
-            || same_names_identity(&identities[position], source_identity)
-            || stock_match);
-    let kind_conflict = destination[position].kind != source.kind;
-    if kind_conflict || (!compatible && !state.options.merge_notetypes) {
-        let id = insert_new_model(
-            destination,
-            identities,
-            index,
-            source,
-            source_identity,
-            original,
-            used,
-            effective_mtimes,
-            source_blobs,
-            state,
-            false,
-        )?;
-        let _ = mapping.insert(source.id, id);
-        return Ok(());
+            .or_else(|| self.fallback_match(direct, candidate))
     }
 
-    let accepted = source_identity.mtime;
-    let will_update = should_update(
-        state.options.update_notetypes,
-        effective_mtimes
-            .get(&target_id)
-            .copied()
-            .unwrap_or_default(),
-        accepted,
-    );
-    let (template_map, committed) = if compatible {
-        let foreign_stock = stock_match
-            && source.id != target_id
-            && identities[position].original_id != Some(original);
-        let pristine_stock = stock_match
-            && identities[position].original_id.is_none()
-            && is_pristine_stock(&destination[position]);
-        let adopt = will_update
-            || ((foreign_stock || pristine_stock)
-                && state.options.update_notetypes != UpdateCondition::Never);
-        if adopt {
-            let mut updated = source.clone();
-            updated.id = target_id;
-            updated.name.clone_from(&destination[position].name);
-            set_original_id(&mut updated, original);
-            (identity_templates(&updated), Some(updated))
-        } else {
-            if !destination[position].templates.is_empty() {
-                let _ = state.restricted_templates.insert(source.id);
-            }
-            (existing_templates(&destination[position], source), None)
+    fn direct_matches(
+        &self,
+        position: usize,
+        candidate: &ModelCandidate<'_>,
+    ) -> bool {
+        self.identities.get(position).is_some_and(|target| {
+            same_names_identity(target, candidate.identity)
+                || target.schema == candidate.identity.schema
+        })
+    }
+
+    fn fallback_match(
+        &self,
+        direct: Option<usize>,
+        candidate: &ModelCandidate<'_>,
+    ) -> Option<usize> {
+        if !self.state.options.merge_notetypes {
+            return None;
         }
-    } else {
-        let mut merged = destination[position].clone();
-        let (_, templates) = merge_model_ords(&mut merged, source);
-        if will_update {
-            let mut updated = merged;
-            updated.id = target_id;
-            updated.name.clone_from(&destination[position].name);
-            set_original_id(&mut updated, original);
-            (templates, Some(updated))
+        direct.or_else(|| self.index.first_original_or_id(candidate.original))
+    }
+
+    fn first_same_name(&self, candidate: &ModelCandidate<'_>) -> Option<usize> {
+        let positions = self.index.names.get(&candidate.identity.ascii_name)?;
+        positions.iter().copied().find(|position| {
+            self.identity_has_schema(*position, &candidate.identity.schema)
+        })
+    }
+
+    fn identity_has_schema(&self, position: usize, schema: &SchemaKey) -> bool {
+        self.identities
+            .get(position)
+            .is_some_and(|identity| identity.schema.as_ref() == schema)
+    }
+
+    fn insert_new(
+        &mut self,
+        candidate: &ModelCandidate<'_>,
+        conflicting: bool,
+    ) -> Result<i64, FormatError> {
+        if conflicting {
+            ImportCounts::increment(
+                &mut self.state.report.notetype_outcomes.conflicting,
+            )?;
         } else {
-            if !destination[position].templates.is_empty() {
-                let _ = state.restricted_templates.insert(source.id);
-            }
-            (existing_templates(&destination[position], source), None)
+            ImportCounts::increment(
+                &mut self.state.report.notetype_outcomes.new,
+            )?;
         }
-    };
-    let _ = state.template_maps.insert(source.id, template_map.clone());
-    if let Some(mut updated) = committed {
-        set_model_mtime(&mut updated, accepted);
-        set_requirements(&mut updated);
-        set_field_tags(&mut updated);
-        replace_model(destination, identities, index, position, updated);
-        let _ = state.changed_models.insert(target_id);
-        let _ = effective_mtimes.insert(target_id, accepted);
-        let _ = state.accepted_mtimes.insert(target_id, accepted);
+        let id = claim_id(self.state, &mut self.used, candidate.source.id)?;
+        let mut added = candidate.source.clone();
+        added.id = id;
+        set_original_id(&mut added, candidate.original);
+        added.name = unique_model_name(&self.index, &added.name);
+        set_requirements(&mut added);
+        set_field_tags(&mut added);
+        let accepted = candidate.identity.mtime;
+        let _ = self.effective_mtimes.insert(id, accepted);
+        let _ = self.state.accepted_mtimes.insert(id, accepted);
+        let source = self.source;
+        let templates = identity_templates(candidate.source);
         record_template_blobs(
-            state,
-            source.id,
-            target_id,
-            &template_map,
-            source_blobs,
+            &mut self.state.template_blob_overrides,
+            &source.template_blobs,
+            &TemplateBlobTarget {
+                old_id: candidate.source.id,
+                new_id: id,
+                ord_map: &templates,
+            },
         );
-        let _ = ImportCounts::increment(
-            &mut state.report.notetype_outcomes.updated,
-        );
-    } else {
-        let _ = ImportCounts::increment(
-            &mut state.report.notetype_outcomes.duplicate,
-        );
+        let _ = self.state.changed_models.insert(id);
+        self.push_model(added);
+        Ok(id)
     }
-    Ok(())
-}
 
-fn finalize_model_maps(
-    destination: &[NoteModel],
-    incoming: &[NoteModel],
-    mapping: &BTreeMap<i64, i64>,
-    index: &ModelIndex,
-    state: &mut MergeState,
-) {
-    let sources: BTreeMap<i64, &NoteModel> =
-        incoming.iter().map(|model| (model.id, model)).collect();
-    for (source_id, target_id) in mapping {
-        let Some(source) = sources.get(source_id) else {
-            continue;
+    fn merge_matching(
+        &mut self,
+        candidate: &ModelCandidate<'_>,
+        position: usize,
+    ) -> Result<(), FormatError> {
+        let Some(target) = self.destination.get(position) else {
+            return Ok(());
         };
-        let Some(position) = index.first_id(*target_id) else {
-            continue;
+        let target_id = target.id;
+        let _ = self.mapping.insert(candidate.source.id, target_id);
+        let stock_match =
+            self.identities.get(position).is_some_and(|identity| {
+                same_stock_identity(identity, candidate.identity)
+            });
+        let compatible = templates_match(target, candidate.source)
+            && self.identities.get(position).is_some_and(|identity| {
+                identity.schema == candidate.identity.schema
+                    || same_names_identity(identity, candidate.identity)
+                    || stock_match
+            });
+        let kind_conflict = target.kind != candidate.source.kind;
+        if kind_conflict || (!compatible && !self.state.options.merge_notetypes)
+        {
+            let id = self.insert_new(candidate, false)?;
+            let _ = self.mapping.insert(candidate.source.id, id);
+            return Ok(());
+        }
+        let accepted = candidate.identity.mtime;
+        let will_update = should_update(
+            self.state.options.update_notetypes,
+            self.effective_mtimes
+                .get(&target_id)
+                .copied()
+                .unwrap_or_default(),
+            accepted,
+        );
+        let plan = ModelMatch {
+            candidate,
+            position,
+            target_id,
+            stock_match,
+            compatible,
+            will_update,
         };
-        let target = &destination[position];
-        let _ = state
-            .field_maps
-            .insert(*source_id, final_field_map(target, source));
-        let _ = state
-            .sort_fields
-            .insert(*source_id, usize::from(target.sort_field_index));
-        let _ = state
-            .template_maps
-            .insert(*source_id, existing_templates(target, source));
+        let result = self.plan_update(&plan);
+        self.apply_result(&plan, result)
+    }
+
+    fn plan_update(&mut self, plan: &ModelMatch<'_, '_>) -> ModelMergeResult {
+        if plan.compatible {
+            return self.compatible_update(plan);
+        }
+        self.incompatible_update(plan)
+    }
+
+    fn compatible_update(
+        &mut self,
+        plan: &ModelMatch<'_, '_>,
+    ) -> ModelMergeResult {
+        let candidate = plan.candidate;
+        let Some(target) = self.destination.get(plan.position) else {
+            return ModelMergeResult {
+                template_map: BTreeMap::new(),
+                committed: None,
+            };
+        };
+        let identity = self.identities.get(plan.position);
+        let foreign_stock = plan.stock_match
+            && candidate.source.id != plan.target_id
+            && identity.and_then(|entry| entry.original_id)
+                != Some(candidate.original);
+        let pristine_stock = plan.stock_match
+            && identity.and_then(|entry| entry.original_id).is_none()
+            && is_pristine_stock(target);
+        let adopt = plan.will_update
+            || ((foreign_stock || pristine_stock)
+                && self.state.options.update_notetypes
+                    != UpdateCondition::Never);
+        if adopt {
+            let mut updated = candidate.source.clone();
+            updated.id = plan.target_id;
+            updated.name.clone_from(&target.name);
+            set_original_id(&mut updated, candidate.original);
+            let template_map = identity_templates(&updated);
+            return ModelMergeResult {
+                template_map,
+                committed: Some(updated),
+            };
+        }
+        let template_map = existing_templates(target, candidate.source);
+        let restrict = !target.templates.is_empty();
+        if restrict {
+            let _ = self.state.restricted_templates.insert(candidate.source.id);
+        }
+        ModelMergeResult {
+            template_map,
+            committed: None,
+        }
+    }
+
+    fn incompatible_update(
+        &mut self,
+        plan: &ModelMatch<'_, '_>,
+    ) -> ModelMergeResult {
+        let candidate = plan.candidate;
+        let Some(target) = self.destination.get(plan.position) else {
+            return ModelMergeResult {
+                template_map: BTreeMap::new(),
+                committed: None,
+            };
+        };
+        if plan.will_update {
+            let mut updated = target.clone();
+            let (_, templates) =
+                merge_model_ords(&mut updated, candidate.source);
+            updated.id = plan.target_id;
+            updated.name.clone_from(&target.name);
+            set_original_id(&mut updated, candidate.original);
+            return ModelMergeResult {
+                template_map: templates,
+                committed: Some(updated),
+            };
+        }
+        let template_map = existing_templates(target, candidate.source);
+        let restrict = !target.templates.is_empty();
+        if restrict {
+            let _ = self.state.restricted_templates.insert(candidate.source.id);
+        }
+        ModelMergeResult {
+            template_map,
+            committed: None,
+        }
+    }
+
+    fn apply_result(
+        &mut self,
+        plan: &ModelMatch<'_, '_>,
+        result: ModelMergeResult,
+    ) -> Result<(), FormatError> {
+        let candidate = plan.candidate;
+        if let Some(mut updated) = result.committed {
+            let _ = self
+                .state
+                .template_maps
+                .insert(candidate.source.id, result.template_map.clone());
+            let accepted = candidate.identity.mtime;
+            set_model_mtime(&mut updated, accepted);
+            set_requirements(&mut updated);
+            set_field_tags(&mut updated);
+            self.replace_model(plan.position, updated);
+            let _ = self.state.changed_models.insert(plan.target_id);
+            let _ = self.effective_mtimes.insert(plan.target_id, accepted);
+            let _ = self.state.accepted_mtimes.insert(plan.target_id, accepted);
+            let source = self.source;
+            record_template_blobs(
+                &mut self.state.template_blob_overrides,
+                &source.template_blobs,
+                &TemplateBlobTarget {
+                    old_id: candidate.source.id,
+                    new_id: plan.target_id,
+                    ord_map: &result.template_map,
+                },
+            );
+            ImportCounts::increment(
+                &mut self.state.report.notetype_outcomes.updated,
+            )?;
+        } else {
+            let _ = self
+                .state
+                .template_maps
+                .insert(candidate.source.id, result.template_map);
+            ImportCounts::increment(
+                &mut self.state.report.notetype_outcomes.duplicate,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn finalize_maps(&mut self) {
+        let mapping = mem::take(&mut self.mapping);
+        let source = self.source;
+        let sources: BTreeMap<i64, &NoteModel> = source
+            .models
+            .iter()
+            .map(|model| (model.id, model))
+            .collect();
+        let entries: Vec<FinalizeEntry<'_>> = mapping
+            .iter()
+            .filter_map(|(source_id, target_id)| {
+                sources.get(source_id).map(|source_model| FinalizeEntry {
+                    source_id: *source_id,
+                    target_id: *target_id,
+                    source_model,
+                })
+            })
+            .collect();
+        for entry in &entries {
+            self.finalize_entry(entry);
+        }
+        self.mapping = mapping;
+    }
+
+    fn finalize_entry(&mut self, entry: &FinalizeEntry<'_>) {
+        let Some(position) = self.index.first_id(entry.target_id) else {
+            return;
+        };
+        let Some(target) = self.destination.get(position) else {
+            return;
+        };
+        let field_map = final_field_map(target, entry.source_model);
+        let sort_field = usize::from(target.sort_field_index);
+        let templates = existing_templates(target, entry.source_model);
+        let _ = self.state.field_maps.insert(entry.source_id, field_map);
+        let _ = self.state.sort_fields.insert(entry.source_id, sort_field);
+        let _ = self.state.template_maps.insert(entry.source_id, templates);
+    }
+
+    fn push_model(&mut self, model: NoteModel) {
+        let position = self.destination.len();
+        let identity = model_identity(&model);
+        self.index.insert(&ModelSlot {
+            position,
+            id: model.id,
+            identity: &identity,
+        });
+        self.identities.push(identity);
+        self.destination.push(model);
+    }
+
+    fn replace_model(&mut self, position: usize, model: NoteModel) {
+        let Some(old_id) = self.destination.get(position).map(|model| model.id)
+        else {
+            return;
+        };
+        let Some(old_identity) = self.identities.get(position).cloned() else {
+            return;
+        };
+        let new_identity = model_identity(&model);
+        self.index.remove(&ModelSlot {
+            position,
+            id: old_id,
+            identity: &old_identity,
+        });
+        let new_id = model.id;
+        if let Some(slot) = self.destination.get_mut(position) {
+            *slot = model;
+        }
+        if let Some(slot) = self.identities.get_mut(position) {
+            *slot = new_identity.clone();
+        }
+        self.index.insert(&ModelSlot {
+            position,
+            id: new_id,
+            identity: &new_identity,
+        });
     }
 }
 
 pub(super) fn merge_models(
     destination: &mut Vec<NoteModel>,
-    incoming: &[NoteModel],
-    target_mtimes: &BTreeMap<i64, i64>,
-    deck_map: &BTreeMap<i64, i64>,
-    source_blobs: &SourceBlobs,
+    source: &Metadata,
     state: &mut MergeState,
 ) -> Result<BTreeMap<i64, i64>, FormatError> {
-    let mut mapping = BTreeMap::new();
-    let mut used: HashSet<i64> =
-        destination.iter().map(|model| model.id).collect();
-    let mut effective_mtimes = target_mtimes.clone();
-    let (mut identities, mut index) = ModelIndex::build(destination);
-
-    for incoming_model in incoming {
-        let mut source = incoming_model.clone();
-        if !deck_map.is_empty() {
-            remap_model_decks(&mut source, deck_map);
-        }
-        let source_identity = model_identity(&source);
-        let original = source_identity.original_id.unwrap_or(source.id);
-        let position = find_model_match(
-            &index,
-            &identities,
-            &source,
-            &source_identity,
-            original,
-            state.options.merge_notetypes,
-        );
-        if source.kind == NoteKind::Cloze {
-            let _ = state.cloze_models.insert(source.id);
-        }
-        if let Some(position) = position {
-            merge_matching_model(
-                destination,
-                &mut identities,
-                &mut index,
-                &source,
-                &source_identity,
-                original,
-                position,
-                &mut mapping,
-                &mut used,
-                &mut effective_mtimes,
-                source_blobs,
-                state,
-            )?;
-        } else {
-            let conflicting = source.kind == NoteKind::Cloze
-                && destination.iter().any(|model| {
-                    model.kind == NoteKind::Normal
-                        && model.name.eq_ignore_ascii_case(&source.name)
-                })
-                || source.kind == NoteKind::Normal
-                    && destination.iter().any(|model| {
-                        model.kind == NoteKind::Cloze
-                            && model.name.eq_ignore_ascii_case(&source.name)
-                    });
-            let id = insert_new_model(
-                destination,
-                &mut identities,
-                &mut index,
-                &source,
-                &source_identity,
-                original,
-                &mut used,
-                &mut effective_mtimes,
-                source_blobs,
-                state,
-                conflicting,
-            )?;
-            let _ = mapping.insert(source.id, id);
-        }
+    let effective_mtimes: BTreeMap<i64, i64> = destination
+        .iter()
+        .map(|model| (model.id, raw_stamps(model.raw_json.as_deref()).1))
+        .collect();
+    let used: HashSet<i64> = destination.iter().map(|model| model.id).collect();
+    let (identities, index) = ModelIndex::build(destination);
+    ModelMerger {
+        destination,
+        source,
+        identities,
+        index,
+        used,
+        mapping: BTreeMap::new(),
+        effective_mtimes,
+        state,
     }
-    finalize_model_maps(destination, incoming, &mapping, &index, state);
-    Ok(mapping)
-}
-
-fn push_model(
-    destination: &mut Vec<NoteModel>,
-    identities: &mut Vec<ModelIdentity>,
-    index: &mut ModelIndex,
-    model: NoteModel,
-) {
-    let position = destination.len();
-    let identity = model_identity(&model);
-    index.insert(position, model.id, &identity);
-    identities.push(identity);
-    destination.push(model);
-}
-
-fn replace_model(
-    destination: &mut [NoteModel],
-    identities: &mut [ModelIdentity],
-    index: &mut ModelIndex,
-    position: usize,
-    model: NoteModel,
-) {
-    let old_id = destination[position].id;
-    let old_identity = identities[position].clone();
-    let new_identity = model_identity(&model);
-    index.remove(position, old_id, &old_identity);
-    destination[position] = model;
-    let new_id = destination[position].id;
-    identities[position] = new_identity.clone();
-    index.insert(position, new_id, &new_identity);
+    .run()
 }
 
 fn remap_model_decks(model: &mut NoteModel, deck_map: &BTreeMap<i64, i64>) {
     with_raw_object(model, false, |object| {
         remap_number(object, "did", deck_map);
-        if let Some(templates) =
+        let Some(templates) =
             object.get_mut("tmpls").and_then(Value::as_array_mut)
-        {
-            for template in templates.iter_mut() {
-                if let Some(template) = template.as_object_mut() {
-                    remap_number(template, "did", deck_map);
-                }
-            }
-        }
+        else {
+            return;
+        };
+        remap_template_decks(templates, deck_map);
     });
+}
+
+fn remap_template_decks(
+    templates: &mut [Value],
+    deck_map: &BTreeMap<i64, i64>,
+) {
+    for template in templates {
+        if let Some(object) = template.as_object_mut() {
+            remap_number(object, "did", deck_map);
+        }
+    }
 }
 
 fn unique_model_name(index: &ModelIndex, name: &str) -> String {
@@ -704,6 +845,70 @@ fn parse_template(format: &str) -> Option<Vec<TemplateNode>> {
     parse_template_nodes(&tokens, &mut position, None)
 }
 
+enum Marker {
+    Handlebar(usize),
+    Comment(usize),
+}
+
+enum TemplateStep<'a> {
+    Stop,
+    Continue(usize),
+    Done(&'a str, TemplateToken<'a>),
+}
+
+fn next_marker(input: &str, cursor: usize, start: &str) -> Option<Marker> {
+    let rest = input.get(cursor..)?;
+    let handlebar_at = rest.find(start).map(|at| at.saturating_add(cursor));
+    let comment_at = rest.find("<!--").map(|at| at.saturating_add(cursor));
+    match (handlebar_at, comment_at) {
+        (Some(handlebar), Some(comment)) if comment <= handlebar => {
+            Some(Marker::Comment(comment))
+        }
+        (Some(handlebar), _) => Some(Marker::Handlebar(handlebar)),
+        (None, Some(comment)) => Some(Marker::Comment(comment)),
+        (None, None) => None,
+    }
+}
+
+fn skip_comment(input: &str, start: usize) -> Option<usize> {
+    let rest = input.get(start..)?;
+    let length = rest.find("-->")?;
+    Some(start.saturating_add(length).saturating_add(3))
+}
+
+fn handlebar_step(
+    input: &str,
+    next: usize,
+    mode: TemplateMode,
+) -> TemplateStep<'_> {
+    let (start, end) = mode.delimiters();
+    let Some(rest) = input.get(next..) else {
+        return TemplateStep::Stop;
+    };
+    if let Some((after, token)) = handlebar_token(rest, start, end) {
+        return if next == 0 {
+            TemplateStep::Done(after, token)
+        } else {
+            TemplateStep::Done(rest, TemplateToken::Text)
+        };
+    }
+    TemplateStep::Continue(next.saturating_add(start.len()))
+}
+
+fn template_step(
+    input: &str,
+    cursor: usize,
+    mode: TemplateMode,
+) -> TemplateStep<'_> {
+    let (start, _) = mode.delimiters();
+    match next_marker(input, cursor, start) {
+        None => TemplateStep::Stop,
+        Some(Marker::Comment(next)) => skip_comment(input, next)
+            .map_or(TemplateStep::Stop, TemplateStep::Continue),
+        Some(Marker::Handlebar(next)) => handlebar_step(input, next, mode),
+    }
+}
+
 fn next_template_token(
     input: &str,
     mode: TemplateMode,
@@ -711,34 +916,13 @@ fn next_template_token(
     if input.is_empty() {
         return None;
     }
-    let (start, end) = mode.delimiters();
     let mut cursor = 0;
     while cursor < input.len() {
-        let rest = input.get(cursor..)?;
-        let handlebar = rest.find(start).map(|at| at.saturating_add(cursor));
-        let comment = rest.find("<!--").map(|at| at.saturating_add(cursor));
-        let Some(next) = handlebar
-            .map_or(comment, |at| Some(at.min(comment.unwrap_or(usize::MAX))))
-        else {
-            break;
-        };
-        if comment == Some(next) {
-            let rest = input.get(next..)?;
-            let Some(length) = rest.find("-->") else {
-                break;
-            };
-            cursor = next.saturating_add(length).saturating_add(3);
-            continue;
+        match template_step(input, cursor, mode) {
+            TemplateStep::Stop => break,
+            TemplateStep::Continue(next) => cursor = next,
+            TemplateStep::Done(rest, token) => return Some((rest, token)),
         }
-        let rest = input.get(next..)?;
-        if let Some((after, token)) = handlebar_token(rest, start, end) {
-            return Some(if next == 0 {
-                (after, token)
-            } else {
-                (rest, TemplateToken::Text)
-            });
-        }
-        cursor = next.saturating_add(start.len());
     }
     Some(("", TemplateToken::Text))
 }
@@ -820,35 +1004,35 @@ fn template_is_blank(
     nodes: &[TemplateNode],
     nonempty: &BTreeSet<&str>,
 ) -> bool {
-    for node in nodes {
-        match node {
-            TemplateNode::Replacement(key) => {
-                if nonempty.contains(key.as_str()) {
-                    return false;
-                }
+    nodes
+        .iter()
+        .all(|node| template_node_is_blank(node, nonempty))
+}
+
+fn template_node_is_blank(
+    node: &TemplateNode,
+    nonempty: &BTreeSet<&str>,
+) -> bool {
+    match node {
+        TemplateNode::Replacement(key) => !nonempty.contains(key.as_str()),
+        TemplateNode::Conditional {
+            key,
+            negated,
+            children,
+        } => {
+            if !negated && !nonempty.contains(key.as_str()) {
+                return true;
             }
-            TemplateNode::Conditional {
-                key,
-                negated,
-                children,
-            } => {
-                if !negated && !nonempty.contains(key.as_str()) {
-                    continue;
-                }
-                if !template_is_blank(children, nonempty) {
-                    return false;
-                }
-            }
+            template_is_blank(children, nonempty)
         }
     }
-    true
 }
 
 fn template_requirements(
-    nodes: Option<&[TemplateNode]>,
+    parsed: Option<&[TemplateNode]>,
     fields: &BTreeMap<&str, u16>,
 ) -> (&'static str, Vec<u16>) {
-    let Some(nodes) = nodes else {
+    let Some(nodes) = parsed else {
         return ("none", Vec::new());
     };
     let mut single = BTreeSet::new();
@@ -928,9 +1112,11 @@ fn set_field_tags(model: &mut NoteModel) {
 fn templates_match(target: &NoteModel, source: &NoteModel) -> bool {
     target.templates.len() == source.templates.len()
         && target.templates.iter().zip(source.templates.iter()).all(
-            |(target, source)| {
-                target.name.eq_ignore_ascii_case(&source.name)
-                    && target.ord == source.ord
+            |(target_template, source_template)| {
+                target_template
+                    .name
+                    .eq_ignore_ascii_case(&source_template.name)
+                    && target_template.ord == source_template.ord
             },
         )
 }

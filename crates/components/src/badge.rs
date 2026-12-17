@@ -5,26 +5,29 @@ use rune::{Color, Cursor, El, Icon, TextStyle, el, row, text};
 use crate::theme::{Bordered, Palette, Rounding, Style, alpha, keycap_ink};
 use crate::tip::Tip;
 
-use super::tone::{Tone, interaction, shades};
+use super::tone::{Shades, Tone, interaction, shades};
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the box takes its fill, ink, weight, and label separately"
-)]
-fn keycap_box(
+struct Keycap {
     fill: Color,
     ink: Color,
     weight: f32,
-    label: impl Into<String>,
-) -> El {
-    row()
-        .pad_x(Space::GROUP)
-        .pad_y(Space::INLINE)
-        .rounded(Rounding::Chip)
-        .fill(fill)
-        .color(ink)
-        .font(TextStyle::new(11.0, weight))
-        .child(text(label).color(ink))
+}
+
+impl Keycap {
+    const fn new(fill: Color, ink: Color, weight: f32) -> Self {
+        Self { fill, ink, weight }
+    }
+
+    fn render(self, label: impl Into<String>) -> El {
+        row()
+            .pad_x(Space::GROUP)
+            .pad_y(Space::INLINE)
+            .rounded(Rounding::Chip)
+            .fill(self.fill)
+            .color(self.ink)
+            .font(TextStyle::new(11.0, self.weight))
+            .child(text(label).color(self.ink))
+    }
 }
 
 #[must_use]
@@ -33,17 +36,17 @@ pub fn keycap(
     on_accent: bool,
     label: impl Into<String>,
 ) -> El {
-    let (ink, fill) = if on_accent {
-        (colors.crust, alpha(colors.crust, 0.18))
+    let (fill, ink) = if on_accent {
+        (alpha(colors.crust, 0.18), colors.crust)
     } else {
-        (keycap_ink(colors), colors.surface1)
+        (colors.surface1, keycap_ink(colors))
     };
-    keycap_box(fill, ink, 600.0, label)
+    Keycap::new(fill, ink, 600.0).render(label)
 }
 
 #[must_use]
 pub fn keycap_tinted(hue: Color, label: impl Into<String>) -> El {
-    keycap_box(alpha(hue, 0.2), hue, 400.0, label)
+    Keycap::new(alpha(hue, 0.2), hue, 400.0).render(label)
 }
 
 #[must_use]
@@ -75,46 +78,44 @@ pub fn icon_tile(hue: Color, glyph: &'static Icon) -> El {
 pub(crate) const ICON_BUTTON_TARGET: f32 = 44.0;
 pub(crate) const ICON_BUTTON_GLYPH: f32 = 18.0;
 
-#[must_use]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "an icon control is its style, tone, glyph, and label"
-)]
-pub fn icon_button<S: 'static>(
-    style: Style,
-    tone: Tone,
-    glyph: &'static Icon,
-    label: impl Into<String>,
-) -> El {
-    icon_button_sized::<S>(
-        style,
-        tone,
-        glyph,
-        ICON_BUTTON_TARGET,
-        ICON_BUTTON_GLYPH,
-        label,
-    )
-}
-
-#[must_use]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "an icon control is its style, tone, glyph, size, mark, and label"
-)]
-pub fn icon_button_sized<S: 'static>(
+#[derive(Clone, Copy)]
+pub struct IconButton {
     style: Style,
     tone: Tone,
     glyph: &'static Icon,
     target: f32,
     glyph_size: f32,
-    label: impl Into<String>,
-) -> El {
-    let shades = shades(tone, style);
-    let name = label.into();
-    interaction::<S>(
-        shades,
-        el().w(target)
-            .h(target)
+}
+
+impl IconButton {
+    #[must_use]
+    pub const fn new(style: Style, tone: Tone, glyph: &'static Icon) -> Self {
+        Self {
+            style,
+            tone,
+            glyph,
+            target: ICON_BUTTON_TARGET,
+            glyph_size: ICON_BUTTON_GLYPH,
+        }
+    }
+
+    #[must_use]
+    pub const fn sized(mut self, target: f32, glyph_size: f32) -> Self {
+        self.target = target;
+        self.glyph_size = glyph_size;
+        self
+    }
+
+    #[must_use]
+    pub fn build<S: 'static>(self, label: impl Into<String>) -> El {
+        let shades = shades(self.tone, self.style);
+        let name = label.into();
+        interaction::<S>(shades, self.element(shades, name))
+    }
+
+    fn element(self, shades: Shades, name: String) -> El {
+        el().w(self.target)
+            .h(self.target)
             .items_center()
             .justify_center()
             .focusable(true)
@@ -123,6 +124,6 @@ pub fn icon_button_sized<S: 'static>(
             .label(name.clone())
             .tip(name)
             .cursor(Cursor::Pointer)
-            .child(icon(glyph, glyph_size, shades.ink)),
-    )
+            .child(icon(self.glyph, self.glyph_size, shades.ink))
+    }
 }

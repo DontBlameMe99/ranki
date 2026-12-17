@@ -8,24 +8,12 @@ use ranki_model::{
     parse_image_occlusion_field,
 };
 use rune::{FileDialogOptions, PointerButton, TextEdit, Tx};
+use std::path::Path;
 
 use crate::app::{State as AppState, ToastKind};
 use crate::card_view::{MediaKind, media_refs};
 
 const MIN_MASK_SIZE: f32 = 0.01;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum OcclusionMode {
-    #[default]
-    HideAllGuessOne,
-    HideOneGuessOne,
-}
-
-impl OcclusionMode {
-    pub(super) fn hides_all(self) -> bool {
-        self == Self::HideAllGuessOne
-    }
-}
 
 #[derive(Clone, Debug)]
 pub(super) struct Snapshot {
@@ -44,45 +32,186 @@ impl Snapshot {
     }
 }
 
-#[derive(Clone, Debug)]
-pub(super) enum DragState {
-    Draw {
-        start: (f32, f32),
-        end: (f32, f32),
-    },
-    Move {
-        index: usize,
-        start: (f32, f32),
-        snapshot: Snapshot,
-    },
-    Resize {
-        index: usize,
-        anchor: (f32, f32),
-        moves_right: bool,
-        moves_down: bool,
-        snapshot: Snapshot,
-        moved: bool,
-        from_corner: bool,
-    },
+#[derive(Clone, Copy)]
+pub(super) struct CanvasPointer {
+    pub(super) local: (f32, f32),
+    pub(super) canvas: (f32, f32),
+    pub(super) size: Option<(f32, f32)>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ResizeGrip {
+    Edge,
+    Corner,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ResizeDirection {
+    LeftUp,
+    RightUp,
+    LeftDown,
+    RightDown,
+}
+
+impl ResizeDirection {
+    const fn from_point(rect: NormalizedRect, point: (f32, f32)) -> Self {
+        let right = point.0 >= rect.left + rect.width / 2.0;
+        let down = point.1 >= rect.top + rect.height / 2.0;
+        match (right, down) {
+            (false, false) => Self::LeftUp,
+            (true, false) => Self::RightUp,
+            (false, true) => Self::LeftDown,
+            (true, true) => Self::RightDown,
+        }
+    }
+
+    const fn right(self) -> bool {
+        matches!(self, Self::RightUp | Self::RightDown)
+    }
+
+    const fn down(self) -> bool {
+        matches!(self, Self::LeftDown | Self::RightDown)
+    }
+
+    const fn anchor(self, rect: NormalizedRect) -> (f32, f32) {
+        (
+            if self.right() {
+                rect.left
+            } else {
+                rect.left + rect.width
+            },
+            if self.down() {
+                rect.top
+            } else {
+                rect.top + rect.height
+            },
+        )
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct MoveDrag {
+    index: usize,
+    start: (f32, f32),
+    snapshot: Snapshot,
+}
+
+impl MoveDrag {
+    fn apply(&self, masks: &mut [OcclusionMask], point: (f32, f32)) {
+        let Some(mask) = masks.get_mut(self.index) else {
+            return;
+        };
+        let left_allowed = 1.0 - self.snapshot.rect.width;
+        let top_allowed = 1.0 - self.snapshot.rect.height;
+        let left = (self.snapshot.rect.left + point.0 - self.start.0)
+            .clamp(0.0, left_allowed.max(0.0));
+        let top = (self.snapshot.rect.top + point.1 - self.start.1)
+            .clamp(0.0, top_allowed.max(0.0));
+        let dx = left - self.snapshot.rect.left;
+        let dy = top - self.snapshot.rect.top;
+        mask.rect.left = left;
+        mask.rect.top = top;
+        translate_points(mask, &self.snapshot, (dx, dy));
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct ResizeDrag {
+    index: usize,
+    anchor: (f32, f32),
+    direction: ResizeDirection,
+    snapshot: Snapshot,
+    moved: bool,
+    grip: ResizeGrip,
+}
+
+impl ResizeDrag {
+    fn new(mask: &OcclusionMask, index: usize, point: (f32, f32)) -> Self {
+        let rect = mask.rect;
+        let direction = ResizeDirection::from_point(rect, point);
+        Self {
+            index,
+            anchor: direction.anchor(rect),
+            direction,
+            snapshot: Snapshot::of(mask),
+            moved: false,
+            grip: ResizeGrip::Edge,
+        }
+    }
+
+    const fn corner(mut self) -> Self {
+        self.grip = ResizeGrip::Corner;
+        self
+    }
+
+    fn apply(&mut self, masks: &mut [OcclusionMask], point: (f32, f32)) {
+        let width = (if self.direction.right() {
+            point.0 - self.anchor.0
+        } else {
+            self.anchor.0 - point.0
+        })
+        .clamp(MIN_MASK_SIZE, 1.0);
+        let height = (if self.direction.down() {
+            point.1 - self.anchor.1
+        } else {
+            self.anchor.1 - point.1
+        })
+        .clamp(MIN_MASK_SIZE, 1.0);
+        let rect = NormalizedRect {
+            left: (if self.direction.right() {
+                self.anchor.0
+            } else {
+                self.anchor.0 - width
+            })
+            .clamp(0.0, 1.0 - width),
+            top: (if self.direction.down() {
+                self.anchor.1
+            } else {
+                self.anchor.1 - height
+            })
+            .clamp(0.0, 1.0 - height),
+            width,
+            height,
+        };
+        if (self.moved || self.grip == ResizeGrip::Corner)
+            && let Some(mask) = masks.get_mut(self.index)
+        {
+            resize(mask, &self.snapshot, rect);
+        }
+        self.moved = true;
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum DragState {
+    Draw { start: (f32, f32), end: (f32, f32) },
+    Move(MoveDrag),
+    Resize(ResizeDrag),
+}
+
 pub(super) struct Occlusion {
     pub(super) image: Option<String>,
     pub(super) masks: Vec<OcclusionMask>,
     pub(super) selected: Option<usize>,
-    pub(super) mode: OcclusionMode,
+    pub(super) hide_all: bool,
     pub(super) drag: Option<DragState>,
     pub(super) canvas: (f32, f32),
     pub(super) label: TextEdit,
 }
+impl Default for Occlusion {
+    fn default() -> Self {
+        Self {
+            image: None,
+            masks: Vec::new(),
+            selected: None,
+            hide_all: true,
+            drag: None,
+            canvas: (0.0, 0.0),
+            label: TextEdit::new(""),
+        }
+    }
+}
 
-#[expect(
-    clippy::excessive_nesting,
-    clippy::wildcard_enum_match_arm,
-    clippy::too_many_arguments,
-    reason = "pointer geometry uses the old occlusion algorithm"
-)]
 impl Occlusion {
     pub(super) fn image_rect(
         &self,
@@ -101,23 +230,18 @@ impl Occlusion {
         }
     }
 
-    fn point(
-        &self,
-        local: (f32, f32),
-        canvas: (f32, f32),
-        size: Option<(f32, f32)>,
-    ) -> Option<(f32, f32)> {
-        if canvas.0 <= 0.0 || canvas.1 <= 0.0 {
+    fn point(&self, view: CanvasPointer) -> Option<(f32, f32)> {
+        if view.canvas.0 <= 0.0 || view.canvas.1 <= 0.0 {
             return None;
         }
-        let rect = self.image_rect(size);
-        let width = rect.width * canvas.0;
-        let height = rect.height * canvas.1;
+        let rect = self.image_rect(view.size);
+        let width = rect.width * view.canvas.0;
+        let height = rect.height * view.canvas.1;
         if width <= 0.0 || height <= 0.0 {
             return None;
         }
-        let x = (local.0 - rect.left * canvas.0) / width;
-        let y = (local.1 - rect.top * canvas.1) / height;
+        let x = (view.local.0 - rect.left * view.canvas.0) / width;
+        let y = (view.local.1 - rect.top * view.canvas.1) / height;
         Some((x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)))
     }
 
@@ -130,75 +254,37 @@ impl Occlusion {
             .map(|(index, _)| index)
     }
 
-    fn resize_drag(
-        &self,
-        index: usize,
-        point: (f32, f32),
-        from_corner: bool,
-    ) -> Option<DragState> {
-        let mask = self.masks.get(index)?;
-        let snapshot = Snapshot::of(mask);
-        let rect = mask.rect;
-        let right = point.0 >= rect.left + rect.width / 2.0;
-        let down = point.1 >= rect.top + rect.height / 2.0;
-        Some(DragState::Resize {
-            index,
-            anchor: (
-                if right {
-                    rect.left
-                } else {
-                    rect.left + rect.width
-                },
-                if down {
-                    rect.top
-                } else {
-                    rect.top + rect.height
-                },
-            ),
-            moves_right: right,
-            moves_down: down,
-            snapshot,
-            moved: false,
-            from_corner,
-        })
-    }
-
-    fn near_corner(
-        &self,
-        index: usize,
-        local: (f32, f32),
-        canvas: (f32, f32),
-        size: Option<(f32, f32)>,
-    ) -> bool {
+    fn near_corner(&self, index: usize, view: CanvasPointer) -> bool {
         let Some(mask) = self.masks.get(index) else {
             return false;
         };
-        let img = self.image_rect(size);
+        let img = self.image_rect(view.size);
         let rect = mask.rect;
-        let x0 = (img.left + rect.left * img.width) * canvas.0;
-        let x1 = (img.left + (rect.left + rect.width) * img.width) * canvas.0;
-        let y0 = (img.top + rect.top * img.height) * canvas.1;
-        let y1 = (img.top + (rect.top + rect.height) * img.height) * canvas.1;
+        let x0 = (img.left + rect.left * img.width) * view.canvas.0;
+        let x1 =
+            (img.left + (rect.left + rect.width) * img.width) * view.canvas.0;
+        let y0 = (img.top + rect.top * img.height) * view.canvas.1;
+        let y1 =
+            (img.top + (rect.top + rect.height) * img.height) * view.canvas.1;
         let tol_x = 18.0_f32.min((x1 - x0).abs() * 0.25);
         let tol_y = 18.0_f32.min((y1 - y0).abs() * 0.25);
         [(x0, y0), (x1, y0), (x0, y1), (x1, y1)]
             .iter()
             .any(|(cx, cy)| {
-                (local.0 - cx).abs() <= tol_x && (local.1 - cy).abs() <= tol_y
+                (view.local.0 - cx).abs() <= tol_x
+                    && (view.local.1 - cy).abs() <= tol_y
             })
     }
 
     pub(super) fn press(
         &mut self,
-        local: (f32, f32),
-        canvas: (f32, f32),
-        size: Option<(f32, f32)>,
+        view: CanvasPointer,
         button: PointerButton,
     ) -> bool {
         if self.image.is_none() {
             return false;
         }
-        let Some(point) = self.point(local, canvas, size) else {
+        let Some(point) = self.point(view) else {
             return false;
         };
         let hit = self.mask_at(point);
@@ -207,156 +293,97 @@ impl Occlusion {
             self.selected = hit;
             self.sync_label();
         }
+        let corner_candidate = hit.filter(|&index| was_selected == Some(index));
         let corner_resize = if matches!(button, PointerButton::Primary) {
-            hit.filter(|index| {
-                was_selected == hit
-                    && self.near_corner(*index, local, canvas, size)
-            })
-            .and_then(|index| self.resize_drag(index, point, true))
+            corner_candidate
+                .filter(|&index| self.near_corner(index, view))
+                .and_then(|index| self.corner_drag(index, point))
         } else {
             None
         };
-        self.drag = match button {
-            PointerButton::Primary => corner_resize.or_else(|| {
-                Some(if let Some(index) = hit {
-                    let snapshot = self.masks.get(index).map_or_else(
-                        || Snapshot {
-                            rect: NormalizedRect {
-                                left: 0.0,
-                                top: 0.0,
-                                width: 0.0,
-                                height: 0.0,
-                            },
-                            points: Vec::new(),
-                            font_size: 0.0,
-                        },
-                        Snapshot::of,
-                    );
-                    DragState::Move {
-                        index,
-                        start: point,
-                        snapshot,
-                    }
-                } else {
-                    DragState::Draw {
-                        start: point,
-                        end: point,
-                    }
-                })
-            }),
-            PointerButton::Secondary => {
-                hit.and_then(|index| self.resize_drag(index, point, false))
-            }
-            _ => None,
+        self.drag = if matches!(button, PointerButton::Primary) {
+            Some(corner_resize.unwrap_or_else(|| self.primary_drag(point, hit)))
+        } else if matches!(button, PointerButton::Secondary) {
+            hit.and_then(|index| self.edge_drag(index, point))
+        } else {
+            None
         };
         self.drag.is_some()
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one gesture keeps move and resize next to the draw case"
-    )]
-    pub(super) fn drag_to(
-        &mut self,
-        local: (f32, f32),
-        canvas: (f32, f32),
-        size: Option<(f32, f32)>,
-    ) -> bool {
+    fn edge_drag(&self, index: usize, point: (f32, f32)) -> Option<DragState> {
+        let mask = self.masks.get(index)?;
+        Some(DragState::Resize(ResizeDrag::new(mask, index, point)))
+    }
+
+    fn corner_drag(
+        &self,
+        index: usize,
+        point: (f32, f32),
+    ) -> Option<DragState> {
+        let mask = self.masks.get(index)?;
+        Some(DragState::Resize(
+            ResizeDrag::new(mask, index, point).corner(),
+        ))
+    }
+
+    fn primary_drag(&self, point: (f32, f32), hit: Option<usize>) -> DragState {
+        if let Some(index) = hit {
+            let snapshot = self.masks.get(index).map_or_else(
+                || Snapshot {
+                    rect: NormalizedRect {
+                        left: 0.0,
+                        top: 0.0,
+                        width: 0.0,
+                        height: 0.0,
+                    },
+                    points: Vec::new(),
+                    font_size: 0.0,
+                },
+                Snapshot::of,
+            );
+            return DragState::Move(MoveDrag {
+                index,
+                start: point,
+                snapshot,
+            });
+        }
+        DragState::Draw {
+            start: point,
+            end: point,
+        }
+    }
+
+    pub(super) fn drag_to(&mut self, view: CanvasPointer) -> bool {
         let Some(drag) = self.drag.take() else {
             return false;
         };
-        let Some(point) = self.point(local, canvas, size) else {
+        let Some(point) = self.point(view) else {
             self.drag = Some(drag);
             return false;
         };
-        self.drag = Some(match drag {
+        self.drag = Some(self.updated_drag(drag, point));
+        true
+    }
+
+    fn updated_drag(
+        &mut self,
+        drag: DragState,
+        point: (f32, f32),
+    ) -> DragState {
+        match drag {
             DragState::Draw { start, .. } => {
                 DragState::Draw { start, end: point }
             }
-            DragState::Move {
-                index,
-                start,
-                snapshot,
-            } => {
-                if let Some(mask) = self.masks.get_mut(index) {
-                    let left_allowed = 1.0 - snapshot.rect.width;
-                    let top_allowed = 1.0 - snapshot.rect.height;
-                    let left = (snapshot.rect.left + point.0 - start.0)
-                        .clamp(0.0, left_allowed.max(0.0));
-                    let top = (snapshot.rect.top + point.1 - start.1)
-                        .clamp(0.0, top_allowed.max(0.0));
-                    let dx = left - snapshot.rect.left;
-                    let dy = top - snapshot.rect.top;
-                    mask.rect.left = left;
-                    mask.rect.top = top;
-                    if mask.shape == ShapeKind::Polygon {
-                        mask.points = snapshot
-                            .points
-                            .iter()
-                            .map(|(x, y)| (x + dx, y + dy))
-                            .collect();
-                    }
-                }
-                DragState::Move {
-                    index,
-                    start,
-                    snapshot,
-                }
+            DragState::Move(move_drag) => {
+                move_drag.apply(&mut self.masks, point);
+                DragState::Move(move_drag)
             }
-            DragState::Resize {
-                index,
-                anchor,
-                moves_right,
-                moves_down,
-                snapshot,
-                moved,
-                from_corner,
-            } => {
-                let width = (if moves_right {
-                    point.0 - anchor.0
-                } else {
-                    anchor.0 - point.0
-                })
-                .clamp(MIN_MASK_SIZE, 1.0);
-                let height = (if moves_down {
-                    point.1 - anchor.1
-                } else {
-                    anchor.1 - point.1
-                })
-                .clamp(MIN_MASK_SIZE, 1.0);
-                let rect = NormalizedRect {
-                    left: (if moves_right {
-                        anchor.0
-                    } else {
-                        anchor.0 - width
-                    })
-                    .clamp(0.0, 1.0 - width),
-                    top: (if moves_down {
-                        anchor.1
-                    } else {
-                        anchor.1 - height
-                    })
-                    .clamp(0.0, 1.0 - height),
-                    width,
-                    height,
-                };
-                if (moved || from_corner)
-                    && let Some(mask) = self.masks.get_mut(index)
-                {
-                    resize(mask, &snapshot, rect);
-                }
-                DragState::Resize {
-                    index,
-                    anchor,
-                    moves_right,
-                    moves_down,
-                    snapshot,
-                    moved: true,
-                    from_corner,
-                }
+            DragState::Resize(mut resize_drag) => {
+                resize_drag.apply(&mut self.masks, point);
+                DragState::Resize(resize_drag)
             }
-        });
-        true
+        }
     }
 
     pub(super) fn finish(&mut self) -> bool {
@@ -364,54 +391,54 @@ impl Occlusion {
             return false;
         };
         match drag {
-            DragState::Draw { start, end } => {
-                if let Some(rect) = NormalizedRect::from_points(start, end) {
-                    let ordinal = self.next_ordinal(None);
-                    self.masks.push(OcclusionMask::rect(rect, ordinal));
-                    self.selected = self.masks.len().checked_sub(1);
-                    self.sync_label();
-                    true
-                } else {
-                    false
-                }
-            }
-            DragState::Resize {
-                index,
-                moved: false,
-                from_corner: false,
-                ..
-            } => {
-                if index < self.masks.len() {
-                    self.remove_mask(index);
-                    true
-                } else {
-                    false
-                }
+            DragState::Draw { start, end } => self.finish_draw(start, end),
+            DragState::Resize(resize)
+                if !resize.moved && resize.grip == ResizeGrip::Edge =>
+            {
+                self.cancel_resize(resize.index)
             }
             DragState::Move { .. } | DragState::Resize { .. } => false,
         }
     }
 
+    fn finish_draw(&mut self, start: (f32, f32), end: (f32, f32)) -> bool {
+        let Some(rect) = NormalizedRect::from_points(start, end) else {
+            return false;
+        };
+        let ordinal = self.next_ordinal(None);
+        self.masks.push(OcclusionMask::rect(rect, ordinal));
+        self.selected = self.masks.len().checked_sub(1);
+        self.sync_label();
+        true
+    }
+
+    fn cancel_resize(&mut self, index: usize) -> bool {
+        if index >= self.masks.len() {
+            return false;
+        }
+        self.remove_mask(index);
+        true
+    }
+
     pub(super) fn drag_rect(&self) -> Option<NormalizedRect> {
-        match self.drag.as_ref()? {
-            DragState::Draw { start, end } => {
-                NormalizedRect::from_points(*start, *end)
-            }
-            _ => None,
+        if let DragState::Draw { start, end } = self.drag.as_ref()? {
+            NormalizedRect::from_points(*start, *end)
+        } else {
+            None
         }
     }
 
     fn next_ordinal(&self, skip: Option<usize>) -> u32 {
         let mut ordinal = 1;
-        loop {
-            let taken = self.masks.iter().enumerate().any(|(index, mask)| {
-                Some(index) != skip && mask.ordinal == ordinal
-            });
-            if !taken {
-                return ordinal;
-            }
+        while self
+            .masks
+            .iter()
+            .enumerate()
+            .any(|(index, mask)| Some(index) != skip && mask.ordinal == ordinal)
+        {
             ordinal = ordinal.saturating_add(1);
         }
+        ordinal
     }
 
     pub(super) fn add_mask(&mut self) {
@@ -458,20 +485,8 @@ impl Occlusion {
             return;
         };
         match shape {
-            ShapeKind::Polygon => {
-                mask.points = rect_outline(mask.rect);
-            }
-            ShapeKind::Text => {
-                if mask.text.is_empty() {
-                    mask.text = String::from("Label");
-                }
-                mask.font_size = mask.rect.height.max(MIN_MASK_SIZE);
-                mask.rect = label_rect(
-                    (mask.rect.left, mask.rect.top),
-                    &mask.text,
-                    mask.font_size,
-                );
-            }
+            ShapeKind::Polygon => mask.points = rect_outline(mask.rect),
+            ShapeKind::Text => prepare_text_mask(mask),
             ShapeKind::Rect | ShapeKind::Ellipse => {}
         }
         mask.shape = shape;
@@ -516,13 +531,16 @@ impl Occlusion {
             .into_iter()
             .find(|media| media.kind == MediaKind::Image)
             .map(|media| media.name);
-        self.mode = OcclusionMode::HideOneGuessOne;
-        for shape in parse_image_occlusion_field(occlusion).shapes {
-            let mask = mask_from_shape(&shape);
-            if shape.properties.get("oi").is_some_and(|value| value == "1") {
-                self.mode = OcclusionMode::HideAllGuessOne;
-            }
-            self.masks.push(mask);
+        self.hide_all = false;
+        let shapes = parse_image_occlusion_field(occlusion).shapes;
+        let hide_all = shapes.iter().any(|shape| {
+            shape.properties.get("oi").is_some_and(|value| value == "1")
+        });
+        if hide_all {
+            self.hide_all = true;
+        }
+        for shape in shapes {
+            self.masks.push(mask_from_shape(&shape));
         }
         self.sync_label();
     }
@@ -531,9 +549,51 @@ impl Occlusion {
         self.image = None;
         self.masks.clear();
         self.selected = None;
-        self.mode = OcclusionMode::default();
+        self.hide_all = true;
         self.drag = None;
         self.label.replace_text(String::new());
+    }
+}
+
+fn translate_points(
+    mask: &mut OcclusionMask,
+    snapshot: &Snapshot,
+    shift: (f32, f32),
+) {
+    if mask.shape == ShapeKind::Polygon {
+        mask.points = snapshot
+            .points
+            .iter()
+            .map(|(x, y)| (x + shift.0, y + shift.1))
+            .collect();
+    }
+}
+
+fn prepare_text_mask(mask: &mut OcclusionMask) {
+    if mask.text.is_empty() {
+        mask.text = String::from("Label");
+    }
+    mask.font_size = mask.rect.height.max(MIN_MASK_SIZE);
+    mask.rect =
+        label_rect((mask.rect.left, mask.rect.top), &mask.text, mask.font_size);
+}
+
+fn finish_upload(state: &mut AppState, path: &Path) {
+    let media_dir = state.options.paths.media_dir.clone();
+    match import_image(path, &media_dir) {
+        Ok(name) => {
+            if state.add.occlusion.image.as_deref() != Some(name.as_str()) {
+                state.add.occlusion.masks.clear();
+            }
+            state.add.occlusion.image = Some(name);
+            state.add.errors.remove("occlusion");
+        }
+        Err(error) => {
+            state.toast(
+                ToastKind::Error,
+                format!("Could not upload image: {error}"),
+            );
+        }
     }
 }
 
@@ -690,10 +750,6 @@ fn polygon_points(text: &str) -> Vec<(f32, f32)> {
         .collect()
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    reason = "one file dialog, its copy, and the field it resets"
-)]
 pub(super) fn upload_image(tx: &mut Tx) {
     let options = FileDialogOptions {
         title: "Choose image".to_owned(),
@@ -704,88 +760,91 @@ pub(super) fn upload_image(tx: &mut Tx) {
         let Some(path) = result.ok().flatten() else {
             return;
         };
-        let media_dir = s.options.paths.media_dir.clone();
-        match import_image(&path, &media_dir) {
-            Ok(name) => {
-                if s.add.occlusion.image.as_deref() != Some(name.as_str()) {
-                    s.add.occlusion.masks.clear();
-                }
-                s.add.occlusion.image = Some(name);
-                s.add.errors.remove("occlusion");
-            }
-            Err(error) => {
-                s.toast(
-                    ToastKind::Error,
-                    format!("Could not upload image: {error}"),
-                );
-            }
-        }
+        finish_upload(s, &path);
     });
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn seeded() -> Occlusion {
+        Occlusion {
+            image: Some(String::from("diagram.png")),
+            masks: vec![OcclusionMask {
+                shape: ShapeKind::Rect,
+                rect: NormalizedRect {
+                    left: 0.2,
+                    top: 0.2,
+                    width: 0.4,
+                    height: 0.3,
+                },
+                ..OcclusionMask::default()
+            }],
+            selected: Some(0),
+            canvas: (400.0, 400.0),
+            ..Occlusion::default()
+        }
+    }
 
     #[test]
     fn primary_corner_grab_resizes_selected_mask_by_finger() {
-        use super::*;
-
-        fn seeded() -> Occlusion {
-            Occlusion {
-                image: Some(String::from("diagram.png")),
-                masks: vec![OcclusionMask {
-                    shape: ShapeKind::Rect,
-                    rect: NormalizedRect {
-                        left: 0.2,
-                        top: 0.2,
-                        width: 0.4,
-                        height: 0.3,
-                    },
-                    ..OcclusionMask::default()
-                }],
-                selected: Some(0),
-                canvas: (400.0, 400.0),
-                ..Occlusion::default()
-            }
-        }
-
         let mut state = seeded();
         assert!(state.press(
-            (88.0, 88.0),
-            (400.0, 400.0),
-            None,
+            CanvasPointer {
+                local: (88.0, 88.0),
+                canvas: (400.0, 400.0),
+                size: None
+            },
             PointerButton::Primary
         ));
         assert!(
-            matches!(state.drag, Some(DragState::Resize { index: 0, .. })),
+            matches!(
+                state.drag,
+                Some(DragState::Resize(ref resize)) if resize.index == 0
+            ),
             "corner grab should resize, got {:?}",
             state.drag
         );
-        assert!(state.drag_to((40.0, 40.0), (400.0, 400.0), None));
+        assert!(state.drag_to(CanvasPointer {
+            local: (40.0, 40.0),
+            canvas: (400.0, 400.0),
+            size: None
+        }));
         let rect = state.masks[0].rect;
         assert!((rect.left - 0.1).abs() < 0.01, "left moved: {rect:?}");
         assert!((rect.top - 0.1).abs() < 0.01, "top moved: {rect:?}");
         assert!((rect.width - 0.5).abs() < 0.01, "width grew: {rect:?}");
         assert!((rect.height - 0.4).abs() < 0.01, "height grew: {rect:?}");
+    }
 
+    #[test]
+    fn interior_grab_moves_and_bounds_resize() {
         let mut state = seeded();
         assert!(state.press(
-            (88.0, 88.0),
-            (400.0, 400.0),
-            None,
+            CanvasPointer {
+                local: (88.0, 88.0),
+                canvas: (400.0, 400.0),
+                size: None
+            },
             PointerButton::Primary
         ));
         state.finish();
         assert_eq!(state.masks.len(), 1, "corner tap must keep the mask");
         let mut state = seeded();
         assert!(state.press(
-            (160.0, 140.0),
-            (400.0, 400.0),
-            None,
+            CanvasPointer {
+                local: (160.0, 140.0),
+                canvas: (400.0, 400.0),
+                size: None
+            },
             PointerButton::Primary
         ));
         assert!(
-            matches!(state.drag, Some(DragState::Move { index: 0, .. })),
+            matches!(
+                state.drag,
+                Some(DragState::Move(ref moved)) if moved.index == 0
+            ),
             "interior grab should move, got {:?}",
             state.drag
         );
@@ -798,12 +857,18 @@ mod tests {
             height: 0.3,
         };
         assert!(state.press(
-            (362.0, 82.0),
-            (400.0, 400.0),
-            None,
+            CanvasPointer {
+                local: (362.0, 82.0),
+                canvas: (400.0, 400.0),
+                size: None
+            },
             PointerButton::Primary
         ));
-        assert!(state.drag_to((0.0, 80.0), (400.0, 400.0), None));
+        assert!(state.drag_to(CanvasPointer {
+            local: (0.0, 80.0),
+            canvas: (400.0, 400.0),
+            size: None
+        }));
         let rect = state.masks[0].rect;
         assert!(rect.width <= 1.0, "width bounded: {rect:?}");
         assert!(rect.left >= 0.0, "left in bounds: {rect:?}");

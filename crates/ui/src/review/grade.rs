@@ -60,10 +60,6 @@ pub fn toggle_reveal(state: &mut AppState, tx: &mut Tx) {
     state.review.last_tick = Some(state.clock);
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one grade: schedule it, count it, queue it, advance"
-)]
 pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
     if state.view != View::Review {
         return;
@@ -82,7 +78,7 @@ pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
     {
         return;
     }
-    if state.review.undo_in_flight
+    if state.review.undo_in_flight()
         || state.review.grade_in_flight == Some(current.id)
     {
         return;
@@ -93,29 +89,7 @@ pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
         .ok()
         .flatten()
         .unwrap_or(current);
-    let now = now_secs();
-    let timing = timing(state, now);
-    let scheduler = ranki_core::scheduler_for_card(
-        &state.scheduler,
-        state.store.as_ref(),
-        &card,
-        &timing,
-    );
-    let last_review = state.store.last_review_secs(card.id).unwrap_or(None);
-    let answer_ms = answer_millis(state.review.focused_elapsed);
-    let Some(decision) = scheduler.schedule_timed(
-        &card,
-        rating,
-        &timing,
-        last_review,
-        answer_ms,
-    ) else {
-        state.toast(
-            ToastKind::Error,
-            "This card is no longer due. Refresh the collection.",
-        );
-        state.review.phase = Phase::Question;
-        state.review.last_tick = Some(state.clock);
+    let Some(decision) = schedule_decision(state, &card, rating) else {
         return;
     };
     let before = progress_fraction(state);
@@ -144,51 +118,87 @@ pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
     }
     let queued = decision;
     queue_write(state, move |store| {
-        grade_outcome(
-            store,
-            &queued,
+        GradeRecord {
+            decision: queued,
             card_id,
-            &before_card,
+            before: &before_card,
             rating,
             spent,
             generation,
-        )
+        }
+        .write(store)
     });
     advance_stage(state, tx);
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the report needs the grade and what answering it counted"
-)]
-fn grade_outcome(
-    store: &mut dyn Store,
-    decision: &ReviewDecision,
+struct GradeRecord<'a> {
+    decision: ReviewDecision,
     card_id: Id,
-    before: &Card,
+    before: &'a Card,
     rating: Rating,
     spent: f64,
     generation: u64,
-) -> Outcome {
-    match store.apply_review(decision) {
-        Ok(log_id) => Outcome {
-            log: Some((card_id, log_id)),
-            after: AfterWrite::Session,
-            ..Outcome::default()
-        },
-        Err(error) => Outcome {
-            grade_failed: Some(FailedGrade {
-                generation,
-                card: before.clone(),
-                rating,
-                spent,
-            }),
-            error: Some(error),
-            failed: Some("save review"),
-            after: AfterWrite::Session,
-            ..Outcome::default()
-        },
+}
+
+impl GradeRecord<'_> {
+    fn write(self, store: &mut dyn Store) -> Outcome {
+        let card_id = self.card_id;
+        let before = self.before;
+        let rating = self.rating;
+        let spent = self.spent;
+        let generation = self.generation;
+        match store.apply_review(&self.decision) {
+            Ok(log_id) => Outcome {
+                log: Some((card_id, log_id)),
+                after: AfterWrite::Session,
+                ..Outcome::default()
+            },
+            Err(error) => Outcome {
+                grade_failed: Some(FailedGrade {
+                    generation,
+                    card: before.clone(),
+                    rating,
+                    spent,
+                }),
+                error: Some(error),
+                failed: Some("save review"),
+                after: AfterWrite::Session,
+                ..Outcome::default()
+            },
+        }
     }
+}
+
+fn schedule_decision(
+    state: &mut AppState,
+    card: &Card,
+    rating: Rating,
+) -> Option<ReviewDecision> {
+    let now = now_secs();
+    let timing = timing(state, now);
+    let scheduler =
+        ranki_core::StoreScheduler::new(&state.scheduler, state.store.as_ref())
+            .for_card(card, &timing);
+    let last_review = state.store.last_review_secs(card.id).unwrap_or(None);
+    let answer_ms = answer_millis(state.review.focused_elapsed);
+    scheduler
+        .schedule_timed(
+            card,
+            ranki_core::ReviewAnswer::new(
+                rating,
+                ranki_core::ReviewTime::new(timing, last_review),
+            )
+            .with_answer_ms(answer_ms),
+        )
+        .or_else(|| {
+            state.toast(
+                ToastKind::Error,
+                "This card is no longer due. Refresh the collection.",
+            );
+            state.review.phase = Phase::Question;
+            state.review.last_tick = Some(state.clock);
+            None
+        })
 }
 
 pub fn set_aside(state: &mut AppState, action: SetAside, tx: &mut Tx) {
@@ -205,7 +215,7 @@ pub fn set_aside(state: &mut AppState, action: SetAside, tx: &mut Tx) {
     {
         return;
     }
-    if state.review.undo_in_flight
+    if state.review.undo_in_flight()
         || state.review.grade_in_flight == Some(current.id)
     {
         return;
@@ -258,7 +268,7 @@ fn advance_stage(state: &mut AppState, tx: &mut Tx) {
     state.review.last_tick = None;
     ensure_current(state);
     if session_complete(state) {
-        state.review.session_dirty = true;
+        state.review.set_session_dirty(true);
         end_store_session(state);
         sync_after_session(state, tx);
     }
@@ -275,33 +285,27 @@ pub fn undo(state: &mut AppState, tx: &mut Tx) {
         return;
     };
     let reversed = match &entry {
-        UndoEntry::Grade {
-            card,
-            revlog_id,
-            rating,
-            spent,
-        } => undo_answer(state, tx, card, *revlog_id, *rating, *spent),
-        UndoEntry::SetAside { card, spent } => {
-            undo_set_aside(state, tx, card, *spent)
-        }
+        UndoEntry::Grade { .. } => undo_answer(state, tx, &entry),
+        UndoEntry::SetAside { .. } => undo_set_aside(state, tx, &entry),
     };
     if !reversed {
         state.review.undo.push(entry);
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "undo needs the graded card, its log, its rating, and its time"
-)]
-fn undo_answer(
-    state: &mut AppState,
-    tx: &mut Tx,
-    card: &Card,
-    revlog_id: Id,
-    rating: Rating,
-    spent: f64,
-) -> bool {
+fn undo_answer(state: &mut AppState, tx: &mut Tx, entry: &UndoEntry) -> bool {
+    let UndoEntry::Grade {
+        card,
+        revlog_id: entry_log,
+        rating: entry_rating,
+        spent: entry_spent,
+    } = entry
+    else {
+        return false;
+    };
+    let revlog_id = *entry_log;
+    let rating = *entry_rating;
+    let spent = *entry_spent;
     let was_summary = session_complete(state);
     if was_summary && !reopen_store_session(state) {
         return false;
@@ -309,7 +313,7 @@ fn undo_answer(
     let queued = card.clone();
     let note_id = card.note_id;
     let generation = state.review.generation;
-    state.review.undo_in_flight = true;
+    state.review.set_undo_in_flight(true);
     queue_write(state, move |store| {
         match store.undo_review(&queued, revlog_id) {
             Ok(true) => Outcome {
@@ -343,20 +347,19 @@ fn undo_answer(
         }
     });
     super::unwind_grade(&mut state.review, rating, spent);
-    restore_stage(state, card, spent, tx);
+    restore_stage(state, tx, entry);
     true
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "undo needs the card as it was and the time it held on stage"
-)]
 fn undo_set_aside(
     state: &mut AppState,
     tx: &mut Tx,
-    card: &Card,
-    spent: f64,
+    entry: &UndoEntry,
 ) -> bool {
+    let UndoEntry::SetAside { card, spent } = entry else {
+        return false;
+    };
+    let spent = *spent;
     let was_summary = session_complete(state);
     if was_summary && !reopen_store_session(state) {
         return false;
@@ -364,7 +367,7 @@ fn undo_set_aside(
     let queued = card.clone();
     let note_id = card.note_id;
     let generation = state.review.generation;
-    state.review.undo_in_flight = true;
+    state.review.set_undo_in_flight(true);
     queue_write(state, move |store| match put_back(store, &queued) {
         Ok(()) => Outcome {
             notes: vec![note_id],
@@ -384,7 +387,7 @@ fn undo_set_aside(
             ..Outcome::default()
         },
     });
-    restore_stage(state, card, spent, tx);
+    restore_stage(state, tx, entry);
     true
 }
 
@@ -416,7 +419,7 @@ pub fn reconcile_failed_grade(state: &mut AppState, failed: &FailedGrade) {
         state.review.again_count = state.review.again_count.saturating_sub(1);
     }
     state.review.studied = (state.review.studied - failed.spent).max(0.0);
-    if !state.review.session_open && !reopen_store_session(state) {
+    if !state.review.session_open() && !reopen_store_session(state) {
         return;
     }
     super::restore_cards(state, slice::from_ref(&failed.card));
@@ -442,11 +445,11 @@ pub fn unstage(state: &mut AppState, card: &Card) {
     ensure_current(state);
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the restore needs the card, its time, the state, and the sender"
-)]
-fn restore_stage(state: &mut AppState, card: &Card, spent: f64, tx: &mut Tx) {
+fn restore_stage(state: &mut AppState, tx: &mut Tx, entry: &UndoEntry) {
+    let (card, spent) = match entry {
+        UndoEntry::Grade { card, spent, .. }
+        | UndoEntry::SetAside { card, spent } => (card, *spent),
+    };
     let before = progress_fraction(state);
     state.review.progress_from = before;
     if let Some(current) = state.review.current.clone() {
@@ -465,8 +468,8 @@ fn restore_stage(state: &mut AppState, card: &Card, spent: f64, tx: &mut Tx) {
     apply_loaded(state, &restored, loaded);
     state.review.last_grade_at = None;
     state.review.focused_elapsed = spent;
-    if state.review.session_dirty {
-        state.review.session_dirty = false;
+    if state.review.session_dirty() {
+        state.review.set_session_dirty(false);
         sync_after_session(state, tx);
     }
 }

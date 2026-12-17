@@ -1,4 +1,5 @@
 use chrono::Datelike as _;
+use ranki_model::Card;
 use ranki_model::EffectiveDeck;
 use ranki_model::Id;
 use ranki_model::LoadBalance;
@@ -15,20 +16,16 @@ use crate::conn::invalid;
 const WINDOW_DAYS: u32 = 99;
 
 impl Collection {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "a window needs the deck, the note and the day boundaries"
-    )]
-    pub(crate) fn load_balance_window(
+    pub fn load_balance_window(
         &self,
-        deck_id: Id,
-        note_id: Id,
+        card: &Card,
         timing: &Timing,
     ) -> Result<Option<LoadBalance>, StoreError> {
         if !self.load_balancer_enabled()? {
             return Ok(None);
         }
         let (decks, presets) = self.queue_options()?;
+        let deck_id = card.home_deck_id();
         let Some(deck) = decks.iter().find(|deck| deck.id == deck_id) else {
             return Ok(None);
         };
@@ -40,7 +37,7 @@ impl Collection {
         let request = Window {
             decks: &decks,
             preset_id: preset.id,
-            siblings: preset.bury_reviews.then_some(note_id),
+            siblings: preset.bury_reviews.then_some(card.note_id),
         };
         let days = window(&self.conn, &request, timing)?;
         Ok(Some(LoadBalance {

@@ -390,9 +390,11 @@ pub fn start_cram(state: &mut AppState, deck: Id) {
             .map(|item| item.id)
             .filter(|id| store.filtered_deck(*id).ok().flatten().is_some());
         let result = match existing {
-            Some(id) => store.update_filtered_deck(id, &definition, true),
+            Some(id) => {
+                store.update_filtered_deck_allowing_empty(id, &definition)
+            }
             None => store
-                .create_filtered_deck(&cram, &definition, true)
+                .create_filtered_deck_allowing_empty(&cram, &definition)
                 .map(|(_id, count)| count),
         };
         match result {
@@ -411,19 +413,21 @@ pub fn start_cram(state: &mut AppState, deck: Id) {
     });
 }
 
-#[expect(
-    clippy::needless_pass_by_ref_mut,
-    reason = "the module contract receives the view context"
-)]
-pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
+pub fn dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     let Some(_deck) = state.exam.deck else {
         return;
     };
     let colors = state.colors();
     let style = theme::Style::new(colors, state.theme());
     let kit = state.kit();
-    let (mut width, mut height, mobile) =
-        components::dialog_size(state, cx, 480.0, 768.0);
+    let (mut width, mut height, mobile) = components::dialog_size(
+        state,
+        cx,
+        components::DialogBounds {
+            max_width: 480.0,
+            max_height: 768.0,
+        },
+    );
     if mobile {
         width = state.width;
         height += 32.0;
@@ -434,18 +438,26 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
         .and_then(|result| result.as_ref().err())
         .or(state.exam.error.as_ref());
     let status = preview.and_then(|result| result.as_ref().ok());
-    let body = view::body(&state.exam, &kit, colors, status, mobile);
+    let body = view::ExamView {
+        ui: &state.exam,
+        kit: &kit,
+        colors,
+        preview: status,
+        mobile,
+    }
+    .body();
     let blocked = view::blocked_reason(status);
-    let dialog =
-        components::Modal::new("exam", title, width, height, body, close)
-            .keys(|app, event, _tx| {
-                components::escape_enter(app, event, close, save)
-            })
-            .footer(view::footer(style, state.exam.stored, blocked.as_ref()))
-            .error(error.cloned())
-            .inset_if_mobile(mobile)
-            .sheet(mobile);
-    dialog.build(style, &kit, layer);
+    let dialog = components::Modal::new("exam", title, close)
+        .size(width, height)
+        .body(body)
+        .keys(|app, event, _tx| {
+            components::DialogKeys::new(close, save).handle(app, event)
+        })
+        .footer(view::footer(style, state.exam.stored, blocked.as_ref()))
+        .error(error.cloned())
+        .inset_if_mobile(mobile)
+        .sheet(mobile);
+    layer.extend(dialog.build(style, &kit));
 }
 
 #[cfg(test)]
@@ -455,7 +467,7 @@ mod tests {
     use super::now_secs;
 
     use super::start_cram;
-    use crate::app::Launch;
+    use crate::app::Startup;
     use crate::app::State;
     use crate::browse::Queue;
     use crate::decks;
@@ -464,7 +476,6 @@ mod tests {
     use ranki_model::StockModelKind;
     use ranki_model::Store;
     use std::sync::Arc;
-    use std::sync::Mutex;
 
     fn seeded() -> (tempfile::TempDir, State, i64) {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -485,14 +496,11 @@ mod tests {
             };
             store.add_note(&note).expect("note");
         }
-        let mut state = State::launch(Launch {
-            store: Box::new(store),
-            options: crate::Options::default(),
-            save_settings: Arc::new(|_| Ok(())),
-            sync_at_startup: false,
-            startup_sync_result: Arc::new(Mutex::new(None)),
-            shared_update: None,
-        });
+        let mut state = State::launch(Startup::new(
+            Box::new(store),
+            crate::Options::default(),
+            Arc::new(|_| Ok(())),
+        ));
         state.browse.queue = Queue::inline();
         (dir, state, deck.id)
     }

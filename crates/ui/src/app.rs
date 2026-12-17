@@ -22,13 +22,13 @@ pub use hud::Hud;
 pub use keymap::{Action, display as display_key};
 pub use keys::{on_key, set_aside_for_key};
 pub use poll::poll;
-pub use press::{DeckRowHit, RowHit, on_deck_row, on_row};
+pub use press::{DeckRowHit, RowHit, TablePress, on_deck_row, on_row};
 pub use scenes::SCENES;
 pub use shell::{setup, view};
 pub use startup::{
     StartupLoad, poll as poll_startup_load, start as start_startup_load,
 };
-pub use state::{Launch, SchedulerUpdate, State, View};
+pub use state::{SchedulerUpdate, Startup, State, View};
 pub use toast::{MAX_TOASTS, TOAST_LIFETIME, Toast, ToastKind};
 
 #[must_use]

@@ -443,8 +443,14 @@ pub fn build_statistics_timed(
     offset_secs: i32,
 ) -> Statistics {
     let today = i64::from(timing.days_elapsed);
-    build_statistics_impl(history, today, offset_secs, |timestamp| {
-        today.saturating_sub(i64::from(timing.elapsed_days_since(timestamp)))
+    build_statistics_impl(StatisticsInput {
+        history,
+        today,
+        offset_secs,
+        day_of: |timestamp| {
+            today
+                .saturating_sub(i64::from(timing.elapsed_days_since(timestamp)))
+        },
     })
 }
 
@@ -454,12 +460,12 @@ pub fn build_statistics(
     now_secs: i64,
     collection_start_secs: i64,
 ) -> Statistics {
-    build_statistics_impl(
+    build_statistics_impl(StatisticsInput {
         history,
-        day_number(now_secs, collection_start_secs),
-        0,
-        |timestamp| day_number(timestamp, collection_start_secs),
-    )
+        today: day_number(now_secs, collection_start_secs),
+        offset_secs: 0,
+        day_of: |timestamp| day_number(timestamp, collection_start_secs),
+    })
 }
 
 fn kept_days(
@@ -482,16 +488,22 @@ fn kept_days(
     span.clamp(HISTORY_DAYS, MAX_HISTORY_DAYS)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one pass needs the history, today, and how to read a day"
-)]
-fn build_statistics_impl(
-    history: &[RevLog],
+struct StatisticsInput<'a, F> {
+    history: &'a [RevLog],
     today: i64,
     offset_secs: i32,
-    day_of: impl Fn(i64) -> i64,
+    day_of: F,
+}
+
+fn build_statistics_impl<F: Fn(i64) -> i64>(
+    input: StatisticsInput<'_, F>,
 ) -> Statistics {
+    let StatisticsInput {
+        history,
+        today,
+        offset_secs,
+        day_of,
+    } = input;
     let mut days = empty_days(kept_days(history, today, &day_of));
     let last = days.len().saturating_sub(1);
     for (index, day) in days.iter_mut().enumerate() {
@@ -499,8 +511,15 @@ fn build_statistics_impl(
         day.day = today.saturating_sub(i64::try_from(remaining).unwrap_or(0));
     }
     let mut summary = Statistics::default();
+    let mut context = TallyContext {
+        summary: &mut summary,
+        days: &mut days,
+        today,
+        offset_secs,
+        day_of: &day_of,
+    };
     for log in history {
-        tally(&mut summary, &mut days, log, today, offset_secs, &day_of);
+        context.tally(log);
     }
     summary.days = days;
     summary.streak = ranki_model::review_streak(history, &day_of, today);
@@ -539,79 +558,98 @@ fn hour_of(stamp_secs: i64, offset_secs: i32) -> usize {
     usize::try_from(local.div_euclid(3_600).rem_euclid(24)).unwrap_or(0)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one log needs its whole aggregation context"
-)]
-fn tally(
-    summary: &mut Statistics,
-    days: &mut [DayReviews],
-    log: &RevLog,
+struct TallyContext<'a, F> {
+    summary: &'a mut Statistics,
+    days: &'a mut [DayReviews],
     today: i64,
     offset_secs: i32,
-    day_of: &impl Fn(i64) -> i64,
-) {
-    if matches!(log.kind, RevLogKind::Manual | RevLogKind::Rescheduled) {
-        return;
-    }
-    let stamp = log.id.div_euclid(1_000);
-    let day = day_of(stamp);
-    let millis = u64::from(log.time_ms);
-    let rating = usize::from(log.ease.saturating_sub(1).min(3));
-    let offset = today.saturating_sub(day);
-    if day <= today && offset < days_i64(days.len()) {
-        let back = usize::try_from(offset).unwrap_or(days.len());
-        add_review(days, back, millis, rating);
-    }
-    if day == today {
-        summary.reviews_today = summary.reviews_today.saturating_add(1);
-        summary.millis_today = summary.millis_today.saturating_add(millis);
-        bump(&mut summary.ratings_today, rating);
-    }
-    if day > today {
-        return;
-    }
-    let schedulable =
-        matches!(log.kind, RevLogKind::Review | RevLogKind::Relearn);
-    // True retention: rated answers out of learning (review, or previous interval at least a day).
-    // Cramming rows and learning steps under a day never count.
-    let cramming = log.kind == RevLogKind::Filtered && log.factor == 0;
-    let out_of_learning = log.kind == RevLogKind::Review
-        || log.last_interval <= -86_400
-        || log.last_interval >= 1;
-    let retained =
-        (log.ease >= 1 && !cramming && out_of_learning).then_some(log.ease > 1);
-    let retention_state = if log.last_interval < 21 { 1 } else { 2 };
-    let answer = Answer {
-        millis,
-        rating,
-        hour: hour_of(stamp, offset_secs),
-        state: state_of(log),
-        interval: (schedulable && log.interval > 0)
-            .then(|| interval_bucket(log.interval)),
-        retained,
-        retention_state,
-    };
-    for (index, range) in Range::ALL.iter().enumerate() {
-        if offset >= days_i64(range.window(days.len())) {
-            continue;
+    day_of: &'a F,
+}
+
+impl<F: Fn(i64) -> i64> TallyContext<'_, F> {
+    fn tally(&mut self, log: &RevLog) {
+        let summary = &mut *self.summary;
+        let days = &mut *self.days;
+        let today = self.today;
+        let offset_secs = self.offset_secs;
+        let day_of = self.day_of;
+        if matches!(log.kind, RevLogKind::Manual | RevLogKind::Rescheduled) {
+            return;
         }
-        if let Some(slice) = summary.slices.get_mut(index) {
-            slice.add(answer);
+        let stamp = log.id.div_euclid(1_000);
+        let day = day_of(stamp);
+        let millis = u64::from(log.time_ms);
+        let rating = usize::from(log.ease.saturating_sub(1).min(3));
+        let offset = today.saturating_sub(day);
+        if day <= today && offset < days_i64(days.len()) {
+            let back = usize::try_from(offset).unwrap_or(days.len());
+            add_review(
+                days,
+                ReviewEntry {
+                    back,
+                    millis,
+                    rating,
+                },
+            );
+        }
+        if day == today {
+            summary.reviews_today = summary.reviews_today.saturating_add(1);
+            summary.millis_today = summary.millis_today.saturating_add(millis);
+            bump(&mut summary.ratings_today, rating);
+        }
+        if day > today {
+            return;
+        }
+        let schedulable =
+            matches!(log.kind, RevLogKind::Review | RevLogKind::Relearn);
+        // True retention: rated answers out of learning (review, or previous interval at least a day).
+        // Cramming rows and learning steps under a day never count.
+        let cramming = log.kind == RevLogKind::Filtered && log.factor == 0;
+        let out_of_learning = log.kind == RevLogKind::Review
+            || log.last_interval <= -86_400
+            || log.last_interval >= 1;
+        let retained = (log.ease >= 1 && !cramming && out_of_learning)
+            .then_some(log.ease > 1);
+        let retention_state = if log.last_interval < 21 { 1 } else { 2 };
+        let answer = Answer {
+            millis,
+            rating,
+            hour: hour_of(stamp, offset_secs),
+            state: state_of(log),
+            interval: (schedulable && log.interval > 0)
+                .then(|| interval_bucket(log.interval)),
+            retained,
+            retention_state,
+        };
+        let windows = Range::ALL
+            .iter()
+            .enumerate()
+            .filter(|(_, range)| offset < days_i64(range.window(days.len())));
+        for (index, _) in windows {
+            add_slice(summary.slices.get_mut(index), answer);
         }
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one day bucket needs its source values"
-)]
-fn add_review(
-    days: &mut [DayReviews],
+#[derive(Clone, Copy)]
+struct ReviewEntry {
     back: usize,
     millis: u64,
     rating: usize,
-) {
+}
+
+fn add_slice(target: Option<&mut Slice>, answer: Answer) {
+    if let Some(slice) = target {
+        slice.add(answer);
+    }
+}
+
+fn add_review(days: &mut [DayReviews], entry: ReviewEntry) {
+    let ReviewEntry {
+        back,
+        millis,
+        rating,
+    } = entry;
     let index = days.len().saturating_sub(1).saturating_sub(back);
     let Some(day) = days.get_mut(index) else {
         return;

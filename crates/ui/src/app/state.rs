@@ -39,27 +39,72 @@ pub type SchedulerUpdate = Arc<Mutex<Option<ranki_core::FsrsParams>>>;
 
 type KitCache = Option<(theme::Theme, bool, kit::Kit)>;
 
-pub struct Launch {
-    pub store: Box<dyn Store>,
-    pub options: Options,
-    pub save_settings: SettingsSaver,
-    pub sync_at_startup: bool,
-    pub startup_sync_result: Arc<Mutex<Option<SyncOutcome>>>,
-    pub shared_update: Option<String>,
+pub struct Startup {
+    store: Box<dyn Store>,
+    options: Options,
+    save_settings: SettingsSaver,
+    sync_on_open: bool,
+    sync_result: Arc<Mutex<Option<SyncOutcome>>>,
+    shared_update: Option<String>,
+    scheduler_update: SchedulerUpdate,
 }
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "these independent flags mirror window and screen state"
-)]
+
+impl Startup {
+    #[must_use]
+    pub fn new(
+        store: Box<dyn Store>,
+        options: Options,
+        save_settings: SettingsSaver,
+    ) -> Self {
+        Self {
+            store,
+            options,
+            save_settings,
+            sync_on_open: false,
+            sync_result: Arc::new(Mutex::new(None)),
+            shared_update: None,
+            scheduler_update: SchedulerUpdate::default(),
+        }
+    }
+
+    #[must_use]
+    pub fn with_startup_sync(
+        mut self,
+        sync_result: Arc<Mutex<Option<SyncOutcome>>>,
+        sync_on_open: bool,
+    ) -> Self {
+        self.sync_result = sync_result;
+        self.sync_on_open = sync_on_open;
+        self
+    }
+
+    #[must_use]
+    pub fn with_shared_update(mut self, update: Option<String>) -> Self {
+        self.shared_update = update;
+        self
+    }
+
+    #[must_use]
+    pub fn with_scheduler_update(
+        mut self,
+        scheduler_update: SchedulerUpdate,
+    ) -> Self {
+        self.scheduler_update = scheduler_update;
+        self
+    }
+}
+
 pub struct State {
     pub store: Box<dyn Store>,
     pub options: Options,
     pub save_settings: SettingsSaver,
     pub scheduler: FsrsScheduler,
     pub sync_at_startup: bool,
+    pub(super) launch_started: bool,
+    pub(super) toast_pointer_inside: bool,
+    pub(super) save_retry: Option<f64>,
     pub startup_sync_result: Arc<Mutex<Option<SyncOutcome>>>,
     pub shared_update: Option<String>,
-    pub started: bool,
     pub system_dark: Cell<bool>,
     pub reported_dark: Cell<Option<bool>>,
     pub drawn_theme: theme::Theme,
@@ -77,10 +122,8 @@ pub struct State {
     pub toasts: kit::ToastStack<Toast>,
     pub toast_seq: u64,
     pub toast_bar_at: f64,
-    pub toast_pointer_inside: bool,
-    pub help_open: bool,
+
     pub confirmation: Option<Confirmation>,
-    pub import_running: bool,
     pub deck_options: deck_options::State,
     pub filtered_deck: filtered_deck::State,
     pub study_ahead: study_ahead::State,
@@ -105,7 +148,6 @@ pub struct State {
     pub pending_scene: Option<bool>,
     pub last_saved: ranki_model::Settings,
     pub pending_ui_write: Option<(f64, UiState)>,
-    pub save_failed: bool,
     pub kit_cache: RefCell<KitCache>,
     pub startup_load: StartupLoad,
     pub scheduler_update: SchedulerUpdate,
@@ -128,16 +170,16 @@ impl State {
         unreachable!("ranki-ui builds its state with App::init")
     }
 
-    pub fn launch(launch: Launch) -> Self {
-        let mut state = Self::build(launch);
+    pub fn launch(startup: Startup) -> Self {
+        let mut state = Self::build(startup);
         state.reload_collection();
         decks::refresh(&mut state);
         state.greet_shared_update();
         state
     }
 
-    pub fn launch_loading(launch: Launch) -> Self {
-        let mut state = Self::build(launch);
+    pub fn launch_loading(startup: Startup) -> Self {
+        let mut state = Self::build(startup);
         state.startup_load = StartupLoad::deferred();
         state.greet_shared_update();
         state
@@ -149,31 +191,35 @@ impl State {
         }
     }
 
-    fn build(launch: Launch) -> Self {
-        let Launch {
+    fn build(startup: Startup) -> Self {
+        let Startup {
             store,
             options,
             save_settings,
-            sync_at_startup,
-            startup_sync_result,
+            sync_on_open,
+            sync_result,
             shared_update,
-        } = launch;
+            scheduler_update,
+        } = startup;
         let scheduler = ranki_core::from_settings(&options);
         let last_saved = options.clone();
         let browse =
             browse::State::with_background_writes(&options.paths.collection);
         let drawn_theme =
-            theme::resolve_theme(true, options.theme, options.amoled);
+            theme::resolve_theme(true, options.theme).amoled(options.amoled);
         Self {
             store,
             options,
             save_settings,
             scheduler,
-            sync_at_startup,
-            startup_sync_result,
+            sync_at_startup: sync_on_open,
+            launch_started: false,
+            toast_pointer_inside: false,
+            save_retry: None,
+            startup_sync_result: sync_result,
             shared_update,
-            started: false,
             system_dark: Cell::new(true),
+
             reported_dark: Cell::new(None),
             drawn_theme,
             system_reduced_motion: Cell::new(false),
@@ -190,10 +236,8 @@ impl State {
             toasts: kit::ToastStack::default(),
             toast_seq: 0,
             toast_bar_at: 0.0,
-            toast_pointer_inside: false,
-            help_open: false,
+
             confirmation: None,
-            import_running: false,
             deck_options: deck_options::State::default(),
             filtered_deck: filtered_deck::State::default(),
             study_ahead: study_ahead::State::default(),
@@ -218,22 +262,45 @@ impl State {
             pending_scene: None,
             last_saved,
             pending_ui_write: None,
-            save_failed: false,
             kit_cache: RefCell::new(None),
             startup_load: StartupLoad::default(),
-            scheduler_update: SchedulerUpdate::default(),
+            scheduler_update,
             #[cfg(feature = "frame-hud")]
             hud: Hud::default(),
         }
     }
 
     #[must_use]
+    pub const fn toast_pointer_inside(&self) -> bool {
+        self.toast_pointer_inside
+    }
+
+    pub const fn set_toast_pointer_inside(&mut self, inside: bool) {
+        self.toast_pointer_inside = inside;
+    }
+
+    #[must_use]
+    pub const fn help_open(&self) -> bool {
+        self.nav.help.is_open()
+    }
+
+    pub const fn set_help_open(&mut self, open: bool) {
+        self.nav.help.set_open(open);
+    }
+
+    #[must_use]
+    pub const fn import_running(&self) -> bool {
+        self.decks_ui.import_running()
+    }
+
+    pub const fn set_import_running(&mut self, running: bool) {
+        self.decks_ui.set_import_running(running);
+    }
+
+    #[must_use]
     pub const fn theme(&self) -> theme::Theme {
-        theme::resolve_theme(
-            self.system_dark.get(),
-            self.options.theme,
-            self.options.amoled,
-        )
+        theme::resolve_theme(self.system_dark.get(), self.options.theme)
+            .amoled(self.options.amoled)
     }
 
     pub fn request_frame(&self) {
@@ -354,7 +421,7 @@ impl State {
         // Dismissing down to one toast collapses the stack in the kit and
         // resumes the timer. If the pointer is still inside, re-enter so it stays paused.
         if dismissed
-            && self.toast_pointer_inside
+            && self.toast_pointer_inside()
             && !self.toasts.entries().is_empty()
         {
             let now = tx.clock();

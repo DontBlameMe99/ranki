@@ -1,5 +1,4 @@
 use ranki_model::Id;
-use ranki_model::MathSyntax;
 use ranki_model::NewNote;
 use ranki_model::Store;
 use ranki_model::image_occlusion::ShapeKind;
@@ -7,7 +6,6 @@ use ranki_model::occlusion::NormalizedRect;
 use ranki_model::occlusion::OcclusionMask;
 use ranki_model::occlusion::occlusion_field;
 use ranki_model::parse_image_occlusion_field;
-use ranki_storage::Collection;
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
@@ -19,10 +17,9 @@ use std::path::PathBuf;
 use crate::CliError;
 use crate::CliResult;
 use crate::cli::DeckRef;
-use crate::commands::notes::convert_math_fields;
+use crate::commands::StoreContext;
 use crate::output::write_line;
 use crate::store::find_model_by_id;
-use crate::store::resolve_deck_ref;
 use crate::store::resolve_model_name;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -112,7 +109,9 @@ fn occlusion_text(
     Ok(occlusion)
 }
 
-fn image_occlusion_model(collection: &mut Collection) -> CliResult<Id> {
+fn image_occlusion_model(
+    collection: &mut ranki_storage::Collection,
+) -> CliResult<Id> {
     let model_id = resolve_model_name(collection, "Image Occlusion", true)?;
     let models = collection.models()?;
     let model = find_model_by_id(&models, model_id).ok_or_else(|| {
@@ -172,68 +171,97 @@ fn reserve_media_name(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the image occlusion command maps one flag per note field"
-)]
-pub fn add_image_occlusion(
-    collection: &mut Collection,
-    media_dir: &Path,
-    deck: &DeckRef,
-    image: &Path,
-    occlusions: &[String],
-    rects: &[MaskRect],
-    ellipses: &[MaskRect],
-    header: Option<&str>,
-    back_extra: Option<&str>,
-    comments: Option<&str>,
-    tags: &[String],
-    math_syntax: MathSyntax,
-    json: bool,
-) -> CliResult<()> {
-    let occlusion = occlusion_text(occlusions, &shapes(rects, ellipses))?;
-    let deck_id = resolve_deck_ref(collection, deck)?;
-    let model_id = image_occlusion_model(collection)?;
-    let media_name = safe_media_name(image)?;
-    fs::create_dir_all(media_dir)?;
-    let reserved = reserve_media_name(media_dir, media_name)?;
-    let staged = match stage_image_temp(media_dir, image) {
-        Ok(staged) => staged,
-        Err(error) => {
-            let _ = fs::remove_file(&reserved);
-            return Err(error);
-        }
-    };
-    let result = (|| {
-        let fields = vec![
-            occlusion,
-            format!("<img src=\"{media_name}\">"),
-            header.unwrap_or_default().to_owned(),
-            back_extra.unwrap_or_default().to_owned(),
-            comments.unwrap_or_default().to_owned(),
-        ];
-        let stored_fields =
-            convert_math_fields(math_syntax, &fields, &[], json)?;
-        let note = NewNote {
-            model_id,
-            deck_id,
-            fields: stored_fields,
-            tags: tags.to_vec(),
+#[derive(Debug, clap::Args)]
+pub struct AddImageOcclusionArgs {
+    #[arg(long = "deck", value_name = "ID_OR_NAME")]
+    pub deck: DeckRef,
+    /// Image file to read.
+    #[arg(long, value_name = "PATH")]
+    pub image: PathBuf,
+    #[arg(
+        long = "occlusion",
+        value_name = "MARKER",
+        required_unless_present_any = ["rects", "ellipses"],
+        conflicts_with_all = ["rects", "ellipses"]
+    )]
+    pub occlusions: Vec<String>,
+    #[arg(
+        long = "rect",
+        value_name = "LEFT,TOP,WIDTH,HEIGHT",
+        value_parser = parse_rect
+    )]
+    pub rects: Vec<MaskRect>,
+    #[arg(
+        long = "ellipse",
+        value_name = "LEFT,TOP,WIDTH,HEIGHT",
+        value_parser = parse_rect
+    )]
+    pub ellipses: Vec<MaskRect>,
+    #[arg(long, value_name = "TEXT")]
+    pub header: Option<String>,
+    #[arg(long = "back-extra", value_name = "TEXT")]
+    pub back_extra: Option<String>,
+    #[arg(long, value_name = "TEXT")]
+    pub comments: Option<String>,
+    /// Tag to add; repeat once per tag.
+    #[arg(long = "tag", value_name = "TAG")]
+    pub tags: Vec<String>,
+}
+
+impl AddImageOcclusionArgs {
+    fn store_image(
+        self,
+        ctx: &mut StoreContext<'_>,
+        occlusion: String,
+    ) -> CliResult<Vec<Id>> {
+        let deck_id = ctx.resolve_deck(&self.deck)?;
+        let model_id = image_occlusion_model(ctx.collection)?;
+        let media_name = safe_media_name(&self.image)?;
+        fs::create_dir_all(ctx.media_dir)?;
+        let reserved = reserve_media_name(ctx.media_dir, media_name)?;
+        let staged = match stage_image_temp(ctx.media_dir, &self.image) {
+            Ok(staged) => staged,
+            Err(error) => {
+                let _ = fs::remove_file(&reserved);
+                return Err(error);
+            }
         };
-        fs::copy(staged.path(), &reserved)?;
-        let ids = collection.add_note(&note)?;
-        Ok(ids)
-    })();
-    drop(staged);
-    let ids = match result {
-        Ok(ids) => ids,
-        Err(error) => {
-            let _ = fs::remove_file(&reserved);
-            return Err(error);
+        let result = (|| {
+            let fields = vec![
+                occlusion,
+                format!("<img src=\"{media_name}\">"),
+                self.header.unwrap_or_default(),
+                self.back_extra.unwrap_or_default(),
+                self.comments.unwrap_or_default(),
+            ];
+            let stored_fields = ctx.convert_math_fields(&fields, &[])?;
+            let note = NewNote {
+                model_id,
+                deck_id,
+                fields: stored_fields,
+                tags: self.tags,
+            };
+            fs::copy(staged.path(), &reserved)?;
+            Ok(ctx.collection.add_note(&note)?)
+        })();
+        drop(staged);
+        match result {
+            Ok(ids) => Ok(ids),
+            Err(error) => {
+                let _ = fs::remove_file(&reserved);
+                Err(error)
+            }
         }
-    };
-    for id in ids {
-        write_line(format_args!("{id}"))?;
     }
-    Ok(())
+
+    pub fn run(self, ctx: &mut StoreContext<'_>) -> CliResult<()> {
+        let occlusion = occlusion_text(
+            &self.occlusions,
+            &shapes(&self.rects, &self.ellipses),
+        )?;
+        for id in self.store_image(ctx, occlusion)? {
+            write_line(format_args!("{id}"))?;
+        }
+        Ok(())
+    }
 }

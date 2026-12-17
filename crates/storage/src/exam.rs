@@ -1,12 +1,8 @@
-#![expect(
-    clippy::redundant_pub_crate,
-    reason = "the plan helpers are crate visible for the facade and store"
-)]
-
 use std::collections::HashMap;
 
+use ranki_core::plan::ExamWindow;
+use ranki_core::plan::ProjectionPolicy;
 use ranki_core::plan::limit as plan_limit;
-use ranki_core::plan::project;
 use ranki_model::DeckPreset;
 use ranki_model::DeckStats;
 use ranki_model::EXAM_PLANS_KEY;
@@ -23,10 +19,10 @@ use serde_json::Value as Json;
 
 use crate::Collection;
 use crate::anki;
+use crate::col::ConfigEntry;
 use crate::col::conf_has_duplicate_key;
 use crate::col::conf_text;
 use crate::col::parse_conf;
-use crate::col::set_config_value;
 use crate::col::update_col;
 use crate::conn::backend;
 use crate::conn::invalid;
@@ -34,16 +30,14 @@ use crate::decks::deck_list_from;
 use crate::records;
 use crate::scheduling::clamped_retention;
 
-pub(crate) fn read_exam_plans(
-    conn: &Connection,
-) -> Result<Vec<ExamPlan>, StoreError> {
+pub fn read_exam_plans(conn: &Connection) -> Result<Vec<ExamPlan>, StoreError> {
     let Some(stored) = config_value(conn, EXAM_PLANS_KEY)? else {
         return Ok(Vec::new());
     };
     serde_json::from_value(stored).map_err(|error| invalid(error.to_string()))
 }
 
-pub(crate) fn write_exam_plan(
+pub fn write_exam_plan(
     collection: &mut Collection,
     plan: &ExamPlan,
 ) -> Result<(), StoreError> {
@@ -69,7 +63,7 @@ pub(crate) fn write_exam_plan(
     transaction.commit().map_err(backend)
 }
 
-pub(crate) fn delete_exam_plan(
+pub fn delete_exam_plan(
     collection: &mut Collection,
     deck: Id,
 ) -> Result<bool, StoreError> {
@@ -89,10 +83,7 @@ pub(crate) fn delete_exam_plan(
     Ok(true)
 }
 
-pub(crate) fn drop_plans(
-    conn: &Connection,
-    ids: &[Id],
-) -> Result<(), StoreError> {
+pub fn drop_plans(conn: &Connection, ids: &[Id]) -> Result<(), StoreError> {
     let mut plans = read_exam_plans(conn)?;
     let before = plans.len();
     plans.retain(|plan| !ids.contains(&plan.deck));
@@ -102,7 +93,7 @@ pub(crate) fn drop_plans(
     write_plans(conn, &plans)
 }
 
-pub(crate) fn exam_status(
+pub fn exam_status(
     collection: &Collection,
     now_secs: i64,
 ) -> Result<Vec<ExamStatus>, StoreError> {
@@ -121,7 +112,7 @@ pub(crate) fn exam_status(
     Ok(statuses)
 }
 
-pub(crate) fn exam_preview(
+pub fn exam_preview(
     collection: &Collection,
     plan: &ExamPlan,
     now_secs: i64,
@@ -135,83 +126,109 @@ pub(crate) fn exam_preview(
         .ok_or_else(|| StoreError::NotFound(format!("deck {}", plan.deck)))?;
     let preset = collection.preset(deck.preset_id)?.unwrap_or_default();
     let counts = collection.uncapped_deck_stats(now_secs)?;
-    let state = exam_state(
-        deck,
-        preset.new_per_day,
+    let state = ExamDeckSeed {
+        preset_limit: preset.new_per_day,
         collection_day,
-        counts.get(&plan.deck).copied().unwrap_or_default(),
+        counts: counts.get(&plan.deck).copied().unwrap_or_default(),
+    }
+    .state(deck);
+    let policy = ProjectionPolicy::new(
+        &preset,
+        clamped_retention(deck.desired_retention(&preset)),
     );
+    let window = ExamWindow::new(today, plan, state);
     Ok(ExamStatus {
         plan: *plan,
         phase: plan.phase(today),
-        projection: project(
-            today,
-            plan,
-            state,
-            &preset,
-            clamped_retention(deck.desired_retention(&preset)),
-        ),
+        projection: policy.project(&window),
     })
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a gather pass needs its decks, plans, counts and day"
-)]
-pub(crate) fn apply_plan_limits(
-    decks: &mut [EffectiveDeck],
-    presets: &[DeckPreset],
-    plans: &[ExamPlan],
-    stats: &HashMap<Id, DeckStats>,
-    today: i64,
-    collection_day: i64,
-) {
-    let mut by_deck = HashMap::with_capacity(plans.len());
-    for plan in plans {
-        let _ = by_deck.entry(plan.deck).or_insert(*plan);
-    }
-    if by_deck.is_empty() {
-        return;
-    }
-    let names: HashMap<Id, String> = decks
-        .iter()
-        .map(|deck| (deck.id, deck.name.clone()))
-        .collect();
-    for deck in decks {
-        let Some(plan) = governing_plan(deck, &by_deck, &names) else {
-            continue;
-        };
-        let counts = stats.get(&deck.id).copied().unwrap_or_default();
-        let preset_limit = presets
-            .iter()
-            .find(|preset| preset.id == deck.preset_id)
-            .map_or_else(
-                || DeckPreset::default().new_per_day,
-                |preset| preset.new_per_day,
-            );
-        let deck_state = exam_state(deck, preset_limit, collection_day, counts);
-        if let Some(applied) = plan_limit(today, &plan, deck_state) {
-            deck.overrides.new_limit = Some(applied);
+pub struct ExamLimits<'a> {
+    pub presets: &'a [DeckPreset],
+    pub plans: &'a [ExamPlan],
+    pub stats: &'a HashMap<Id, DeckStats>,
+    pub today: i64,
+    pub collection_day: i64,
+}
+
+impl ExamLimits<'_> {
+    pub fn apply(&self, decks: &mut [EffectiveDeck]) {
+        let index = PlanIndex::new(self.plans, decks);
+        if index.by_deck.is_empty() {
+            return;
+        }
+        for deck in decks {
+            apply_plan_to_deck(self, &index, deck);
         }
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the state takes the deck, its preset limit, the day and its counts"
-)]
-fn exam_state(
-    deck: &EffectiveDeck,
+struct PlanIndex {
+    by_deck: HashMap<Id, ExamPlan>,
+    names: HashMap<Id, String>,
+}
+
+impl PlanIndex {
+    fn new(plans: &[ExamPlan], decks: &[EffectiveDeck]) -> Self {
+        let mut by_deck = HashMap::with_capacity(plans.len());
+        for plan in plans {
+            let _ = by_deck.entry(plan.deck).or_insert(*plan);
+        }
+        let names = decks
+            .iter()
+            .map(|deck| (deck.id, deck.name.clone()))
+            .collect();
+        Self { by_deck, names }
+    }
+
+    fn governing(&self, deck: &EffectiveDeck) -> Option<ExamPlan> {
+        governing_plan(deck, &self.by_deck, &self.names)
+    }
+}
+
+fn apply_plan_to_deck(
+    limits: &ExamLimits<'_>,
+    index: &PlanIndex,
+    deck: &mut EffectiveDeck,
+) {
+    let Some(plan) = index.governing(deck) else {
+        return;
+    };
+    let counts = limits.stats.get(&deck.id).copied().unwrap_or_default();
+    let preset_limit = limits
+        .presets
+        .iter()
+        .find(|preset| preset.id == deck.preset_id)
+        .map_or_else(
+            || DeckPreset::default().new_per_day,
+            |preset| preset.new_per_day,
+        );
+    let seed = ExamDeckSeed {
+        preset_limit,
+        collection_day: limits.collection_day,
+        counts,
+    };
+    if let Some(applied) = plan_limit(limits.today, &plan, seed.state(deck)) {
+        deck.overrides.new_limit = Some(applied);
+    }
+}
+
+struct ExamDeckSeed {
     preset_limit: u32,
     collection_day: i64,
     counts: DeckStats,
-) -> ExamDeckState {
-    ExamDeckState {
-        unseen: u32::try_from(counts.new_cards).unwrap_or(u32::MAX),
-        due: u32::try_from(counts.review_cards).unwrap_or(u32::MAX),
-        manual_new_limit: deck.overrides.new_limit,
-        preset_new_limit: preset_limit,
-        introduced_today: introduced_today(deck, collection_day),
+}
+
+impl ExamDeckSeed {
+    fn state(self, deck: &EffectiveDeck) -> ExamDeckState {
+        ExamDeckState {
+            unseen: u32::try_from(self.counts.new_cards).unwrap_or(u32::MAX),
+            due: u32::try_from(self.counts.review_cards).unwrap_or(u32::MAX),
+            manual_new_limit: deck.overrides.new_limit,
+            preset_new_limit: self.preset_limit,
+            introduced_today: introduced_today(deck, self.collection_day),
+        }
     }
 }
 
@@ -251,7 +268,7 @@ fn write_plans(
     plans: &[ExamPlan],
 ) -> Result<(), StoreError> {
     let value = serde_json::to_value(plans).map_err(backend)?;
-    set_config_value(conn, EXAM_PLANS_KEY, &value, true, true)
+    ConfigEntry::synced(EXAM_PLANS_KEY, &value).write(conn)
 }
 
 fn config_value(

@@ -1,5 +1,13 @@
+use ranki_format::CollectionFiles;
+use ranki_format::CsvExportOptions;
 use ranki_format::ExportOptions;
+use ranki_format::ImportOptions;
+use ranki_format::PackageKind;
+use ranki_format::UpdateCondition;
+use ranki_format::detect_package_kind;
 use ranki_format::restore_colpkg;
+use ranki_format::shared::PackageState;
+use ranki_format::shared::package_state;
 use serde_json::Value;
 use serde_json::json;
 use std::env;
@@ -16,7 +24,7 @@ use std::path::PathBuf;
 
 use crate::CliError;
 use crate::CliResult;
-use crate::output::emit_status;
+use crate::output::OutputFormat;
 use crate::output::write_line;
 use crate::store::open_or_create;
 
@@ -69,43 +77,169 @@ fn copy_package(package: &Path, path: &Path) -> CliResult<()> {
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "CLI import takes collection, media, package, and options"
-)]
-pub fn import_package(
-    path: &Path,
-    media_dir: &Path,
-    package: &Path,
-    options: ranki_format::ImportOptions,
-    json: bool,
-) -> CliResult<()> {
-    let report = ranki_format::import_apkg_with_options(
-        package, path, media_dir, options,
-    )?;
-    emit_status(
-        json,
-        &json!({
-            "action": "import",
-            "notes": report.notes,
-            "new": report.note_outcomes.new,
-            "updated": report.note_outcomes.updated,
-            "duplicate": report.note_outcomes.duplicate,
-            "conflicting": report.note_outcomes.conflicting,
-            "cards": report.cards,
-            "media": report.media,
-        }),
-        &format!(
-            "imported notes={} (new={} updated={} duplicate={} conflicting={}) cards={} media={}",
-            report.notes,
-            report.note_outcomes.new,
-            report.note_outcomes.updated,
-            report.note_outcomes.duplicate,
-            report.note_outcomes.conflicting,
-            report.cards,
-            report.media
-        ),
-    )
+pub enum ImportPlan {
+    Merge {
+        snapshot: ImportSnapshot,
+        source: PathBuf,
+        state: Option<PackageState>,
+    },
+    Restore {
+        snapshot: ImportSnapshot,
+    },
+}
+
+impl ImportPlan {
+    pub fn stage(
+        package: &Path,
+        collection: &Path,
+        allow_restore: bool,
+    ) -> CliResult<Self> {
+        let state = package_state(package);
+        let snapshot = ImportSnapshot::stage(package)?;
+        let detected = detect_package_kind(snapshot.path())?;
+        let kind = match detected {
+            PackageKind::Colpkg if !allow_restore => {
+                return Err(CliError::Message(format!(
+                    "import: replacing {} requires --yes; a backup of the previous collection is created automatically",
+                    collection.display()
+                )));
+            }
+            PackageKind::Unknown
+                if has_colpkg_extension(package) && allow_restore =>
+            {
+                PackageKind::Colpkg
+            }
+            PackageKind::Unknown if has_colpkg_extension(package) => {
+                return Err(CliError::Message(format!(
+                    "import: cannot determine the kind of {}; use --yes to restore it as a colpkg backup",
+                    package.display()
+                )));
+            }
+            PackageKind::Apkg | PackageKind::Colpkg | PackageKind::Unknown => {
+                detected
+            }
+        };
+        if kind == PackageKind::Colpkg {
+            Ok(Self::Restore { snapshot })
+        } else {
+            Ok(Self::Merge {
+                snapshot,
+                source: package.to_path_buf(),
+                state,
+            })
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::Merge { snapshot, .. } | Self::Restore { snapshot } => {
+                snapshot.path()
+            }
+        }
+    }
+
+    pub const fn is_restore(&self) -> bool {
+        matches!(self, Self::Restore { .. })
+    }
+}
+
+#[derive(Debug, clap::Args)]
+pub struct ImportArgs {
+    /// Anki `.apkg` or `.colpkg` package to read.
+    pub package: PathBuf,
+    /// Confirm a colpkg restore; the previous collection is backed up automatically.
+    #[arg(long)]
+    pub yes: bool,
+    /// Update matching notes: if-newer, always, or never.
+    #[arg(
+        long,
+        value_name = "WHEN",
+        default_value = "if-newer",
+        value_parser = parse_update_condition
+    )]
+    update_notes: UpdateCondition,
+    /// Update matching note types: if-newer, always, or never.
+    #[arg(
+        long,
+        value_name = "WHEN",
+        default_value = "if-newer",
+        value_parser = parse_update_condition
+    )]
+    update_notetypes: UpdateCondition,
+    /// Merge fields and templates of incompatible same-id note types.
+    #[arg(long)]
+    pub merge_notetypes: bool,
+    /// Skip imported card scheduling and review history.
+    #[arg(long)]
+    pub no_scheduling: bool,
+    /// Keep the target's deck presets instead of importing new ones.
+    #[arg(long)]
+    pub no_deck_configs: bool,
+    /// Do not copy the package's media files.
+    #[arg(long)]
+    pub no_media: bool,
+}
+
+impl ImportArgs {
+    pub const fn options(&self) -> ImportOptions {
+        ImportOptions {
+            update_notes: self.update_notes,
+            update_notetypes: self.update_notetypes,
+            merge_notetypes: self.merge_notetypes,
+            with_scheduling: !self.no_scheduling,
+            with_deck_configs: !self.no_deck_configs,
+            with_media: !self.no_media,
+        }
+    }
+
+    pub const fn allows_restore(&self) -> bool {
+        self.yes
+    }
+
+    pub const fn skips_media(&self) -> bool {
+        self.no_media
+    }
+}
+
+fn parse_update_condition(value: &str) -> Result<UpdateCondition, String> {
+    value.parse()
+}
+
+pub struct ImportJob<'a> {
+    pub collection: &'a Path,
+    pub media_dir: &'a Path,
+    pub package: &'a Path,
+    pub options: ImportOptions,
+    pub output: OutputFormat,
+}
+
+impl ImportJob<'_> {
+    pub fn run(self) -> CliResult<()> {
+        let target = CollectionFiles::new(self.collection, self.media_dir);
+        let report = self.options.import_apkg(self.package, &target)?;
+        self.output.emit_status(
+            &json!({
+                "action": "import",
+                "notes": report.notes,
+                "new": report.note_outcomes.new,
+                "updated": report.note_outcomes.updated,
+                "duplicate": report.note_outcomes.duplicate,
+                "conflicting": report.note_outcomes.conflicting,
+                "cards": report.cards,
+                "media": report.media,
+            }),
+            &format!(
+                "imported notes={} (new={} updated={} duplicate={} conflicting={}) cards={} media={}",
+                report.notes,
+                report.note_outcomes.new,
+                report.note_outcomes.updated,
+                report.note_outcomes.duplicate,
+                report.note_outcomes.conflicting,
+                report.cards,
+                report.media
+            ),
+        )
+    }
 }
 
 pub fn has_colpkg_extension(path: &Path) -> bool {
@@ -114,78 +248,67 @@ pub fn has_colpkg_extension(path: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("colpkg"))
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "collection, media, sync state, package, and output mode are separate inputs"
-)]
-pub fn restore_package(
-    path: &Path,
-    media_dir: &Path,
-    sync_state: &Path,
-    package: &Path,
-    json: bool,
-) -> CliResult<()> {
-    restore_package_to(
-        &mut io::stdout().lock(),
-        path,
-        media_dir,
-        sync_state,
-        package,
-        json,
-    )
+pub struct RestoreJob<'a> {
+    pub collection: &'a Path,
+    pub media_dir: &'a Path,
+    pub sync_state: &'a Path,
+    pub package: &'a Path,
+    pub output: OutputFormat,
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "collection, media, sync state, package, report writer, and output mode are separate inputs"
-)]
-fn restore_package_to(
-    output: &mut dyn Write,
-    path: &Path,
-    media_dir: &Path,
-    sync_state: &Path,
-    package: &Path,
-    json: bool,
-) -> CliResult<()> {
-    let mut staged_sync = stage_sync_state_invalidation(sync_state)?;
-    // Durable before the collection is replaced: an interruption then blocks sync of the restored copy instead of uploading it over the server copy.
-    if let Some(sync_state_file) = &mut staged_sync
-        && let Err(error) = commit_sync_state_invalidation(sync_state_file)
-    {
-        return Err(error);
+impl RestoreJob<'_> {
+    pub fn run(self) -> CliResult<()> {
+        let mut stdout = io::stdout().lock();
+        self.run_to(&mut stdout)
     }
-    let report = match restore_colpkg(package, path, media_dir) {
-        Ok(report) => report,
-        Err(error) => {
-            if let Some(sync_state_file) = &staged_sync {
-                rollback_sync_state_invalidation(sync_state_file);
-            }
-            return Err(error.into());
+
+    fn run_to(self, writer: &mut dyn Write) -> CliResult<()> {
+        let mut staged_sync = stage_sync_state_invalidation(self.sync_state)?;
+        // Durable before the collection is replaced: an interruption then blocks sync of the restored copy instead of uploading it over the server copy.
+        if let Some(sync_state_file) = &mut staged_sync
+            && let Err(error) = commit_sync_state_invalidation(sync_state_file)
+        {
+            return Err(error);
         }
-    };
-    let backup = report.backup.clone();
-    let line = if json {
-        restore_json_status(report.media, backup.as_deref()).to_string()
-    } else if let Some(backup_path) = &backup {
-        format!(
-            "restored media={} backup={}",
-            report.media,
-            backup_path.display()
-        )
-    } else {
-        format!("restored media={}", report.media)
-    };
-    let written = writeln!(output, "{line}");
-    if let Err(error) = written {
-        return Err(CliError::Message(format!(
-            "restore committed; report could not be written: {error}; do not retry the restore{}",
-            backup.map_or_else(String::new, |path| format!(
-                ", the backup is at {}",
-                path.display()
-            ))
-        )));
+        let report =
+            match restore_colpkg(self.package, self.collection, self.media_dir)
+            {
+                Ok(report) => report,
+                Err(error) => {
+                    rollback_staged_sync(staged_sync.as_ref());
+                    return Err(error.into());
+                }
+            };
+        let backup = report.backup.clone();
+        let line = if matches!(self.output, OutputFormat::Json) {
+            restore_json_status(report.media, backup.as_deref()).to_string()
+        } else if let Some(backup_path) = &backup {
+            format!(
+                "restored media={} backup={}",
+                report.media,
+                backup_path.display()
+            )
+        } else {
+            format!("restored media={}", report.media)
+        };
+        let written = writeln!(writer, "{line}");
+        if let Err(error) = written {
+            return Err(CliError::Message(format!(
+                "restore committed; report could not be written: {error}; do not retry the restore{}",
+                backup.map_or_else(String::new, |path| format!(
+                    ", the backup is at {}",
+                    path.display()
+                ))
+            )));
+        }
+        Ok(())
     }
-    Ok(())
+}
+
+fn rollback_staged_sync(staged: Option<&StagedSyncState>) {
+    if let Some(sync_state_file) = staged {
+        rollback_sync_state_invalidation(sync_state_file);
+    }
 }
 
 fn restore_json_status(media: usize, backup: Option<&Path>) -> Value {
@@ -374,43 +497,117 @@ fn rollback_sync_state_invalidation(staged: &StagedSyncState) {
     }
 }
 
-type Exporter = fn(
-    &Path,
-    &Path,
-    &Path,
-    ExportOptions,
-) -> Result<(), ranki_format::FormatError>;
+#[derive(Debug, clap::Args)]
+pub struct PackageExportArgs {
+    /// Destination Anki package path.
+    pub package: PathBuf,
+    /// Write a legacy package instead of the latest format.
+    #[arg(long)]
+    pub legacy: bool,
+    /// Do not include scheduling information.
+    #[arg(long)]
+    pub no_scheduling: bool,
+    /// Do not include deck configurations.
+    #[arg(long)]
+    pub no_deck_configs: bool,
+    /// Do not include media files.
+    #[arg(long)]
+    pub no_media: bool,
+    /// Overwrite an existing package.
+    #[arg(long)]
+    pub force: bool,
+}
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the export helper takes collection, media, package, options, and exporter"
-)]
-pub fn export_with_checkpoint(
-    path: &Path,
-    media_dir: &Path,
-    package: &Path,
-    options: ExportOptions,
-    exporter: Exporter,
-) -> CliResult<()> {
-    if resolved_path(package) == resolved_path(path) {
-        return Err(CliError::Message(format!(
-            "export destination is the active collection: {}",
-            package.display()
-        )));
-    }
-    if fs::symlink_metadata(package).is_ok() && !options.overwrite {
-        return Err(existing_export_error(package));
-    }
-    let collection = open_or_create(path)?;
-    collection.checkpoint()?;
-    collection.close()?;
-    if let Err(error) = exporter(path, media_dir, package, options) {
-        if !options.overwrite && fs::symlink_metadata(package).is_ok() {
-            return Err(existing_export_error(package));
+impl PackageExportArgs {
+    pub const fn options(&self) -> ExportOptions {
+        ExportOptions {
+            with_scheduling: !self.no_scheduling,
+            with_deck_configs: !self.no_deck_configs,
+            with_media: !self.no_media,
+            legacy: self.legacy,
+            overwrite: self.force,
         }
-        return Err(CliError::Message(error.to_string()));
     }
-    write_line(format_args!("exported\t{}", package.display()))
+}
+
+#[derive(Debug, clap::Args)]
+pub struct CsvExportArgs {
+    /// Destination `.csv`, `.tsv`, or `.txt` path.
+    pub package: PathBuf,
+    /// Overwrite an existing file.
+    #[arg(long)]
+    pub force: bool,
+}
+
+impl CsvExportArgs {
+    pub fn options(&self) -> ExportOptions {
+        ExportOptions {
+            overwrite: self.force,
+            ..ExportOptions::default()
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportKind {
+    Apkg,
+    Colpkg,
+    Csv,
+}
+
+pub struct ExportJob<'a> {
+    pub collection: &'a Path,
+    pub media_dir: &'a Path,
+    pub package: &'a Path,
+    pub kind: ExportKind,
+    pub options: ExportOptions,
+}
+
+impl ExportJob<'_> {
+    pub fn run(self) -> CliResult<()> {
+        if resolved_path(self.package) == resolved_path(self.collection) {
+            return Err(CliError::Message(format!(
+                "export destination is the active collection: {}",
+                self.package.display()
+            )));
+        }
+        let create_new = !self.options.overwrite;
+        if create_new && fs::symlink_metadata(self.package).is_ok() {
+            return Err(existing_export_error(self.package));
+        }
+        let collection = open_or_create(self.collection)?;
+        collection.checkpoint()?;
+        collection.close()?;
+        if let Err(error) = self.export() {
+            return Err(self.export_failure(&error));
+        }
+        write_line(format_args!("exported\t{}", self.package.display()))
+    }
+
+    fn export_failure(&self, error: &ranki_format::FormatError) -> CliError {
+        if !self.options.overwrite && fs::symlink_metadata(self.package).is_ok()
+        {
+            existing_export_error(self.package)
+        } else {
+            CliError::Message(error.to_string())
+        }
+    }
+
+    fn export(&self) -> Result<(), ranki_format::FormatError> {
+        let source = CollectionFiles::new(self.collection, self.media_dir);
+        match self.kind {
+            ExportKind::Apkg => self.options.export_apkg(&source, self.package),
+            ExportKind::Colpkg => {
+                self.options.export_colpkg(&source, self.package)
+            }
+            ExportKind::Csv => {
+                let options = CsvExportOptions::new(
+                    csv_delimiter(self.package),
+                    self.options.overwrite,
+                );
+                options.export(self.collection, self.package)
+            }
+        }
+    }
 }
 
 fn existing_export_error(package: &Path) -> CliError {
@@ -453,24 +650,6 @@ fn resolved_path(path: &Path) -> PathBuf {
     resolved
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the exporter signature is fixed by the shared export helper"
-)]
-fn export_csv_file(
-    collection: &Path,
-    _media_dir: &Path,
-    destination: &Path,
-    options: ExportOptions,
-) -> Result<(), ranki_format::FormatError> {
-    ranki_format::export_csv(
-        collection,
-        destination,
-        csv_delimiter(destination),
-        options.overwrite,
-    )
-}
-
 fn csv_delimiter(package: &Path) -> char {
     let extension = package
         .extension()
@@ -480,28 +659,6 @@ fn csv_delimiter(package: &Path) -> char {
         "tsv" | "txt" => '\t',
         _ => ',',
     }
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the export helper takes collection, media, and package paths"
-)]
-pub fn export_csv_package(
-    path: &Path,
-    media_dir: &Path,
-    package: &Path,
-    force: bool,
-) -> CliResult<()> {
-    export_with_checkpoint(
-        path,
-        media_dir,
-        package,
-        ExportOptions {
-            overwrite: force,
-            ..ExportOptions::default()
-        },
-        export_csv_file,
-    )
 }
 
 #[cfg(test)]
@@ -558,14 +715,14 @@ mod tests {
         fs::write(&package, b"not a package").unwrap();
         let mut output = Vec::new();
 
-        super::restore_package_to(
-            &mut output,
-            &paths.collection,
-            &paths.media_dir,
-            &paths.sync_state,
-            &package,
-            false,
-        )
+        super::RestoreJob {
+            collection: &paths.collection,
+            media_dir: &paths.media_dir,
+            sync_state: &paths.sync_state,
+            package: &package,
+            output: super::OutputFormat::Text,
+        }
+        .run_to(&mut output)
         .expect_err("a broken package fails the restore");
 
         assert_eq!(
@@ -606,14 +763,14 @@ mod tests {
             )
             .unwrap();
             let mut output = FailingWriter::default();
-            let error = super::restore_package_to(
-                &mut output,
-                &paths.collection,
-                &paths.media_dir,
-                &paths.sync_state,
-                &package,
-                false,
-            )
+            let error = super::RestoreJob {
+                collection: &paths.collection,
+                media_dir: &paths.media_dir,
+                sync_state: &paths.sync_state,
+                package: &package,
+                output: super::OutputFormat::Text,
+            }
+            .run_to(&mut output)
             .expect_err("a report that cannot be written fails the command");
             assert!(
                 output.write_failed,

@@ -7,6 +7,15 @@ pub enum Side {
     Answer,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextEffects {
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strikethrough: bool,
+    pub cloze: bool,
+    pub code: bool,
+}
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextRun {
     pub text: String,
@@ -14,14 +23,20 @@ pub struct TextRun {
     pub background: Option<Color>,
     pub source: String,
     pub kind: MathKind,
-    pub math: bool,
-    pub code: bool,
-    pub bold: bool,
-    pub italic: bool,
-    pub underline: bool,
-    pub strikethrough: bool,
-    pub cloze_active: bool,
+    pub effects: TextEffects,
     pub link: Option<String>,
+}
+
+impl TextRun {
+    #[must_use]
+    pub const fn is_math(&self) -> bool {
+        !matches!(self.kind, MathKind::Text)
+    }
+
+    #[must_use]
+    pub const fn is_code(&self) -> bool {
+        self.effects.code
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -55,14 +70,16 @@ pub struct TextSpan {
     pub foreground: Option<Color>,
     pub background: Option<Color>,
     pub source: String,
-    pub math: bool,
     pub math_kind: MathKind,
-    pub bold: bool,
-    pub italic: bool,
-    pub underline: bool,
-    pub strikethrough: bool,
-    pub cloze_active: bool,
+    pub effects: TextEffects,
     pub link: Option<String>,
+}
+
+impl TextSpan {
+    #[must_use]
+    pub const fn is_math(&self) -> bool {
+        !matches!(self.math_kind, MathKind::Text)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

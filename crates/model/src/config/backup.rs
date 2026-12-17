@@ -2,17 +2,12 @@ use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;
 
-use super::checked;
 use super::checked_field;
 
 pub const MAX_BACKUP_KEEP: u32 = 99;
 pub const DEFAULT_BACKUP_KEEP: u32 = 10;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "backup has independent launch and media flags"
-)]
 #[serde(default, deny_unknown_fields)]
 pub struct BackupConfig {
     #[serde(deserialize_with = "enabled_field")]

@@ -135,10 +135,23 @@ fn separator_at(bytes: &[u8], position: usize) -> Option<usize> {
     }
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    reason = "brace scanning is clearer in one pass"
-)]
+enum BracePair {
+    Open,
+    Close,
+    Other,
+}
+
+fn brace_pair(bytes: &[u8], index: usize) -> BracePair {
+    match (
+        bytes.get(index).copied(),
+        bytes.get(index.saturating_add(1)).copied(),
+    ) {
+        (Some(b'{'), Some(b'{')) => BracePair::Open,
+        (Some(b'}'), Some(b'}')) => BracePair::Close,
+        _ => BracePair::Other,
+    }
+}
+
 fn closing_braces(bytes: &[u8], position: usize) -> Option<usize> {
     let mut depth = 0usize;
     let mut index = position;
@@ -147,47 +160,50 @@ fn closing_braces(bytes: &[u8], position: usize) -> Option<usize> {
             index = end;
             continue;
         }
-        let is_open = bytes.get(index) == Some(&b'{')
-            && bytes.get(index.saturating_add(1)) == Some(&b'{');
-        let is_close = bytes.get(index) == Some(&b'}')
-            && bytes.get(index.saturating_add(1)) == Some(&b'}');
-        if is_open {
-            depth = depth.saturating_add(1);
-            index = index.saturating_add(2);
-        } else if is_close {
-            if depth == 0 {
-                return Some(index);
+        match brace_pair(bytes, index) {
+            BracePair::Open => {
+                depth = depth.saturating_add(1);
+                index = index.saturating_add(2);
             }
-            depth = depth.saturating_sub(1);
-            index = index.saturating_add(2);
-        } else {
-            index = index.saturating_add(1);
+            BracePair::Close if depth == 0 => return Some(index),
+            BracePair::Close => {
+                depth = depth.saturating_sub(1);
+                index = index.saturating_add(2);
+            }
+            BracePair::Other => index = index.saturating_add(1),
         }
     }
     None
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    reason = "delimiter scanning is clearer in one pass"
-)]
 fn mathjax_end(bytes: &[u8], index: usize) -> Option<usize> {
     for (opener, closer) in
         [(&b"\\["[..], &b"\\]"[..]), (&b"\\("[..], &b"\\)"[..])]
     {
-        if bytes.get(index..index.saturating_add(opener.len())) == Some(opener)
+        if bytes.get(index..index.saturating_add(opener.len())) != Some(opener)
         {
-            let mut cursor = index.saturating_add(opener.len());
-            while cursor.saturating_add(closer.len()) <= bytes.len() {
-                if bytes.get(cursor..cursor.saturating_add(closer.len()))
-                    == Some(closer)
-                {
-                    return Some(cursor.saturating_add(closer.len()));
-                }
-                cursor = cursor.saturating_add(1);
-            }
-            return Some(bytes.len());
+            continue;
         }
+        let cursor = index.saturating_add(opener.len());
+        return Some(
+            delimiter_end(bytes, cursor, closer).unwrap_or(bytes.len()),
+        );
+    }
+    None
+}
+
+fn delimiter_end(
+    bytes: &[u8],
+    mut position: usize,
+    closer: &[u8],
+) -> Option<usize> {
+    while position.saturating_add(closer.len()) <= bytes.len() {
+        if bytes.get(position..position.saturating_add(closer.len()))
+            == Some(closer)
+        {
+            return Some(position.saturating_add(closer.len()));
+        }
+        position = position.saturating_add(1);
     }
     None
 }

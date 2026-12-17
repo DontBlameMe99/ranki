@@ -1,9 +1,3 @@
-#![expect(
-    clippy::too_many_arguments,
-    clippy::excessive_nesting,
-    reason = "Anki scheduling carries card, timing, rating and answer state"
-)]
-
 use fsrs::ItemState;
 use fsrs::MemoryState;
 use ranki_model::Card;
@@ -16,15 +10,18 @@ use ranki_model::Rating;
 use ranki_model::RevLog;
 use ranki_model::RevLogKind;
 use ranki_model::ReviewDecision;
-use ranki_model::Timing;
 use ranki_model::next_id;
 
 use crate::shared::FuzzInput;
 use crate::shared::INITIAL_CARD_FACTOR;
+use crate::shared::IntervalBounds;
+use crate::shared::RatingSlot;
+use crate::shared::ReviewAnswer;
 use crate::shared::ReviewContext;
 use crate::shared::ReviewOutcome;
+use crate::shared::ReviewTime;
 use crate::shared::StepConfig;
-use crate::shared::as_u32;
+use crate::shared::StepMode;
 use crate::shared::finish;
 use crate::shared::fuzz_interval;
 use crate::shared::fuzz_seed;
@@ -33,18 +30,21 @@ use crate::shared::is_schedulable;
 use crate::shared::learning_placement;
 use crate::shared::minimum_review_fuzz_interval;
 use crate::shared::review_kind;
+use crate::shared::rounded_u32;
 use crate::shared::step_delay_seconds;
 use crate::shared::step_outcome;
 use crate::shared::step_position;
 use crate::shared::unchanged;
+use ranki_model::num::u32_from_f32_saturating;
 
 use super::RATINGS;
+use super::interval::IntervalPolicy;
 use super::interval::clamp_desired_retention;
-use super::load_balance::balanced_interval;
+use super::load_balance::DayBalancer;
 use super::memory::CardData;
 use super::memory::MemoryWrite;
-use super::memory::next_state_one;
-use super::memory::next_states_upto;
+use super::memory::ReviewHistory;
+use super::memory::ReviewModel;
 use super::memory::write_decay;
 use super::memory::zero_state;
 use super::params::D_MIN;
@@ -73,13 +73,7 @@ fn difficulty_factor(difficulty: f32) -> u32 {
     }
     let shifted = ((difficulty - 1.0) / 9.0 + 0.1) * 1_000.0;
     let scaled = shifted.round().min(4_294_967_295.0);
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "difficulty is clamped to a non-negative u32 range"
-    )]
-    let factor = scaled as u32;
-    factor
+    u32_from_f32_saturating(scaled)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -116,11 +110,102 @@ pub struct FsrsScheduler {
     load_balance: Option<LoadBalance>,
 }
 
+#[derive(Clone, Copy)]
+enum IntervalRounding {
+    Raw,
+    RoundFirst,
+}
+
+#[derive(Clone, Copy)]
+struct IntervalRequest {
+    raw: f32,
+    bounds: IntervalBounds,
+    rounding: IntervalRounding,
+}
+
+struct ReviewStates {
+    states: [ItemState; 4],
+    needed: usize,
+}
+
+impl ReviewStates {
+    fn answered_memory(&self, rating: Rating) -> MemoryState {
+        let slot = RatingSlot::from_rating(rating);
+        self.states.get(slot.index()).map_or(
+            MemoryState {
+                stability: S_MIN,
+                difficulty: D_MIN,
+            },
+            |state| state.memory,
+        )
+    }
+}
+
 struct Prepared {
     data: String,
     card_factor: u32,
     revlog_factor: u32,
     graduation: i32,
+}
+
+struct ButtonIntervalContext<'a, 'card> {
+    scheduler: &'a FsrsScheduler,
+    ctx: &'a ReviewContext<'card>,
+    review: &'a ReviewStates,
+    maximum: u32,
+    previous: u32,
+    learning: bool,
+}
+
+impl ButtonIntervalContext<'_, '_> {
+    fn interval(&self, index: usize, previous_interval: i32) -> i32 {
+        let raw = self
+            .review
+            .states
+            .get(index)
+            .map_or(0.0, |state| state.interval);
+        if index == 0 {
+            let cap = self.maximum.saturating_sub(1).max(1);
+            let rounded = rounded_u32(raw.round()).clamp(1, cap);
+            return i32::try_from(rounded).unwrap_or(i32::MAX);
+        }
+        let earlier = u32::try_from(previous_interval)
+            .unwrap_or(self.maximum)
+            .saturating_add(1)
+            .min(self.maximum);
+        let minimum = self.minimum(index, earlier);
+        let rounding = if self.learning {
+            IntervalRounding::RoundFirst
+        } else {
+            IntervalRounding::Raw
+        };
+        self.scheduler.review_interval(
+            self.ctx,
+            IntervalRequest {
+                raw,
+                bounds: IntervalBounds::new(minimum, self.maximum),
+                rounding,
+            },
+        )
+    }
+
+    fn minimum(&self, index: usize, earlier: u32) -> u32 {
+        if self.learning {
+            return self.scheduler.learning_minimum(self.ctx, self.review);
+        }
+        let raw = self
+            .review
+            .states
+            .get(index)
+            .map_or(0.0, |state| state.interval);
+        let minimum =
+            minimum_review_fuzz_interval(raw, self.previous, self.maximum);
+        if index < 2 {
+            minimum.max(1).min(self.maximum)
+        } else {
+            minimum.max(earlier).min(self.maximum)
+        }
+    }
 }
 
 impl FsrsScheduler {
@@ -152,11 +237,12 @@ impl FsrsScheduler {
 
     fn preview_decision(
         &self,
-        card: &Card,
-        rating: Rating,
-        timing: &Timing,
+        ctx: &ReviewContext<'_>,
         deck: &FilteredDeck,
     ) -> ReviewDecision {
+        let timing = ctx.timing();
+        let card = ctx.card;
+        let rating = ctx.rating;
         let delay = match rating {
             Rating::Again => deck.preview_again_secs,
             Rating::Hard => deck.preview_hard_secs,
@@ -169,20 +255,7 @@ impl FsrsScheduler {
         answered.usn = -1;
         answered.data = write_decay(&card.data, self.params.decay());
         if finished {
-            if card.original_deck_id != 0 {
-                answered.deck_id = card.original_deck_id;
-            }
-            answered.original_deck_id = 0;
-            if card.original_due != 0 {
-                answered.due = card.original_due;
-            }
-            answered.original_due = 0;
-            if card.queue.is_due() {
-                answered.queue = ranki_model::restored_queue(
-                    answered.card_type,
-                    answered.due,
-                );
-            }
+            finish_preview_card(&mut answered, card);
         } else {
             answered.queue = CardQueue::Preview;
             let fuzzed =
@@ -259,6 +332,22 @@ impl FsrsScheduler {
         self
     }
 
+    fn maximum_days(&self) -> u32 {
+        u32::try_from(self.preset.maximum_interval.max(1)).unwrap_or(u32::MAX)
+    }
+
+    fn interval_policy(&self) -> IntervalPolicy {
+        IntervalPolicy::new(
+            self.preset.desired_retention,
+            self.params.decay(),
+            self.preset.maximum_interval,
+        )
+    }
+
+    const fn review_model(&self) -> ReviewModel<'_> {
+        ReviewModel::new(&self.params, self.preset.desired_retention)
+    }
+
     const fn rounds_before_fuzz(ctx: &ReviewContext<'_>) -> bool {
         matches!(
             ctx.card.card_type,
@@ -269,97 +358,58 @@ impl FsrsScheduler {
     fn learning_minimum(
         &self,
         ctx: &ReviewContext<'_>,
-        states: &[ItemState; 4],
-        index: usize,
-        maximum: u32,
+        review: &ReviewStates,
     ) -> u32 {
-        if index < 3 {
+        if RatingSlot::from_rating(ctx.rating) != RatingSlot::EASY {
             return 1;
         }
-        let good = states.get(2).map_or(0.0, |state| state.interval);
-        let fuzzed = self.review_interval(ctx, good, 1, maximum, false);
+        let maximum = self.maximum_days();
+        let good = review
+            .states
+            .get(RatingSlot::GOOD.index())
+            .map_or(0.0, |state| state.interval);
+        let fuzzed = self.review_interval(
+            ctx,
+            IntervalRequest {
+                raw: good,
+                bounds: IntervalBounds::new(1, maximum),
+                rounding: IntervalRounding::Raw,
+            },
+        );
         u32::try_from(fuzzed)
             .unwrap_or(0)
             .saturating_add(1)
             .min(maximum)
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Anki's button minimum needs the card state and both bounds"
-    )]
-    fn interval_minimum(
-        index: usize,
-        raw: f32,
-        previous: u32,
-        maximum: u32,
-        earlier_days: u32,
-    ) -> u32 {
-        let minimum = minimum_review_fuzz_interval(raw, previous, maximum);
-        if index < 2 {
-            minimum.max(1).min(maximum)
-        } else {
-            minimum.max(earlier_days).min(maximum)
-        }
-    }
-
-    fn rating_count(rating: Rating) -> usize {
-        usize::from(rating.code())
-            .saturating_sub(1)
-            .clamp(0, 3)
-            .saturating_add(1)
-    }
-
-    fn answered_memory(states: &[ItemState; 4], rating: Rating) -> MemoryState {
-        let index = Self::rating_count(rating).saturating_sub(1);
-        states.get(index).map_or(
-            MemoryState {
-                stability: S_MIN,
-                difficulty: D_MIN,
-            },
-            |state| state.memory,
-        )
-    }
-
     fn button_intervals(
         &self,
         ctx: &ReviewContext<'_>,
-        states: &[ItemState; 4],
-        needed: usize,
+        review: &ReviewStates,
     ) -> [i32; 4] {
-        let maximum = u32::try_from(self.preset.maximum_interval.max(1))
-            .unwrap_or(u32::MAX);
+        let maximum = self.maximum_days();
         let previous =
             u32::try_from(ctx.card.interval.max(0)).unwrap_or(u32::MAX);
         let learning = Self::rounds_before_fuzz(ctx);
+        let job = ButtonIntervalContext {
+            scheduler: self,
+            ctx,
+            review,
+            maximum,
+            previous,
+            learning,
+        };
         let mut intervals = [0_i32; 4];
         let mut previous_interval = 0_i32;
-        let (start, count) = if learning && needed < 4 {
-            (needed.saturating_sub(1), 1)
+        let (start, count) = if learning && review.needed < 4 {
+            (review.needed.saturating_sub(1), 1)
         } else {
-            (0, needed)
+            (0, review.needed)
         };
         for (index, slot) in
             intervals.iter_mut().enumerate().skip(start).take(count)
         {
-            let raw = states.get(index).map_or(0.0, |state| state.interval);
-            let earlier = u32::try_from(previous_interval)
-                .unwrap_or(maximum)
-                .saturating_add(1)
-                .min(maximum);
-            let minimum = if learning {
-                self.learning_minimum(ctx, states, index, maximum)
-            } else {
-                Self::interval_minimum(index, raw, previous, maximum, earlier)
-            };
-            if index == 0 {
-                let cap = maximum.saturating_sub(1).max(1);
-                let rounded = as_u32(raw.round()).clamp(1, cap);
-                *slot = i32::try_from(rounded).unwrap_or(i32::MAX);
-            } else {
-                *slot =
-                    self.review_interval(ctx, raw, minimum, maximum, learning);
-            }
+            *slot = job.interval(index, previous_interval);
             previous_interval = *slot;
         }
         intervals
@@ -368,28 +418,23 @@ impl FsrsScheduler {
     fn review_interval(
         &self,
         ctx: &ReviewContext<'_>,
-        raw: f32,
-        minimum: u32,
-        maximum: u32,
-        round_first: bool,
+        request: IntervalRequest,
     ) -> i32 {
-        let interval = if round_first {
-            raw.round().max(1.0)
-        } else {
-            raw
+        let interval = match request.rounding {
+            IntervalRounding::Raw => request.raw,
+            IntervalRounding::RoundFirst => request.raw.round().max(1.0),
         };
         let seed = fuzz_seed(ctx.card.id, ctx.card.reps);
         if self.preset.enable_fuzzing
             && let Some(load) = self.load_balance.as_ref()
-            && let Some(days) =
-                balanced_interval(load, seed, interval, minimum, maximum)
+            && let Some(days) = DayBalancer::new(load, seed)
+                .balanced_interval(interval, request.bounds)
         {
             return i32::try_from(days).unwrap_or(i32::MAX);
         }
         fuzz_interval(FuzzInput {
             interval,
-            minimum,
-            maximum,
+            bounds: request.bounds,
             card_id: ctx.card.id,
             reps: ctx.card.reps,
             enabled: self.preset.enable_fuzzing,
@@ -399,40 +444,34 @@ impl FsrsScheduler {
     fn states_for(
         &self,
         ctx: &ReviewContext<'_>,
-        memory: Option<MemoryState>,
-        elapsed: u32,
-        needed: usize,
-    ) -> [ItemState; 4] {
-        if Self::rounds_before_fuzz(ctx) {
-            let retention = self.preset.desired_retention;
-            let mut states =
-                [zero_state(), zero_state(), zero_state(), zero_state()];
-            let answered_index = needed.saturating_sub(1);
-            if let Some(slot) = states.get_mut(answered_index) {
-                *slot = next_state_one(
-                    &self.params,
-                    memory,
-                    retention,
-                    elapsed,
-                    answered_index,
-                );
-            }
-            if answered_index == 3
-                && let Some(slot) = states.get_mut(2)
-            {
-                *slot =
-                    next_state_one(&self.params, memory, retention, elapsed, 2);
-            }
-            states
-        } else {
-            next_states_upto(
-                &self.params,
-                memory,
-                self.preset.desired_retention,
-                elapsed,
+        card_data: &CardData<'_>,
+    ) -> ReviewStates {
+        let needed = RatingSlot::from_rating(ctx.rating)
+            .index()
+            .saturating_add(1);
+        let history = ReviewHistory::new(
+            card_data.memory,
+            card_data.elapsed_days(ctx.card, ctx.time),
+        );
+        let model = self.review_model();
+        if !Self::rounds_before_fuzz(ctx) {
+            return ReviewStates {
+                states: model.next_states(history, needed),
                 needed,
-            )
+            };
         }
+        let mut states =
+            [zero_state(), zero_state(), zero_state(), zero_state()];
+        let answered = RatingSlot::from_rating(ctx.rating);
+        if let Some(slot) = states.get_mut(answered.index()) {
+            *slot = model.next_state(history, answered);
+        }
+        if answered == RatingSlot::EASY
+            && let Some(slot) = states.get_mut(RatingSlot::GOOD.index())
+        {
+            *slot = model.next_state(history, RatingSlot::GOOD);
+        }
+        ReviewStates { states, needed }
     }
 
     fn prepare(
@@ -440,13 +479,9 @@ impl FsrsScheduler {
         ctx: &ReviewContext<'_>,
         card_data: &CardData<'_>,
     ) -> Prepared {
-        let needed = Self::rating_count(ctx.rating);
-        let elapsed =
-            card_data.elapsed_days(ctx.card, ctx.last_review_secs, ctx.timing);
-        let memory = card_data.memory;
-        let states = self.states_for(ctx, memory, elapsed, needed);
-        let intervals = self.button_intervals(ctx, &states, needed);
-        let answered = Self::answered_memory(&states, ctx.rating);
+        let review = self.states_for(ctx, card_data);
+        let intervals = self.button_intervals(ctx, &review);
+        let answered = review.answered_memory(ctx.rating);
         Prepared {
             data: card_data.render(
                 answered,
@@ -455,13 +490,13 @@ impl FsrsScheduler {
                         self.preset.desired_retention,
                     ),
                     decay: self.params.decay(),
-                    now_secs: ctx.timing.now,
+                    now_secs: ctx.timing().now,
                 },
             ),
             card_factor: review_factor(ctx),
             revlog_factor: difficulty_factor(answered.difficulty),
             graduation: intervals
-                .get(needed.saturating_sub(1))
+                .get(review.needed.saturating_sub(1))
                 .copied()
                 .unwrap_or(1)
                 .max(1),
@@ -485,8 +520,12 @@ impl FsrsScheduler {
         ctx: &ReviewContext<'_>,
         prepared: Prepared,
     ) -> ReviewOutcome {
-        let relearning = ctx.card.card_type == CardType::Relearning;
-        let steps = if relearning {
+        let mode = if ctx.card.card_type == CardType::Relearning {
+            StepMode::Relearning
+        } else {
+            StepMode::Learning
+        };
+        let steps = if mode.is_relearning() {
             &self.preset.relearning_steps_seconds
         } else {
             &self.preset.learning_steps_seconds
@@ -495,7 +534,7 @@ impl FsrsScheduler {
             ctx,
             StepConfig {
                 steps,
-                relearning,
+                mode,
                 graduation_interval: prepared.graduation,
                 initial_ease: self.preset.initial_ease,
                 card_factor: prepared.card_factor,
@@ -516,7 +555,7 @@ impl FsrsScheduler {
                 ctx,
                 StepConfig {
                     steps,
-                    relearning: true,
+                    mode: StepMode::Relearning,
                     graduation_interval: prepared.graduation,
                     initial_ease: self.preset.initial_ease,
                     card_factor: prepared.card_factor,
@@ -531,7 +570,7 @@ impl FsrsScheduler {
         ReviewOutcome {
             card_type: CardType::Review,
             queue: CardQueue::Review,
-            due: ctx.timing.due_from_days(prepared.graduation),
+            due: ctx.timing().due_from_days(prepared.graduation),
             card_interval: prepared.graduation,
             interval: prepared.graduation,
             lapses: u32::from(ctx.rating == Rating::Again),
@@ -555,32 +594,22 @@ impl FsrsScheduler {
     fn context<'card>(
         &self,
         card: &'card Card,
-        rating: Rating,
-        timing: &Timing,
-        last_review_secs: Option<i64>,
-        answer_ms: u32,
+        answer: ReviewAnswer,
     ) -> ReviewContext<'card> {
-        ReviewContext {
-            card,
-            rating,
-            timing: *timing,
-            last_review_secs,
-            answer_ms: answer_ms
-                .min(self.preset.max_taken_secs.saturating_mul(1_000)),
-        }
+        let answer_ms = answer
+            .answer_ms
+            .min(self.preset.max_taken_secs.saturating_mul(1_000));
+        ReviewContext::from_answer(card, answer.with_answer_ms(answer_ms))
     }
 
     #[must_use]
     pub fn schedule(
         &self,
         card: &Card,
-        rating: Rating,
-        now_secs: i64,
-        collection_start_secs: i64,
+        answer: ReviewAnswer,
     ) -> ReviewDecision {
-        let timing = Timing::v1(now_secs, collection_start_secs);
-        let ctx = self.context(card, rating, &timing, None, 0);
-        self.schedule_timed(card, rating, &timing, None, 0)
+        let ctx = self.context(card, answer);
+        self.schedule_timed(card, answer)
             .unwrap_or_else(|| unchanged(&ctx))
     }
 
@@ -588,12 +617,12 @@ impl FsrsScheduler {
     pub fn reschedule_timed(
         &self,
         card: &Card,
-        timing: &Timing,
-        last_review_secs: Option<i64>,
+        time: ReviewTime,
     ) -> Option<ReviewDecision> {
         if card.card_type != CardType::Review || self.preview.is_some() {
             return None;
         }
+        let timing = time.timing;
         let card_data = CardData::parse(&card.data);
         let state = card_data.memory?;
         if card_data
@@ -601,24 +630,32 @@ impl FsrsScheduler {
         {
             return None;
         }
-        let last_secs = last_review_secs
+        let last_secs = time
+            .last_review_secs
             .or_else(|| card_data.stored_last_review_secs())
             .unwrap_or(card.modified);
-        let elapsed = card_data.elapsed_days(card, Some(last_secs), *timing);
+        let elapsed = card_data
+            .elapsed_days(card, ReviewTime::new(timing, Some(last_secs)));
         let last_day =
             i64::from(timing.days_elapsed).saturating_sub(i64::from(elapsed));
-        let maximum = u32::try_from(self.preset.maximum_interval.max(1))
-            .unwrap_or(u32::MAX);
-        let raw = super::interval::raw_interval_days_for_stability(
-            state.stability,
-            self.preset.desired_retention,
-            self.params.decay(),
-        );
+        let maximum = self.maximum_days();
+        let raw = self.interval_policy().raw_days(state.stability);
         let previous = u32::try_from(card.interval.max(0)).unwrap_or(u32::MAX);
         let minimum =
             minimum_review_fuzz_interval(raw, previous, maximum).max(1);
-        let ctx = self.context(card, Rating::Good, timing, Some(last_secs), 0);
-        let interval = self.review_interval(&ctx, raw, minimum, maximum, false);
+        let answer = ReviewAnswer::new(
+            Rating::Good,
+            ReviewTime::new(timing, Some(last_secs)),
+        );
+        let ctx = self.context(card, answer);
+        let interval = self.review_interval(
+            &ctx,
+            IntervalRequest {
+                raw,
+                bounds: IntervalBounds::new(minimum, maximum),
+                rounding: IntervalRounding::Raw,
+            },
+        );
         let due = last_day.saturating_add(i64::from(interval));
         if due == card.due && interval == card.interval {
             return None;
@@ -659,19 +696,16 @@ impl FsrsScheduler {
     pub fn schedule_timed(
         &self,
         card: &Card,
-        rating: Rating,
-        timing: &Timing,
-        last_review_secs: Option<i64>,
-        answer_ms: u32,
+        answer: ReviewAnswer,
     ) -> Option<ReviewDecision> {
         if !is_schedulable(card) {
             return None;
         }
         if let Some(deck) = self.is_preview() {
-            return Some(self.preview_decision(card, rating, timing, deck));
+            let ctx = self.context(card, answer);
+            return Some(self.preview_decision(&ctx, deck));
         }
-        let ctx =
-            self.context(card, rating, timing, last_review_secs, answer_ms);
+        let ctx = self.context(card, answer);
         let mut decision = finish(&ctx, self.plan(&ctx));
         if self.preview.is_some() {
             settle_filtered_card(&mut decision);
@@ -680,12 +714,7 @@ impl FsrsScheduler {
     }
 
     #[must_use]
-    pub fn preview_all_timed(
-        &self,
-        card: &Card,
-        timing: &Timing,
-        last_review_secs: Option<i64>,
-    ) -> [i32; 4] {
+    pub fn preview_all_timed(&self, card: &Card, time: ReviewTime) -> [i32; 4] {
         if !is_schedulable(card) {
             return [card.interval; 4];
         }
@@ -698,22 +727,22 @@ impl FsrsScheduler {
             ];
         }
         let card_data = CardData::parse(&card.data);
-        let elapsed = card_data.elapsed_days(card, last_review_secs, *timing);
-        let ctx =
-            self.context(card, Rating::Again, timing, last_review_secs, 0);
-        let states = next_states_upto(
-            &self.params,
-            card_data.memory,
-            self.preset.desired_retention,
-            elapsed,
-            RATINGS.len(),
+        let elapsed = card_data.elapsed_days(card, time);
+        let ctx = self.context(card, ReviewAnswer::new(Rating::Again, time));
+        let history = ReviewHistory::new(card_data.memory, elapsed);
+        let states = self.review_model().next_states(history, RATINGS.len());
+        let intervals = self.button_intervals(
+            &ctx,
+            &ReviewStates {
+                states,
+                needed: RATINGS.len(),
+            },
         );
-        let intervals = self.button_intervals(&ctx, &states, RATINGS.len());
         let mut previews = [0_i32; 4];
         for ((preview, rating), interval) in
             previews.iter_mut().zip(RATINGS).zip(intervals)
         {
-            let ctx = self.context(card, rating, timing, last_review_secs, 0);
+            let ctx = self.context(card, ReviewAnswer::new(rating, time));
             let graduation = interval.max(1);
             *preview = self.preview_interval_for(&ctx, graduation);
         }
@@ -739,6 +768,21 @@ impl FsrsScheduler {
             &self.preset.learning_steps_seconds
         };
         step_preview_interval(ctx, steps, graduation)
+    }
+}
+
+const fn finish_preview_card(answered: &mut Card, source: &Card) {
+    if source.original_deck_id != 0 {
+        answered.deck_id = source.original_deck_id;
+    }
+    answered.original_deck_id = 0;
+    if source.original_due != 0 {
+        answered.due = source.original_due;
+    }
+    answered.original_due = 0;
+    if source.queue.is_due() {
+        answered.queue =
+            ranki_model::restored_queue(answered.card_type, answered.due);
     }
 }
 

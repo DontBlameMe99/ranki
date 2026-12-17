@@ -1,3 +1,4 @@
+use ranki_model::DueCardsQuery;
 use ranki_model::Store;
 use rmcp::Json;
 
@@ -30,11 +31,12 @@ pub(super) fn due_cards(
     if let Some(id) = input.deck_id {
         validate_deck_id(&store, id)?;
     }
-    let fetched = store.due_cards(
-        input.deck_id,
-        offset.saturating_add(limit).saturating_add(1),
-        now,
-    )?;
+    let requested = offset.saturating_add(limit).saturating_add(1);
+    let query = input.deck_id.map_or_else(
+        || DueCardsQuery::all(requested),
+        |id| DueCardsQuery::deck(id, requested),
+    );
+    let fetched = store.due_cards(query, now)?;
     let (cards, next_offset, has_more) = page_items(fetched, offset, limit);
     let notes = if input.include_notes {
         cards

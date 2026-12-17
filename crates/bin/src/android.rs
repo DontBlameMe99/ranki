@@ -1,6 +1,73 @@
+#![cfg_attr(
+    not(test),
+    forbid(
+        unsafe_code,
+        unused_imports,
+        dead_code,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::shadow_reuse,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::dbg_macro,
+        clippy::undocumented_unsafe_blocks,
+        clippy::indexing_slicing,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_possible_wrap,
+        clippy::cast_precision_loss,
+        clippy::arithmetic_side_effects,
+        clippy::multiple_unsafe_ops_per_block,
+        clippy::wildcard_imports,
+        clippy::enum_glob_use,
+        clippy::unused_result_ok,
+        clippy::allow_attributes,
+        clippy::missing_panics_doc,
+        clippy::unsafe_derive_deserialize,
+        clippy::cast_ptr_alignment,
+        clippy::result_unit_err,
+        clippy::or_fun_call,
+        clippy::expect_fun_call,
+        clippy::cast_lossless,
+        clippy::vec_resize_to_zero,
+        clippy::clone_on_ref_ptr,
+        clippy::rc_buffer,
+        clippy::arc_with_non_send_sync,
+        clippy::wildcard_enum_match_arm,
+        clippy::match_same_arms,
+        clippy::single_match_else,
+        clippy::missing_const_for_fn,
+        clippy::redundant_pub_crate,
+        clippy::option_if_let_else,
+        clippy::needless_pass_by_ref_mut,
+        clippy::integer_division,
+        clippy::use_self,
+        clippy::redundant_clone,
+        clippy::collapsible_if,
+        clippy::excessive_nesting,
+        clippy::explicit_auto_deref,
+        clippy::explicit_iter_loop,
+        clippy::float_cmp,
+        clippy::fn_params_excessive_bools,
+        clippy::manual_pattern_char_comparison,
+        clippy::needless_borrow,
+        clippy::needless_pass_by_value,
+        clippy::redundant_closure,
+        clippy::semicolon_if_nothing_returned,
+        clippy::struct_excessive_bools,
+        clippy::struct_field_names,
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        clippy::type_complexity,
+        clippy::unnecessary_wraps,
+        clippy::unused_async_trait_impl,
+        clippy::unused_self,
+        clippy::useless_conversion
+    )
+)]
 use std::env;
 use std::ffi::OsString;
-use std::ffi::c_void;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -64,25 +131,14 @@ pub fn start() {
     });
     let store = ReopeningCollection::new(&settings.paths.collection);
     let shared_update = linked_update(&settings.paths);
-    ranki_ui::run(
-        Box::new(store),
-        settings,
-        save_settings,
-        true,
-        Arc::new(Mutex::new(None::<SyncOutcome>)),
-        shared_update,
-        ranki_ui::SchedulerUpdate::default(),
-    );
+    let startup =
+        ranki_ui::Startup::new(Box::new(store), settings, save_settings)
+            .with_startup_sync(Arc::new(Mutex::new(None::<SyncOutcome>)), true)
+            .with_shared_update(shared_update);
+    ranki_ui::run(startup);
 }
 
-#[expect(unsafe_code, reason = "the JVM looks the function up by this name")]
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_ranki_android_RankiLifecycle_nativeForeground(
-    _env: *mut c_void,
-    _lifecycle: *mut c_void,
-) {
-    ranki_ui::foreground();
-}
+pub use ranki_android_jni::Java_dev_ranki_android_RankiLifecycle_nativeForeground;
 
 fn linked_update(paths: &DataPaths) -> Option<String> {
     match ranki_format::shared::update_linked(

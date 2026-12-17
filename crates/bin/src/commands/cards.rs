@@ -1,83 +1,99 @@
-use std::path::Path;
+use std::collections::HashMap;
 
 use ranki_model::CardQueue;
+use ranki_model::DueCardsQuery;
 use ranki_model::Id;
 use ranki_model::Store;
-use ranki_storage::Collection;
 use serde_json::Value;
 use serde_json::json;
 
 use crate::CliError;
 use crate::CliResult;
 use crate::cli::DeckRef;
-use crate::commands::shared::prune_media;
+use crate::commands::StoreContext;
+use crate::output::FieldDetails;
+use crate::output::OutputFormat;
 use crate::output::card_json;
-use crate::output::emit_status;
 use crate::output::field_details;
 use crate::output::model_fields_map;
 use crate::output::print_fields;
 use crate::output::write_json;
 use crate::output::write_line;
-use crate::store::{deck_by_id, model_by_id, now_secs, resolve_deck_ref};
+use crate::store::deck_by_id;
+use crate::store::model_by_id;
+use crate::store::now_secs;
 
-#[expect(
-    clippy::too_many_arguments,
-    clippy::fn_params_excessive_bools,
-    reason = "due output takes selection, paging, and output-format switches"
-)]
-pub fn print_due(
-    collection: &Collection,
-    deck: Option<&DeckRef>,
-    limit: Option<usize>,
-    long: bool,
-    json: bool,
-) -> CliResult<()> {
-    let deck_id = deck
-        .map(|selected| resolve_deck_ref(collection, selected))
-        .transpose()?;
-    let cards =
-        collection.due_cards(deck_id, limit.unwrap_or(20), now_secs()?)?;
-    let ids = cards.iter().map(|card| card.id).collect::<Vec<_>>();
-    let details = if long {
-        Some(field_details(collection, &ids)?)
-    } else {
-        None
-    };
-    if json {
-        let rows = cards
-            .iter()
-            .map(|card| {
-                card_json(
-                    card.id,
-                    Some((card.deck_id, card.due, card.queue)),
-                    details.as_ref().and_then(|all| all.get(&card.id)),
-                )
-            })
-            .collect::<Vec<_>>();
-        return write_json(&json!({"cards": rows}));
-    }
-    for card in &cards {
-        write_line(format_args!(
-            "{}\t{}\t{}",
-            card.id, card.deck_id, card.due
-        ))?;
-        print_fields(details.as_ref().and_then(|all| all.get(&card.id)))?;
-    }
-    Ok(())
+#[derive(Debug, clap::Args)]
+pub struct DueArgs {
+    /// Deck id or name; omit to show all decks.
+    #[arg(long, value_name = "ID_OR_NAME")]
+    pub deck: Option<DeckRef>,
+    /// Maximum number of cards to show (default: 20).
+    #[arg(long, value_name = "N", value_parser = crate::cli::parse_limit)]
+    pub limit: Option<usize>,
+    /// Include each card's note fields.
+    #[arg(long)]
+    pub long: bool,
 }
 
-pub fn print_card(
-    collection: &Collection,
-    card_id: Id,
-    json: bool,
-) -> CliResult<()> {
-    let card = load_card(collection, card_id)?;
-    let note = collection.note(card.note_id)?.ok_or_else(|| {
+impl DueArgs {
+    pub fn run(self, ctx: &StoreContext<'_>) -> CliResult<()> {
+        let deck_id = self
+            .deck
+            .as_ref()
+            .map(|selected| ctx.resolve_deck(selected))
+            .transpose()?;
+        let limit = self.limit.unwrap_or(20);
+        let query = deck_id.map_or_else(
+            || DueCardsQuery::all(limit),
+            |id| DueCardsQuery::deck(id, limit),
+        );
+        let cards = ctx.collection.due_cards(query, now_secs()?)?;
+        let ids = cards.iter().map(|card| card.id).collect::<Vec<_>>();
+        let details = if self.long {
+            Some(field_details(ctx.collection, &ids)?)
+        } else {
+            None
+        };
+        if matches!(ctx.output, OutputFormat::Json) {
+            let rows = due_rows(&cards, details.as_ref());
+            return write_json(&json!({"cards": rows}));
+        }
+        for card in &cards {
+            write_line(format_args!(
+                "{}\t{}\t{}",
+                card.id, card.deck_id, card.due
+            ))?;
+            print_fields(details.as_ref().and_then(|all| all.get(&card.id)))?;
+        }
+        Ok(())
+    }
+}
+
+fn due_rows(
+    cards: &[ranki_model::Card],
+    details: Option<&HashMap<Id, FieldDetails>>,
+) -> Vec<serde_json::Value> {
+    cards
+        .iter()
+        .map(|card| {
+            card_json(
+                card.id,
+                Some((card.deck_id, card.due, card.queue)),
+                details.and_then(|all| all.get(&card.id)),
+            )
+        })
+        .collect()
+}
+
+pub fn print_card(ctx: &StoreContext<'_>, card_id: Id) -> CliResult<()> {
+    let card = load_card(ctx, card_id)?;
+    let note = ctx.collection.note(card.note_id)?.ok_or_else(|| {
         CliError::Message(format!("note not found: {}", card.note_id))
     })?;
-    let deck = deck_by_id(collection, card.deck_id)?;
-    let model = model_by_id(collection, note.model_id)?;
-    if json {
+    let deck = deck_by_id(ctx.collection, card.deck_id)?;
+    let model = model_by_id(ctx.collection, note.model_id)?;
+    if matches!(ctx.output, OutputFormat::Json) {
         let fields = model_fields_map(&model, &note);
         return write_json(&json!({
             "card": {
@@ -113,24 +129,19 @@ pub fn print_card(
 }
 
 fn load_card(
-    collection: &Collection,
+    ctx: &StoreContext<'_>,
     card_id: Id,
 ) -> CliResult<ranki_model::Card> {
-    collection
+    ctx.collection
         .card(card_id)?
         .ok_or_else(|| CliError::Message(format!("card not found: {card_id}")))
 }
 
-pub fn suspend_card(
-    collection: &mut Collection,
-    card_id: Id,
-    json: bool,
-) -> CliResult<()> {
-    let mut card = load_card(collection, card_id)?;
+pub fn suspend_card(ctx: &mut StoreContext<'_>, card_id: Id) -> CliResult<()> {
+    let mut card = load_card(ctx, card_id)?;
     card.queue = CardQueue::Suspended;
-    collection.update_card(&card, now_secs()?)?;
-    emit_status(
-        json,
+    ctx.collection.update_card(&card, now_secs()?)?;
+    ctx.emit_status(
         &json!({"action": "card-suspend", "card_id": card_id}),
         &format!("suspended\t{card_id}"),
     )
@@ -151,71 +162,52 @@ fn unsuspend_status(card_id: Id, unchanged: bool) -> (Value, String) {
 }
 
 pub fn unsuspend_card(
-    collection: &mut Collection,
+    ctx: &mut StoreContext<'_>,
     card_id: Id,
-    json: bool,
 ) -> CliResult<()> {
-    let card = load_card(collection, card_id)?;
+    let card = load_card(ctx, card_id)?;
     let unchanged = card.queue != CardQueue::Suspended;
     if !unchanged {
         let mut card = card;
         card.queue = ranki_model::restored_queue(card.card_type, card.due);
-        collection.update_card(&card, now_secs()?)?;
+        ctx.collection.update_card(&card, now_secs()?)?;
     }
     let (status, text) = unsuspend_status(card_id, unchanged);
-    emit_status(json, &status, &text)
+    ctx.emit_status(&status, &text)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    clippy::fn_params_excessive_bools,
-    reason = "a card command takes its switches directly"
-)]
 pub fn forget_card(
-    collection: &mut Collection,
+    ctx: &mut StoreContext<'_>,
     card_id: Id,
     reset_counts: bool,
-    json: bool,
 ) -> CliResult<()> {
-    load_card(collection, card_id)?;
-    collection.forget_cards(&[card_id], reset_counts)?;
-    emit_status(
-        json,
+    load_card(ctx, card_id)?;
+    ctx.collection.forget_cards(&[card_id], reset_counts)?;
+    ctx.emit_status(
         &json!({"action": "card-forget", "card_id": card_id, "reset_counts": reset_counts}),
         &format!("forgot\t{card_id}"),
     )
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a card command takes its switches directly"
-)]
 pub fn reschedule_card(
-    collection: &mut Collection,
+    ctx: &mut StoreContext<'_>,
     card_id: Id,
     interval: i32,
-    json: bool,
 ) -> CliResult<()> {
-    load_card(collection, card_id)?;
-    collection.reschedule_cards(&[card_id], interval)?;
-    emit_status(
-        json,
+    load_card(ctx, card_id)?;
+    ctx.collection.reschedule_cards(&[card_id], interval)?;
+    ctx.emit_status(
         &json!({"action": "card-reschedule", "card_id": card_id, "interval": interval}),
         &format!("rescheduled\t{card_id}\t{interval}"),
     )
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a card command takes its switches directly"
-)]
 pub fn set_due_date(
-    collection: &mut Collection,
+    ctx: &mut StoreContext<'_>,
     card_id: Id,
     date: &str,
-    json: bool,
 ) -> CliResult<()> {
-    load_card(collection, card_id)?;
+    load_card(ctx, card_id)?;
     let target =
         chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").map_err(|_| {
             CliError::Message(format!(
@@ -223,56 +215,40 @@ pub fn set_due_date(
             ))
         })?;
     let now = now_secs()?;
-    let timing = collection.timing(now)?;
-    let offset = collection.local_utc_offset(now)?;
+    let timing = ctx.collection.timing(now)?;
+    let offset = ctx.collection.local_utc_offset(now)?;
     let due_day = ranki_storage::due_day_for_date(&timing, offset, target);
-    collection.set_due_cards(&[card_id], due_day)?;
-    emit_status(
-        json,
+    ctx.collection.set_due_cards(&[card_id], due_day)?;
+    ctx.emit_status(
         &json!({"action": "card-set-due-date", "card_id": card_id, "date": date, "due_day": due_day}),
         &format!("due\t{card_id}\t{due_day}"),
     )
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "moving takes the card, target deck, and output mode"
-)]
 pub fn move_card(
-    collection: &mut Collection,
+    ctx: &mut StoreContext<'_>,
     card_id: Id,
     deck: &DeckRef,
-    json: bool,
 ) -> CliResult<()> {
-    let deck_id = resolve_deck_ref(collection, deck)?;
-    let mut card = load_card(collection, card_id)?;
+    let deck_id = ctx.resolve_deck(deck)?;
+    let mut card = load_card(ctx, card_id)?;
     card.move_out_of_filtered_deck(deck_id);
-    collection.update_card(&card, now_secs()?)?;
-    emit_status(
-        json,
+    ctx.collection.update_card(&card, now_secs()?)?;
+    ctx.emit_status(
         &json!({"action": "card-move", "card_id": card_id, "deck_id": deck_id}),
         &format!("moved\t{card_id}\t{deck_id}"),
     )
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a delete needs its card, the media folder, and the output mode"
-)]
-pub fn delete_card(
-    collection: &mut Collection,
-    card_id: Id,
-    media_dir: &Path,
-    json: bool,
-) -> CliResult<()> {
-    let card = load_card(collection, card_id)?;
-    let fields = collection
+pub fn delete_card(ctx: &mut StoreContext<'_>, card_id: Id) -> CliResult<()> {
+    let card = load_card(ctx, card_id)?;
+    let fields = ctx
+        .collection
         .note(card.note_id)?
         .map_or_default(|note| note.fields);
-    collection.remove_card(card_id)?;
-    prune_media(collection, media_dir, &fields);
-    emit_status(
-        json,
+    ctx.collection.remove_card(card_id)?;
+    ctx.prune_media(&fields);
+    ctx.emit_status(
         &json!({"action": "card-delete", "card_id": card_id}),
         &format!("deleted\t{card_id}"),
     )
@@ -284,7 +260,24 @@ mod tests {
     use ranki_model::Store as _;
     use ranki_storage::Collection;
 
+    use std::path::Path;
+
+    use crate::commands::StoreContext;
+    use crate::output::OutputFormat;
     use crate::store::now_secs;
+
+    fn json_context<'a>(
+        collection: &'a mut Collection,
+        scheduler: &'a ranki_core::FsrsScheduler,
+    ) -> StoreContext<'a> {
+        StoreContext {
+            collection,
+            media_dir: Path::new("unused-media"),
+            scheduler,
+            math_syntax: ranki_model::MathSyntax::Latex,
+            output: OutputFormat::Json,
+        }
+    }
 
     #[test]
     fn forget_reschedule_and_set_due_write_the_expected_state() {
@@ -314,26 +307,37 @@ mod tests {
         card.lapses = 3;
         card.due = 20_000;
         store.update_card(&card, now_secs().unwrap()).unwrap();
+        let scheduler =
+            ranki_core::from_settings(&ranki_model::Settings::default());
+        let mut ctx = json_context(&mut store, &scheduler);
 
-        forget_card(&mut store, card_id, false, true).unwrap();
-        let forgotten = store.card(card_id).unwrap().unwrap();
+        forget_card(&mut ctx, card_id, false).unwrap();
+        let forgotten = ctx.collection.card(card_id).unwrap().unwrap();
         assert_eq!(forgotten.card_type, CardType::New);
         assert_eq!(forgotten.queue, ranki_model::CardQueue::New);
         assert_eq!(forgotten.interval, 0);
         assert_eq!(forgotten.factor, 0);
         assert_eq!((forgotten.reps, forgotten.lapses), (9, 3));
-        forget_card(&mut store, card_id, true, true).unwrap();
-        let reset = store.card(card_id).unwrap().unwrap();
+        forget_card(&mut ctx, card_id, true).unwrap();
+        let reset = ctx.collection.card(card_id).unwrap().unwrap();
         assert_eq!((reset.reps, reset.lapses), (0, 0));
 
-        let day_before =
-            i64::from(store.timing(now_secs().unwrap()).unwrap().days_elapsed);
-        reschedule_card(&mut store, card_id, 14, true).unwrap();
-        let rescheduled = store.card(card_id).unwrap().unwrap();
+        let day_before = i64::from(
+            ctx.collection
+                .timing(now_secs().unwrap())
+                .unwrap()
+                .days_elapsed,
+        );
+        reschedule_card(&mut ctx, card_id, 14).unwrap();
+        let rescheduled = ctx.collection.card(card_id).unwrap().unwrap();
         assert_eq!(rescheduled.card_type, CardType::Review);
         assert_eq!(rescheduled.interval, 14);
-        let day_after =
-            i64::from(store.timing(now_secs().unwrap()).unwrap().days_elapsed);
+        let day_after = i64::from(
+            ctx.collection
+                .timing(now_secs().unwrap())
+                .unwrap()
+                .days_elapsed,
+        );
         assert!(
             rescheduled.due == day_before + 14
                 || rescheduled.due == day_after + 14,
@@ -342,12 +346,12 @@ mod tests {
         );
         let today = day_after;
 
-        set_due_date(&mut store, card_id, "2999-01-01", true).unwrap();
-        let due_far = store.card(card_id).unwrap().unwrap();
+        set_due_date(&mut ctx, card_id, "2999-01-01").unwrap();
+        let due_far = ctx.collection.card(card_id).unwrap().unwrap();
         assert_eq!(due_far.interval, 14);
         assert!(due_far.due > today + 14);
 
-        let history = store.card_history(card_id, 10).unwrap();
+        let history = ctx.collection.card_history(card_id, 10).unwrap();
         let kinds: Vec<RevLogKind> =
             history.iter().map(|log| log.kind).collect();
         assert_eq!(

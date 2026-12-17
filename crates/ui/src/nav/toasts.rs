@@ -54,9 +54,16 @@ pub fn toasts(state: &AppState, _cx: &mut Cx<AppState>) -> El {
             continue;
         }
         height = height.max(place.lift + place.height);
-        cards.push(toast_card(
-            state, &k, &colors, entry, place, width, animations, spring,
-        ));
+        cards.push(toast_card(&ToastCard {
+            state,
+            k: &k,
+            colors: &colors,
+            entry,
+            place,
+            width,
+            animations,
+            spring,
+        }));
     }
     let mut stack = el()
         .key("toast-stack")
@@ -65,7 +72,7 @@ pub fn toasts(state: &AppState, _cx: &mut Cx<AppState>) -> El {
         .h(height)
         .motion(spring)
         .on_hover_change(|s: &mut AppState, inside, tx: &mut Tx| {
-            s.toast_pointer_inside = inside;
+            s.set_toast_pointer_inside(inside);
             let now = tx.clock();
             let event = if inside {
                 kit::ToastEvent::PointerOver { now }
@@ -80,20 +87,26 @@ pub fn toasts(state: &AppState, _cx: &mut Cx<AppState>) -> El {
     stack.children(cards)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a card needs state, its toast and placement, the stack width, and motion, drawn in one chain"
-)]
-fn toast_card(
-    state: &AppState,
-    k: &kit::Kit,
-    colors: &Palette,
-    entry: &kit::ToastEntry<Toast>,
+struct ToastCard<'a, 'b> {
+    state: &'a AppState,
+    k: &'b kit::Kit,
+    colors: &'b Palette,
+    entry: &'b kit::ToastEntry<Toast>,
     place: kit::ToastPlacement,
     width: f32,
     animations: bool,
     spring: Spring,
-) -> El {
+}
+
+fn toast_card(spec: &ToastCard<'_, '_>) -> El {
+    let state = spec.state;
+    let k = spec.k;
+    let colors = spec.colors;
+    let entry = spec.entry;
+    let place = spec.place;
+    let width = spec.width;
+    let animations = spec.animations;
+    let spring = spec.spring;
     let (hue, glyph) = match entry.options.kind {
         ToastKind::Success => (colors.green, &icons::CHECK),
         ToastKind::Warning => (colors.peach, &WARNING),

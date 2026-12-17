@@ -7,7 +7,7 @@ use crate::{
 };
 
 use super::aggregate::{Slice, Tally, state_help};
-use super::{Range, State, card, dot_label, grouped, strong};
+use super::{Range, StatCard, State, card, dot_label, grouped, strong};
 use crate::theme::Pad;
 use crate::theme::Space;
 
@@ -41,16 +41,28 @@ impl State {
         ];
         let tiles = row_of(
             windows.map(|(key, name, tally, hue, help)| {
-                tile(key, name, tally, hue, colors).tip(help)
+                RetentionTile {
+                    key,
+                    name,
+                    tally,
+                    hue,
+                    colors,
+                }
+                .build()
+                .tip(help)
             }),
             TILE_MIN_WIDTH,
         );
         card(
             colors,
-            "stats-card-retention",
-            "Retention",
-            Some(String::from("The share of reviews you remembered")),
-            None,
+            StatCard {
+                key: "stats-card-retention",
+                title: "Retention",
+                subtitle: Some(String::from(
+                    "The share of reviews you remembered",
+                )),
+                side: None,
+            },
         )
         .child(col().w_full().gap_by(Space::RELATED).child(tiles))
     }
@@ -71,32 +83,37 @@ fn row_of(tiles: impl IntoIterator<Item = El>, min_width: f32) -> El {
         .fold(row().w_full().gap_by(Space::RELATED).flex_wrap(), El::child)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a tile carries its key, name, tally, and ink"
-)]
-fn tile(
+struct RetentionTile<'a> {
     key: &'static str,
-    name: &str,
+    name: &'a str,
     tally: Tally,
     hue: Color,
     colors: Palette,
-) -> El {
-    let value = tally.percent().map_or_else(
-        || String::from("\u{2013}"),
-        |percent| format!("{percent}%"),
-    );
-    col()
-        .key(key)
-        .pad_x(Space::units(5))
-        .pad_y(Space::BLOCK)
-        .rounded(Rounding::Control)
-        .fill(colors.mantle)
-        .child(dot_label(hue, name, colors.subtext))
-        .child(strong(value, 28.0, colors.text).margin_t(Space::GROUP))
-        .child(
-            text(format!("{} reviews", grouped(tally.total)))
-                .font(theme::text_style(12.0, 400.0))
-                .color(colors.overlay),
-        )
+}
+
+impl RetentionTile<'_> {
+    fn build(self) -> El {
+        let key = self.key;
+        let name = self.name;
+        let tally = self.tally;
+        let hue = self.hue;
+        let colors = self.colors;
+        let value = tally.percent().map_or_else(
+            || String::from("\u{2013}"),
+            |percent| format!("{percent}%"),
+        );
+        col()
+            .key(key)
+            .pad_x(Space::units(5))
+            .pad_y(Space::BLOCK)
+            .rounded(Rounding::Control)
+            .fill(colors.mantle)
+            .child(dot_label(hue, name, colors.subtext))
+            .child(strong(value, 28.0, colors.text).margin_t(Space::GROUP))
+            .child(
+                text(format!("{} reviews", grouped(tally.total)))
+                    .font(theme::text_style(12.0, 400.0))
+                    .color(colors.overlay),
+            )
+    }
 }

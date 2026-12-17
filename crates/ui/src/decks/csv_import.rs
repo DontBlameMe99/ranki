@@ -1,16 +1,17 @@
+use std::fs;
 use std::{
     cmp::Reverse,
     path::{Path, PathBuf},
 };
 
-use ranki_format::csv::Csv;
+use ranki_format::csv::{self, Csv, HtmlMode};
 use ranki_model::{Deck, Id, NewNote, NoteModel, Store};
 use rune::{Cursor, El, ScrollSpec, TextStyle, Tx, col, row, text};
 use rune_kit as kit;
 
 use crate::{
     app::{State as AppState, ToastKind},
-    components::{self, Tone},
+    components::{self, BuildButton as _, Tone},
     icons,
     theme::{self, Bordered, TEXT_CAPTION, TEXT_LABEL},
 };
@@ -30,7 +31,7 @@ pub struct Import {
 }
 
 pub(super) fn open(state: &mut AppState, path: &Path) {
-    let bytes = match std::fs::read(path) {
+    let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) => {
             state.toast(
@@ -40,7 +41,7 @@ pub(super) fn open(state: &mut AppState, path: &Path) {
             return;
         }
     };
-    let mut csv = match ranki_format::csv::parse(&bytes) {
+    let mut csv = match csv::parse(&bytes) {
         Ok(csv) => csv,
         Err(error) => {
             state.toast(
@@ -68,17 +69,15 @@ pub(super) fn open(state: &mut AppState, path: &Path) {
     };
     if csv.has_header && !header_matches_fields(&csv.header, &model.fields) {
         let mut first = csv.header.clone();
-        if csv.directives.html == Some(false) {
-            for field in &mut first {
-                ranki_format::csv::escape_plain_text(field);
-            }
+        if csv.directives.html == HtmlMode::Escape {
+            escape_header(&mut first);
         }
         csv.header = vec![String::new(); first.len()];
         csv.rows.insert(0, first);
         csv.has_header = false;
-        if csv.directives.header_tags_column {
-            csv.directives.tags_column = None;
-            csv.directives.header_tags_column = false;
+        if csv.directives.tags_column.inferred_from_header() {
+            csv.directives.tags_column =
+                csv.directives.tags_column.clear_header_inference();
         }
     }
     let named_deck = csv.directives.deck.as_ref().and_then(|name| {
@@ -87,7 +86,7 @@ pub(super) fn open(state: &mut AppState, path: &Path) {
             .iter()
             .find(|deck| deck.name.eq_ignore_ascii_case(name))
     });
-    let deck_id = named_deck
+    let candidate = named_deck
         .map(|deck| deck.id)
         .or_else(|| {
             state
@@ -95,15 +94,14 @@ pub(super) fn open(state: &mut AppState, path: &Path) {
                 .filter(|id| state.decks.iter().any(|deck| deck.id == *id))
         })
         .or_else(|| state.decks.first().map(|deck| deck.id));
-    let Some(deck_id) = deck_id else {
+    let Some(deck_id) = candidate else {
         state.toast(
             ToastKind::Error,
             "Create a deck before importing a spreadsheet.",
         );
         return;
     };
-    let mapping =
-        ranki_format::csv::initial_mapping(&csv.header, &model.fields);
+    let mapping = csv::initial_mapping(&csv.header, &model.fields);
     state.decks_ui.csv = Some(Import {
         path: path.to_path_buf(),
         csv,
@@ -113,12 +111,24 @@ pub(super) fn open(state: &mut AppState, path: &Path) {
     });
 }
 
+fn escape_header(fields: &mut [String]) {
+    for field in fields {
+        csv::escape_plain_text(field);
+    }
+}
+
 fn header_matches_fields(header: &[String], fields: &[String]) -> bool {
     header.iter().any(|name| {
         fields
             .iter()
             .any(|field| name.trim().eq_ignore_ascii_case(field.trim()))
     })
+}
+
+fn field_in_header(field: &str, header: &[String]) -> bool {
+    header
+        .iter()
+        .any(|name| name.trim().eq_ignore_ascii_case(field.trim()))
 }
 
 fn matching_model<'a>(
@@ -132,11 +142,7 @@ fn matching_model<'a>(
             let matches = model
                 .fields
                 .iter()
-                .filter(|field| {
-                    header.iter().any(|name| {
-                        name.trim().eq_ignore_ascii_case(field.trim())
-                    })
-                })
+                .filter(|field| field_in_header(field, header))
                 .count();
             (matches, Reverse(*index))
         })
@@ -144,7 +150,7 @@ fn matching_model<'a>(
 }
 
 pub fn seed_scene(state: &mut AppState) {
-    let Ok(csv) = ranki_format::csv::parse(
+    let Ok(csv) = csv::parse(
         b"Front,Back\nCasa,House\nPerro,Dog\nGato,Cat\nLa ventana,The window\n",
     ) else {
         return;
@@ -155,8 +161,7 @@ pub fn seed_scene(state: &mut AppState) {
     let Some(deck) = state.decks.first() else {
         return;
     };
-    let mapping =
-        ranki_format::csv::initial_mapping(&csv.header, &model.fields);
+    let mapping = csv::initial_mapping(&csv.header, &model.fields);
     state.decks_ui.csv = Some(Import {
         path: PathBuf::from("spanish.csv"),
         csv,
@@ -166,7 +171,7 @@ pub fn seed_scene(state: &mut AppState) {
     });
 }
 
-fn choose_deck(state: &mut AppState, id: Id) {
+const fn choose_deck(state: &mut AppState, id: Id) {
     if let Some(import) = state.decks_ui.csv.as_mut() {
         import.deck_id = id;
     }
@@ -177,8 +182,7 @@ fn choose_model(state: &mut AppState, model: &NoteModel) {
     let model_id = model.id;
     if let Some(import) = state.decks_ui.csv.as_mut() {
         import.model_id = model_id;
-        import.mapping =
-            ranki_format::csv::initial_mapping(&import.csv.header, &fields);
+        import.mapping = csv::initial_mapping(&import.csv.header, &fields);
     }
 }
 
@@ -205,7 +209,7 @@ fn blocking(state: &AppState, import: &Import) -> Option<String> {
     else {
         return Some(String::from("Choose a note type"));
     };
-    ranki_format::csv::validate_mapping(
+    csv::validate_mapping(
         &model.fields,
         &import.mapping,
         import.csv.header.len(),
@@ -241,26 +245,21 @@ fn row_note(state: &AppState, import: &Import, columns: &[String]) -> NewNote {
         });
     let (model_id, fields) = match row_model {
         Some(model) if model.id != import.model_id => {
-            let mapping = ranki_format::csv::initial_mapping(
-                &import.csv.header,
-                &model.fields,
-            );
-            (model.id, ranki_format::csv::row_fields(columns, &mapping))
+            let mapping =
+                csv::initial_mapping(&import.csv.header, &model.fields);
+            (model.id, csv::row_fields(columns, &mapping))
         }
-        _ => (
-            import.model_id,
-            ranki_format::csv::row_fields(columns, &import.mapping),
-        ),
+        _ => (import.model_id, csv::row_fields(columns, &import.mapping)),
     };
     NewNote {
         model_id,
         deck_id,
         fields,
-        tags: ranki_format::csv::row_tags(&import.csv, columns),
+        tags: csv::row_tags(&import.csv, columns),
     }
 }
 fn submit(state: &mut AppState) {
-    if state.import_running {
+    if state.import_running() {
         state.toast(
             ToastKind::Error,
             "An import is already running. Wait for it to finish.",
@@ -286,7 +285,7 @@ fn submit(state: &mut AppState) {
         .collect::<Vec<_>>();
     let name = import.path.display().to_string();
     let collection = state.options.paths.collection.clone();
-    state.import_running = true;
+    state.set_import_running(true);
     state.decks_ui.csv = None;
     state.toast(ToastKind::Success, format!("Importing {name}..."));
     spawn_archive(
@@ -344,13 +343,58 @@ pub(super) fn write_notes(
 }
 
 fn is_row_problem(error: &ranki_model::StoreError) -> bool {
-    match error {
-        ranki_model::StoreError::InvalidData(message) => {
-            message.eq_ignore_ascii_case("duplicate")
-                || message.eq_ignore_ascii_case("empty question")
-        }
-        _ => false,
+    if let ranki_model::StoreError::InvalidData(message) = error {
+        message.eq_ignore_ascii_case("duplicate")
+            || message.eq_ignore_ascii_case("empty question")
+    } else {
+        false
     }
+}
+
+struct CsvImportView<'a> {
+    state: &'a AppState,
+    import: &'a Import,
+    colors: theme::Palette,
+}
+
+impl CsvImportView<'_> {
+    fn fields_section(&self, model: &NoteModel) -> El {
+        let mut fields = col().w_full().gap_by(Space::RELATED);
+        for (index, field) in model.fields.iter().enumerate() {
+            fields = fields.child(
+                row()
+                    .w_full()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_by(Space::RELATED)
+                    .child(
+                        text(field.clone())
+                            .font(TEXT_LABEL)
+                            .color(self.colors.text)
+                            .w(112.0),
+                    )
+                    .child(self.column_chips(index)),
+            );
+        }
+        fields
+    }
+}
+
+fn dialog_footer(style: theme::Style) -> El {
+    row()
+        .w_full()
+        .justify_end()
+        .gap_by(Space::RELATED)
+        .pad_x(Space::SECTION)
+        .pad_b(Space::SECTION)
+        .child(
+            components::Button::new(style, Tone::Primary, &icons::UPLOAD)
+                .app("Import")
+                .key("csv-import-submit")
+                .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
+                    submit(state);
+                }),
+        )
 }
 
 pub(super) fn dialog(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
@@ -358,6 +402,11 @@ pub(super) fn dialog(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
         return;
     };
     let colors = state.colors();
+    let view = CsvImportView {
+        state,
+        import,
+        colors,
+    };
     let width = (state.width - 32.0).clamp(0.0, 560.0);
     let mut content = col()
         .w_full()
@@ -376,35 +425,15 @@ pub(super) fn dialog(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
             .color(colors.subtext)
             .wrap(),
         )
-        .child(section(colors, "Deck", deck_chips(state, import, colors)))
-        .child(section(
-            colors,
-            "Note type",
-            model_chips(state, import, colors),
-        ))
-        .child(section(colors, "Preview", preview(import, colors)));
+        .child(section(colors, "Deck", view.deck_chips()))
+        .child(section(colors, "Note type", view.model_chips()))
+        .child(section(colors, "Preview", view.preview()));
     if let Some(model) = state
         .models
         .iter()
         .find(|model| model.id == import.model_id)
     {
-        let mut fields = col().w_full().gap_by(Space::RELATED);
-        for (index, field) in model.fields.iter().enumerate() {
-            fields = fields.child(
-                row()
-                    .w_full()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_by(Space::RELATED)
-                    .child(
-                        text(field.clone())
-                            .font(TEXT_LABEL)
-                            .color(colors.text)
-                            .w(112.0),
-                    )
-                    .child(column_chips(index, import, colors)),
-            );
-        }
+        let fields = view.fields_section(model);
         content = content.child(section(colors, "Fields", fields));
     }
     if let Some(reason) = blocking(state, import) {
@@ -429,20 +458,7 @@ pub(super) fn dialog(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
     .shrink()
     .min_h(0.0);
 
-    let style = state_colors(state);
-    let footer = row()
-        .w_full()
-        .justify_end()
-        .gap_by(Space::RELATED)
-        .pad_x(Space::SECTION)
-        .pad_b(Space::SECTION)
-        .child(
-            components::button(style, Tone::Primary, &icons::UPLOAD, "Import")
-                .key("csv-import-submit")
-                .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
-                    submit(state)
-                }),
-        );
+    let footer = dialog_footer(state_colors(state));
     kit::Dialog::new("csv-import", "Import CSV")
         .preserve_focus_on_body_press(false)
         .width(width)
@@ -467,74 +483,87 @@ fn section(colors: theme::Palette, label: &'static str, body: El) -> El {
         .child(body)
 }
 
-fn deck_chips(state: &AppState, import: &Import, colors: theme::Palette) -> El {
-    let ids = state.decks.iter().map(|deck| deck.id).collect::<Vec<Id>>();
-    let options = state
-        .decks
-        .iter()
-        .map(|deck| (deck_label(deck), deck.id == import.deck_id))
-        .collect::<Vec<_>>();
-    chips(
-        "csv-deck",
-        &options,
-        move |state: &mut AppState, index, _tx| {
-            if let Some(id) = ids.get(index) {
-                choose_deck(state, *id);
-            }
-        },
-        colors,
-    )
+#[derive(Clone, Copy)]
+enum CsvChipChoice {
+    Deck,
+    Model,
+    Field(usize),
 }
 
-fn model_chips(
-    state: &AppState,
-    import: &Import,
-    colors: theme::Palette,
-) -> El {
-    let models = state.models.clone();
-    let options = state
-        .models
-        .iter()
-        .map(|model| (model.name.clone(), model.id == import.model_id))
-        .collect::<Vec<_>>();
-    chips(
-        "csv-model",
-        &options,
-        move |state: &mut AppState, index, _tx| {
-            if let Some(model) = models.get(index) {
-                choose_model(state, model);
-            }
-        },
-        colors,
-    )
+impl CsvChipChoice {
+    fn prefix(self) -> String {
+        match self {
+            Self::Deck => String::from("csv-deck"),
+            Self::Model => String::from("csv-model"),
+            Self::Field(field) => format!("csv-map-{field}"),
+        }
+    }
+
+    fn pick(self, state: &mut AppState, index: usize) {
+        match self {
+            Self::Deck => pick_deck_chip(state, index),
+            Self::Model => pick_model_chip(state, index),
+            Self::Field(field) => choose_column(state, field, index),
+        }
+    }
 }
 
-fn column_chips(field: usize, import: &Import, colors: theme::Palette) -> El {
-    let selected = import.mapping.get(field).copied().flatten();
-    let options = (0..import.csv.header.len())
-        .map(|column| {
-            (import.csv.column_label(column), selected == Some(column))
-        })
-        .collect::<Vec<_>>();
-    chips(
-        &format!("csv-map-{field}"),
-        &options,
-        move |state: &mut AppState, column, _tx| {
-            choose_column(state, field, column);
-        },
-        colors,
-    )
+fn pick_deck_chip(state: &mut AppState, index: usize) {
+    if let Some(id) = state.decks.get(index).map(|deck| deck.id) {
+        choose_deck(state, id);
+    }
 }
 
-fn chips(
-    prefix: &str,
+fn pick_model_chip(state: &mut AppState, index: usize) {
+    let Some(model) = state.models.get(index).cloned() else {
+        return;
+    };
+    choose_model(state, &model);
+}
+
+impl CsvImportView<'_> {
+    fn deck_chips(&self) -> El {
+        let options = self
+            .state
+            .decks
+            .iter()
+            .map(|deck| (deck_label(deck), deck.id == self.import.deck_id))
+            .collect::<Vec<_>>();
+        render_chips(CsvChipChoice::Deck, &options, self.colors)
+    }
+
+    fn model_chips(&self) -> El {
+        let options = self
+            .state
+            .models
+            .iter()
+            .map(|model| (model.name.clone(), model.id == self.import.model_id))
+            .collect::<Vec<_>>();
+        render_chips(CsvChipChoice::Model, &options, self.colors)
+    }
+
+    fn column_chips(&self, field: usize) -> El {
+        let selected = self.import.mapping.get(field).copied().flatten();
+        let options = (0..self.import.csv.header.len())
+            .map(|column| {
+                (
+                    self.import.csv.column_label(column),
+                    selected == Some(column),
+                )
+            })
+            .collect::<Vec<_>>();
+        render_chips(CsvChipChoice::Field(field), &options, self.colors)
+    }
+}
+
+fn render_chips(
+    target: CsvChipChoice,
     options: &[(String, bool)],
-    on_pick: impl Fn(&mut AppState, usize, &mut Tx) + Clone + 'static,
     colors: theme::Palette,
 ) -> El {
+    let prefix = target.prefix();
     let mut group = row().w_full().flex_wrap().gap_by(Space::GROUP);
     for (index, (label, picked)) in options.iter().enumerate() {
-        let pick = on_pick.clone();
         let ink = if *picked { colors.crust } else { colors.text };
         group = group.child(
             row()
@@ -557,8 +586,8 @@ fn chips(
                     colors.surface0
                 })
                 .focus_ring(2.0, 2.0, colors.mauve)
-                .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-                    pick(state, index, tx)
+                .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
+                    target.pick(state, index);
                 })
                 .child(
                     text(label.clone())
@@ -573,50 +602,67 @@ fn chips(
     group
 }
 
-fn preview(import: &Import, colors: theme::Palette) -> El {
-    let columns = import.csv.header.len();
-    let mut grid = col().w_full().equal_columns(columns).gap_by(Space::GROUP);
-    grid = grid.children(preview_cells(
-        &import.csv.header,
-        columns,
-        colors.text,
-        0,
-    ));
-    for (index, columns_row) in
-        import.csv.rows.iter().take(PREVIEW_ROWS).enumerate()
-    {
-        grid = grid.children(preview_cells(
-            columns_row,
-            columns,
-            colors.subtext,
-            index.saturating_add(1),
-        ));
-    }
-    col().w_full().gap_by(Space::GROUP).child(
-        grid.pad_t(Space::INLINE)
-            .pad_b(Space::INLINE)
-            .rim_on(theme::Edge::TopAndBottom, colors.surface0)
-            .border_layout(),
-    )
+#[derive(Clone, Copy)]
+enum PreviewLine {
+    Header,
+    Row(usize),
 }
 
-fn preview_cells(
-    cells: &[String],
-    columns: usize,
-    ink: rune::Color,
-    row_index: usize,
-) -> Vec<El> {
-    (0..columns)
-        .map(|column| {
-            text(cells.get(column).cloned().unwrap_or_default())
-                .key(format!("csv-preview-{row_index}-{column}"))
-                .font(TEXT_CAPTION)
-                .color(ink)
-                .wrap_anywhere()
-                .w_full()
-                .min_w(0.0)
-        })
-        .collect()
+impl PreviewLine {
+    const fn row_index(self) -> usize {
+        match self {
+            Self::Header => 0,
+            Self::Row(index) => index.saturating_add(1),
+        }
+    }
+
+    const fn ink(self, colors: theme::Palette) -> rune::Color {
+        match self {
+            Self::Header => colors.text,
+            Self::Row(_) => colors.subtext,
+        }
+    }
+}
+
+impl CsvImportView<'_> {
+    fn preview(&self) -> El {
+        let columns = self.import.csv.header.len();
+        let mut grid =
+            col().w_full().equal_columns(columns).gap_by(Space::GROUP);
+        grid = grid.children(
+            self.preview_cells(&self.import.csv.header, PreviewLine::Header),
+        );
+        for (index, columns_row) in
+            self.import.csv.rows.iter().take(PREVIEW_ROWS).enumerate()
+        {
+            grid = grid.children(
+                self.preview_cells(columns_row, PreviewLine::Row(index)),
+            );
+        }
+        col().w_full().gap_by(Space::GROUP).child(
+            grid.pad_t(Space::INLINE)
+                .pad_b(Space::INLINE)
+                .rim_on(theme::Edge::TopAndBottom, self.colors.surface0)
+                .border_layout(),
+        )
+    }
+
+    fn preview_cells(&self, cells: &[String], line: PreviewLine) -> Vec<El> {
+        let columns = self.import.csv.header.len();
+        let ink = line.ink(self.colors);
+        let row_index = line.row_index();
+        (0..columns)
+            .map(|column| {
+                text(cells.get(column).cloned().unwrap_or_default())
+                    .key(format!("csv-preview-{row_index}-{column}"))
+                    .font(TEXT_CAPTION)
+                    .color(ink)
+                    .wrap_anywhere()
+                    .w_full()
+                    .min_w(0.0)
+            })
+            .collect()
+    }
 }
 
 fn deck_label(deck: &Deck) -> String {
@@ -638,11 +684,13 @@ fn mode_suffix(csv: &Csv) -> String {
         suffix.push_str(", no header row");
     }
     match csv.directives.html {
-        Some(false) => suffix.push_str(", plain text escaped"),
-        Some(true) => suffix.push_str(", html"),
-        None => {}
+        HtmlMode::Escape => suffix.push_str(", plain text escaped"),
+        HtmlMode::Html => suffix.push_str(", html"),
+        HtmlMode::Plain => {}
     }
-    if !csv.directives.tags.is_empty() || csv.directives.tags_column.is_some() {
+    if !csv.directives.tags.is_empty()
+        || csv.directives.tags_column.index().is_some()
+    {
         suffix.push_str(", tags from file");
     }
     if csv.directives.deck.is_some() {
@@ -671,12 +719,13 @@ const fn delimiter_name(delimiter: char) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     use ranki_model::{NewNote, Store};
 
     use super::write_notes;
-    use crate::app::{Launch, State};
+    use crate::app::{Startup, State};
+    use ranki_format::csv;
 
     fn launched() -> (tempfile::TempDir, State, ranki_model::Id) {
         let dir = tempfile::tempdir().unwrap();
@@ -687,32 +736,23 @@ mod tests {
             paths: ranki_model::DataPaths::new(dir.path()),
             ..crate::Options::default()
         };
-        let mut state = State::launch(Launch {
-            store: Box::new(store),
+        let mut state = State::launch(Startup::new(
+            Box::new(store),
             options,
-            save_settings: Arc::new(|_| Ok(())),
-            sync_at_startup: false,
-            startup_sync_result: Arc::new(Mutex::new(None)),
-            shared_update: None,
-        });
+            Arc::new(|_| Ok(())),
+        ));
         state.selected = Some(deck.id);
         (dir, state, deck.id)
     }
 
-    fn notes_from(
-        csv: &ranki_format::csv::Csv,
-        deck: ranki_model::Id,
-    ) -> Vec<NewNote> {
+    fn notes_from(csv: &csv::Csv, deck: ranki_model::Id) -> Vec<NewNote> {
         let model = ranki_model::DEFAULT_MODEL_ID;
         csv.rows
             .iter()
             .map(|columns| NewNote {
                 model_id: model,
                 deck_id: deck,
-                fields: ranki_format::csv::row_fields(
-                    columns,
-                    &[Some(0), Some(1)],
-                ),
+                fields: csv::row_fields(columns, &[Some(0), Some(1)]),
                 tags: Vec::new(),
             })
             .collect()
@@ -721,10 +761,8 @@ mod tests {
     #[test]
     fn the_import_writes_notes_and_their_cards_into_the_chosen_deck() {
         let (dir, state, deck) = launched();
-        let csv = ranki_format::csv::parse(
-            b"Front,Back\n\"uno, one\",one\ndos,two\n",
-        )
-        .unwrap();
+        let csv =
+            csv::parse(b"Front,Back\n\"uno, one\",one\ndos,two\n").unwrap();
         let notes = notes_from(&csv, deck);
         let message =
             write_notes(&state.options.paths.collection, &notes).unwrap();
@@ -751,7 +789,7 @@ mod tests {
             open(&mut state, &tagged);
             let import = state.decks_ui.csv.as_ref().unwrap();
             assert!(import.csv.has_header);
-            assert_eq!(import.csv.directives.html, Some(false));
+            assert_eq!(import.csv.directives.html, csv::HtmlMode::Escape);
             let note = row_note(&state, import, &import.csv.rows[0].clone());
             assert_eq!(note.tags, ["spanish", "verbs"]);
             assert_eq!(note.fields[0], "gato");

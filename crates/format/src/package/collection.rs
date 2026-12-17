@@ -12,10 +12,11 @@ use tempfile::Builder;
 use tempfile::NamedTempFile;
 
 use crate::FormatError;
+use crate::error::Query;
+use crate::error::QueryExt as _;
 use crate::error::db_error;
 use crate::error::io_error;
 use crate::error::json_error;
-use crate::error::query_all;
 use crate::schema;
 
 use super::sql::table_exists;
@@ -137,10 +138,11 @@ pub fn snapshot_collection(
 pub(super) fn normalize_pending_usns(
     conn: &Connection,
 ) -> Result<(), FormatError> {
-    let rows = query_all(
-        conn,
-        "SELECT name FROM sqlite_master WHERE type = 'table'",
-        "cannot inspect collection snapshot",
+    let rows = conn.query_all(
+        Query::new(
+            "SELECT name FROM sqlite_master WHERE type = 'table'",
+            "cannot inspect collection snapshot",
+        ),
         |row| row.get::<_, String>(0),
     )?;
     for table in rows {

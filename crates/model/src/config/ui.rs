@@ -3,7 +3,6 @@ use serde::Deserializer;
 use serde::Serialize;
 
 use super::checked_field;
-use super::{checked, invalid};
 use crate::Id;
 
 #[derive(
@@ -62,15 +61,6 @@ impl Default for UiConfig {
     }
 }
 
-fn choice_text<'de, D>(deserializer: D, key: &str) -> Result<String, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    checked(deserializer, key, String::new(), |value| {
-        !value.trim().is_empty()
-    })
-}
-
 checked_field!(
     theme_field,
     ThemeChoice,
@@ -104,14 +94,14 @@ checked_field!(
     |_| true
 );
 
-fn nav_width_field<'de, D>(deserializer: D) -> Result<Option<f32>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let parsed: Result<Option<f32>, D::Error> =
-        checked(deserializer, "nav_width", None, |_| true);
-    parsed.map(|width| width.map(f32::round))
-}
+checked_field!(
+    nav_width_field,
+    Option<f32>,
+    "nav_width",
+    None,
+    |_| true,
+    |width: Option<f32>| width.map(f32::round)
+);
 
 #[cfg(test)]
 mod tests {

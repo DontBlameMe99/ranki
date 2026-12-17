@@ -8,8 +8,8 @@ use rusqlite::Connection;
 use serde_json::json;
 
 use crate::backend;
+use crate::col::ConfigEntry;
 use crate::col::config_i64;
-use crate::col::set_config_value;
 use crate::col::update_col;
 
 const UNIX_DUE_THRESHOLD: i64 = 1_000_000_000;
@@ -52,13 +52,8 @@ pub(super) fn unbury_if_day_rolled_over(
             [UNIX_DUE_THRESHOLD],
         )
         .map_err(backend)?;
-    set_config_value(
-        &transaction,
-        "lastUnburied",
-        &json!(i64::from(today)),
-        false,
-        false,
-    )?;
+    ConfigEntry::local("lastUnburied", &json!(i64::from(today)))
+        .write(&transaction)?;
     update_col(&transaction, false)?;
     transaction.commit().map_err(backend)
 }

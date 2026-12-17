@@ -8,8 +8,8 @@ use super::{State, View, start_startup_load};
 use crate::theme::Pad;
 use crate::theme::Space;
 use crate::{
-    components, components::tip_layer, deck_options, decks, exam,
-    filtered_deck, nav, sound, study_ahead, theme,
+    add_card, components, components::tip_layer, deck_options, decks, exam,
+    filtered_deck, nav, review, settings, sound, study_ahead, sync, theme,
 };
 
 pub fn setup(state: &mut State, waker: rune::Waker) {
@@ -53,9 +53,9 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     let screen = match state.view {
         View::Decks => state.decks_ui.view(state, cx),
         View::Browse => state.browse.view(state, cx),
-        View::Review => state.review.view(state, cx),
-        View::AddCard => state.add.view(state),
-        View::Settings => state.settings.view(state, cx),
+        View::Review => review::State::view(state, cx),
+        View::AddCard => add_card::State::view(state),
+        View::Settings => settings::State::view(state, cx),
         View::Statistics => state.statistics.view(state, cx),
         View::NoteTypes => state.note_types.view(state, cx),
         View::Tags => state.tags.view(state, cx),
@@ -75,7 +75,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         col()
             .w_full()
             .child(screen_shell)
-            .child(state.nav.bottom_bar(state, cx))
+            .child(nav::State::bottom_bar(state, cx))
     } else {
         railed(state, cx, screen_shell)
     };
@@ -171,16 +171,16 @@ fn overlays(state: &State, cx: &mut Cx<State>) -> Vec<El> {
         decks::dialogs_overlay(state, &kit, &mut layer);
     }
     if state.view == View::Browse {
-        state.browse.overlays(state, cx, &mut layer, &kit);
+        state.browse.overlays(state, &mut layer);
     }
     if state.view == View::AddCard {
-        state.add.overlays(state, cx, &mut layer, &kit);
+        add_card::State::overlays(state, cx, &mut layer);
     }
     if state.view == View::NoteTypes {
-        state.note_types.overlays(state, &mut layer, &kit);
+        state.note_types.overlays(state, &mut layer);
     }
     if state.view == View::Tags {
-        state.tags.overlays(state, &mut layer, &kit);
+        state.tags.overlays(state, &mut layer);
     }
     nav::overlays(state, cx, &mut layer);
     filtered_deck::dialog(state, cx, &mut layer);
@@ -190,7 +190,7 @@ fn overlays(state: &State, cx: &mut Cx<State>) -> Vec<El> {
     if !state.toasts.entries().is_empty() {
         layer.push(nav::toasts(state, cx));
     }
-    state.sync.overlays(state, cx, &mut layer);
+    sync::State::overlays(state, cx, &mut layer);
     if let Some(cover) = system_bar_cover(state, cx.safe_area()[0]) {
         layer.push(cover);
     }

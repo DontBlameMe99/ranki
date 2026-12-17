@@ -48,17 +48,25 @@ pub struct QueryResult {
 
 type PendingResult = Arc<Mutex<Option<QueryResult>>>;
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "bury and suspend directions are independent menu choices"
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SuspendChoice {
+    Suspend,
+    Unsuspend,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuryChoice {
+    Bury,
+    Unbury,
+}
+
 #[derive(Clone, Debug)]
 struct CardMenu {
     id: Id,
     note_id: Id,
     front: String,
-    unbury: bool,
-    unsuspend: bool,
+    suspend: SuspendChoice,
+    bury: BuryChoice,
     ids: Vec<Id>,
     at: PointerPress,
 }
@@ -113,10 +121,6 @@ pub enum UndoEntry {
 }
 
 #[derive(Default)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "loading and sort direction are independent table state"
-)]
 pub struct State {
     pub search: TextEdit,
     pub hits: Vec<BrowseHit>,
@@ -125,13 +129,13 @@ pub struct State {
     pub expanded: HashSet<String>,
     pub last_query: Option<String>,
     pub selection: Selection<Id>,
-    pub selecting: bool,
-    pub toggled_tap: bool,
+    pub(super) selecting: bool,
+    pub(super) toggled_tap: bool,
     pub error: Option<String>,
     pub generation: u64,
     pub revision: u64,
     pub visible: Range<usize>,
-    pub loading: bool,
+    pub(super) loading: bool,
     pub query: Option<String>,
     pub modified: Option<i64>,
     result: PendingResult,
@@ -228,8 +232,8 @@ pub fn poll_writes(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
             refresh_writes(state, kind);
         }
     }
-    if state.review.sync_owed && state.browse.queue.pending() == 0 {
-        state.review.sync_owed = false;
+    if state.review.sync_owed() && state.browse.queue.pending() == 0 {
+        state.review.set_sync_owed(false);
         review::sync_after_session(state, tx);
     }
     for (id, generation) in studies {
@@ -277,5 +281,23 @@ impl State {
 
     pub fn clear_undo(&mut self) {
         self.undo = None;
+    }
+    pub const fn selecting(&self) -> bool {
+        self.selecting
+    }
+
+    pub const fn toggled_tap(&self) -> bool {
+        self.toggled_tap
+    }
+
+    pub const fn set_selecting(&mut self, on: bool) {
+        self.selecting = on;
+        if !on {
+            self.toggled_tap = false;
+        }
+    }
+
+    pub const fn set_toggled_tap(&mut self, on: bool) {
+        self.toggled_tap = self.selecting && on;
     }
 }

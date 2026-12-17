@@ -2,6 +2,7 @@ use crate::components::Tip;
 use crate::theme::Pad;
 use crate::theme::Space;
 
+use ranki_model::num::f32_from_f64;
 use rune::{
     Curve, Cx, Drag, El, Icon, Phase, ScrollSpec, Spring, TextEdit, TextStyle,
     Tx, col, el, row, text,
@@ -34,29 +35,13 @@ struct Moving {
     started: f64,
     curve: Curve,
 }
-
 impl Moving {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "a move needs its start, its end, the clock, and its curve"
-    )]
-    const fn new(from: f32, target: f32, now: f64, curve: Curve) -> Self {
-        Self {
-            from,
-            target,
-            started: now,
-            curve,
-        }
-    }
-
     fn sample(&self, now: f64) -> f32 {
         let duration = f64::from(self.curve.logical_duration());
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "a rail glide lasts a fraction of a second"
-        )]
-        let t = ((now - self.started) / duration.max(f64::MIN_POSITIVE))
-            .clamp(0.0, 1.0) as f32;
+        let t = f32_from_f64(
+            ((now - self.started) / duration.max(f64::MIN_POSITIVE))
+                .clamp(0.0, 1.0),
+        );
         let moved = match self.curve {
             Curve::Tween { easing, .. } => easing.eval(t),
             Curve::Spring(_)
@@ -146,18 +131,14 @@ impl Fold {
             mark: iconless * (width * 0.5 - RAIL_MARK_CENTER),
         }
     }
-}
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a word needs its element, key, the rail's fold, and its own opacity"
-)]
-fn rail_word(word: El, key: impl Into<String>, fold: Fold, alpha: f32) -> El {
-    let faded = word.key(key).opacity(alpha);
-    if fold.compact {
-        faded.a11y_hidden().inert()
-    } else {
-        faded
+    fn word(self, word: El, alpha: f32) -> El {
+        let faded = word.opacity(alpha);
+        if self.compact {
+            faded.a11y_hidden().inert()
+        } else {
+            faded
+        }
     }
 }
 
@@ -165,38 +146,34 @@ fn rail_icon(icon: El, key: impl Into<String>) -> El {
     icon.key(key)
 }
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "the drag flag and the More sheet are independent"
-)]
+#[derive(Default)]
+pub struct HelpState {
+    open: bool,
+    pub capture: Option<Capture>,
+    pub draft: TextEdit,
+}
+
+impl HelpState {
+    #[must_use]
+    pub const fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub const fn set_open(&mut self, open: bool) {
+        self.open = open;
+    }
+}
+
+#[derive(Default)]
 pub struct State {
     pub width: Option<f32>,
-    pub dragging: bool,
+    pub more_open: bool,
     expanded_width: Option<f32>,
     glide: Option<Moving>,
     fade: Option<Moving>,
     held: Option<f32>,
     pending_width: Option<f32>,
-    pub more_open: bool,
-    pub help_capture: Option<Capture>,
-    pub help_draft: TextEdit,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            width: None,
-            dragging: false,
-            expanded_width: None,
-            glide: None,
-            fade: None,
-            held: None,
-            pending_width: None,
-            more_open: false,
-            help_capture: None,
-            help_draft: TextEdit::new(String::new()),
-        }
-    }
+    pub help: HelpState,
 }
 
 impl State {
@@ -298,12 +275,12 @@ impl State {
             && glide.target >= theme::NAV_WIDTH
             && width >= theme::NAV_WIDTH
         {
-            self.fade = Some(Moving::new(
-                0.0,
-                1.0,
-                now,
-                ranki_motion::animations().rail_text.curve,
-            ));
+            self.fade = Some(Moving {
+                from: 0.0,
+                target: 1.0,
+                started: now,
+                curve: ranki_motion::animations().rail_text.curve,
+            });
         }
         if !landed {
             return true;
@@ -389,7 +366,6 @@ fn drag_nav(state: &mut AppState, drag: &mut Drag, _tx: &mut Tx) {
             if drag.data > theme::NAV_WIDTH_MIN {
                 state.nav.expanded_width = Some(drag.data);
             }
-            state.nav.dragging = true;
         }
         Phase::Move => {
             if drag.dx.abs() > NAV_CLICK_SLOP {
@@ -411,12 +387,12 @@ fn set_nav_width(state: &mut AppState, requested: f32) {
         .fade
         .map_or_else(|| f32::from(words >= 0.5), |fade| fade.target);
     if state.animations() && (heading - want).abs() > f32::EPSILON {
-        state.nav.fade = Some(Moving::new(
-            words,
-            want,
-            now,
-            ranki_motion::animations().rail_text.curve,
-        ));
+        state.nav.fade = Some(Moving {
+            from: words,
+            target: want,
+            started: now,
+            curve: ranki_motion::animations().rail_text.curve,
+        });
     }
     state.nav.width = Some(width);
     state.nav.glide = None;
@@ -425,7 +401,6 @@ fn set_nav_width(state: &mut AppState, requested: f32) {
 }
 
 fn end_nav_drag(state: &mut AppState, drag: &Drag) {
-    state.nav.dragging = false;
     if drag.cancelled() {
         set_nav_width(state, drag.data);
     } else if (state.nav.width(state) - drag.data).abs() > f32::EPSILON {
@@ -451,20 +426,20 @@ fn toggle_nav(state: &mut AppState) {
     if animations && target < current && words > 0.0 {
         state.nav.held = Some(words);
         state.nav.pending_width = Some(target);
-        state.nav.fade = Some(Moving::new(
-            words,
-            0.0,
-            now,
-            ranki_motion::animations().rail_text.curve,
-        ));
+        state.nav.fade = Some(Moving {
+            from: words,
+            target: 0.0,
+            started: now,
+            curve: ranki_motion::animations().rail_text.curve,
+        });
     } else if animations && (current - target).abs() >= 0.5 {
         state.nav.held = Some(0.0);
-        state.nav.glide = Some(Moving::new(
-            current,
+        state.nav.glide = Some(Moving {
+            from: current,
             target,
-            now,
-            ranki_motion::animations().rail.curve,
-        ));
+            started: now,
+            curve: ranki_motion::animations().rail.curve,
+        });
     } else {
         state.nav.width = Some(target);
         state.nav.held = None;
@@ -564,16 +539,17 @@ fn rail_header(state: &AppState, fold: Fold) -> El {
         .items_center()
         .offset(fold.mark, 0.0)
         .child(mark.child(brand_mark(state, 32.0)))
-        .child(rail_word(
-            text("Ranki")
-                .font(TextStyle::new(18.0, 700.0))
-                .color(colors.text)
-                .truncate()
-                .help_when_truncated("Ranki"),
-            "nav-wordmark",
-            fold,
-            fold.words,
-        ));
+        .child(
+            fold.word(
+                text("Ranki")
+                    .key("nav-wordmark")
+                    .font(TextStyle::new(18.0, 700.0))
+                    .color(colors.text)
+                    .truncate()
+                    .help_when_truncated("Ranki"),
+                fold.words,
+            ),
+        );
     row().pad_b(Space::BLOCK).child(content)
 }
 
@@ -593,22 +569,28 @@ fn add_entry(state: &AppState, fold: Fold) -> El {
             components::icon(&icons::PLUS, 18.0, shades.ink),
             "nav-add-icon",
         ))
-        .child(rail_word(
-            text("Add card")
-                .color(shades.ink)
-                .truncate()
-                .help_when_truncated("Add card"),
-            "nav-add-label",
-            fold,
-            fold.words,
-        ))
+        .child(
+            fold.word(
+                text("Add card")
+                    .key("nav-add-label")
+                    .color(shades.ink)
+                    .truncate()
+                    .help_when_truncated("Add card"),
+                fold.words,
+            ),
+        )
         .child(el().grow(1.0))
-        .child(rail_word(
-            rail_keycap(state, colors, active, Action::AddCard),
-            "nav-add-keycap",
-            fold,
-            fold.keys,
-        ));
+        .child(
+            fold.word(
+                rail_keycap(
+                    colors,
+                    active,
+                    &keymap::hint(state, Action::AddCard),
+                )
+                .key("nav-add-keycap"),
+                fold.keys,
+            ),
+        );
     let mut entry = pressable(
         shades,
         row()
@@ -621,7 +603,7 @@ fn add_entry(state: &AppState, fold: Fold) -> El {
             .font(TextStyle::new(14.0, 600.0))
             .label("Add card")
             .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
-                dispatch(state, UiAction::OpenAdd, tx);
+                dispatch(state, &UiAction::OpenAdd, tx);
             })
             .child(content),
     );
@@ -631,17 +613,7 @@ fn add_entry(state: &AppState, fold: Fold) -> El {
     entry
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a badge needs the state, palette, active flag, and action"
-)]
-fn rail_keycap(
-    state: &AppState,
-    colors: theme::Palette,
-    active: bool,
-    action: Action,
-) -> El {
-    let key = keymap::hint(state, action);
+fn rail_keycap(colors: theme::Palette, active: bool, key: &str) -> El {
     if key.is_empty() {
         return row();
     }
@@ -663,22 +635,24 @@ fn rail_item(state: &AppState, item: RailItem, fold: Fold) -> El {
             components::icon(item.glyph, 18.0, shades.ink),
             format!("nav-icon-{}", item.label),
         ))
-        .child(rail_word(
-            text(item.label)
-                .color(shades.ink)
-                .truncate()
-                .help_when_truncated(item.label),
-            format!("nav-label-{}", item.label),
-            fold,
-            fold.words,
-        ))
+        .child(
+            fold.word(
+                text(item.label)
+                    .key(format!("nav-label-{}", item.label))
+                    .color(shades.ink)
+                    .truncate()
+                    .help_when_truncated(item.label),
+                fold.words,
+            ),
+        )
         .child(el().grow(1.0))
-        .child(rail_word(
-            rail_keycap(state, colors, false, item.shortcut),
-            format!("nav-keycap-{}", item.label),
-            fold,
-            fold.keys,
-        ));
+        .child(
+            fold.word(
+                rail_keycap(colors, false, &keymap::hint(state, item.shortcut))
+                    .key(format!("nav-keycap-{}", item.label)),
+                fold.keys,
+            ),
+        );
     let mut entry = pressable(
         shades,
         row()
@@ -691,7 +665,7 @@ fn rail_item(state: &AppState, item: RailItem, fold: Fold) -> El {
             .font(TextStyle::new(14.0, 600.0))
             .label(item.label)
             .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-                dispatch(state, item.action.clone(), tx);
+                dispatch(state, &item.action, tx);
             })
             .child(content),
     );

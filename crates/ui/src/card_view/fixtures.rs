@@ -2,8 +2,7 @@ use ranki_model::{Card, CardTemplate, Note, NoteKind};
 
 pub(super) fn model(
     fields: &[&str],
-    question: &str,
-    answer: &str,
+    (question, answer): (&str, &str),
     cloze: bool,
 ) -> ranki_model::NoteModel {
     ranki_model::NoteModel {

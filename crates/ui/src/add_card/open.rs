@@ -1,5 +1,4 @@
 use ranki_model::{Id, NoteModel, StockModelKind};
-use rune::Tx;
 
 use crate::app::{State as AppState, ToastKind, View};
 
@@ -156,13 +155,9 @@ pub(super) fn refresh_with(state: &mut AppState, select_first: bool) {
     update_preview(state);
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "module contract fixed by app.rs"
-)]
-pub fn edit_note(state: &mut AppState, card_id: Id, note_id: Id, tx: &mut Tx) {
-    if load_note(state, card_id, note_id) {
-        tx.instant();
+impl AppState {
+    pub fn edit_note(&mut self, card_id: Id, note_id: Id) -> bool {
+        load_note(self, card_id, note_id)
     }
 }
 

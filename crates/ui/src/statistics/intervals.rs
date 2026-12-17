@@ -4,10 +4,10 @@ use crate::{app::State as AppState, theme::Palette};
 
 use super::aggregate::{INTERVAL_LABELS, INTERVALS, Slice};
 use super::chart::{
-    LABEL_ROOM, PLOT_HEIGHT, axis_cell, axis_ends, axis_row, bar, bar_hue,
+    AxisEnds, Bar, LABEL_ROOM, PLOT_HEIGHT, axis_cell, axis_row, bar_hue,
     geometry, plot,
 };
-use super::{CARD_PADDING_X, State, card, grouped};
+use super::{CARD_PADDING_X, StatCard, State, card, grouped};
 use crate::theme::Pad;
 use crate::theme::Space;
 
@@ -26,15 +26,18 @@ impl State {
             let picked =
                 state.statistics.selected_bar.as_deref() == Some(key.as_str());
             shown = picked.then(|| label.clone()).or(shown);
-            bars = bars.child(bar(
-                key,
-                count,
-                peak,
-                bar_hue(count, colors.surface0, colors.mauve),
-                label,
-                picked,
-                colors.text,
-            ));
+            bars = bars.child(
+                Bar {
+                    key,
+                    value: count,
+                    peak,
+                    hue: bar_hue(count, colors.surface0, colors.mauve),
+                    label,
+                    selected: picked,
+                    ink: colors.text,
+                }
+                .build(),
+            );
         }
         let axis = interval_axis(colors, gap, bar_width >= LABEL_ROOM);
         let total = slice
@@ -44,10 +47,12 @@ impl State {
             .fold(0_usize, usize::saturating_add);
         card(
             colors,
-            "stats-card-intervals",
-            "Intervals",
-            Some(shown.unwrap_or_else(|| summary(slice, total))),
-            None,
+            StatCard {
+                key: "stats-card-intervals",
+                title: "Intervals",
+                subtitle: Some(shown.unwrap_or_else(|| summary(slice, total))),
+                side: None,
+            },
         )
         .child(col().w_full().gap_by(Space::GROUP).child(bars).child(axis))
     }
@@ -55,14 +60,19 @@ impl State {
 
 fn interval_axis(colors: Palette, gap: Space, labelled: bool) -> El {
     if !labelled {
-        return axis_ends(
-            "stats-interval-axis",
-            String::from(INTERVAL_LABELS.first().copied().unwrap_or_default()),
-            String::from(INTERVAL_LABELS.last().copied().unwrap_or_default()),
-            bucket_help(0),
-            bucket_help(INTERVALS.saturating_sub(1)),
+        return AxisEnds {
+            key: "stats-interval-axis",
+            first: String::from(
+                INTERVAL_LABELS.first().copied().unwrap_or_default(),
+            ),
+            last: String::from(
+                INTERVAL_LABELS.last().copied().unwrap_or_default(),
+            ),
+            first_help: bucket_help(0),
+            last_help: bucket_help(INTERVALS.saturating_sub(1)),
             colors,
-        );
+        }
+        .build();
     }
     INTERVAL_LABELS.into_iter().enumerate().fold(
         axis_row("stats-interval-axis", gap),

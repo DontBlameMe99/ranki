@@ -4,7 +4,7 @@ use super::{Fixture, Rt, STEP, by_key, click_key, no_save, seed, text};
 use crate::app::{Confirmation, UiAction, dispatch};
 
 fn open_screen(rt: &mut Rt) {
-    rt.update(|state, tx| dispatch(state, UiAction::OpenNoteTypes, tx));
+    rt.update(|state, tx| dispatch(state, &UiAction::OpenNoteTypes, tx));
     rt.frame(STEP);
     rt.frame(STEP);
 }

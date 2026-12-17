@@ -9,13 +9,12 @@ use serde::Deserialize;
 use serde::Serialize;
 use tempfile::Builder;
 
+use crate::CollectionFiles;
 use crate::FormatError;
 use crate::ImportOptions;
 use crate::ImportReport;
-use crate::UpdateCondition;
 use crate::error::io_error;
 use crate::error::json_error;
-use crate::import_apkg_with_options;
 use crate::package::PackageKind;
 use crate::package::detect_package_kind;
 
@@ -230,19 +229,14 @@ fn apply(
     if detect_package_kind(package)? == PackageKind::Colpkg {
         return Ok(None);
     }
-    import_apkg_with_options(
-        package,
-        collection,
-        media_dir,
-        ImportOptions {
-            update_notes: UpdateCondition::IfNewer,
-            update_notetypes: UpdateCondition::IfNewer,
-            merge_notetypes: false,
-            with_scheduling: false,
-            with_deck_configs: false,
-            with_media: true,
-        },
-    )
+    ImportOptions {
+        merge_notetypes: false,
+        with_scheduling: false,
+        with_deck_configs: false,
+        with_media: true,
+        ..ImportOptions::default()
+    }
+    .import_apkg(package, &CollectionFiles::new(collection, media_dir))
     .map(Some)
 }
 

@@ -1,5 +1,6 @@
 use std::fs;
 
+use ranki_format::CollectionFiles;
 use ranki_format::shared::package_state;
 use ranki_format::shared::record_link;
 use rmcp::Json;
@@ -63,15 +64,13 @@ pub(super) fn export_apkg(
         let store = server.store();
         store.checkpoint()?;
     }
-    ranki_format::export_apkg_with_options(
-        &server.paths.collection,
-        &server.paths.media_dir,
-        &path,
-        ranki_format::ExportOptions {
-            overwrite: false,
-            ..ranki_format::ExportOptions::default()
-        },
-    )?;
+    let source =
+        CollectionFiles::new(&server.paths.collection, &server.paths.media_dir);
+    ranki_format::ExportOptions {
+        overwrite: false,
+        ..ranki_format::ExportOptions::default()
+    }
+    .export_apkg(&source, &path)?;
     let bytes = fs::metadata(&path)
         .map_err(|error| ToolError::call(error.to_string()))?
         .len();

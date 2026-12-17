@@ -139,7 +139,7 @@ fn insert_logs(
     usn: i32,
 ) -> Result<(), StoreError> {
     for log in logs {
-        records::insert_revlog_row(conn, log.id, log.card_id, usn, log)?;
+        records::RevlogRow::new(log.id, usn, log).insert(conn)?;
     }
     Ok(())
 }

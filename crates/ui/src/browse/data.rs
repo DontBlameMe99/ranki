@@ -20,10 +20,23 @@ pub struct BrowseHit {
     pub reps: u32,
 }
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "occlusion and leech are independent row marks"
-)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GroupState {
+    #[default]
+    Leaf,
+    Collapsed,
+    Expanded,
+}
+
+impl GroupState {
+    pub const fn has_children(self) -> bool {
+        !matches!(self, Self::Leaf)
+    }
+    pub const fn is_expanded(self) -> bool {
+        matches!(self, Self::Expanded)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct BrowserRow {
     pub note: Note,
@@ -35,7 +48,6 @@ pub struct BrowserRow {
     pub model: String,
     pub ordinal: u16,
     pub occlusion: bool,
-    pub leech: bool,
     pub reps: u32,
     pub lapses: u32,
     pub factor: u32,
@@ -45,17 +57,21 @@ pub struct BrowserRow {
     pub last_review_secs: Option<i64>,
 }
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "children and open state are independent row properties"
-)]
+impl BrowserRow {
+    #[must_use]
+    pub fn is_leech(&self) -> bool {
+        self.tags
+            .iter()
+            .any(|tag| tag.trim().eq_ignore_ascii_case(LEECH_TAG))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct BrowseGroup {
     pub path: String,
     pub deck_id: Option<Id>,
     pub count: usize,
-    pub has_children: bool,
-    pub expanded: bool,
+    pub state: GroupState,
 }
 
 #[derive(Clone, Debug)]
@@ -93,11 +109,14 @@ pub(super) fn load_rows(state: &mut AppState, needed: &[Id]) -> bool {
         .store
         .timing(now_secs())
         .map_or(0, |timing| i64::from(timing.days_elapsed));
+    let catalog = RowCatalog {
+        decks: &deck_names,
+        models: &models,
+        today,
+    };
     let rows = &mut state.browse.rows;
     for (card, note) in loaded {
-        if let Some(mut row) =
-            browser_row(&card, &note, &deck_names, &models, today)
-        {
+        if let Some(mut row) = catalog.row(&card, &note) {
             row.last_review_secs = last_reviews.get(&card.id).copied();
             let _ = rows.insert(card.id, row);
         }
@@ -285,8 +304,13 @@ pub(super) fn build_browse_entries(
             path: path.clone(),
             deck_id: deck_ids.get(path.as_str()).copied(),
             count: counts.get(path.as_str()).copied().unwrap_or(0),
-            has_children,
-            expanded: open,
+            state: if !has_children {
+                GroupState::Leaf
+            } else if open {
+                GroupState::Expanded
+            } else {
+                GroupState::Collapsed
+            },
         }));
         if !open {
             continue;
@@ -308,52 +332,45 @@ pub(super) fn expand_path(expanded: &mut HashSet<String>, path: &str) {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a row is built from one card, note, and two cached lookup maps"
-)]
-pub(super) fn browser_row(
-    card: &Card,
-    note: &Note,
-    decks: &HashMap<Id, &str>,
-    models: &HashMap<Id, &NoteModel>,
+struct RowCatalog<'a> {
+    decks: &'a HashMap<Id, &'a str>,
+    models: &'a HashMap<Id, &'a NoteModel>,
     today: i64,
-) -> Option<BrowserRow> {
-    let model = *models.get(&note.model_id)?;
-    let deck = decks.get(&card.deck_id).map_or_else(
-        || format!("Deck {}", card.deck_id),
-        |name| (*name).to_owned(),
-    );
-    let question = front_text(model, note, card.ordinal);
-    let tags = note
-        .tags
-        .iter()
-        .filter(|tag| !tag.trim().is_empty())
-        .cloned()
-        .collect();
-    let leech = note
-        .tags
-        .iter()
-        .any(|tag| tag.trim().eq_ignore_ascii_case(LEECH_TAG));
-    Some(BrowserRow {
-        note: note.clone(),
-        deck,
-        queue: card.queue,
-        question,
-        tags,
-        due: due_label(card, today),
-        model: model.name.clone(),
-        ordinal: card.ordinal,
-        occlusion: model.is_image_occlusion(),
-        leech,
-        reps: card.reps,
-        lapses: card.lapses,
-        factor: card.factor,
-        interval: card.interval,
-        due_raw: card.due,
-        card_type: card.card_type,
-        last_review_secs: None,
-    })
+}
+
+impl RowCatalog<'_> {
+    fn row(&self, card: &Card, note: &Note) -> Option<BrowserRow> {
+        let model = *self.models.get(&note.model_id)?;
+        let deck = self.decks.get(&card.deck_id).map_or_else(
+            || format!("Deck {}", card.deck_id),
+            |name| (*name).to_owned(),
+        );
+        let question = front_text(model, note, card.ordinal);
+        let tags = note
+            .tags
+            .iter()
+            .filter(|tag| !tag.trim().is_empty())
+            .cloned()
+            .collect();
+        Some(BrowserRow {
+            note: note.clone(),
+            deck,
+            queue: card.queue,
+            question,
+            tags,
+            due: due_label(card, self.today),
+            model: model.name.clone(),
+            ordinal: card.ordinal,
+            occlusion: model.is_image_occlusion(),
+            reps: card.reps,
+            lapses: card.lapses,
+            factor: card.factor,
+            interval: card.interval,
+            due_raw: card.due,
+            card_type: card.card_type,
+            last_review_secs: None,
+        })
+    }
 }
 
 fn front_text(model: &NoteModel, note: &Note, ordinal: u16) -> String {

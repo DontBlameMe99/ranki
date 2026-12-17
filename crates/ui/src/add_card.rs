@@ -29,7 +29,7 @@ use self::color::ColorTarget;
 use self::occlusion::Occlusion;
 
 pub use self::actions::handle;
-pub use self::open::{edit_note, end_session, refresh, sync_model_index};
+pub use self::open::{end_session, refresh, sync_model_index};
 
 pub use self::open::reset_draft;
 pub use self::scenes::{
@@ -37,10 +37,6 @@ pub use self::scenes::{
     seed_occlusion_scene, seed_typst_error_scene, seed_typst_scene,
 };
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "form flags mirror the old add state"
-)]
 #[derive(Default)]
 pub struct State {
     pub deck_id: Option<Id>,

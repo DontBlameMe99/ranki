@@ -8,16 +8,11 @@ use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;
 
-use super::checked;
+use super::SectionSpec;
 use super::checked_field;
-use super::section_value;
 use super::warn;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "sync has independent enable and automatic flags"
-)]
 #[serde(default, deny_unknown_fields)]
 pub struct SyncConfig {
     #[serde(deserialize_with = "sync_enabled_field")]
@@ -51,10 +46,6 @@ impl Default for SyncConfig {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "sync has independent enable and automatic flags"
-)]
 pub struct SyncSettings {
     pub enabled: bool,
     pub auto: bool,
@@ -130,7 +121,7 @@ pub(super) fn section(root: &toml::Table) -> SyncConfig {
     let declared_auto = table.get("auto_sync").and_then(toml::Value::as_bool);
     let explicit_enabled = table.contains_key("enabled");
     let mut sync: SyncConfig =
-        section_value(&toml::Value::Table(table), "sync", SYNC_KEYS, &[]);
+        SectionSpec::new("sync", SYNC_KEYS).read_table(table);
     let credential_configured =
         sync.key_file.is_some() || sync.username.is_some();
     if !explicit_enabled
@@ -140,18 +131,6 @@ pub(super) fn section(root: &toml::Table) -> SyncConfig {
         sync.enabled = true;
     }
     sync
-}
-
-fn optional_text<'de, D>(
-    deserializer: D,
-    key: &str,
-) -> Result<Option<String>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    checked(deserializer, key, None, |value| {
-        value.as_ref().is_some_and(|text| !text.trim().is_empty())
-    })
 }
 
 checked_field!(sync_enabled_field, bool, "sync.enabled", false, |_| true);
@@ -167,12 +146,7 @@ checked_field!(retries_field, u8, "sync.retries", 2, |value| *value <= 5);
 checked_field!(backoff_field, u64, "sync.backoff_ms", 1_000, |value| *value
     <= 10_000);
 
-fn endpoint_field<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    optional_text(deserializer, "sync.endpoint")
-}
+checked_field!(endpoint_field, Option<String>, "sync.endpoint", optional);
 
 #[cfg(test)]
 mod tests {

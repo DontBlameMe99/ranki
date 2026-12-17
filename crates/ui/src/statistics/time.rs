@@ -7,8 +7,8 @@ use crate::{
 };
 
 use super::aggregate::{HOURS, Slice, Trend};
-use super::chart::{PLOT_HEIGHT, bar, bar_hue, gap_for, plot};
-use super::{State, card, duration_label, grouped, label};
+use super::chart::{Bar, PLOT_HEIGHT, bar_hue, gap_for, plot};
+use super::{StatCard, State, card, duration_label, grouped, label};
 use crate::theme::Pad;
 use crate::theme::Space;
 
@@ -33,27 +33,32 @@ impl State {
             let picked =
                 state.statistics.selected_bar.as_deref() == Some(key.as_str());
             shown = picked.then(|| label.clone()).or(shown);
-            bars = bars.child(bar(
-                key,
-                count,
-                peak,
-                bar_hue(count, colors.surface0, colors.blue),
-                label,
-                picked,
-                colors.text,
-            ));
+            bars = bars.child(
+                Bar {
+                    key,
+                    value: count,
+                    peak,
+                    hue: bar_hue(count, colors.surface0, colors.blue),
+                    label,
+                    selected: picked,
+                    ink: colors.text,
+                }
+                .build(),
+            );
         }
         card(
             colors,
-            "stats-card-time",
-            "Time of day",
-            Some(shown.unwrap_or_else(|| {
-                format!(
-                    "{}, by the hour you reviewed",
-                    theme::counted(trend.days, "day")
-                )
-            })),
-            None,
+            StatCard {
+                key: "stats-card-time",
+                title: "Time of day",
+                subtitle: Some(shown.unwrap_or_else(|| {
+                    format!(
+                        "{}, by the hour you reviewed",
+                        theme::counted(trend.days, "day")
+                    )
+                })),
+                side: None,
+            },
         )
         .child(
             col()

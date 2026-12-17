@@ -3,7 +3,7 @@ use rune::{El, col, el};
 
 use crate::theme::{Bordered, Palette, Rounding};
 
-use super::{State, card, dot_label, strong};
+use super::{StatCard, State, card, dot_label, strong};
 use crate::theme::Pad;
 use crate::theme::Space;
 
@@ -62,6 +62,15 @@ impl State {
                     ),
             );
         }
-        card(colors, "stats-card-cards", "Cards", None, None).child(tiles)
+        card(
+            colors,
+            StatCard {
+                key: "stats-card-cards",
+                title: "Cards",
+                subtitle: None,
+                side: None,
+            },
+        )
+        .child(tiles)
     }
 }

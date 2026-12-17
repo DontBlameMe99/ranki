@@ -52,16 +52,37 @@ pub(super) fn is_wide(viewport_width: f32) -> bool {
     viewport_width > BREAKPOINT
 }
 
-pub(super) const fn columns(wide: bool) -> (f32, f32, f32, f32, f32) {
-    if wide {
-        (
-            CARDS_COLUMN,
-            DUE_COLUMN,
-            INTERVAL_COLUMN,
-            REPS_COLUMN,
-            ACTION_WIDTH,
-        )
-    } else {
-        (0.0, MOBILE_DUE_COLUMN, 0.0, 0.0, MOBILE_ACTION_WIDTH)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Columns {
+    pub cards: f32,
+    pub due: f32,
+    pub interval: f32,
+    pub reps: f32,
+    pub actions: f32,
+}
+
+impl Columns {
+    pub(super) const fn for_width(wide: bool) -> Self {
+        if wide {
+            Self {
+                cards: CARDS_COLUMN,
+                due: DUE_COLUMN,
+                interval: INTERVAL_COLUMN,
+                reps: REPS_COLUMN,
+                actions: ACTION_WIDTH,
+            }
+        } else {
+            Self {
+                cards: 0.0,
+                due: MOBILE_DUE_COLUMN,
+                interval: 0.0,
+                reps: 0.0,
+                actions: MOBILE_ACTION_WIDTH,
+            }
+        }
+    }
+
+    pub(super) const fn is_wide(self) -> bool {
+        self.cards > 0.0
     }
 }

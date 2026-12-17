@@ -15,6 +15,7 @@ use ranki_model::DeckSettings;
 use ranki_model::DeckStats;
 use ranki_model::DeckSteps;
 use ranki_model::DeckTotals;
+use ranki_model::DueCardsQuery;
 use ranki_model::DueForecast;
 use ranki_model::ExamPlan;
 use ranki_model::ExamStatus;
@@ -31,6 +32,7 @@ use ranki_model::Settings;
 use ranki_model::StockModelKind;
 use ranki_model::Store;
 use ranki_model::StoreError;
+use ranki_model::TagEdit;
 use ranki_model::Timing;
 use rusqlite::Connection;
 use rusqlite::OpenFlags;
@@ -110,16 +112,15 @@ impl ReopeningCollection {
     }
 
     fn open_session(&self) -> Result<Collection, StoreError> {
-        match self.open() {
-            Ok(collection) => Ok(collection),
-            Err(error) => {
-                if self.closing.borrow().is_empty() {
-                    return Err(error);
-                }
-                self.join_closing();
-                self.open()
-            }
+        let error = match self.open() {
+            Ok(collection) => return Ok(collection),
+            Err(error) => error,
+        };
+        if self.closing.borrow().is_empty() {
+            return Err(error);
         }
+        self.join_closing();
+        self.open()
     }
 
     fn read<T>(
@@ -189,7 +190,7 @@ impl Store for ReopeningCollection {
         tag_counts() -> Result<Vec<ranki_model::TagUsage>, StoreError>;
         unused_tags() -> Result<Vec<String>, StoreError>;
         find_cards(query: &str) -> Result<Vec<Id>, StoreError>;
-        due_cards(deck_id: Option<Id>, limit: usize, now_secs: i64)
+        due_cards(query: DueCardsQuery, now_secs: i64)
             -> Result<Vec<Card>, StoreError>;
         deck_cards(deck_id: Id) -> Result<Vec<Card>, StoreError>;
         card(id: Id) -> Result<Option<Card>, StoreError>;
@@ -217,7 +218,7 @@ impl Store for ReopeningCollection {
         initial_ease(deck_id: Id) -> Result<Option<u32>, StoreError>;
         deck_settings(deck_id: Id) -> Result<Option<DeckSettings>, StoreError>;
         filtered_deck(deck_id: Id) -> Result<Option<FilteredDeck>, StoreError>;
-        load_balance(deck_id: Id, note_id: Id, timing: &Timing)
+        load_balance(card: &Card, timing: &Timing)
             -> Result<Option<LoadBalance>, StoreError>;
         review_count_since(cutoff_ms: i64) -> Result<u32, StoreError>;
         last_review_secs(card_id: Id) -> Result<Option<i64>, StoreError>;
@@ -244,7 +245,7 @@ impl Store for ReopeningCollection {
         rename_tag(from: &str, to: &str) -> Result<usize, StoreError>;
         remove_tag(tag: &str) -> Result<usize, StoreError>;
         remove_tags(tags: &[String]) -> Result<usize, StoreError>;
-        edit_note_tags(note_ids: &[Id], add: &[String], remove: &[String])
+        edit_note_tags(note_ids: &[Id], edit: &TagEdit)
             -> Result<usize, StoreError>;
         remove_unused_tags() -> Result<usize, StoreError>;
         register_tag(tag: &str) -> Result<String, StoreError>;
@@ -271,9 +272,13 @@ impl Store for ReopeningCollection {
         unbury_cards(ids: &[Id]) -> Result<usize, StoreError>;
         suspend_card(card: &Card) -> Result<(), StoreError>;
         bury_card(card: &Card) -> Result<(), StoreError>;
-        create_filtered_deck(name: &str, definition: &FilteredDeck, allow_empty: bool)
+        create_filtered_deck(name: &str, definition: &FilteredDeck)
             -> Result<(Id, usize), StoreError>;
-        update_filtered_deck(deck_id: Id, definition: &FilteredDeck, allow_empty: bool)
+        create_filtered_deck_allowing_empty(name: &str, definition: &FilteredDeck)
+            -> Result<(Id, usize), StoreError>;
+        update_filtered_deck(deck_id: Id, definition: &FilteredDeck)
+            -> Result<usize, StoreError>;
+        update_filtered_deck_allowing_empty(deck_id: Id, definition: &FilteredDeck)
             -> Result<usize, StoreError>;
         rebuild_filtered_deck(deck_id: Id) -> Result<usize, StoreError>;
         empty_filtered_deck(deck_id: Id) -> Result<usize, StoreError>;

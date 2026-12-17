@@ -80,7 +80,7 @@ fn typing_in_browse_search_filters_rows() -> Result<(), String> {
         f.rt.frame(STEP);
         let original = f.rt.state.browse.hits.len();
         f.rt.update(|state, tx| {
-            dispatch(state, UiAction::ClearBrowseSearch, tx);
+            dispatch(state, &UiAction::ClearBrowseSearch, tx);
         });
         f.rt.update(|state, _| {
             state.browse.search = rune::TextEdit::new("Question 1");
@@ -141,7 +141,10 @@ fn typing_in_browse_search_filters_rows() -> Result<(), String> {
                 .note_id;
         f.rt.state
             .store
-            .edit_note_tags(&[note], &[String::from("vermouth")], &[])
+            .edit_note_tags(
+                &[note],
+                &ranki_model::TagEdit::adding(&[String::from("vermouth")]),
+            )
             .map_err(|error| error.to_string())?;
         click_key(&mut f.rt, "browse-search")?;
         text(&mut f.rt, "vermouth");
@@ -212,7 +215,7 @@ fn removing_a_browse_card_deletes_media_no_note_names_any_more()
         "the image goes with the card"
     );
 
-    f.rt.update(|state, tx| dispatch(state, UiAction::Undo, tx));
+    f.rt.update(|state, tx| dispatch(state, &UiAction::Undo, tx));
     f.rt.frame(STEP);
     assert_eq!(
         fs::read(media.join("pic.png")).map_err(|error| error.to_string())?,
@@ -236,7 +239,7 @@ fn removing_a_browse_card_deletes_media_no_note_names_any_more()
         click_key(&mut f.rt, &format!("browse-row-{id}"))?;
         click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
         click_key(&mut f.rt, "browse-remove")?;
-        f.rt.update(|state, tx| dispatch(state, UiAction::Confirm, tx));
+        f.rt.update(|state, tx| dispatch(state, &UiAction::Confirm, tx));
         f.rt.frame(STEP);
         assert!(
             f.rt.state.store.card(id).unwrap().is_none(),
@@ -297,7 +300,7 @@ fn browse_card_menu_deletes_the_selection_after_a_confirmation()
         ),
         "the menu asks before deleting the selection"
     );
-    f.rt.update(|state, tx| dispatch(state, UiAction::Confirm, tx));
+    f.rt.update(|state, tx| dispatch(state, &UiAction::Confirm, tx));
     f.rt.frame(STEP);
 
     assert_eq!(
@@ -326,7 +329,7 @@ fn removing_a_deck_clears_a_browse_undo_that_restores_into_it()
     click_key(&mut f.rt, &format!("browse-row-{id}"))?;
     click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
     click_key(&mut f.rt, "browse-remove")?;
-    f.rt.update(|state, tx| dispatch(state, UiAction::Confirm, tx));
+    f.rt.update(|state, tx| dispatch(state, &UiAction::Confirm, tx));
     f.rt.frame(STEP);
     assert!(
         f.rt.state.store.card(id).unwrap().is_none(),
@@ -594,7 +597,7 @@ fn browse_edit_tags_opens_with_existing_tags_and_saves_the_edited_list()
     ] {
         f.rt.state
             .store
-            .edit_note_tags(&[note], &tags, &[])
+            .edit_note_tags(&[note], &ranki_model::TagEdit::adding(&tags))
             .map_err(|error| error.to_string())?;
     }
     f.rt.state

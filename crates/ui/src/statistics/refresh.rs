@@ -177,12 +177,9 @@ pub fn poll_with_tx(state: &mut AppState, tx: &mut Tx) -> bool {
     changed
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "module contract takes the shared action enum"
-)]
-pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
+pub fn handle(state: &mut AppState, action: &UiAction, tx: &mut Tx) {
     if let UiAction::SetStatsRange(range) = action {
+        let range = *range;
         if state.statistics.range != range {
             state.statistics.selected_bar = None;
         }

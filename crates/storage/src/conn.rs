@@ -62,23 +62,30 @@ pub fn fnv_hash(first: i64, second: i64) -> i64 {
     i64::from_ne_bytes(hash.to_ne_bytes())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a query is its connection, SQL, parameters and row mapper"
-)]
-pub fn query_all<T, P, F>(
-    conn: &Connection,
-    sql: &str,
+pub struct Query<'a, P> {
+    sql: &'a str,
     params: P,
-    map: F,
-) -> Result<Vec<T>, StoreError>
-where
-    P: rusqlite::Params,
-    F: FnMut(&Row<'_>) -> rusqlite::Result<T>,
-{
-    let mut statement = conn.prepare(sql).map_err(backend)?;
-    let rows = statement.query_map(params, map).map_err(backend)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(backend)
+}
+
+impl<'a, P> Query<'a, P> {
+    #[must_use]
+    pub const fn new(sql: &'a str, params: P) -> Self {
+        Self { sql, params }
+    }
+
+    pub fn fetch_all<T, F>(
+        self,
+        conn: &Connection,
+        map: F,
+    ) -> Result<Vec<T>, StoreError>
+    where
+        P: rusqlite::Params,
+        F: FnMut(&Row<'_>) -> rusqlite::Result<T>,
+    {
+        let mut statement = conn.prepare(self.sql).map_err(backend)?;
+        let rows = statement.query_map(self.params, map).map_err(backend)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(backend)
+    }
 }
 
 pub fn backend(error: impl Display) -> StoreError {

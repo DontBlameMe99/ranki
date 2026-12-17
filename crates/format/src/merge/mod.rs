@@ -1,14 +1,3 @@
-#![expect(
-    clippy::excessive_nesting,
-    clippy::indexing_slicing,
-    clippy::missing_const_for_fn,
-    clippy::shadow_reuse,
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    clippy::type_complexity,
-    reason = "Anki's two collection layouts share one import pipeline"
-)]
-
 mod cards;
 mod decks;
 mod models;
@@ -25,14 +14,16 @@ use ranki_model::EffectiveDeck;
 use ranki_model::NoteModel;
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
+use rusqlite::Transaction;
 use serde_json::Value;
 
 use crate::FormatError;
 use crate::ImportOptions;
 use crate::ImportReport;
 use crate::UpdateCondition;
+use crate::error::Query;
+use crate::error::QueryExt as _;
 use crate::error::db_error;
-use crate::error::query_all;
 use crate::media::MediaRename;
 use crate::schema::current_time;
 use crate::schema::ensure_standard_indexes;
@@ -66,6 +57,44 @@ struct ColMeta {
     layout: Layout,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct ImportClock {
+    now_secs: i64,
+    source_day_delta: i64,
+    source_today: i64,
+    target_today: i64,
+}
+
+impl ImportClock {
+    fn between(
+        now_secs: i64,
+        destination: &ColMeta,
+        incoming: &ColMeta,
+    ) -> Result<Self, FormatError> {
+        let source_today = day_number(now_secs, incoming.crt)?;
+        let target_today = day_number(now_secs, destination.crt)?;
+        let source_day_delta =
+            source_today.checked_sub(target_today).ok_or_else(|| {
+                FormatError::new("invalid collection creation time")
+            })?;
+        Ok(Self {
+            now_secs,
+            source_day_delta,
+            source_today,
+            target_today,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ImportSchedule {
+    clock: ImportClock,
+    usn: i32,
+    options: ImportOptions,
+}
+
+type TemplateBlobMap = BTreeMap<(i64, i64), Vec<u8>>;
+
 #[derive(Debug, Default)]
 struct Metadata {
     presets: Vec<DeckPreset>,
@@ -75,12 +104,7 @@ struct Metadata {
     kind_blobs: BTreeMap<i64, Vec<u8>>,
     common_blobs: BTreeMap<i64, Vec<u8>>,
     preset_blobs: BTreeMap<i64, Vec<u8>>,
-    template_blobs: BTreeMap<(i64, i64), Vec<u8>>,
-}
-
-#[derive(Debug, Default)]
-struct SourceBlobs {
-    template_blobs: BTreeMap<(i64, i64), Vec<u8>>,
+    template_blobs: TemplateBlobMap,
 }
 
 #[derive(Default)]
@@ -110,7 +134,7 @@ struct MergeState {
     card_map: BTreeMap<i64, Option<i64>>,
     note_model: BTreeMap<i64, i64>,
     kind_blobs_new: BTreeMap<i64, Vec<u8>>,
-    template_blob_overrides: BTreeMap<(i64, i64), Vec<u8>>,
+    template_blob_overrides: TemplateBlobMap,
     used_revlog_ids: HashSet<i64>,
     report: ImportReport,
 }
@@ -159,15 +183,82 @@ struct RevlogRow {
     kind: i32,
 }
 
-pub fn merge_collection(
-    connection: &mut Connection,
-    renames: &[MediaRename],
+pub struct ImportRequest<'a> {
+    renames: &'a [MediaRename],
     media_count: usize,
     options: ImportOptions,
-) -> Result<ImportReport, FormatError> {
-    let transaction = connection
-        .transaction()
-        .map_err(db_error("cannot start import transaction"))?;
+}
+
+impl<'a> ImportRequest<'a> {
+    #[must_use]
+    pub const fn new(
+        renames: &'a [MediaRename],
+        media_count: usize,
+        options: ImportOptions,
+    ) -> Self {
+        Self {
+            renames,
+            media_count,
+            options,
+        }
+    }
+
+    pub fn merge(
+        self,
+        connection: &mut Connection,
+    ) -> Result<ImportReport, FormatError> {
+        let transaction = connection
+            .transaction()
+            .map_err(db_error("cannot start import transaction"))?;
+        prepare_import_indexes(&transaction)?;
+        rewrite_incoming_notes(&transaction, self.renames)?;
+
+        let destination = read_col_meta(&transaction, "main")?;
+        let incoming = read_col_meta(&transaction, "incoming")?;
+        let clock =
+            ImportClock::between(current_time()?, &destination, &incoming)?;
+        let target_usn = destination.usn.checked_add(1).ok_or_else(|| {
+            FormatError::new("collection update number overflow")
+        })?;
+        let incoming_layout = incoming.layout;
+        let mut target_metadata =
+            read_metadata(&transaction, "main", destination)?;
+        let mut source_metadata =
+            read_metadata(&transaction, "incoming", incoming)?;
+        source_metadata.template_blobs =
+            read_source_blobs(&transaction, incoming_layout)?;
+        let schedule = ImportSchedule {
+            clock,
+            usn: target_usn,
+            options: self.options,
+        };
+        let mut state =
+            MergeState::new(&transaction, &target_metadata, schedule)?;
+        state.report.media = self.media_count;
+        MetadataMerge {
+            target: &mut target_metadata,
+            source: &source_metadata,
+            state: &mut state,
+        }
+        .run()?;
+
+        merge_notes(&transaction, &mut state)?;
+        merge_cards(&transaction, &mut state)?;
+        merge_revlog(&transaction, &mut state)?;
+        write_metadata(&transaction, &target_metadata, &state)?;
+        write_col_stamp(&transaction, &state)?;
+        ensure_standard_indexes(&transaction)?;
+
+        transaction
+            .commit()
+            .map_err(db_error("cannot commit imported collection"))?;
+        Ok(state.report)
+    }
+}
+
+fn prepare_import_indexes(
+    transaction: &Transaction<'_>,
+) -> Result<(), FormatError> {
     let incoming_notes: i64 = transaction
         .query_row("SELECT COUNT(*) FROM incoming.notes", [], |row| row.get(0))
         .map_err(db_error("cannot count package notes"))?;
@@ -185,75 +276,50 @@ pub fn merge_collection(
             )
             .map_err(db_error("cannot drop import indexes"))?;
     }
-    rewrite_incoming_notes(&transaction, renames)?;
+    Ok(())
+}
 
-    let destination = read_col_meta(&transaction, "main")?;
-    let incoming = read_col_meta(&transaction, "incoming")?;
-    let now_secs = current_time()?;
-    let source_today = day_number(now_secs, incoming.crt)?;
-    let target_today = day_number(now_secs, destination.crt)?;
-    let source_day_delta = source_today
-        .checked_sub(target_today)
-        .ok_or_else(|| FormatError::new("invalid collection creation time"))?;
-    let target_usn = destination
-        .usn
-        .checked_add(1)
-        .ok_or_else(|| FormatError::new("collection update number overflow"))?;
-    let incoming_layout = incoming.layout;
-    let mut target_metadata = read_metadata(&transaction, "main", destination)?;
-    let source_metadata = read_metadata(&transaction, "incoming", incoming)?;
-    let source_blobs = read_source_blobs(&transaction, incoming_layout)?;
-    let mut state = MergeState::new(
-        &transaction,
-        &target_metadata,
-        target_usn,
-        now_secs,
-        source_day_delta,
-        source_today,
-        target_today,
-        options,
-    )?;
-    state.report.media = media_count;
-    state.preset_map = merge_presets(
-        &mut target_metadata.presets,
-        &source_metadata.presets,
-        &mut state,
-    )?;
+struct MetadataMerge<'a> {
+    target: &'a mut Metadata,
+    source: &'a Metadata,
+    state: &'a mut MergeState,
+}
+
+impl MetadataMerge<'_> {
+    fn run(self) -> Result<(), FormatError> {
+        let Self {
+            target,
+            source,
+            state,
+        } = self;
+        state.preset_map =
+            merge_presets(&mut target.presets, &source.presets, state)?;
+        copy_preset_blobs(target, source, state);
+        state.deck_map = merge_decks(target, source, state)?;
+        state.model_map = merge_models(&mut target.models, source, state)?;
+        copy_template_blob_overrides(target, state);
+        Ok(())
+    }
+}
+
+fn copy_preset_blobs(
+    target: &mut Metadata,
+    source: &Metadata,
+    state: &MergeState,
+) {
     for (old_id, new_id) in &state.preset_map {
-        if old_id != new_id
-            && state.changed_presets.contains(new_id)
-            && let Some(blob) = source_metadata.preset_blobs.get(old_id)
-        {
-            let _ = target_metadata.preset_blobs.insert(*new_id, blob.clone());
+        let changed =
+            old_id != new_id && state.changed_presets.contains(new_id);
+        if changed && let Some(blob) = source.preset_blobs.get(old_id) {
+            let _ = target.preset_blobs.insert(*new_id, blob.clone());
         }
     }
-    state.deck_map =
-        merge_decks(&mut target_metadata, &source_metadata, &mut state)?;
-    state.model_map = merge_models(
-        &mut target_metadata.models,
-        &source_metadata.models,
-        &target_metadata.model_mtimes,
-        &state.deck_map.clone(),
-        &source_blobs,
-        &mut state,
-    )?;
+}
+
+fn copy_template_blob_overrides(target: &mut Metadata, state: &MergeState) {
     for ((ntid, ord), blob) in &state.template_blob_overrides {
-        let _ = target_metadata
-            .template_blobs
-            .insert((*ntid, *ord), blob.clone());
+        let _ = target.template_blobs.insert((*ntid, *ord), blob.clone());
     }
-
-    merge_notes(&transaction, &mut state)?;
-    merge_cards(&transaction, &mut state)?;
-    merge_revlog(&transaction, &mut state)?;
-    write_metadata(&transaction, &target_metadata, &state)?;
-    write_col_stamp(&transaction, &state)?;
-    ensure_standard_indexes(&transaction)?;
-
-    transaction
-        .commit()
-        .map_err(db_error("cannot commit imported collection"))?;
-    Ok(state.report)
 }
 
 fn day_number(now_secs: i64, crt: i64) -> Result<i64, FormatError> {
@@ -264,19 +330,10 @@ fn day_number(now_secs: i64, crt: i64) -> Result<i64, FormatError> {
 }
 
 impl MergeState {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the import state is built once from the two collections"
-    )]
     fn new(
         connection: &Connection,
         target: &Metadata,
-        usn: i32,
-        now_secs: i64,
-        source_day_delta: i64,
-        source_today: i64,
-        target_today: i64,
-        options: ImportOptions,
+        schedule: ImportSchedule,
     ) -> Result<Self, FormatError> {
         let mut maximum = 0_i64;
         for table in [
@@ -299,17 +356,18 @@ impl MergeState {
         for deck in &target.decks {
             maximum = maximum.max(deck.id);
         }
+        let clock = schedule.clock;
         Ok(Self {
             next_id: maximum.checked_add(1).ok_or_else(|| {
                 FormatError::new("identifier overflow while importing package")
             })?,
-            usn,
-            now_secs,
-            source_day_delta,
-            source_today,
-            target_today,
-            options,
-            used_revlog_ids: if options.with_scheduling {
+            usn: schedule.usn,
+            now_secs: clock.now_secs,
+            source_day_delta: clock.source_day_delta,
+            source_today: clock.source_today,
+            target_today: clock.target_today,
+            options: schedule.options,
+            used_revlog_ids: if schedule.options.with_scheduling {
                 all_ids(connection, "main", "revlog")?.into_iter().collect()
             } else {
                 HashSet::new()
@@ -371,7 +429,7 @@ fn all_ids(
     }
     let sql = format!("SELECT id FROM {prefix}.{table}");
     let label = format!("cannot read identifiers from {prefix}.{table}");
-    query_all(connection, &sql, &label, |row| row.get::<_, i64>(0))
+    connection.query_all(Query::new(&sql, &label), |row| row.get::<_, i64>(0))
 }
 
 fn has_table(
@@ -389,7 +447,7 @@ fn has_table(
         .map_err(db_error(format!("cannot inspect {prefix} schema")))
 }
 
-fn should_update(
+const fn should_update(
     condition: UpdateCondition,
     existing: i64,
     incoming: i64,

@@ -12,11 +12,7 @@ use crate::theme::Pad;
 use crate::theme::Space;
 
 impl State {
-    #[expect(
-        clippy::unused_self,
-        reason = "the nav module contract owns this method"
-    )]
-    pub fn bottom_bar(&self, state: &AppState, _cx: &mut Cx<AppState>) -> El {
+    pub fn bottom_bar(state: &AppState, _cx: &mut Cx<AppState>) -> El {
         let colors = state.colors();
         let mut bar = row()
             .key("mobile-nav")
@@ -98,8 +94,10 @@ fn tab(state: &AppState, item: &TabItem) -> El {
             .on_press_tx(move |state: &mut AppState, tx: &mut Tx| match picked
                 .clone()
             {
-                Some(action) => dispatch(state, action, tx),
-                None => state.nav.more_open = true,
+                Some(action) => dispatch(state, &action, tx),
+                None => {
+                    state.nav.more_open = true;
+                }
             })
             .child(components::icon(item.glyph, 20.0, shades.ink))
             .child(text(item.label).color(shades.ink)),
@@ -122,27 +120,27 @@ pub fn more_sheet(state: &AppState, layer: &mut Vec<El>) {
         .rounded(theme::Rounding::Panel)
         .fill(colors.mantle)
         .rim(colors.surface0)
-        .child(more_item(
+        .child(more_item(MoreItem {
             style,
-            "more-note-types",
-            &icons::DECK_LAYERS,
-            "Note types",
-            UiAction::OpenNoteTypes,
-        ))
-        .child(more_item(
+            key: "more-note-types",
+            glyph: &icons::DECK_LAYERS,
+            label: "Note types",
+            action: UiAction::OpenNoteTypes,
+        }))
+        .child(more_item(MoreItem {
             style,
-            "more-tags",
-            &icons::TAG_THIN,
-            "Tags",
-            UiAction::OpenTags,
-        ))
-        .child(more_item(
+            key: "more-tags",
+            glyph: &icons::TAG_THIN,
+            label: "Tags",
+            action: UiAction::OpenTags,
+        }))
+        .child(more_item(MoreItem {
             style,
-            "more-settings",
-            &icons::SETTINGS,
-            "Settings",
-            UiAction::OpenSettings,
-        ));
+            key: "more-settings",
+            glyph: &icons::SETTINGS,
+            label: "Settings",
+            action: UiAction::OpenSettings,
+        }));
     if theme::is_mobile_width(state.width) {
         panel = panel.margin_b(Space::nearest(theme::MOBILE_NAV_HEIGHT));
     }
@@ -164,17 +162,20 @@ pub fn more_sheet(state: &AppState, layer: &mut Vec<El>) {
     );
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a sheet row is its key, icon, label, and destination"
-)]
-fn more_item(
+struct MoreItem {
     style: theme::Style,
     key: &'static str,
     glyph: &'static Icon,
     label: &'static str,
     action: UiAction,
-) -> El {
+}
+
+fn more_item(spec: MoreItem) -> El {
+    let style = spec.style;
+    let key = spec.key;
+    let glyph = spec.glyph;
+    let label = spec.label;
+    let action = spec.action;
     let colors = style.colors;
     let shades = nav_shades(colors, false);
     pressable(
@@ -192,7 +193,7 @@ fn more_item(
             .fill(shades.fill)
             .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                 state.nav.more_open = false;
-                dispatch(state, action.clone(), tx);
+                dispatch(state, &action, tx);
             })
             .child(components::icon(glyph, 20.0, colors.text))
             .child(

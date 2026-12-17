@@ -1,12 +1,3 @@
-#![expect(
-    clippy::excessive_nesting,
-    clippy::shadow_reuse,
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    clippy::type_complexity,
-    reason = "template parsing mirrors Anki's nested sections in one pass"
-)]
-
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,8 +9,7 @@ pub enum TemplateNode {
     },
     Typing {
         key: String,
-        combining: bool,
-        ignore_case: bool,
+        modifiers: TypingModifiers,
     },
     Conditional {
         key: String,
@@ -28,120 +18,185 @@ pub enum TemplateNode {
     },
 }
 
-#[must_use]
-pub fn parse_template(template: &str) -> Vec<TemplateNode> {
-    let mut roots = Vec::new();
-    let mut stack: Vec<(String, bool, Vec<TemplateNode>)> = Vec::new();
-    let mut cursor = 0usize;
-    while let Some(relative) =
-        template.get(cursor..).and_then(|rest| rest.find("{{"))
-    {
-        let start = cursor.saturating_add(relative);
-        let text = template.get(cursor..start).unwrap_or("");
-        if !text.is_empty() {
-            push_node(
-                &mut stack,
-                &mut roots,
-                TemplateNode::Text(text.to_owned()),
-            );
-        }
-        let after = template.get(start.saturating_add(2)..).unwrap_or("");
-        let triple = after.starts_with('{');
-        let body = if triple {
-            after.get(1..).unwrap_or("")
-        } else {
-            after
-        };
-        let Some(end) = body.find(if triple { "}}}" } else { "}}" }) else {
-            push_node(
-                &mut stack,
-                &mut roots,
-                TemplateNode::Text(
-                    template.get(start..).unwrap_or("").to_owned(),
-                ),
-            );
-            cursor = template.len();
-            break;
-        };
-        let raw = body.get(..end).unwrap_or("").trim();
-        cursor = start
-            .saturating_add(2)
-            .saturating_add(usize::from(triple))
-            .saturating_add(end)
-            .saturating_add(if triple { 3 } else { 2 });
-        if let Some(key) = raw.strip_prefix('/') {
-            if let Some((owner, negated, children)) = stack.pop() {
-                if owner == key {
-                    push_node(
-                        &mut stack,
-                        &mut roots,
-                        conditional_node(owner, negated, children),
-                    );
-                } else {
-                    push_node(
-                        &mut stack,
-                        &mut roots,
-                        conditional_node(owner, negated, children),
-                    );
-                    if let Some((outer, outer_negated, outer_children)) =
-                        stack.pop()
-                    {
-                        stack.push((outer, outer_negated, outer_children));
-                    }
-                }
-            }
-            continue;
-        }
-        if let Some(key) = raw.strip_prefix('#') {
-            stack.push((key.to_owned(), false, Vec::new()));
-            continue;
-        }
-        if let Some(key) = raw.strip_prefix('^') {
-            stack.push((key.to_owned(), true, Vec::new()));
-            continue;
-        }
-        if let Some(prompt) = typing_prompt(raw) {
-            push_node(&mut stack, &mut roots, prompt);
-            continue;
-        }
-        let (key, filters) = match raw.split_once(':') {
-            Some((filter, field))
-                if filter.trim().eq_ignore_ascii_case("cloze") =>
-            {
-                (field.trim().to_owned(), vec![String::from("cloze")])
-            }
-            _ => {
-                let mut parts = raw.split(':');
-                let first = parts.next().unwrap_or("").trim().to_owned();
-                (first, parts.map(str::trim).map(str::to_owned).collect())
-            }
-        };
-        push_node(&mut stack, &mut roots, TemplateNode::Field { key, filters });
-    }
-    if let Some(rest) = template.get(cursor..)
-        && !rest.is_empty()
-    {
-        push_node(&mut stack, &mut roots, TemplateNode::Text(rest.to_owned()));
-    }
-    while let Some((key, negated, children)) = stack.pop() {
-        push_node(
-            &mut stack,
-            &mut roots,
-            conditional_node(key, negated, children),
-        );
-    }
-    roots
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TypingModifiers {
+    #[default]
+    Exact,
+    IgnoreCase,
+    StripAccents,
+    StripAccentsIgnoreCase,
 }
 
-fn push_node(
-    stack: &mut [(String, bool, Vec<TemplateNode>)],
-    roots: &mut Vec<TemplateNode>,
-    node: TemplateNode,
-) {
-    if let Some((_, _, children)) = stack.last_mut() {
-        children.push(node);
+impl TypingModifiers {
+    #[must_use]
+    pub const fn combining(self) -> bool {
+        matches!(self, Self::Exact | Self::IgnoreCase)
+    }
+
+    #[must_use]
+    pub const fn ignore_case(self) -> bool {
+        matches!(self, Self::IgnoreCase | Self::StripAccentsIgnoreCase)
+    }
+
+    const fn suppressing_marks(self) -> Self {
+        match self {
+            Self::Exact => Self::StripAccents,
+            Self::IgnoreCase => Self::StripAccentsIgnoreCase,
+            Self::StripAccents | Self::StripAccentsIgnoreCase => self,
+        }
+    }
+
+    const fn ignoring_case(self) -> Self {
+        match self {
+            Self::Exact => Self::IgnoreCase,
+            Self::StripAccents => Self::StripAccentsIgnoreCase,
+            Self::IgnoreCase | Self::StripAccentsIgnoreCase => self,
+        }
+    }
+
+    fn from_modifiers<'a>(
+        modifiers: impl IntoIterator<Item = &'a str>,
+    ) -> Self {
+        let mut state = Self::Exact;
+        for modifier in modifiers {
+            state = match modifier.trim() {
+                "nc" => state.suppressing_marks(),
+                "cm" | "ci" => state.ignoring_case(),
+                _ => state,
+            };
+        }
+        state
+    }
+}
+
+struct ConditionalFrame {
+    key: String,
+    negated: bool,
+    children: Vec<TemplateNode>,
+}
+
+struct TemplateParser<'a> {
+    source: &'a str,
+    cursor: usize,
+    roots: Vec<TemplateNode>,
+    stack: Vec<ConditionalFrame>,
+}
+
+#[must_use]
+pub fn parse_template(template: &str) -> Vec<TemplateNode> {
+    let mut parser = TemplateParser {
+        source: template,
+        cursor: 0,
+        roots: Vec::new(),
+        stack: Vec::new(),
+    };
+    while parser_step(&mut parser) {}
+    finish_parser(&mut parser);
+    parser.roots
+}
+
+fn parser_step(state: &mut TemplateParser<'_>) -> bool {
+    let Some(start) = next_open(state) else {
+        let cursor = state.cursor;
+        let end = state.source.len();
+        push_text(state, cursor, end);
+        return false;
+    };
+    let cursor = state.cursor;
+    push_text(state, cursor, start);
+    let Some(next) = parse_tag(state, start) else {
+        let end = state.source.len();
+        push_text(state, start, end);
+        state.cursor = end;
+        return false;
+    };
+    state.cursor = next;
+    true
+}
+
+fn next_open(state: &TemplateParser<'_>) -> Option<usize> {
+    state
+        .source
+        .get(state.cursor..)?
+        .find("{{")
+        .map(|relative| state.cursor.saturating_add(relative))
+}
+
+fn push_text(state: &mut TemplateParser<'_>, from: usize, to: usize) {
+    if let Some(text) = state.source.get(from..to)
+        && !text.is_empty()
+    {
+        push_node(state, TemplateNode::Text(text.to_owned()));
+    }
+}
+
+fn parse_tag(state: &mut TemplateParser<'_>, start: usize) -> Option<usize> {
+    let after = state.source.get(start.saturating_add(2)..)?;
+    let triple = after.starts_with('{');
+    let body = if triple {
+        after.get(1..).unwrap_or("")
     } else {
-        roots.push(node);
+        after
+    };
+    let closer = if triple { "}}}" } else { "}}" };
+    let end = body.find(closer)?;
+    let raw = body.get(..end).unwrap_or("").trim();
+    let cursor = start
+        .saturating_add(2)
+        .saturating_add(usize::from(triple))
+        .saturating_add(end)
+        .saturating_add(closer.len());
+    handle_tag(state, raw);
+    Some(cursor)
+}
+
+fn handle_tag(state: &mut TemplateParser<'_>, raw: &str) {
+    if raw.starts_with('/') {
+        close_conditional(state);
+        return;
+    }
+    if let Some(key) = raw.strip_prefix('#') {
+        open_conditional(state, key, false);
+        return;
+    }
+    if let Some(key) = raw.strip_prefix('^') {
+        open_conditional(state, key, true);
+        return;
+    }
+    if let Some(prompt) = typing_prompt(raw) {
+        push_node(state, prompt);
+        return;
+    }
+    push_node(state, field_node(raw));
+}
+
+fn open_conditional(state: &mut TemplateParser<'_>, key: &str, negated: bool) {
+    state.stack.push(ConditionalFrame {
+        key: key.to_owned(),
+        negated,
+        children: Vec::new(),
+    });
+}
+
+fn close_conditional(state: &mut TemplateParser<'_>) {
+    if let Some(frame) = state.stack.pop() {
+        let node = conditional_node(frame.key, frame.negated, frame.children);
+        push_node(state, node);
+    }
+}
+
+fn finish_parser(state: &mut TemplateParser<'_>) {
+    while let Some(frame) = state.stack.pop() {
+        let node = conditional_node(frame.key, frame.negated, frame.children);
+        push_node(state, node);
+    }
+}
+
+fn push_node(state: &mut TemplateParser<'_>, node: TemplateNode) {
+    if let Some(frame) = state.stack.last_mut() {
+        frame.children.push(node);
+    } else {
+        state.roots.push(node);
     }
 }
 
@@ -159,13 +214,13 @@ const fn conditional_node(
 
 fn typing_prompt(raw: &str) -> Option<TemplateNode> {
     let rest = raw.strip_prefix("type:")?;
-    if let Some(key) = rest.strip_prefix("cloze:") {
-        let key = key.trim();
-        if key.is_empty() {
+    if let Some(cloze_field) = rest.strip_prefix("cloze:") {
+        let field = cloze_field.trim();
+        if field.is_empty() {
             return None;
         }
         return Some(TemplateNode::Field {
-            key: key.to_owned(),
+            key: field.to_owned(),
             filters: vec![String::from("cloze")],
         });
     }
@@ -176,14 +231,26 @@ fn typing_prompt(raw: &str) -> Option<TemplateNode> {
     if key.is_empty() {
         return None;
     }
-    let modifiers = segments.collect::<Vec<_>>();
+    let modifiers = TypingModifiers::from_modifiers(segments);
     Some(TemplateNode::Typing {
         key: key.to_owned(),
-        combining: !modifiers.iter().any(|modifier| modifier.trim() == "nc"),
-        ignore_case: modifiers
-            .iter()
-            .any(|modifier| matches!(modifier.trim(), "cm" | "ci")),
+        modifiers,
     })
+}
+
+fn field_node(raw: &str) -> TemplateNode {
+    if let Some((filter, field)) = raw.split_once(':')
+        && filter.trim().eq_ignore_ascii_case("cloze")
+    {
+        return TemplateNode::Field {
+            key: field.trim().to_owned(),
+            filters: vec![String::from("cloze")],
+        };
+    }
+    let mut parts = raw.split(':');
+    let key = parts.next().unwrap_or("").trim().to_owned();
+    let filters = parts.map(|part| part.trim().to_owned()).collect();
+    TemplateNode::Field { key, filters }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -205,97 +272,132 @@ pub fn render_template(
     fields: FieldValues<'_>,
     front_side: &str,
 ) -> (String, Option<TypePrompt>) {
-    let mut prompt = None;
-    let text = render_nodes(
-        &parsed_template(template),
+    let mut render = Render {
         fields,
         front_side,
-        &mut prompt,
-    );
-    (text, prompt)
+        prompt: None,
+        output: String::new(),
+    };
+    let nodes = parsed_template(template);
+    render.render_nodes(&nodes);
+    (render.output, render.prompt)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "combining and ignore_case are independent type modifiers"
-)]
 pub struct TypePrompt {
     pub field: String,
-    pub combining: bool,
-    pub ignore_case: bool,
+    pub modifiers: TypingModifiers,
+}
+
+impl TypePrompt {
+    #[must_use]
+    pub const fn combining(&self) -> bool {
+        self.modifiers.combining()
+    }
+
+    #[must_use]
+    pub const fn ignore_case(&self) -> bool {
+        self.modifiers.ignore_case()
+    }
+}
+
+struct Render<'a> {
+    fields: FieldValues<'a>,
+    front_side: &'a str,
+    prompt: Option<TypePrompt>,
+    output: String,
+}
+
+impl Render<'_> {
+    fn render_nodes(&mut self, nodes: &[TemplateNode]) {
+        for node in nodes {
+            render_node(self, node);
+        }
+    }
+
+    fn record_prompt(&mut self, key: &str, modifiers: TypingModifiers) {
+        if self.prompt.is_none() {
+            self.prompt = Some(TypePrompt {
+                field: key.to_owned(),
+                modifiers,
+            });
+        }
+    }
+
+    fn render_field(&mut self, key: &str, filters: &[String]) {
+        let front = self.front_side;
+        if key.eq_ignore_ascii_case("FrontSide") {
+            self.output.push_str(front);
+            return;
+        }
+        if let Some(value) = resolve_field(self.fields, key, filters) {
+            self.output.push_str(value);
+        }
+    }
+
+    fn condition_holds(&self, key: &str, negated: bool) -> bool {
+        let value = resolve_named(self.fields, key).unwrap_or("");
+        let present = !value.trim().is_empty() && !is_empty_html(value);
+        present != negated
+    }
+}
+
+fn render_node(render: &mut Render<'_>, node: &TemplateNode) {
+    match node {
+        TemplateNode::Text(text) => render.output.push_str(text),
+        TemplateNode::Typing { key, modifiers } => {
+            render.record_prompt(key, *modifiers);
+        }
+        TemplateNode::Field { key, filters } => {
+            render.render_field(key, filters);
+        }
+        TemplateNode::Conditional {
+            key,
+            negated,
+            children,
+        } => {
+            if render.condition_holds(key, *negated) {
+                render.render_nodes(children);
+            }
+        }
+    }
 }
 
 const TEMPLATE_CACHE_LIMIT: usize = 128;
 
+#[derive(Default)]
+struct TemplateCache {
+    entries: HashMap<String, Rc<[TemplateNode]>>,
+}
+
+impl TemplateCache {
+    fn get(&self, source: &str) -> Option<Rc<[TemplateNode]>> {
+        self.entries.get(source).map(Rc::clone)
+    }
+
+    fn insert(&mut self, source: &str, nodes: Rc<[TemplateNode]>) {
+        if self.entries.len() >= TEMPLATE_CACHE_LIMIT {
+            self.entries.clear();
+        }
+        let _ = self.entries.insert(source.to_owned(), nodes);
+    }
+}
+
 thread_local! {
-    static TEMPLATES: RefCell<HashMap<String, Rc<[TemplateNode]>>> =
-        RefCell::new(HashMap::new());
+    static TEMPLATES: RefCell<TemplateCache> =
+        RefCell::new(TemplateCache::default());
 }
 
 fn parsed_template(source: &str) -> Rc<[TemplateNode]> {
-    TEMPLATES.with(|cache| {
-        let mut cache = cache.borrow_mut();
+    TEMPLATES.with(|slot| {
+        let mut cache = slot.borrow_mut();
         if let Some(nodes) = cache.get(source) {
-            return Rc::clone(nodes);
+            return nodes;
         }
         let nodes = Rc::from(parse_template(source));
-        if cache.len() >= TEMPLATE_CACHE_LIMIT {
-            cache.clear();
-        }
-        let _ = cache.insert(source.to_owned(), Rc::clone(&nodes));
+        cache.insert(source, Rc::clone(&nodes));
         nodes
     })
-}
-
-fn render_nodes(
-    nodes: &[TemplateNode],
-    fields: FieldValues<'_>,
-    front_side: &str,
-    prompt: &mut Option<TypePrompt>,
-) -> String {
-    let mut output = String::new();
-    for node in nodes {
-        match node {
-            TemplateNode::Text(text) => output.push_str(text),
-            TemplateNode::Typing {
-                key,
-                combining,
-                ignore_case,
-            } => {
-                // Anki draws the answer box and comparison in the filter's place; the side carries the prompt.
-                if prompt.is_none() {
-                    *prompt = Some(TypePrompt {
-                        field: key.clone(),
-                        combining: *combining,
-                        ignore_case: *ignore_case,
-                    });
-                }
-            }
-            TemplateNode::Field { key, filters } => {
-                if key.eq_ignore_ascii_case("FrontSide") {
-                    output.push_str(front_side);
-                } else if let Some(value) = resolve_field(fields, key, filters)
-                {
-                    output.push_str(value);
-                }
-            }
-            TemplateNode::Conditional {
-                key,
-                negated,
-                children,
-            } => {
-                let value = resolve_named(fields, key).unwrap_or("");
-                let present = !value.trim().is_empty() && !is_empty_html(value);
-                if present != *negated {
-                    output.push_str(&render_nodes(
-                        children, fields, front_side, prompt,
-                    ));
-                }
-            }
-        }
-    }
-    output
 }
 
 fn resolve_field<'a>(
@@ -326,21 +428,22 @@ fn resolve_field<'a>(
 }
 
 fn resolve_named<'a>(fields: FieldValues<'a>, key: &str) -> Option<&'a str> {
-    find_field(fields, key)
-        .or_else(|| {
-            key.strip_prefix("cloze:")
-                .and_then(|field| find_field(fields, field))
-        })
-        .or_else(|| {
-            key.rsplit(':').next().and_then(|candidate| {
-                if candidate == key {
-                    None
-                } else {
-                    find_field(fields, candidate)
-                }
-            })
-        })
+    if let Some(value) = find_field(fields, key) {
+        return Some(value);
+    }
+    if let Some(value) = key
+        .strip_prefix("cloze:")
+        .and_then(|field| find_field(fields, field))
+    {
+        return Some(value);
+    }
+    let candidate = key.rsplit(':').next()?;
+    if candidate == key {
+        return None;
+    }
+    find_field(fields, candidate)
 }
+
 #[must_use]
 pub fn find_field<'a>(fields: FieldValues<'a>, key: &str) -> Option<&'a str> {
     fields
@@ -371,16 +474,12 @@ fn has_media_ref(value: &str) -> bool {
 fn strip_tags(input: &str) -> String {
     let mut output = String::with_capacity(input.len());
     let mut rest = input;
-    loop {
-        let Some(at) = rest.find('<') else {
-            output.push_str(rest);
-            break;
-        };
+    while let Some(at) = rest.find('<') {
         output.push_str(rest.get(..at).unwrap_or_default());
         let tail = rest.get(at..).unwrap_or_default();
         let Some(end) = tail.find('>') else {
             output.push_str(tail);
-            break;
+            return output.replace("&nbsp;", " ");
         };
         if tail
             .get(..=end)
@@ -388,26 +487,37 @@ fn strip_tags(input: &str) -> String {
         {
             output.push(' ');
         }
-        rest = tail.get(end.saturating_add(1)..).unwrap_or_default();
-        // Script and style bodies are not field text, so a field holding only those still reads as empty.
-        for name in ["script", "style"] {
-            if tail.get(..end).is_some_and(|tag| opens_element(tag, name)) {
-                let close = format!("</{name}");
-                rest = find_case_insensitive(rest, &close).map_or(
-                    "",
-                    |close_at| {
-                        rest.get(close_at.saturating_add(close.len())..)
-                            .unwrap_or_default()
-                    },
-                );
-                rest = rest.find('>').map_or("", |close_end| {
-                    rest.get(close_end.saturating_add(1)..).unwrap_or_default()
-                });
-                break;
-            }
+        rest = skip_tag(tail, end);
+    }
+    output.push_str(rest);
+    output.replace("&nbsp;", " ")
+}
+
+fn skip_tag(tail: &str, end: usize) -> &str {
+    let mut rest = tail.get(end.saturating_add(1)..).unwrap_or_default();
+    for name in ["script", "style"] {
+        if tail.get(..end).is_some_and(|tag| opens_element(tag, name)) {
+            let close = format!("</{name}");
+            rest = rest_after_close(rest, &close);
+            break;
         }
     }
-    output.replace("&nbsp;", " ")
+    rest
+}
+
+fn rest_after_close<'a>(rest: &'a str, close: &str) -> &'a str {
+    let Some(close_at) = find_case_insensitive(rest, close) else {
+        return "";
+    };
+    let after_close = rest
+        .get(close_at.saturating_add(close.len())..)
+        .unwrap_or_default();
+    let Some(close_end) = after_close.find('>') else {
+        return "";
+    };
+    after_close
+        .get(close_end.saturating_add(1)..)
+        .unwrap_or_default()
 }
 
 fn opens_element(tag: &str, name: &str) -> bool {
@@ -436,11 +546,12 @@ mod tests {
     use super::{FieldValues, render_template};
 
     fn render(template: &str, names: &[&str], values: &[&str]) -> String {
-        let names: Vec<String> =
+        let name_list: Vec<String> =
             names.iter().map(|name| (*name).to_owned()).collect();
-        let values: Vec<String> =
+        let value_list: Vec<String> =
             values.iter().map(|value| (*value).to_owned()).collect();
-        render_template(template, FieldValues::new(&names, &values), "").0
+        render_template(template, FieldValues::new(&name_list, &value_list), "")
+            .0
     }
 
     #[test]
@@ -474,7 +585,7 @@ mod tests {
                 "",
             );
             assert_eq!(
-                prompt.as_ref().map(|prompt| prompt.field.as_str()),
+                prompt.as_ref().map(|entry| entry.field.as_str()),
                 Some("Front"),
                 "{template}"
             );

@@ -82,13 +82,8 @@ pub struct DeckOverrides {
     pub new_today: DayLimit,
     pub review_today: DayLimit,
 }
-
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
-)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "Anki stores these independently toggled flags"
 )]
 #[serde(default)]
 pub struct DeckCommon {
@@ -136,10 +131,6 @@ impl EffectiveDeck {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "these flags mirror independently stored Anki options"
-)]
 pub struct DeckPreset {
     pub id: Id,
     pub name: String,

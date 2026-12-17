@@ -1,19 +1,15 @@
 use std::collections::VecDeque;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
 use std::sync::PoisonError;
 
-use ranki_core::FsrsScheduler;
-use ranki_model::MathSyntax;
-use ranki_storage::Collection;
 use tiny_http::Header;
 use tiny_http::Request;
 
-use crate::connect::respond;
+use crate::connect::Api;
 
 const MAX_QUEUED_REQUESTS: usize = 64;
 #[derive(Default)]
@@ -30,11 +26,8 @@ struct QueueState {
 
 pub struct Worker {
     pub queue: Arc<TaskQueue>,
-    pub store: Arc<Mutex<Collection>>,
-    pub media_dir: PathBuf,
-    pub scheduler: FsrsScheduler,
+    pub api: Arc<Api>,
     pub header: Header,
-    pub math_syntax: MathSyntax,
 }
 
 impl Worker {
@@ -46,14 +39,7 @@ impl Worker {
 
     fn respond_one(&self, request: Request) {
         let _ = catch_unwind(AssertUnwindSafe(|| {
-            respond(
-                &self.store,
-                &self.media_dir,
-                request,
-                &self.scheduler,
-                &self.header,
-                self.math_syntax,
-            );
+            self.api.respond(request, &self.header);
         }));
     }
 }
@@ -70,24 +56,8 @@ impl TaskQueue {
         self.ready.notify_one();
     }
 
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "the queue wait loop keeps its lock guard in one place"
-    )]
     pub fn pop(&self) -> Option<Request> {
-        let mut state =
-            self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        loop {
-            match state.tasks.pop_front() {
-                Some(request) => return Some(request),
-                None if state.closed => return None,
-                None => {}
-            }
-            state = self
-                .ready
-                .wait(state)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
+        pop_request(self)
     }
 
     pub fn close(&self) {
@@ -96,5 +66,21 @@ impl TaskQueue {
         state.closed = true;
         drop(state);
         self.ready.notify_all();
+    }
+}
+
+fn pop_request(queue: &TaskQueue) -> Option<Request> {
+    let mut state = queue.state.lock().unwrap_or_else(PoisonError::into_inner);
+    loop {
+        if let Some(request) = state.tasks.pop_front() {
+            return Some(request);
+        }
+        if state.closed {
+            return None;
+        }
+        state = queue
+            .ready
+            .wait(state)
+            .unwrap_or_else(PoisonError::into_inner);
     }
 }

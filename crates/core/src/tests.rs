@@ -1,18 +1,44 @@
-use ranki_model::{Card, CardQueue, CardType, Rating, RevLogKind, Timing};
+use ranki_model::{
+    Card, CardQueue, CardType, Rating, RevLogKind, SchedulerClock, Timing,
+};
 
-use super::{ANKI_DEFAULT_PARAMS, FsrsParams, FsrsPreset, FsrsScheduler};
+use super::{
+    ANKI_DEFAULT_PARAMS, CardStamp, FsrsParams, FsrsPreset, FsrsScheduler,
+    IntervalPolicy, RetrievabilityClock, RetrievabilityQuery, ReviewAnswer,
+    ReviewTime,
+};
 use crate::fsrs::params::DEFAULT_DECAY;
 
 use crate::fsrs::RATINGS;
 use crate::fsrs::{
-    card_relative_retrievability, interval_days_for_stability,
-    raw_interval_days_for_stability,
+    card_relative_retrievability, raw_interval_days_for_stability,
 };
 use crate::shared::INITIAL_CARD_FACTOR;
 
 const NOW: i64 = 1_700_000_000;
 
 const COLLECTION_START: i64 = 1_685_412_000;
+
+fn clock(
+    creation_offset: Option<i32>,
+    current_offset: i32,
+    hour: Option<u8>,
+) -> SchedulerClock {
+    SchedulerClock::from_offsets(creation_offset, current_offset, hour)
+}
+
+fn stamp(offset: chrono::FixedOffset, when: (i32, u32, u32, u32)) -> i64 {
+    offset
+        .with_ymd_and_hms(when.0, when.1, when.2, when.3, 0, 0)
+        .single()
+        .unwrap()
+        .timestamp()
+}
+
+fn answer_at(rating: Rating, now: i64, created: i64) -> ReviewAnswer {
+    ReviewAnswer::new(rating, ReviewTime::at(Timing::v1(now, created)))
+}
+
 fn base_card() -> Card {
     Card {
         id: 7,
@@ -90,7 +116,7 @@ fn interval_matches_anki_reference_vectors() {
             raw_interval_days_for_stability(10.0, retention, DEFAULT_DECAY);
         assert!((f64::from(raw) - expected_raw).abs() < 0.001);
         assert_eq!(
-            interval_days_for_stability(10.0, retention, DEFAULT_DECAY, 36_500),
+            IntervalPolicy::new(retention, DEFAULT_DECAY, 36_500).days(10.0),
             expected_days
         );
     }
@@ -103,13 +129,13 @@ fn interval_matches_anki_reference_vectors() {
         (raw_interval_days_for_stability(10.0, 0.95, decay) - 4.0256).abs()
             < 0.001
     );
-    assert_eq!(interval_days_for_stability(10.0, 0.95, decay, 36_500), 4);
+    assert_eq!(IntervalPolicy::new(0.95, decay, 36_500).days(10.0), 4);
 }
 #[test]
 fn new_card_good_uses_the_next_learning_step() {
     let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
-    let first =
-        scheduler.schedule(&new_card(), Rating::Good, NOW, COLLECTION_START);
+    let first = scheduler
+        .schedule(&new_card(), answer_at(Rating::Good, NOW, COLLECTION_START));
     assert_eq!(first.card.card_type, CardType::Learning);
     assert_eq!(
         first.card.due,
@@ -121,9 +147,7 @@ fn new_card_good_uses_the_next_learning_step() {
 
     let second = scheduler.schedule(
         &first.card,
-        Rating::Good,
-        NOW.saturating_add(600),
-        COLLECTION_START,
+        answer_at(Rating::Good, NOW.saturating_add(600), COLLECTION_START),
     );
     assert_eq!(second.card.card_type, CardType::Review);
     assert_eq!(second.revlog.last_interval, -600);
@@ -131,9 +155,7 @@ fn new_card_good_uses_the_next_learning_step() {
         let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
         let decision = scheduler.schedule(
             &reviewed_fsrs_card(),
-            Rating::Again,
-            NOW,
-            COLLECTION_START,
+            answer_at(Rating::Again, NOW, COLLECTION_START),
         );
         assert_eq!(decision.card.card_type, CardType::Relearning);
         assert_eq!(decision.card.queue, CardQueue::Learning);
@@ -202,7 +224,8 @@ fn schedule_keeps_persisted_card_data_bytes() {
         ),
     ];
     for (scheduler, card, rating, expected) in cases {
-        let decision = scheduler.schedule(&card, rating, NOW, COLLECTION_START);
+        let decision =
+            scheduler.schedule(&card, answer_at(rating, NOW, COLLECTION_START));
         assert_eq!(decision.card.data, expected);
     }
     {
@@ -216,8 +239,10 @@ fn schedule_keeps_persisted_card_data_bytes() {
                 data: raw.to_owned(),
                 ..base_card()
             };
-            let decision =
-                scheduler.schedule(&card, Rating::Good, NOW, COLLECTION_START);
+            let decision = scheduler.schedule(
+                &card,
+                answer_at(Rating::Good, NOW, COLLECTION_START),
+            );
             let stored: serde_json::Value =
                 serde_json::from_str(&decision.card.data)
                     .expect("stored data is JSON");
@@ -225,9 +250,7 @@ fn schedule_keeps_persisted_card_data_bytes() {
             assert!(stored.get("s").is_some_and(serde_json::Value::is_number));
             let again = scheduler.schedule(
                 &decision.card,
-                Rating::Good,
-                NOW,
-                COLLECTION_START,
+                answer_at(Rating::Good, NOW, COLLECTION_START),
             );
             let restored: serde_json::Value =
                 serde_json::from_str(&again.card.data)
@@ -242,69 +265,34 @@ fn schedule_keeps_persisted_card_data_bytes() {
 
 #[test]
 fn timing_matches_anki_vectors() {
-    use chrono::TimeZone as _;
-
-    let v1 = ranki_model::Timing::v1(1_584_491_078, 1_575_226_800);
+    let v1 = Timing::v1(1_584_491_078, 1_575_226_800);
     assert_eq!(v1.days_elapsed, 107);
     assert_eq!(v1.next_day_at, 1_584_558_000);
     assert_eq!(v1.secs_until_rollover(), 66_922);
 
     let mdt = chrono::FixedOffset::west_opt(6 * 3_600).unwrap();
     let mst = chrono::FixedOffset::west_opt(7 * 3_600).unwrap();
-    let created = mdt
-        .with_ymd_and_hms(2018, 8, 6, 0, 0, 0)
-        .single()
-        .unwrap()
-        .timestamp();
-    let now = mst
-        .with_ymd_and_hms(2019, 12, 26, 20, 0, 0)
-        .single()
-        .unwrap()
-        .timestamp();
-    let dst = ranki_model::Timing::new(now, created, Some(360), 420, Some(4));
+    let created = stamp(mdt, (2018, 8, 6, 0));
+    let now = stamp(mst, (2019, 12, 26, 20));
+    let dst = Timing::new(now, created, clock(Some(360), 420, Some(4)));
     assert_eq!(dst.days_elapsed, 507);
-    let same_offset =
-        ranki_model::Timing::new(now, created, Some(360), 360, Some(4));
+    let same_offset = Timing::new(now, created, clock(Some(360), 360, Some(4)));
     assert_eq!(same_offset.days_elapsed, 507);
 
     let utc = chrono::FixedOffset::east_opt(0).unwrap();
-    let created = utc
-        .with_ymd_and_hms(2019, 1, 1, 2, 0, 0)
-        .single()
-        .unwrap()
-        .timestamp();
-    let morning = utc
-        .with_ymd_and_hms(2019, 1, 3, 2, 0, 0)
-        .single()
-        .unwrap()
-        .timestamp();
+    let created = stamp(utc, (2019, 1, 1, 2));
+    let morning = stamp(utc, (2019, 1, 3, 2));
     let morning_timing =
-        ranki_model::Timing::new(morning, created, Some(0), 0, Some(4));
-    assert_eq!(
-        morning_timing.next_day_at,
-        utc.with_ymd_and_hms(2019, 1, 3, 4, 0, 0)
-            .single()
-            .unwrap()
-            .timestamp()
-    );
-    let rolled = utc
-        .with_ymd_and_hms(2019, 1, 3, 4, 0, 0)
-        .single()
-        .unwrap()
-        .timestamp();
+        Timing::new(morning, created, clock(Some(0), 0, Some(4)));
+    assert_eq!(morning_timing.next_day_at, stamp(utc, (2019, 1, 3, 4)));
+    let rolled = stamp(utc, (2019, 1, 3, 4));
     let rolled_timing =
-        ranki_model::Timing::new(rolled, created, Some(0), 0, Some(4));
+        Timing::new(rolled, created, clock(Some(0), 0, Some(4)));
     assert_eq!(rolled_timing.days_elapsed, 2);
-    assert_eq!(
-        rolled_timing.next_day_at,
-        utc.with_ymd_and_hms(2019, 1, 4, 4, 0, 0)
-            .single()
-            .unwrap()
-            .timestamp()
-    );
+    assert_eq!(rolled_timing.next_day_at, stamp(utc, (2019, 1, 4, 4)));
     {
         let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
-        let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+        let timing = Timing::v1(NOW, COLLECTION_START);
         let card = |left| Card {
             card_type: CardType::Learning,
             queue: CardQueue::Learning,
@@ -313,11 +301,17 @@ fn timing_matches_anki_vectors() {
             ..base_card()
         };
         let two = scheduler
-            .schedule_timed(&card(1_002), Rating::Good, &timing, None, 0)
+            .schedule_timed(
+                &card(1_002),
+                ReviewAnswer::new(Rating::Good, ReviewTime::at(timing)),
+            )
             .unwrap();
         assert_eq!(two.revlog.interval, -600);
         let one = scheduler
-            .schedule_timed(&card(1_001), Rating::Good, &timing, None, 0)
+            .schedule_timed(
+                &card(1_001),
+                ReviewAnswer::new(Rating::Good, ReviewTime::at(timing)),
+            )
             .unwrap();
         assert_eq!(one.card.card_type, CardType::Review);
         assert!(one.revlog.interval > 0);
@@ -343,13 +337,19 @@ fn a_preview_answer_logs_the_interval_the_card_carried() {
         ..new_card()
     };
     let again = scheduler
-        .schedule_timed(&card, Rating::Again, &timing, None, 0)
+        .schedule_timed(
+            &card,
+            ReviewAnswer::new(Rating::Again, ReviewTime::at(timing)),
+        )
         .unwrap();
     assert_eq!(again.revlog.last_interval, -60);
     assert_eq!(again.revlog.interval, -60);
 
     let good = scheduler
-        .schedule_timed(&again.card, Rating::Good, &timing, None, 0)
+        .schedule_timed(
+            &again.card,
+            ReviewAnswer::new(Rating::Good, ReviewTime::at(timing)),
+        )
         .unwrap();
     assert_eq!(good.revlog.last_interval, -60);
     assert_eq!(good.revlog.interval, 0);
@@ -405,7 +405,8 @@ fn fsrs_answers_match_anki_memory_states() {
             data: format!(r#"{{"s":10.0,"d":5.0,"lrt":{last_review}}}"#),
             ..fsrs_card()
         };
-        let decision = scheduler.schedule(&card, rating, NOW, COLLECTION_START);
+        let decision =
+            scheduler.schedule(&card, answer_at(rating, NOW, COLLECTION_START));
         assert_eq!(stored_stability(&decision.card.data), stability);
         assert_eq!(stored_difficulty(&decision.card.data), difficulty);
     }
@@ -416,9 +417,9 @@ fn reschedule_recomputes_due_from_the_last_review() {
     let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
     let card = reviewed_fsrs_card();
     let at_preset = FsrsScheduler::new(fsrs_preset(false, 0.9))
-        .reschedule_timed(&card, &timing, None);
+        .reschedule_timed(&card, ReviewTime::at(timing));
     let decision = FsrsScheduler::new(fsrs_preset(false, 0.99))
-        .reschedule_timed(&card, &timing, None)
+        .reschedule_timed(&card, ReviewTime::at(timing))
         .expect("rescheduled decision");
     assert_eq!(decision.card.interval, 1);
     assert_eq!(decision.revlog.kind, RevLogKind::Rescheduled);
@@ -433,14 +434,14 @@ fn reschedule_recomputes_due_from_the_last_review() {
         let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.99));
         assert!(
             scheduler
-                .reschedule_timed(&base_card(), &timing, None)
+                .reschedule_timed(&base_card(), ReviewTime::at(timing))
                 .is_none()
         );
         let mut new_card = new_card();
         new_card.data = String::from(r#"{"s":10.0,"d":5.0,"lrt":1698272000}"#);
         assert!(
             scheduler
-                .reschedule_timed(&new_card, &timing, None)
+                .reschedule_timed(&new_card, ReviewTime::at(timing))
                 .is_none()
         );
         let mut stamped = reviewed_fsrs_card();
@@ -449,7 +450,7 @@ fn reschedule_recomputes_due_from_the_last_review() {
         );
         assert!(
             scheduler
-                .reschedule_timed(&stamped, &timing, None)
+                .reschedule_timed(&stamped, ReviewTime::at(timing))
                 .is_none()
         );
     }
@@ -461,7 +462,7 @@ fn reschedule_never_produces_a_zero_interval() {
     let mut card = reviewed_fsrs_card();
     card.data = String::from(r#"{"s":5.0,"d":5.0,"lrt":1698272000}"#);
     let decision = FsrsScheduler::new(fsrs_preset(false, 0.99))
-        .reschedule_timed(&card, &timing, None)
+        .reschedule_timed(&card, ReviewTime::at(timing))
         .expect("rescheduled decision");
     assert!(decision.card.interval >= 1, "{}", decision.card.interval);
     assert!(decision.revlog.interval >= 1);
@@ -475,12 +476,17 @@ fn relative_retrievability_stays_finite_for_out_of_range_stamps() {
         r#"{"s":10.0,"d":5.0,"lrt":1698272000,"dr":0.9,"decay":1e-30}"#,
         r#"{"s":10.0,"d":5.0,"lrt":1698272000,"dr":1e40,"decay":0.154}"#,
     ] {
-        let value = card_relative_retrievability(data, 0, 10, 20_000, NOW);
+        let value = card_relative_retrievability(RetrievabilityQuery::new(
+            data,
+            CardStamp::new(0, 10),
+            RetrievabilityClock::new(20_000, NOW),
+        ));
         assert!(value.is_finite(), "{data}: {value}");
         assert!(value <= 0.0, "{data}: {value}");
     }
 }
 
+use chrono::TimeZone as _;
 use proptest::prelude::*;
 
 fn milli(n: u32) -> f32 {
@@ -530,10 +536,10 @@ proptest! {
             ..fsrs_card()
         };
         let timing = Timing::v1(NOW, COLLECTION_START);
-        let batched = scheduler.preview_all_timed(&card, &timing, None);
+        let batched = scheduler.preview_all_timed(&card, ReviewTime::at(timing));
         for (index, rating) in RATINGS.iter().enumerate() {
             let single = scheduler
-                .schedule_timed(&card, *rating, &timing, None, 0)
+                .schedule_timed(&card, ReviewAnswer::new(*rating, ReviewTime::at(timing)))
                 .map_or(card.interval, |decision| decision.revlog.interval);
             prop_assert_eq!(Some(batched[index]), Some(single), "{}", rating.code());
         }

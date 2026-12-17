@@ -11,9 +11,9 @@ fn enter_and_space_do_not_choose_a_copy() -> Result<(), String> {
     let calls = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&calls);
     fixture.rt.update(|state, _tx| {
-        state.sync.signed_in = true;
+        state.sync.set_signed_in(true);
         state.sync.conflict = Some(String::from("both copies changed"));
-        state.sync.conflict_run = Arc::new(move |_, _, _, _, _, _, _| {
+        state.sync.conflict_run = Arc::new(move |_, _| {
             counter.fetch_add(1, Ordering::SeqCst);
             Ok(ranki_sync::SyncedCollection {
                 outcome: ranki_sync::SyncOutcome::Uploaded,
@@ -21,7 +21,7 @@ fn enter_and_space_do_not_choose_a_copy() -> Result<(), String> {
                 staged: None,
             })
         });
-        state.sync.media_run = Arc::new(|_, _, _, _, _, _, _, _| Ok(()));
+        state.sync.media_run = Arc::new(|_, _, _| Ok(()));
     });
     fixture.rt.frame(STEP);
     let _button = by_key(&fixture.rt, "sync-use-ankivweb");

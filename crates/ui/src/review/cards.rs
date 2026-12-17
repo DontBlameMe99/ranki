@@ -44,15 +44,12 @@ pub(super) fn render_state(
         );
         return None;
     };
-    let question = card_view::render(
-        &mut state.cards,
-        &model,
-        &note,
-        card,
-        Side::Question,
+    let question = state.cards.render(
+        card_view::CardView::new(&model, &note).card(card, Side::Question),
     );
-    let answer =
-        card_view::render(&mut state.cards, &model, &note, card, Side::Answer);
+    let answer = state.cards.render(
+        card_view::CardView::new(&model, &note).card(card, Side::Answer),
+    );
     Some(LoadedCard {
         note,
         question,
@@ -67,14 +64,13 @@ fn refresh_previews(state: &mut AppState) {
     let now = now_secs();
     let timing = timing(state, now);
     let last_review = state.store.last_review_secs(card.id).unwrap_or(None);
-    let scheduler = ranki_core::scheduler_for_card(
-        &state.scheduler,
-        state.store.as_ref(),
+    let scheduler =
+        ranki_core::StoreScheduler::new(&state.scheduler, state.store.as_ref())
+            .for_card(&card, &timing);
+    state.review.previews = scheduler.preview_all_timed(
         &card,
-        &timing,
+        ranki_core::ReviewTime::new(timing, last_review),
     );
-    state.review.previews =
-        scheduler.preview_all_timed(&card, &timing, last_review);
 }
 
 pub(super) fn autoplay(

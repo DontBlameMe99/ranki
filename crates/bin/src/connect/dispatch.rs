@@ -49,6 +49,83 @@ use crate::error::InterfaceError;
 
 const EMPTY_PARAMS: Value = Value::Null;
 
+pub struct ActionContext<'a> {
+    pub store: &'a mut Collection,
+    pub media_dir: &'a Path,
+    pub scheduler: &'a FsrsScheduler,
+    pub math_syntax: MathSyntax,
+}
+
+impl ActionContext<'_> {
+    pub fn dispatch_request(&mut self, request: &RpcRequest) -> RpcResponse {
+        let params = request.params.as_ref().unwrap_or(&EMPTY_PARAMS);
+        match self.dispatch(&request.action, params) {
+            Ok(result) => RpcResponse::ok(result),
+            Err(error) => RpcResponse::error(error),
+        }
+    }
+
+    fn dispatch(
+        &mut self,
+        action: &str,
+        params: &Value,
+    ) -> Result<Value, RpcError> {
+        if let Some(result) = dispatch_without_store(action) {
+            return result;
+        }
+        match action {
+            "deckNames" => deck_names(self),
+            "deckNamesAndIds" => deck_names_and_ids(self),
+            "modelNames" => model_names(self),
+            "modelFieldNames" => model_field_names(self, params),
+            "addNote" => add_note(self, params),
+            "updateNoteFields" => update_note_fields(self, params),
+            "findNotes" => find_notes(self, params),
+            "notesInfo" => notes_info(self, params),
+            "deleteNotes" => delete_notes(self, params),
+            "canAddNotes" => can_add_notes(self, params),
+            "addTags" => add_tags(self, params),
+            "removeTags" => remove_tags(self, params),
+            "updateNoteTags" => update_note_tags(self, params),
+            "findCards" => find_cards(self, params),
+            "cardsInfo" => cards_info(self, params),
+            "answerCards" => answer_cards(self, params),
+            "buryCards" => bury_cards(self, params),
+            "getNumCardsReviewedToday" => get_num_cards_reviewed_today(self),
+            "createDeck" => create_deck(self, params),
+            "renameDeck" => rename_deck(self, params),
+            "deleteDeck" => delete_deck(self, params),
+            "getDeckConfig" => get_deck_config(self, params),
+            "saveDeckConfig" => save_deck_config(self, params),
+            "deckConfigNames" => deck_config_names(self),
+            "createDeckConfig" => create_deck_config(self, params),
+            "setDeckConfigId" => set_deck_config_id(self, params),
+            "cloneDeckConfig" => clone_deck_config(self, params),
+            "storeMediaFile" => store_media_file(self.media_dir, params),
+            "retrieveMediaFile" => retrieve_media_file(self.media_dir, params),
+            "getMediaFilesDirectory" => {
+                Ok(get_media_files_directory(self.media_dir))
+            }
+            "suspend" => {
+                let suspend = params
+                    .get("suspend")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                set_suspended(self, params, suspend)
+            }
+            "unsuspend" => {
+                set_suspended(self, params, false)?;
+                Ok(Value::Null)
+            }
+            "changeDeck" => change_deck(self, params),
+            _ => Err(InterfaceError::new(
+                ErrorCode::Unsupported,
+                format!("unsupported action: {action}"),
+            )),
+        }
+    }
+}
+
 #[cfg(test)]
 #[expect(
     clippy::too_many_arguments,
@@ -65,102 +142,18 @@ pub fn handle_body(
         Ok(request) => request,
         Err(response) => return response,
     };
-    dispatch_request(store, media_dir, &request, scheduler, math_syntax)
+    let mut context = ActionContext {
+        store,
+        media_dir,
+        scheduler,
+        math_syntax,
+    };
+    context.dispatch_request(&request)
 }
 
 pub fn dispatch_without_store(action: &str) -> Option<Result<Value, RpcError>> {
     match action {
         "version" => Some(Ok(json!(API_VERSION))),
         _ => None,
-    }
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "request dispatch shares the server's explicit inputs"
-)]
-pub fn dispatch_request(
-    store: &mut Collection,
-    media_dir: &Path,
-    request: &RpcRequest,
-    scheduler: &FsrsScheduler,
-    math_syntax: MathSyntax,
-) -> RpcResponse {
-    let params = request.params.as_ref().unwrap_or(&EMPTY_PARAMS);
-    match dispatch(
-        store,
-        media_dir,
-        &request.action,
-        params,
-        scheduler,
-        math_syntax,
-    ) {
-        Ok(result) => RpcResponse::ok(result),
-        Err(error) => RpcResponse::error(error),
-    }
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "dispatch shares one entry point for every action"
-)]
-pub fn dispatch(
-    store: &mut Collection,
-    media_dir: &Path,
-    action: &str,
-    params: &Value,
-    scheduler: &FsrsScheduler,
-    math_syntax: MathSyntax,
-) -> Result<Value, RpcError> {
-    if let Some(result) = dispatch_without_store(action) {
-        return result;
-    }
-    match action {
-        "deckNames" => deck_names(store),
-        "deckNamesAndIds" => deck_names_and_ids(store),
-        "modelNames" => model_names(store),
-        "modelFieldNames" => model_field_names(store, params),
-        "addNote" => add_note(store, media_dir, params, math_syntax),
-        "updateNoteFields" => update_note_fields(store, math_syntax, params),
-        "findNotes" => find_notes(store, params),
-        "notesInfo" => notes_info(store, params),
-        "deleteNotes" => delete_notes(store, params),
-        "canAddNotes" => can_add_notes(store, params, math_syntax),
-        "addTags" => add_tags(store, params),
-        "removeTags" => remove_tags(store, params),
-        "updateNoteTags" => update_note_tags(store, params),
-        "findCards" => find_cards(store, params),
-        "cardsInfo" => cards_info(store, params),
-        "answerCards" => answer_cards(store, params, scheduler),
-        "buryCards" => bury_cards(store, params),
-        "getNumCardsReviewedToday" => get_num_cards_reviewed_today(store),
-        "createDeck" => create_deck(store, params),
-        "renameDeck" => rename_deck(store, params),
-        "deleteDeck" => delete_deck(store, params),
-        "getDeckConfig" => get_deck_config(store, params),
-        "saveDeckConfig" => save_deck_config(store, params),
-        "deckConfigNames" => deck_config_names(store),
-        "createDeckConfig" => create_deck_config(store, params),
-        "setDeckConfigId" => set_deck_config_id(store, params),
-        "cloneDeckConfig" => clone_deck_config(store, params),
-        "storeMediaFile" => store_media_file(media_dir, params),
-        "retrieveMediaFile" => retrieve_media_file(media_dir, params),
-        "getMediaFilesDirectory" => Ok(get_media_files_directory(media_dir)),
-        "suspend" => {
-            let suspend = params
-                .get("suspend")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
-            set_suspended(store, params, suspend)
-        }
-        "unsuspend" => {
-            set_suspended(store, params, false)?;
-            Ok(Value::Null)
-        }
-        "changeDeck" => change_deck(store, params),
-        _ => Err(InterfaceError::new(
-            ErrorCode::Unsupported,
-            format!("unsupported action: {action}"),
-        )),
     }
 }

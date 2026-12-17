@@ -10,12 +10,12 @@ use rune::{El, FileDialogOptions, FileHandle, Tx};
 
 use crate::{
     app::{State as AppState, ToastKind},
-    components::{Tip, Tone},
+    components::{self, BuildButton as _, Tip, Tone},
     icons, save,
     theme::{Palette, Style, TEXT_CAPTION, muted_ink},
 };
 
-use super::widgets::{button, setting_row};
+use super::widgets::{SettingCopy, SettingsView};
 
 const FILE_NAME: &str = "collection.colpkg";
 
@@ -27,41 +27,30 @@ pub struct Job {
     result: Arc<Mutex<Option<Report>>>,
 }
 
-struct Request {
-    collection: PathBuf,
-    media_dir: PathBuf,
-    file: FileHandle,
-}
-
 pub(super) fn export_row(
     state: &AppState,
     compact: bool,
     colors: Palette,
 ) -> El {
+    let view = SettingsView { colors, compact };
     let control = if state.settings.export.running {
         rune::text("Exporting...")
             .key("export-progress")
             .font(TEXT_CAPTION)
             .color(muted_ink(colors))
     } else {
-        button(
-            "export-collection",
-            &icons::DOWNLOAD,
-            "Export collection",
-            Tone::Neutral,
+        components::Button::new(
             Style::new(colors, state.theme()),
-            None,
-            None,
-            |app: &mut AppState, tx: &mut Tx| export_collection(app, tx),
+            Tone::Neutral,
+            &icons::DOWNLOAD,
         )
+        .app("Export collection")
+        .key("export-collection")
+        .on_press_tx(|app: &mut AppState, tx: &mut Tx| {
+            export_collection(app, tx);
+        })
     };
-    let row = setting_row(
-        compact,
-        "Export collection",
-        Some("Save every deck, note, and media file as one .colpkg backup."),
-        control,
-        colors,
-    );
+    let row = view.row(SettingCopy::ExportCollection, control);
     if cfg!(target_os = "android") {
         return row;
     }
@@ -116,61 +105,37 @@ pub(super) fn export_collection(state: &mut AppState, tx: &mut Tx) {
             );
             return;
         }
-        start(
-            app,
-            Request {
-                collection,
-                media_dir,
-                file,
-            },
+        app.settings.export.running = true;
+        app.toast(
+            ToastKind::Success,
+            format!("Exporting the collection to {}...", save::describe(&file)),
         );
+        let slot = Arc::clone(&app.settings.export.result);
+        let spawned = thread::Builder::new()
+            .name(String::from("ranki-export"))
+            .spawn(move || {
+                let report = write(&file, &collection, &media_dir);
+                *slot.lock().unwrap_or_else(PoisonError::into_inner) =
+                    Some(report);
+            });
+        if let Err(error) = spawned {
+            app.settings.export.running = false;
+            app.toast(
+                ToastKind::Error,
+                format!("Could not start the export: {error}"),
+            );
+        }
     });
 }
 
-fn start(state: &mut AppState, request: Request) {
-    state.settings.export.running = true;
-    state.toast(
-        ToastKind::Success,
-        format!(
-            "Exporting the collection to {}...",
-            save::describe(&request.file)
-        ),
-    );
-    let slot = Arc::clone(&state.settings.export.result);
-    let spawned = thread::Builder::new()
-        .name(String::from("ranki-export"))
-        .spawn(move || {
-            let report = write(&request);
-            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(report);
-        });
-    if let Err(error) = spawned {
-        state.settings.export.running = false;
-        state.toast(
-            ToastKind::Error,
-            format!("Could not start the export: {error}"),
-        );
-    }
-}
-
-fn write(request: &Request) -> Report {
-    let exported = save::write_package(
-        &request.file,
-        &request.collection,
-        |destination| {
-            ranki_format::export_colpkg(
-                &request.collection,
-                &request.media_dir,
-                destination,
-            )
+fn write(file: &FileHandle, collection: &Path, media_dir: &Path) -> Report {
+    let exported = save::write_package(file, collection, |destination| {
+        ranki_format::export_colpkg(collection, media_dir, destination)
             .map_err(|error| error.to_string())
-        },
-    );
+    });
     exported
         .map(|()| {
-            format!(
-                "Exported the collection to {}",
-                save::describe(&request.file)
-            )
+            format!("Exported the collection to {}", save::describe(file))
         })
         .map_err(|error| format!("Could not export the collection: {error}"))
 }

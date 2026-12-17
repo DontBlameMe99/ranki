@@ -14,66 +14,100 @@ const DECK_COMBO_KEY: &str = "add-deck-picker";
 const MENU_MIN_WIDTH: f32 = 320.0;
 const LIST_MAX_HEIGHT: f32 = 220.0;
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a combobox is its state, options, row hues, and custom trigger"
-)]
-fn deck_combo(
-    state: &AppState,
-    options: &[kit::ComboboxOption],
+const fn option_ink(chosen: bool, ink: Color, muted: Color) -> Color {
+    if chosen { ink } else { muted }
+}
+
+struct DeckCombo<'a> {
+    state: &'a AppState,
+    options: &'a [kit::ComboboxOption],
     hues: Vec<(String, Color)>,
-    trigger_el: Option<El>,
-) -> kit::Combobox<AppState> {
-    let colors = state.colors();
-    let current = state.add.deck_id.map(|id| id.to_string());
-    let text_ink = colors.text;
-    let mauve_ink = colors.mauve;
-    let mut combo = kit::Combobox::new(
-        DECK_COMBO_KEY,
-        &state.add.deck_combo,
-        options,
-        |s: &mut AppState| &mut s.add.deck_combo,
-    )
-    .label("Choose a deck")
-    .current(current.as_deref())
-    .search_placeholder("Search decks")
-    .search_label("Search decks")
-    .empty_message("No decks match")
-    .match_trigger_width()
-    .menu_min_width(MENU_MIN_WIDTH)
-    .max_height(LIST_MAX_HEIGHT)
-    .show_check(false)
-    .surface_fill(colors.mantle)
-    .filter(|option, query| {
-        let folded = query.trim().to_lowercase();
-        let display = folded.replace("::", " \u{203a} ");
-        let raw = option.label.replace(" \u{203a} ", "::").to_lowercase();
-        folded.is_empty()
-            || raw.contains(&folded)
-            || option.label.to_lowercase().contains(&display)
-    })
-    .option_leading(move |option| {
-        hues.iter()
-            .find(|(id, _)| *id == option.id)
-            .map(|(_, hue)| components::icon(&icons::BOOK, 16.0, *hue))
-    })
-    .render_option(move |option, chosen| {
-        components::deck_path(&option.label)
-            .truncate()
-            .color(if chosen { mauve_ink } else { text_ink })
-    })
-    .on_choose(|s: &mut AppState, id: &str, _tx: &mut Tx| {
-        select_deck(s, id);
-    });
-    if let Some(el) = trigger_el {
-        combo = combo.trigger(el);
+    trigger: Option<El>,
+}
+
+impl DeckCombo<'_> {
+    fn build(self) -> kit::Combobox<AppState> {
+        let DeckCombo {
+            state,
+            options,
+            hues,
+            trigger,
+        } = self;
+        let colors = state.colors();
+        let current = state.add.deck_id.map(|id| id.to_string());
+        let text_ink = colors.text;
+        let mauve_ink = colors.mauve;
+        let mut combo = kit::Combobox::new(
+            DECK_COMBO_KEY,
+            &state.add.deck_combo,
+            options,
+            |s: &mut AppState| &mut s.add.deck_combo,
+        )
+        .label("Choose a deck")
+        .current(current.as_deref())
+        .search_placeholder("Search decks")
+        .search_label("Search decks")
+        .empty_message("No decks match")
+        .match_trigger_width()
+        .menu_min_width(MENU_MIN_WIDTH)
+        .max_height(LIST_MAX_HEIGHT)
+        .show_check(false)
+        .surface_fill(colors.mantle)
+        .filter(|option, query| {
+            let folded = query.trim().to_lowercase();
+            let display = folded.replace("::", " \u{203a} ");
+            let raw = option.label.replace(" \u{203a} ", "::").to_lowercase();
+            folded.is_empty()
+                || raw.contains(&folded)
+                || option.label.to_lowercase().contains(&display)
+        })
+        .option_leading(move |option| {
+            hues.iter()
+                .find(|(id, _)| *id == option.id)
+                .map(|(_, hue)| components::icon(&icons::BOOK, 16.0, *hue))
+        })
+        .render_option(move |option, chosen| {
+            option_label(
+                option,
+                OptionInk {
+                    chosen,
+                    ink: mauve_ink,
+                    muted: text_ink,
+                },
+            )
+        })
+        .on_choose(|s: &mut AppState, id: &str, _tx: &mut Tx| {
+            select_deck(s, id);
+        });
+        if let Some(el) = trigger {
+            combo = combo.trigger(el);
+        }
+        combo
     }
-    combo
+}
+
+#[derive(Clone, Copy)]
+struct OptionInk {
+    chosen: bool,
+    ink: Color,
+    muted: Color,
+}
+
+fn option_label(option: &kit::ComboboxOption, spec: OptionInk) -> El {
+    components::deck_path(&option.label)
+        .truncate()
+        .color(option_ink(spec.chosen, spec.ink, spec.muted))
 }
 
 pub(super) fn deck_trigger(state: &AppState, kit: &kit::Kit) -> El {
-    deck_combo(state, &[], Vec::new(), Some(deck_button(state)))
-        .build_trigger(kit)
+    DeckCombo {
+        state,
+        options: &[],
+        hues: Vec::new(),
+        trigger: Some(deck_button(state)),
+    }
+    .build()
+    .build_trigger(kit)
 }
 
 pub(super) fn deck_overlay(
@@ -105,7 +139,14 @@ pub(super) fn deck_overlay(
         height: theme::BUTTON_HEIGHT,
         radius: Rounding::Control.px(),
     });
-    deck_combo(state, &options, hues, None).build_overlay(&row_kit, layer);
+    DeckCombo {
+        state,
+        options: &options,
+        hues,
+        trigger: None,
+    }
+    .build()
+    .build_overlay(&row_kit, layer);
 }
 
 fn deck_button(state: &AppState) -> El {

@@ -5,6 +5,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
+use ranki_format::shared::PackageState;
 use ranki_model::{Deck, DeckStats, ExamStatus, Id, Store};
 use rune::{PointerPress, TextEdit};
 
@@ -16,6 +17,36 @@ use super::{
 };
 
 const FORECAST_DAYS: usize = 7;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PackageOptions {
+    scheduling: bool,
+    media: bool,
+}
+
+impl PackageOptions {
+    pub const fn media_only() -> Self {
+        Self {
+            scheduling: false,
+            media: true,
+        }
+    }
+
+    pub const fn scheduling(self) -> bool {
+        self.scheduling
+    }
+
+    pub const fn media(self) -> bool {
+        self.media
+    }
+
+    pub const fn toggle_scheduling(&mut self) {
+        self.scheduling = !self.scheduling;
+    }
+
+    pub const fn toggle_media(&mut self) {
+        self.media = !self.media;
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct MenuState {
@@ -33,32 +64,28 @@ impl MenuState {
 #[derive(Clone, Copy)]
 pub struct Export {
     pub deck: Id,
-    pub with_scheduling: bool,
-    pub with_media: bool,
+    pub options: PackageOptions,
 }
 
 impl Export {
     pub const fn new(deck: Id) -> Self {
         Self {
             deck,
-            with_scheduling: false,
-            with_media: true,
+            options: PackageOptions::media_only(),
         }
     }
 }
 
 pub struct Import {
     pub path: PathBuf,
-    pub with_scheduling: bool,
-    pub with_media: bool,
+    pub options: PackageOptions,
 }
 
 impl Import {
     pub const fn new(path: PathBuf) -> Self {
         Self {
             path,
-            with_scheduling: false,
-            with_media: true,
+            options: PackageOptions::media_only(),
         }
     }
 }
@@ -69,7 +96,7 @@ pub(super) enum ArchiveJob {
         collection: PathBuf,
         media_dir: PathBuf,
         name: String,
-        state: Option<ranki_format::shared::PackageState>,
+        state: Option<PackageState>,
         options: ranki_format::ImportOptions,
     },
     ImportCsv {
@@ -127,6 +154,7 @@ pub struct State {
     pub(super) revision: Cell<u64>,
     pub(super) dirty: Cell<bool>,
     pub(super) replaced: Cell<bool>,
+    import_running: bool,
 }
 
 impl Default for State {
@@ -159,6 +187,7 @@ impl Default for State {
             revision: Cell::new(0),
             dirty: Cell::new(true),
             replaced: Cell::new(false),
+            import_running: false,
         }
     }
 }
@@ -174,24 +203,40 @@ pub struct Counts {
     pub collection_start: i64,
 }
 
+fn stats_each(decks: &[Deck], store: &dyn Store, now: i64) -> Vec<DeckStats> {
+    decks
+        .iter()
+        .map(|deck| store.stats(Some(deck.id), now).unwrap_or_default())
+        .collect()
+}
+
+fn stats_from_totals(
+    decks: &[Deck],
+    totals: Vec<(Id, DeckStats)>,
+) -> Vec<DeckStats> {
+    let lookup = totals.into_iter().collect::<HashMap<_, _>>();
+    decks
+        .iter()
+        .map(|deck| lookup.get(&deck.id).copied().unwrap_or_default())
+        .collect()
+}
+
+fn nested_deck(deck: &Deck, names: &HashSet<&str>) -> bool {
+    deck.name.match_indices("::").any(|(index, _)| {
+        deck.name
+            .get(..index)
+            .is_some_and(|prefix| names.contains(prefix))
+    })
+}
+
 impl Counts {
     #[must_use]
     pub fn read(store: &dyn Store, decks: &[Deck], now: i64) -> Self {
-        let stats: Vec<DeckStats> = match store.deck_stats(now) {
-            Ok(totals) => {
-                let lookup = totals.into_iter().collect::<HashMap<_, _>>();
-                decks
-                    .iter()
-                    .map(|deck| {
-                        lookup.get(&deck.id).copied().unwrap_or_default()
-                    })
-                    .collect()
-            }
-            Err(_) => decks
-                .iter()
-                .map(|deck| store.stats(Some(deck.id), now).unwrap_or_default())
-                .collect(),
-        };
+        let stats = store.deck_stats(now).map_or_else(
+            |_| stats_each(decks, store, now),
+            |totals| stats_from_totals(decks, totals),
+        );
+
         let forecast =
             store.due_forecast(FORECAST_DAYS, now).unwrap_or_default();
         let names = decks
@@ -199,15 +244,12 @@ impl Counts {
             .map(|deck| deck.name.as_str())
             .collect::<HashSet<_>>();
         let mut totals = DeckStats::default();
-        for (deck, stat) in decks.iter().zip(stats.iter()) {
-            let nested = deck.name.match_indices("::").any(|(index, _)| {
-                deck.name
-                    .get(..index)
-                    .is_some_and(|prefix| names.contains(prefix))
-            });
-            if !nested {
-                add_stats(&mut totals, *stat);
-            }
+        for (_, stat) in decks
+            .iter()
+            .zip(stats.iter())
+            .filter(|(deck, _)| !nested_deck(deck, &names))
+        {
+            add_stats(&mut totals, *stat);
         }
         Self {
             stats,
@@ -215,9 +257,7 @@ impl Counts {
             forecast_done_today: forecast.done_today,
             totals,
             exam: store.exam_status(now).ok(),
-            today: i64::from(
-                store.timing(now).map(|t| t.days_elapsed).unwrap_or(0),
-            ),
+            today: i64::from(store.timing(now).map_or(0, |t| t.days_elapsed)),
             collection_start: store.collection_created().unwrap_or(0),
         }
     }
@@ -267,24 +307,25 @@ pub fn needs_refresh(state: &AppState) -> bool {
     let today = state
         .store
         .timing(now_secs())
-        .map(|timing| i64::from(timing.days_elapsed))
-        .unwrap_or(state.decks_ui.today);
+        .map_or(state.decks_ui.today, |timing| {
+            i64::from(timing.days_elapsed)
+        });
     today != state.decks_ui.today
 }
 
 pub fn poll(state: &mut AppState) -> bool {
-    let result = state
+    let pending = state
         .decks_ui
         .job_result
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .take();
-    let Some(result) = result else {
+    let Some(result) = pending else {
         return false;
     };
     match result {
         ArchiveResult::Import { name, result } => {
-            state.import_running = false;
+            state.set_import_running(false);
             match result {
                 Ok(message) => {
                     state.reload_collection();
@@ -300,7 +341,7 @@ pub fn poll(state: &mut AppState) -> bool {
             }
         }
         ArchiveResult::ImportCsv { name, result } => {
-            state.import_running = false;
+            state.set_import_running(false);
             state.reload_collection();
             state.statistics.mark_stale();
             state.browse.mark_stale();
@@ -342,5 +383,17 @@ impl State {
     pub fn mark_stale(&mut self) {
         self.stale = true;
         self.replace();
+    }
+
+    pub const fn mark_fresh(&mut self) {
+        self.stale = false;
+    }
+    #[must_use]
+    pub const fn import_running(&self) -> bool {
+        self.import_running
+    }
+
+    pub const fn set_import_running(&mut self, running: bool) {
+        self.import_running = running;
     }
 }

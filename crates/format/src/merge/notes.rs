@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::mem;
 
+use rusqlite::CachedStatement;
 use rusqlite::Connection;
 use rusqlite::Transaction;
 use rusqlite::params;
@@ -9,8 +11,9 @@ use rusqlite::types::Value as SqlValue;
 
 use crate::FormatError;
 use crate::ImportCounts;
+use crate::error::Query;
+use crate::error::QueryExt as _;
 use crate::error::db_error;
-use crate::error::query_all;
 use crate::media::MediaRename;
 use crate::media::ReferenceMatcher;
 
@@ -28,10 +31,11 @@ pub(super) fn rewrite_incoming_notes(
         return Ok(());
     }
     let matcher = ReferenceMatcher::new(renames);
-    let rows = query_all(
-        connection,
-        "SELECT id, flds, sfld FROM incoming.notes",
-        "cannot read package notes",
+    let rows = connection.query_all(
+        Query::new(
+            "SELECT id, flds, sfld FROM incoming.notes",
+            "cannot read package notes",
+        ),
         |row| {
             Ok((
                 row.get::<_, i64>(0)?,
@@ -68,7 +72,7 @@ fn read_notes(
         "SELECT id, guid, mid, mod, tags, flds, sfld, csum, flags, data
          FROM {prefix}.notes ORDER BY id"
     );
-    query_all(connection, &sql, "cannot read package notes", |row| {
+    connection.query_all(Query::new(&sql, "cannot read package notes"), |row| {
         Ok(NoteRow {
             id: row.get(0)?,
             guid: row.get(1)?,
@@ -88,80 +92,69 @@ pub(super) fn merge_notes(
     transaction: &Transaction<'_>,
     state: &mut MergeState,
 ) -> Result<(), FormatError> {
-    let mut existing: HashMap<String, (i64, i64, i64)> = HashMap::new();
-    let rows = query_all(
-        transaction,
-        "SELECT id, guid, mid, mod FROM main.notes",
-        "cannot read existing notes",
-        |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)?,
-                row.get::<_, i64>(3)?,
-            ))
-        },
-    )?;
-    for (id, guid, mid, modified) in rows {
-        let _ = existing.insert(guid, (id, mid, modified));
-    }
-    let mut used: HashSet<i64> =
-        existing.values().map(|(id, _, _)| *id).collect();
-    let incoming = read_notes(transaction, "incoming")?;
-    let mut seen_tags = HashSet::new();
-    let distinct_tags: Vec<String> = incoming
-        .iter()
-        .filter(|note| seen_tags.insert(note.tags.as_str()))
-        .map(|note| note.tags.clone())
-        .collect();
-    let canonified_tags = ranki_storage::canonify_tags_batch(
-        &distinct_tags,
-        transaction,
-        state.usn,
-    )
-    .map_err(|error| {
-        FormatError::with_source("cannot register imported tags", error)
-    })?;
-    let tag_cache: HashMap<String, String> =
-        distinct_tags.into_iter().zip(canonified_tags).collect();
-    let mut card_counts: BTreeMap<i64, usize> = BTreeMap::new();
-    let mut counts_statement = transaction
-        .prepare("SELECT nid, COUNT(*) FROM incoming.cards GROUP BY nid")
-        .map_err(db_error("cannot read package cards"))?;
-    let count_rows = counts_statement
-        .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
-        .map_err(db_error("cannot read package cards"))?;
-    for row in count_rows {
-        let (nid, count) =
-            row.map_err(db_error("cannot read package cards"))?;
-        let _ = card_counts
-            .insert(nid, usize::try_from(count).unwrap_or(usize::MAX));
-    }
-    drop(counts_statement);
+    NoteImporter::new(transaction, state)?.run()
+}
 
-    let mut pending: Vec<NoteInsert> = Vec::new();
-    let mut update = transaction
-        .prepare_cached(
-            "UPDATE main.notes SET mid = ?, mod = ?, usn = ?, tags = ?, flds = ?, sfld = ?, csum = ?, flags = ?, data = ?
-             WHERE id = ?",
-        )
-        .map_err(db_error("cannot update imported note"))?;
-    let identity_by_model: HashMap<i64, bool> = state
-        .field_maps
-        .iter()
-        .map(|(mid, map)| {
-            (
-                *mid,
-                map.positions.len() == map.len
-                    && map.positions.iter().enumerate().all(
-                        |(position, target)| {
-                            *target == u16::try_from(position).ok()
-                        },
-                    ),
+#[derive(Clone, Copy)]
+struct ExistingNote {
+    id: i64,
+    model_id: i64,
+    modified: i64,
+}
+
+struct NoteImporter<'a, 'conn> {
+    transaction: &'a Transaction<'conn>,
+    state: &'a mut MergeState,
+    existing: HashMap<String, ExistingNote>,
+    used: HashSet<i64>,
+    card_counts: BTreeMap<i64, usize>,
+    tag_cache: HashMap<String, String>,
+    identity_by_model: HashMap<i64, bool>,
+    pending: Vec<NoteInsert>,
+    update: CachedStatement<'a>,
+    incoming: Vec<NoteRow>,
+}
+
+impl<'a, 'conn> NoteImporter<'a, 'conn> {
+    fn new(
+        transaction: &'a Transaction<'conn>,
+        state: &'a mut MergeState,
+    ) -> Result<Self, FormatError> {
+        let existing = read_existing_notes(transaction)?;
+        let used = existing.values().map(|note| note.id).collect();
+        let incoming = read_notes(transaction, "incoming")?;
+        let tag_cache = canonify_note_tags(transaction, &incoming, state.usn)?;
+        let card_counts = read_card_counts(transaction)?;
+        let identity_by_model = identity_by_model(state);
+        let update = transaction
+            .prepare_cached(
+                "UPDATE main.notes SET mid = ?, mod = ?, usn = ?, tags = ?, flds = ?, sfld = ?, csum = ?, flags = ?, data = ?
+                 WHERE id = ?",
             )
+            .map_err(db_error("cannot update imported note"))?;
+        Ok(Self {
+            transaction,
+            state,
+            existing,
+            used,
+            card_counts,
+            tag_cache,
+            identity_by_model,
+            pending: Vec::new(),
+            update,
+            incoming,
         })
-        .collect();
-    for mut note in incoming {
+    }
+
+    fn run(mut self) -> Result<(), FormatError> {
+        let incoming = mem::take(&mut self.incoming);
+        for note in incoming {
+            self.import_note(note)?;
+        }
+        self.flush()
+    }
+
+    fn import_note(&mut self, mut note: NoteRow) -> Result<(), FormatError> {
         if note.id <= 0
             || note.mid <= 0
             || note.modified < 0
@@ -169,157 +162,306 @@ pub(super) fn merge_notes(
         {
             return Err(FormatError::new("invalid note record in package"));
         }
-        if card_counts.get(&note.id).copied().unwrap_or_default() == 0 {
-            let _ =
-                ImportCounts::increment(&mut state.report.note_outcomes.empty);
+        if self.card_counts.get(&note.id).copied().unwrap_or_default() == 0 {
+            let _ = ImportCounts::increment(
+                &mut self.state.report.note_outcomes.empty,
+            );
         }
-        let Some(model_id) = state.model_map.get(&note.mid).copied() else {
+        let Some(model_id) = self.state.model_map.get(&note.mid).copied()
+        else {
             return Err(FormatError::new(format!(
                 "a note in the package uses model {} the package does not carry",
                 note.mid
             )));
         };
-        let sort_index = state
+        let sort_index = self
+            .state
             .sort_fields
             .get(&note.mid)
             .copied()
             .unwrap_or_default();
-        let identity =
-            identity_by_model.get(&note.mid).copied().unwrap_or(false);
-        if !identity
-            && let Some(fields) = state.field_maps.get(&note.mid)
-            && !fields.is_empty()
-        {
-            note.fields = reorder_fields(&note.fields, fields);
+        let identity = self
+            .identity_by_model
+            .get(&note.mid)
+            .copied()
+            .unwrap_or(false);
+        if !identity {
+            reorder_note_fields(self.state, &mut note);
         }
-        let mut parts = note.fields.split('\u{001f}');
-        let first = parts.next().unwrap_or_default();
-        if sort_index == 0 {
-            let (checksum, sort_field) =
-                ranki_storage::checksum_and_sort_field(first);
-            note.checksum = checksum;
-            note.sort_field = sort_field;
-        } else {
-            note.checksum =
-                ranki_storage::csum_value(ranki_storage::checksum(first));
-            let sort_raw =
-                parts.nth(sort_index.saturating_sub(1)).unwrap_or_default();
-            note.sort_field = ranki_storage::stripped_field(sort_raw, true);
+        apply_sort_fields(&mut note, sort_index);
+        note.tags = self.tag_cache.get(&note.tags).cloned().unwrap_or_default();
+        let _ = self.state.note_model.insert(note.id, note.mid);
+        let existing = self.existing.get(&note.guid).copied();
+        if let Some(record) = existing {
+            return self.import_existing_note(note, record);
         }
-        note.tags = tag_cache.get(&note.tags).cloned().unwrap_or_default();
-        let _ = state.note_model.insert(note.id, note.mid);
-        if let Some((target_id, target_mid, target_modified)) =
-            existing.get(&note.guid).copied()
-        {
-            if model_id != target_mid {
-                let _ = state.note_map.insert(note.id, None);
-                let _ = ImportCounts::increment(
-                    &mut state.report.note_outcomes.conflicting,
-                );
-                continue;
-            }
-            if !should_update(
-                state.options.update_notes,
-                target_modified,
-                note.modified,
-            ) {
-                let _ = state.note_map.insert(note.id, Some(target_id));
-                let _ = ImportCounts::increment(
-                    &mut state.report.note_outcomes.duplicate,
-                );
-                continue;
-            }
-            flush_note_inserts(transaction, &mut pending)?;
-            update
-                .execute(params![
-                    model_id,
-                    note.modified,
-                    state.usn,
-                    note.tags.clone(),
-                    note.fields.clone(),
-                    note.sort_field,
-                    note.checksum,
-                    note.flags,
-                    note.data,
-                    target_id,
-                ])
-                .map_err(db_error("cannot update imported note"))?;
-            let _ = state.note_map.insert(note.id, Some(target_id));
-            let _ = ImportCounts::increment(
-                &mut state.report.note_outcomes.updated,
-            );
-            state.report.notes =
-                state.report.notes.checked_add(1).ok_or_else(|| {
-                    FormatError::new("too many imported notes")
-                })?;
-            let _ = existing
-                .insert(note.guid, (target_id, model_id, note.modified));
-            continue;
-        }
-        let id = claim_id(state, &mut used, note.id)?;
-        pending.push((
+        self.import_new_note(note, model_id)
+    }
+
+    fn import_existing_note(
+        &mut self,
+        note: NoteRow,
+        existing: ExistingNote,
+    ) -> Result<(), FormatError> {
+        let Some(model_id) = self.state.model_map.get(&note.mid).copied()
+        else {
+            return Err(FormatError::new(format!(
+                "a note in the package uses model {} the package does not carry",
+                note.mid
+            )));
+        };
+        let NoteRow {
             id,
-            note.guid.clone(),
-            model_id,
-            note.modified,
-            state.usn,
-            note.tags,
-            note.fields,
-            note.sort_field,
-            note.checksum,
-            note.flags,
-            note.data,
-        ));
-        if pending.len() >= 64 {
-            flush_note_inserts(transaction, &mut pending)?;
+            guid,
+            modified,
+            tags,
+            fields,
+            sort_field,
+            checksum,
+            flags,
+            data,
+            ..
+        } = note;
+        if model_id != existing.model_id {
+            let _ = self.state.note_map.insert(id, None);
+            let _ = ImportCounts::increment(
+                &mut self.state.report.note_outcomes.conflicting,
+            );
+            return Ok(());
         }
-        let _ = state.note_map.insert(note.id, Some(id));
-        let _ = existing.insert(note.guid, (id, model_id, note.modified));
-        let _ = ImportCounts::increment(&mut state.report.note_outcomes.new);
-        state.report.notes = state
+        if !should_update(
+            self.state.options.update_notes,
+            existing.modified,
+            modified,
+        ) {
+            let _ = self.state.note_map.insert(id, Some(existing.id));
+            let _ = ImportCounts::increment(
+                &mut self.state.report.note_outcomes.duplicate,
+            );
+            return Ok(());
+        }
+        self.flush()?;
+        let usn = self.state.usn;
+        self.update
+            .execute(params![
+                model_id,
+                modified,
+                usn,
+                tags,
+                fields,
+                sort_field,
+                checksum,
+                flags,
+                data,
+                existing.id,
+            ])
+            .map_err(db_error("cannot update imported note"))?;
+        let _ = self.state.note_map.insert(id, Some(existing.id));
+        let _ = ImportCounts::increment(
+            &mut self.state.report.note_outcomes.updated,
+        );
+        self.bump_notes()?;
+        let _ = self.existing.insert(
+            guid,
+            ExistingNote {
+                id: existing.id,
+                model_id,
+                modified,
+            },
+        );
+        Ok(())
+    }
+
+    fn import_new_note(
+        &mut self,
+        note: NoteRow,
+        model_id: i64,
+    ) -> Result<(), FormatError> {
+        let id = claim_id(self.state, &mut self.used, note.id)?;
+        self.pending.push(NoteInsert {
+            id,
+            guid: note.guid.clone(),
+            model_id,
+            modified: note.modified,
+            usn: self.state.usn,
+            tags: note.tags,
+            fields: note.fields,
+            sort_field: note.sort_field,
+            checksum: note.checksum,
+            flags: note.flags,
+            data: note.data,
+        });
+        if self.pending.len() >= 64 {
+            self.flush()?;
+        }
+        let _ = self.state.note_map.insert(note.id, Some(id));
+        let _ = self.existing.insert(
+            note.guid,
+            ExistingNote {
+                id,
+                model_id,
+                modified: note.modified,
+            },
+        );
+        let _ =
+            ImportCounts::increment(&mut self.state.report.note_outcomes.new);
+        self.bump_notes()
+    }
+
+    fn bump_notes(&mut self) -> Result<(), FormatError> {
+        self.state.report.notes = self
+            .state
             .report
             .notes
             .checked_add(1)
             .ok_or_else(|| FormatError::new("too many imported notes"))?;
+        Ok(())
     }
-    flush_note_inserts(transaction, &mut pending)?;
-    Ok(())
+
+    fn flush(&mut self) -> Result<(), FormatError> {
+        let mut insert = self
+            .transaction
+            .prepare_cached(
+                "INSERT INTO main.notes (id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .map_err(db_error("cannot insert imported note"))?;
+        for row in &self.pending {
+            insert
+                .execute(params![
+                    row.id,
+                    row.guid,
+                    row.model_id,
+                    row.modified,
+                    row.usn,
+                    row.tags,
+                    row.fields,
+                    row.sort_field,
+                    row.checksum,
+                    row.flags,
+                    row.data,
+                ])
+                .map_err(db_error("cannot insert imported note"))?;
+        }
+        self.pending.clear();
+        Ok(())
+    }
 }
 
-type NoteInsert = (
-    i64,
-    String,
-    i64,
-    i64,
-    i32,
-    String,
-    String,
-    String,
-    i64,
-    i32,
-    String,
-);
+struct NoteInsert {
+    id: i64,
+    guid: String,
+    model_id: i64,
+    modified: i64,
+    usn: i32,
+    tags: String,
+    fields: String,
+    sort_field: String,
+    checksum: i64,
+    flags: i32,
+    data: String,
+}
 
-fn flush_note_inserts(
+fn read_existing_notes(
     transaction: &Transaction<'_>,
-    pending: &mut Vec<NoteInsert>,
-) -> Result<(), FormatError> {
-    let mut insert = transaction
-        .prepare_cached(
-            "INSERT INTO main.notes (id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .map_err(db_error("cannot insert imported note"))?;
-    for row in pending.iter() {
-        insert
-            .execute(params![
-                row.0, row.1, row.2, row.3, row.4, row.5, row.6, row.7, row.8,
-                row.9, row.10,
-            ])
-            .map_err(db_error("cannot insert imported note"))?;
+) -> Result<HashMap<String, ExistingNote>, FormatError> {
+    let rows = transaction.query_all(
+        Query::new(
+            "SELECT id, guid, mid, mod FROM main.notes",
+            "cannot read existing notes",
+        ),
+        |row| {
+            Ok((
+                row.get::<_, String>(1)?,
+                ExistingNote {
+                    id: row.get(0)?,
+                    model_id: row.get(2)?,
+                    modified: row.get(3)?,
+                },
+            ))
+        },
+    )?;
+    let mut existing = HashMap::new();
+    for (guid, note) in rows {
+        let _ = existing.insert(guid, note);
     }
-    pending.clear();
-    Ok(())
+    Ok(existing)
+}
+
+fn canonify_note_tags(
+    transaction: &Transaction<'_>,
+    incoming: &[NoteRow],
+    usn: i32,
+) -> Result<HashMap<String, String>, FormatError> {
+    let mut seen_tags = HashSet::new();
+    let distinct_tags: Vec<String> = incoming
+        .iter()
+        .filter(|note| seen_tags.insert(note.tags.as_str()))
+        .map(|note| note.tags.clone())
+        .collect();
+    let canonified_tags =
+        ranki_storage::canonify_tags_batch(&distinct_tags, transaction, usn)
+            .map_err(|error| {
+                FormatError::with_source("cannot register imported tags", error)
+            })?;
+    Ok(distinct_tags.into_iter().zip(canonified_tags).collect())
+}
+
+fn read_card_counts(
+    transaction: &Transaction<'_>,
+) -> Result<BTreeMap<i64, usize>, FormatError> {
+    let rows = transaction.query_all(
+        Query::new(
+            "SELECT nid, COUNT(*) FROM incoming.cards GROUP BY nid",
+            "cannot read package cards",
+        ),
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+    )?;
+    let mut counts = BTreeMap::new();
+    for (nid, count) in rows {
+        let _ =
+            counts.insert(nid, usize::try_from(count).unwrap_or(usize::MAX));
+    }
+    Ok(counts)
+}
+
+fn identity_by_model(state: &MergeState) -> HashMap<i64, bool> {
+    let mut identity = HashMap::new();
+    for (mid, map) in &state.field_maps {
+        let ordered = map.positions.len() == map.len
+            && map.positions.iter().enumerate().all(|(position, target)| {
+                *target == u16::try_from(position).ok()
+            });
+        let _ = identity.insert(*mid, ordered);
+    }
+    identity
+}
+
+fn reorder_note_fields(state: &MergeState, note: &mut NoteRow) {
+    let Some(fields) = state.field_maps.get(&note.mid) else {
+        return;
+    };
+    if fields.is_empty() {
+        return;
+    }
+    note.fields = reorder_fields(&note.fields, fields);
+}
+
+fn apply_sort_fields(note: &mut NoteRow, sort_index: usize) {
+    let mut parts = note.fields.split('\u{001f}');
+    let first = parts.next().unwrap_or_default();
+    if sort_index == 0 {
+        let (checksum, sort_field) =
+            ranki_storage::checksum_and_sort_field(first);
+        note.checksum = checksum;
+        note.sort_field = sort_field;
+    } else {
+        note.checksum =
+            ranki_storage::csum_value(ranki_storage::checksum(first));
+        let sort_raw =
+            parts.nth(sort_index.saturating_sub(1)).unwrap_or_default();
+        note.sort_field = ranki_storage::stripped_field(sort_raw, true);
+    }
 }
 
 fn reorder_fields(fields: &str, map: &FieldMap) -> String {
@@ -345,7 +487,7 @@ pub(super) struct FieldMap {
 }
 
 impl FieldMap {
-    fn is_empty(&self) -> bool {
+    const fn is_empty(&self) -> bool {
         self.positions.is_empty()
     }
 }

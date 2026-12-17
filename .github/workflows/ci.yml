@@ -67,6 +67,8 @@ jobs:
           nix develop .#ci --command bash -c '
             set -euo pipefail
             cargo fmt --all -- --check
+            python3 scripts/check-lint-attributes.py --self-test
+            python3 scripts/check-lint-attributes.py
             cargo clippy --workspace --all-features --all-targets -- -D warnings
           '
 

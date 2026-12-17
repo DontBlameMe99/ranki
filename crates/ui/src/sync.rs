@@ -47,37 +47,53 @@ impl SyncActivity {
     }
 }
 
-#[expect(
-    clippy::fn_params_excessive_bools,
-    clippy::too_many_arguments,
-    reason = "each flag is a separate sync precondition"
-)]
-#[must_use]
-pub const fn should_auto_sync(
-    enabled: bool,
-    auto: bool,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Account {
     signed_in: bool,
-    busy: bool,
-    conflicted: bool,
-) -> bool {
-    enabled && auto && signed_in && !busy && !conflicted
+    auto_disabled: bool,
+    initialized: bool,
 }
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "these independent flags mirror the sync client's own state"
-)]
+impl Account {
+    #[must_use]
+    pub const fn signed_in(self) -> bool {
+        self.signed_in
+    }
+
+    pub const fn set_signed_in(&mut self, signed_in: bool) {
+        self.signed_in = signed_in;
+    }
+
+    #[must_use]
+    pub const fn auto_disabled(self) -> bool {
+        self.auto_disabled
+    }
+
+    pub const fn set_auto_disabled(&mut self, disabled: bool) {
+        self.auto_disabled = disabled;
+    }
+
+    #[must_use]
+    pub const fn initialized(self) -> bool {
+        self.initialized
+    }
+
+    pub const fn set_initialized(&mut self, initialized: bool) {
+        self.initialized = initialized;
+    }
+}
+
 pub struct State {
     pub username: TextEdit,
     pub password: TextEdit,
-    pub signed_in: bool,
-    pub auto_disabled: bool,
+    account: Account,
+    cancelling: bool,
+    owed: bool,
     pub running: Option<SyncActivity>,
     pub media: Option<MediaProgress>,
     pub media_retry: Option<f64>,
     pub media_attempts: u8,
     pub conflict: Option<String>,
-    pub cancelling: bool,
     pub error: Option<String>,
     pub last_success: Option<i64>,
     pub sync_run: Arc<SyncRun>,
@@ -86,8 +102,6 @@ pub struct State {
     shared: Arc<Mutex<Shared>>,
     deadline: Option<f64>,
     completed_at: Option<f64>,
-    owed: bool,
-    initialized: bool,
 }
 
 impl Default for State {
@@ -102,14 +116,14 @@ impl State {
         Self {
             username: TextEdit::new(""),
             password: TextEdit::new(""),
-            signed_in: false,
-            auto_disabled: false,
+            account: Account::default(),
+            cancelling: false,
+            owed: false,
             running: None,
             media: None,
             media_retry: None,
             media_attempts: 0,
             conflict: None,
-            cancelling: false,
             error: None,
             last_success: None,
             sync_run: Arc::new(run_sync),
@@ -118,9 +132,52 @@ impl State {
             shared: Arc::new(Mutex::new(Shared::default())),
             deadline: None,
             completed_at: None,
-            owed: false,
-            initialized: false,
         }
+    }
+
+    #[must_use]
+    pub const fn signed_in(&self) -> bool {
+        self.account.signed_in()
+    }
+
+    pub const fn set_signed_in(&mut self, signed_in: bool) {
+        self.account.set_signed_in(signed_in);
+    }
+
+    #[must_use]
+    pub const fn auto_disabled(&self) -> bool {
+        self.account.auto_disabled()
+    }
+
+    pub const fn set_auto_disabled(&mut self, disabled: bool) {
+        self.account.set_auto_disabled(disabled);
+    }
+
+    #[must_use]
+    pub const fn cancelling(&self) -> bool {
+        self.cancelling
+    }
+
+    pub const fn set_cancelling(&mut self, cancelling: bool) {
+        self.cancelling = cancelling;
+    }
+
+    #[must_use]
+    pub const fn owed(&self) -> bool {
+        self.owed
+    }
+
+    pub const fn set_owed(&mut self, owed: bool) {
+        self.owed = owed;
+    }
+
+    #[must_use]
+    pub const fn initialized(&self) -> bool {
+        self.account.initialized()
+    }
+
+    pub const fn set_initialized(&mut self, initialized: bool) {
+        self.account.set_initialized(initialized);
     }
 
     #[must_use]
@@ -128,17 +185,7 @@ impl State {
         self.running.is_some()
     }
 
-    #[expect(
-        clippy::unused_self,
-        clippy::too_many_arguments,
-        reason = "the overlay contract keeps &self and passes state, context, and layer"
-    )]
-    pub fn overlays(
-        &self,
-        state: &AppState,
-        cx: &Cx<AppState>,
-        layer: &mut Vec<El>,
-    ) {
+    pub fn overlays(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
         modal::overlays(state, cx, layer);
     }
 }
@@ -147,19 +194,19 @@ impl State {
 #[cfg(unix)]
 mod fixture {
     use std::path::Path;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     use ranki_model::{DataPaths, Settings, SyncSettings};
     use ranki_storage::Collection;
 
-    use crate::app::{Launch, State as AppState};
+    use crate::app::{Startup, State as AppState};
 
     pub(super) fn window(root: &Path) -> AppState {
         let store = Collection::create(&root.join("collection.anki2"))
             .expect("test collection");
-        AppState::launch(Launch {
-            store: Box::new(store),
-            options: Settings {
+        AppState::launch(Startup::new(
+            Box::new(store),
+            Settings {
                 paths: DataPaths::new(root),
                 sync: SyncSettings {
                     enabled: true,
@@ -168,10 +215,7 @@ mod fixture {
                 },
                 ..Settings::default()
             },
-            save_settings: Arc::new(|_| Ok(())),
-            sync_at_startup: false,
-            startup_sync_result: Arc::new(Mutex::new(None)),
-            shared_update: None,
-        })
+            Arc::new(|_| Ok(())),
+        ))
     }
 }

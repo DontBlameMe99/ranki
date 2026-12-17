@@ -1,8 +1,3 @@
-#![expect(
-    clippy::redundant_pub_crate,
-    reason = "helpers are shared only with the crate root"
-)]
-
 mod automatic;
 mod command;
 mod credentials;
@@ -11,14 +6,14 @@ mod transport;
 #[cfg(test)]
 mod fixtures;
 
-pub(super) use automatic::after_quit;
-pub(super) use automatic::sync_once;
-pub(super) use automatic::warn_outcome;
-pub(super) use command::SyncMode;
-pub(super) use command::manual_sync;
-pub(super) use credentials::SyncAuth;
+pub use automatic::SyncAttempt;
+pub use automatic::after_quit;
+pub use automatic::sync_once;
+pub use command::ManualSync;
+pub use command::SyncMode;
+pub use credentials::SyncAuth;
 #[cfg(feature = "desktop")]
-pub(super) use credentials::hand_key_to_window;
-pub(super) use credentials::startup_credentials;
-pub(super) use transport::TransportRef;
-pub(super) use transport::lazy_http_transport;
+pub use credentials::hand_key_to_window;
+pub use credentials::startup_credentials;
+pub use transport::TransportRef;
+pub use transport::lazy_http_transport;

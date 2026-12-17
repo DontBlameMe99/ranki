@@ -1,6 +1,6 @@
 use crate::components::Tip;
 use rune::tok::TextStyle;
-use rune::{Color, El, Link, LinkPaint, Span, Tx, text};
+use rune::{El, Link, LinkPaint, Span, Tx, text};
 
 use crate::{
     app::State as AppState,
@@ -8,16 +8,15 @@ use crate::{
     theme::{Palette, TEXT_LABEL},
 };
 
-use super::widgets::{card, setting_row};
+use super::widgets::{SettingCopy, SettingsCardKind, SettingsView};
 
 const COMMIT_FONT: TextStyle = TextStyle::new(13.0, 500.0).mono();
 
 pub(super) fn about_card(colors: Palette, compact: bool) -> El {
-    let version = link(
+    let view = SettingsView { colors, compact };
+    let version = link_text(
         format!("v{}", build_info::VERSION),
         build_info::release(),
-        TEXT_LABEL,
-        colors.text,
         colors,
     );
     let commit = build_info::commit().map_or_else(
@@ -27,42 +26,30 @@ pub(super) fn about_card(colors: Palette, compact: bool) -> El {
                 .color(colors.text)
         },
         |url| {
-            link(
-                build_info::COMMIT.to_owned(),
-                url,
-                COMMIT_FONT,
-                colors.text,
-                colors,
-            )
-            .tip("The commit this build was made from. Open its page.")
+            mono_link(build_info::COMMIT.to_owned(), url, colors)
+                .tip("The commit this build was made from. Open its page.")
         },
     );
-    let issues = link(
+    let issues = link_text(
         address(build_info::ISSUES),
         build_info::ISSUES.to_owned(),
-        TEXT_LABEL,
-        colors.text,
         colors,
     )
     .key("about-report-issue");
-    let source = link(
+    let source = link_text(
         address(build_info::SOURCE),
         build_info::SOURCE.to_owned(),
-        TEXT_LABEL,
-        colors.text,
         colors,
     )
     .key("about-source");
-    card(
-        colors,
-        "settings-about",
-        "About",
+    view.card(
+        SettingsCardKind::About,
         vec![
-            components::card_header(colors, &icons::INFO, "About", None),
-            setting_row(compact, "Version", None, version, colors),
-            setting_row(compact, "Commit", None, commit, colors),
-            setting_row(compact, "Report an issue", None, issues, colors),
-            setting_row(compact, "Source", None, source, colors),
+            components::CardHeader::new(colors, &icons::INFO, "About").build(),
+            view.row(SettingCopy::Version, version),
+            view.row(SettingCopy::Commit, commit),
+            view.row(SettingCopy::ReportIssue, issues),
+            view.row(SettingCopy::Source, source),
         ],
     )
 }
@@ -74,22 +61,26 @@ pub(super) fn address(url: &str) -> String {
         .to_owned()
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a link is its words, target, face, ink, and palette"
-)]
-fn link(
-    copy: String,
-    url: String,
-    font: TextStyle,
-    ink: Color,
-    colors: Palette,
-) -> El {
+fn link_text(copy: String, url: String, colors: Palette) -> El {
     let len = copy.len();
     text(copy)
-        .font(font)
-        .color(ink)
-        .decorations(vec![Span::new(0, len).underline(ink)])
+        .font(TEXT_LABEL)
+        .color(colors.text)
+        .decorations(vec![Span::new(0, len).underline(colors.text)])
+        .link(Link::new(0..len, url.clone()).href(url).hover(
+            LinkPaint::new().color(colors.mauve).underline(colors.mauve),
+        ))
+        .on_link(|_: &mut AppState, target: &str, tx: &mut Tx| {
+            let _ = tx.open_url(target);
+        })
+}
+
+fn mono_link(copy: String, url: String, colors: Palette) -> El {
+    let len = copy.len();
+    text(copy)
+        .font(COMMIT_FONT)
+        .color(colors.text)
+        .decorations(vec![Span::new(0, len).underline(colors.text)])
         .link(Link::new(0..len, url.clone()).href(url).hover(
             LinkPaint::new().color(colors.mauve).underline(colors.mauve),
         ))

@@ -10,8 +10,8 @@ use std::io::Write as _;
 use std::path::Path;
 use std::path::PathBuf;
 
+use ranki_format::CollectionFiles;
 use ranki_format::ImportOptions;
-use ranki_format::import_apkg_with_options;
 use ranki_format::shared;
 use ranki_format::shared::UpdateSummary;
 use rusqlite::Connection;
@@ -132,13 +132,12 @@ impl Fixture {
 
     fn import(&self, package: &Path, name: &str) -> PathBuf {
         let collection = self.path(name);
-        import_apkg_with_options(
-            package,
-            &collection,
-            &self.media,
-            ImportOptions::default(),
-        )
-        .unwrap();
+        ImportOptions::default()
+            .import_apkg(
+                package,
+                &CollectionFiles::new(&collection, &self.media),
+            )
+            .unwrap();
         collection
     }
 }

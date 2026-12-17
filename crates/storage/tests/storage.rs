@@ -9,8 +9,11 @@ use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
 use ranki_core::FsrsScheduler;
+use ranki_core::ReviewAnswer;
+use ranki_core::ReviewTime;
 use ranki_model::CardQueue;
 use ranki_model::CardType;
+use ranki_model::DueCardsQuery;
 use ranki_model::NewNote;
 use ranki_model::Rating;
 use ranki_model::RevLog;
@@ -19,6 +22,7 @@ use ranki_model::ReviewDecision;
 use ranki_model::StockModelKind;
 use ranki_model::Store;
 use ranki_model::StoreError;
+use ranki_model::Timing;
 use ranki_storage::Collection;
 use rusqlite::Connection;
 use rusqlite::OpenFlags;
@@ -80,7 +84,9 @@ fn note(fields: &[&str], tags: &[&str]) -> NewNote {
 fn due_queries_use_their_queue_indexes() {
     let (_directory, path) = fixture();
     let store = Collection::open(&path).expect("open");
-    let _ = store.due_cards(None, 1, now_secs()).expect("due");
+    let _ = store
+        .due_cards(DueCardsQuery::all(1), now_secs())
+        .expect("due");
     let conn = read_only(&path);
     let plan = |sql: &str, parameters: &[i64]| -> Vec<String> {
         conn.prepare(sql)
@@ -134,15 +140,14 @@ fn undo_review_restores_card_and_deletes_log() {
         .expect("add");
     let now = now_secs();
     let before = store
-        .due_cards(None, 1, now)
+        .due_cards(DueCardsQuery::all(1), now)
         .expect("due")
         .pop()
         .expect("due card");
+    let timing = Timing::v1(now, store.collection_created().expect("created"));
     let decision = FsrsScheduler::default().schedule(
         &before,
-        Rating::Good,
-        now,
-        store.collection_created().expect("created"),
+        ReviewAnswer::new(Rating::Good, ReviewTime::at(timing)),
     );
     store.apply_review(&decision).expect("apply");
     assert_ne!(
@@ -186,15 +191,14 @@ fn stale_review_writes_are_rejected() {
         .expect("add");
     let now = now_secs();
     let card = store
-        .due_cards(None, 1, now)
+        .due_cards(DueCardsQuery::all(1), now)
         .expect("due")
         .pop()
         .expect("card");
+    let timing = Timing::v1(now, store.collection_created().expect("created"));
     let decision = FsrsScheduler::default().schedule(
         &card,
-        Rating::Good,
-        now,
-        store.collection_created().expect("created"),
+        ReviewAnswer::new(Rating::Good, ReviewTime::at(timing)),
     );
     let conn = Connection::open(&path).expect("open");
     conn.execute("UPDATE cards SET mod = mod + 10 WHERE id = ?1", [card.id])
@@ -215,17 +219,17 @@ fn replayed_review_is_rejected_when_the_stamp_does_not_advance() {
         .add_note(&note(&["twice", "answer"], &[]))
         .expect("add");
     let card = store
-        .due_cards(None, 1, now_secs())
+        .due_cards(DueCardsQuery::all(1), now_secs())
         .expect("due")
         .pop()
         .expect("card");
     // Answer in the same second the card was written, so the decision
     // carries the card's current stamp verbatim.
+    let timing =
+        Timing::v1(card.modified, store.collection_created().expect("created"));
     let decision = FsrsScheduler::default().schedule(
         &card,
-        Rating::Good,
-        card.modified,
-        store.collection_created().expect("created"),
+        ReviewAnswer::new(Rating::Good, ReviewTime::at(timing)),
     );
     store.apply_review(&decision).expect("first apply");
     let saved = store.card(card.id).expect("card").expect("exists");
@@ -242,15 +246,15 @@ fn apply_reviews_rejects_a_replayed_decision() {
         .add_note(&note(&["batch twice", "answer"], &[]))
         .expect("add");
     let card = store
-        .due_cards(None, 1, now_secs())
+        .due_cards(DueCardsQuery::all(1), now_secs())
         .expect("due")
         .pop()
         .expect("card");
+    let timing =
+        Timing::v1(now_secs(), store.collection_created().expect("created"));
     let decision = FsrsScheduler::default().schedule(
         &card,
-        Rating::Good,
-        now_secs(),
-        store.collection_created().expect("created"),
+        ReviewAnswer::new(Rating::Good, ReviewTime::at(timing)),
     );
     store
         .apply_reviews(from_ref(&decision))
@@ -796,7 +800,7 @@ fn due_cards_applies_remaining_daily_limits_and_parent_limits() {
     }
 
     let ids: Vec<_> = store
-        .due_cards(Some(child.id), 50, now)
+        .due_cards(DueCardsQuery::deck(child.id, 50), now)
         .expect("due")
         .into_iter()
         .map(|card| card.id)
@@ -815,7 +819,7 @@ fn due_cards_applies_remaining_daily_limits_and_parent_limits() {
     store.write_deck(&parent_deck).expect("write parent");
     set_conf_values(&path, &[("applyAllParentLimits", json!(true))]);
     let ids = store
-        .due_cards(Some(child.id), 50, now)
+        .due_cards(DueCardsQuery::deck(child.id, 50), now)
         .expect("limited by parent");
     assert_eq!(
         ids.iter()
@@ -829,7 +833,7 @@ fn due_cards_applies_remaining_daily_limits_and_parent_limits() {
     preset.reviews_per_day = 0;
     store.write_preset(&preset).expect("zero review limit");
     let ids = store
-        .due_cards(Some(child.id), 50, now)
+        .due_cards(DueCardsQuery::deck(child.id, 50), now)
         .expect("new ignores review limit");
     assert!(ids.iter().any(|card| card.queue == CardQueue::New));
     assert!(ids.iter().all(|card| card.queue != CardQueue::Review));
@@ -1111,7 +1115,6 @@ fn search_operators_match_anki_meanings() {
 fn load_balancer_toggle_disables_the_window() {
     let (_directory, path) = fixture();
     let mut store = Collection::open(&path).expect("open");
-    let deck = store.create_deck("Toggle").expect("deck");
     let added = store
         .add_note(&note(&["Front", "Back"], &[]))
         .expect("note");
@@ -1121,7 +1124,7 @@ fn load_balancer_toggle_disables_the_window() {
     let timing = store.timing(now).expect("timing");
     assert!(
         store
-            .load_balance(deck.id, card.note_id, &timing)
+            .load_balance(&card, &timing)
             .expect("load balance")
             .is_some()
     );
@@ -1145,7 +1148,7 @@ fn load_balancer_toggle_disables_the_window() {
     assert!(!reopened.load_balancer_enabled().expect("toggle"));
     assert!(
         reopened
-            .load_balance(deck.id, card.note_id, &timing)
+            .load_balance(&card, &timing)
             .expect("load balance")
             .is_none()
     );
@@ -1180,7 +1183,7 @@ fn new_per_day_minimum_guarantees_new_cards() {
         store.add_note(&fields).expect("note");
     }
     let due = store
-        .due_cards(Some(deck.id), 10, now_secs())
+        .due_cards(DueCardsQuery::deck(deck.id, 10), now_secs())
         .expect("due cards");
     let new_in_deck = due
         .iter()
@@ -1223,7 +1226,9 @@ fn guarantee_counts_each_introduction_once_in_nested_decks() {
     mark_introduced(&store, child.id, 1);
     mark_introduced(&store, parent.id, 1);
     add_notes(&mut store, child.id, 5);
-    let due = store.due_cards(None, 10, now_secs()).expect("due cards");
+    let due = store
+        .due_cards(DueCardsQuery::all(10), now_secs())
+        .expect("due cards");
     let new_in_child = due
         .iter()
         .filter(|card| card.deck_id == child.id && card.queue == CardQueue::New)
@@ -1253,7 +1258,7 @@ fn guarantee_counts_each_introduction_once_in_nested_decks() {
         store.write_deck(&child_row).expect("write child");
         add_notes(&mut store, child.id, 5);
         let due = store
-            .due_cards(Some(parent.id), 10, now_secs())
+            .due_cards(DueCardsQuery::deck(parent.id, 10), now_secs())
             .expect("due cards");
         let new_in_child = due
             .iter()
@@ -1311,8 +1316,12 @@ fn subdeck_minimum_totals(parent_reviews_per_day: u32) -> (usize, usize) {
     }
     drop(conn);
     let new_total = |deck_id: Option<ranki_model::Id>| {
+        let query = deck_id.map_or_else(
+            || DueCardsQuery::all(100),
+            |id| DueCardsQuery::deck(id, 100),
+        );
         store
-            .due_cards(deck_id, 100, now_secs())
+            .due_cards(query, now_secs())
             .expect("due cards")
             .iter()
             .filter(|card| card.queue == CardQueue::New)
@@ -1414,7 +1423,9 @@ fn reschedule_rewrites_due_after_a_retention_change() {
             fields.fields = vec![format!("Q{index}"), String::from("A")];
             store.add_note(&fields).expect("note");
         }
-        let due = store.due_cards(None, 10, now_secs()).expect("due cards");
+        let due = store
+            .due_cards(DueCardsQuery::all(10), now_secs())
+            .expect("due cards");
         let new_in_child = due
             .iter()
             .filter(|card| {
@@ -1434,7 +1445,7 @@ fn reschedule_rewrites_due_after_a_retention_change() {
         mark_introduced(&store, sibling.id, 1);
         add_notes(&mut store, selected.id, 5);
         let due = store
-            .due_cards(Some(selected.id), 10, now_secs())
+            .due_cards(DueCardsQuery::deck(selected.id, 10), now_secs())
             .expect("due cards");
         let new_in_selected = due
             .iter()
@@ -1657,7 +1668,9 @@ fn capped_stats_caps_new_and_review_at_the_parent_limit() {
     assert_eq!(child_stats.new_cards, 2);
     assert_eq!(child_stats.review_cards, 1);
     assert_eq!(child_stats.total_cards, 6);
-    let due = store.due_cards(None, 50, now).expect("due cards");
+    let due = store
+        .due_cards(DueCardsQuery::all(50), now)
+        .expect("due cards");
     assert_eq!(
         due.len(),
         global.new_cards + global.learning_cards + global.review_cards,

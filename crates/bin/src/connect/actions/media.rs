@@ -25,6 +25,33 @@ pub struct MediaAttachment {
     field_indices: Vec<usize>,
 }
 
+impl MediaAttachment {
+    fn field_indices(&self) -> &[usize] {
+        &self.field_indices
+    }
+
+    fn marker(&self) -> &str {
+        &self.marker
+    }
+}
+
+#[derive(Clone, Copy)]
+enum MediaKind {
+    Sound,
+    Picture,
+}
+
+impl MediaKind {
+    fn marker(self, filename: &str) -> String {
+        match self {
+            Self::Sound => format!("[sound:{filename}]"),
+            Self::Picture => {
+                format!("<img src=\"{}\">", escape_html_attribute(filename))
+            }
+        }
+    }
+}
+
 fn field_indices(
     targets: &[Value],
     field_names: &[String],
@@ -42,77 +69,87 @@ fn field_indices(
     Ok(indices)
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    reason = "media attachment parsing mirrors AnkiConnect's nested option shape"
-)]
 pub fn prepare_media(
     note: &Value,
     field_names: &[String],
 ) -> Result<Vec<MediaAttachment>, RpcError> {
     let mut attachments = Vec::new();
-    for (key, is_picture) in
-        [("audio", false), ("video", false), ("picture", true)]
-    {
+    for (key, kind) in [
+        ("audio", MediaKind::Sound),
+        ("video", MediaKind::Sound),
+        ("picture", MediaKind::Picture),
+    ] {
         let Some(value) = note.get(key) else {
             continue;
         };
-        let entries: Vec<&Value> = value
-            .as_array()
-            .map_or_else(|| vec![value], |array| array.iter().collect());
-        for entry in entries {
-            let filename = param_str(entry, "filename")?;
-            let targets = entry
-                .get("fields")
-                .and_then(Value::as_array)
-                .ok_or("invalid parameter: media fields")?;
-            if targets.is_empty() {
-                continue;
-            }
-            let bytes = if let Some(data) =
-                entry.get("data").and_then(Value::as_str)
-            {
-                decode_base64(data)?
-            } else if let Some(path) = entry.get("path").and_then(Value::as_str)
-            {
-                fs::read(path)
-                    .map_err(|error| format!("cannot read media: {error}"))?
-            } else {
-                return Err(
-                    "media requires a \"data\" or \"path\" field".into()
-                );
-            };
-            let safe_filename = safe_media_filename(filename)?;
-            let marker = if is_picture {
-                format!(
-                    "<img src=\"{}\">",
-                    escape_html_attribute(&safe_filename)
-                )
-            } else {
-                format!("[sound:{safe_filename}]")
-            };
-            let field_indices = field_indices(targets, field_names)?;
-            attachments.push(MediaAttachment {
-                filename: safe_filename,
-                bytes,
-                marker,
-                field_indices,
-            });
+        attachments.extend(attachments_for(value, kind, field_names)?);
+    }
+    Ok(attachments)
+}
+
+fn attachments_for(
+    value: &Value,
+    kind: MediaKind,
+    field_names: &[String],
+) -> Result<Vec<MediaAttachment>, RpcError> {
+    let entries: Vec<&Value> = value
+        .as_array()
+        .map_or_else(|| vec![value], |array| array.iter().collect());
+    let mut attachments = Vec::new();
+    for entry in entries {
+        if let Some(attachment) = parse_attachment(entry, kind, field_names)? {
+            attachments.push(attachment);
         }
     }
     Ok(attachments)
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    reason = "each attachment may target several fields"
-)]
+fn parse_attachment(
+    entry: &Value,
+    kind: MediaKind,
+    field_names: &[String],
+) -> Result<Option<MediaAttachment>, RpcError> {
+    let filename = param_str(entry, "filename")?;
+    let targets = entry
+        .get("fields")
+        .and_then(Value::as_array)
+        .ok_or("invalid parameter: media fields")?;
+    if targets.is_empty() {
+        return Ok(None);
+    }
+    let bytes = media_bytes(entry)?;
+    let safe_filename = safe_media_filename(filename)?;
+    let marker = kind.marker(&safe_filename);
+    let field_indices = field_indices(targets, field_names)?;
+    Ok(Some(MediaAttachment {
+        filename: safe_filename,
+        bytes,
+        marker,
+        field_indices,
+    }))
+}
+
+fn media_bytes(entry: &Value) -> Result<Vec<u8>, RpcError> {
+    if let Some(data) = entry.get("data").and_then(Value::as_str) {
+        return decode_base64(data);
+    }
+    if let Some(path) = entry.get("path").and_then(Value::as_str) {
+        return fs::read(path)
+            .map_err(|error| format!("cannot read media: {error}").into());
+    }
+    Err("media requires a \"data\" or \"path\" field".into())
+}
+
 pub fn apply_media(attachments: &[MediaAttachment], fields: &mut [String]) {
     for attachment in attachments {
-        for index in &attachment.field_indices {
-            if let Some(value) = fields.get_mut(*index) {
-                value.push_str(&attachment.marker);
-            }
+        append_attachment(attachment, fields);
+    }
+}
+
+fn append_attachment(attachment: &MediaAttachment, fields: &mut [String]) {
+    for index in attachment.field_indices() {
+        if let Some(value) = fields.get_mut(*index) {
+            value.push_str(attachment.marker());
         }
     }
 }
@@ -127,90 +164,119 @@ fn create_stage_dir(media_dir: &Path) -> Result<PathBuf, RpcError> {
         })
 }
 
+pub struct StagedMedia {
+    directory: PathBuf,
+    files: Vec<PathBuf>,
+}
+
+impl StagedMedia {
+    pub fn cleanup(&self) {
+        cleanup_stage(&self.directory);
+    }
+}
+
 pub fn stage_media(
     attachments: &[MediaAttachment],
     media_dir: &Path,
-) -> Result<(PathBuf, Vec<PathBuf>), RpcError> {
+) -> Result<StagedMedia, RpcError> {
     if attachments.is_empty() {
-        return Ok((PathBuf::new(), Vec::new()));
+        return Ok(StagedMedia {
+            directory: PathBuf::new(),
+            files: Vec::new(),
+        });
     }
     fs::create_dir_all(media_dir)
         .map_err(|error| format!("cannot create media directory: {error}"))?;
-    let stage = create_stage_dir(media_dir)?;
-    let mut staged = Vec::new();
+    let directory = create_stage_dir(media_dir)?;
+    let mut files = Vec::new();
     for (index, attachment) in attachments.iter().enumerate() {
-        let path = stage.join(index.to_string());
+        let path = directory.join(index.to_string());
         if let Err(error) = fs::write(&path, &attachment.bytes) {
-            cleanup_stage(&stage);
+            cleanup_stage(&directory);
             return Err(format!("cannot stage media: {error}").into());
         }
-        staged.push(path);
+        files.push(path);
     }
-    Ok((stage, staged))
+    Ok(StagedMedia { directory, files })
 }
 
 pub struct PublishedMedia {
     stage: PathBuf,
+    media_dir: PathBuf,
     backups: Vec<(PathBuf, Option<PathBuf>)>,
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    reason = "media publication backs up each existing target before replacing it"
-)]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "publication needs attachments, staged files, and both directories"
-)]
-pub fn publish_media(
-    attachments: &[MediaAttachment],
-    staged: &[PathBuf],
-    stage: &Path,
-    media_dir: &Path,
-) -> Result<PublishedMedia, RpcError> {
-    let mut published = PublishedMedia {
-        stage: stage.to_path_buf(),
-        backups: Vec::new(),
-    };
-    for (index, (attachment, path)) in
-        attachments.iter().zip(staged).enumerate()
-    {
-        let target = media_dir.join(&attachment.filename);
+impl PublishedMedia {
+    fn new(stage: &Path, media_dir: &Path) -> Self {
+        Self {
+            stage: stage.to_path_buf(),
+            media_dir: media_dir.to_path_buf(),
+            backups: Vec::new(),
+        }
+    }
+
+    fn install(
+        &mut self,
+        attachment: &MediaAttachment,
+        staged: &Path,
+    ) -> Result<(), RpcError> {
+        let target = self.media_dir.join(&attachment.filename);
         if target.is_dir() {
-            let detail = rollback_media(&published).err().unwrap_or_default();
+            let detail = self.rollback().err().unwrap_or_default();
             return Err(format!(
                 "cannot write media: target is a directory; {detail}"
             )
             .into());
         }
-        let backup = if target.exists() {
-            let backup_path = stage.join(format!("backup-{index}"));
-            if let Err(error) = fs::rename(&target, &backup_path) {
-                let detail =
-                    rollback_media(&published).err().unwrap_or_default();
-                return Err(
-                    format!("cannot back up media: {error}; {detail}").into()
-                );
-            }
-            Some(backup_path)
-        } else {
-            None
-        };
-        if let Err(error) = fs::rename(path, &target) {
-            if let Some(backup_path) = &backup {
-                let _ = fs::rename(backup_path, &target);
-            }
-            let detail = rollback_media(&published).err().unwrap_or_default();
+        let backup = self.backup_existing(&target)?;
+        if let Err(error) = fs::rename(staged, &target) {
+            restore_media_backup(backup.as_deref(), &target);
+            let detail = self.rollback().err().unwrap_or_default();
             return Err(format!("cannot write media: {error}; {detail}").into());
         }
-        published.backups.push((target, backup));
+        self.backups.push((target, backup));
+        Ok(())
     }
-    Ok(published)
+
+    fn backup_existing(
+        &self,
+        target: &Path,
+    ) -> Result<Option<PathBuf>, RpcError> {
+        if !target.exists() {
+            return Ok(None);
+        }
+        let backup_path =
+            self.stage.join(format!("backup-{}", self.backups.len()));
+        if let Err(error) = fs::rename(target, &backup_path) {
+            let detail = self.rollback().err().unwrap_or_default();
+            return Err(
+                format!("cannot back up media: {error}; {detail}").into()
+            );
+        }
+        Ok(Some(backup_path))
+    }
+
+    pub fn rollback(&self) -> Result<(), String> {
+        rollback_backups(&self.backups, &self.stage)
+    }
+
+    pub fn finish(&self) -> Result<(), RpcError> {
+        cleanup_stage_result(&self.stage).map_err(RpcError::from)
+    }
 }
 
-pub fn rollback_media(published: &PublishedMedia) -> Result<(), String> {
+fn restore_media_backup(backup: Option<&Path>, target: &Path) {
+    if let Some(backup_path) = backup {
+        let _ = fs::rename(backup_path, target);
+    }
+}
+
+fn rollback_backups(
+    backups: &[(PathBuf, Option<PathBuf>)],
+    stage: &Path,
+) -> Result<(), String> {
     let mut errors = Vec::new();
-    for (target, backup) in published.backups.iter().rev() {
+    for (target, backup) in backups.iter().rev() {
         if target.is_file()
             && let Err(error) = fs::remove_file(target)
         {
@@ -222,7 +288,7 @@ pub fn rollback_media(published: &PublishedMedia) -> Result<(), String> {
             errors.push(format!("restore {}: {error}", target.display()));
         }
     }
-    if let Err(error) = cleanup_stage_result(&published.stage) {
+    if let Err(error) = cleanup_stage_result(stage) {
         errors.push(error);
     }
     if errors.is_empty() {
@@ -230,6 +296,18 @@ pub fn rollback_media(published: &PublishedMedia) -> Result<(), String> {
     } else {
         Err(errors.join("; "))
     }
+}
+
+pub fn publish_media(
+    attachments: &[MediaAttachment],
+    staged: &StagedMedia,
+    media_dir: &Path,
+) -> Result<PublishedMedia, RpcError> {
+    let mut published = PublishedMedia::new(&staged.directory, media_dir);
+    for (attachment, path) in attachments.iter().zip(&staged.files) {
+        published.install(attachment, path)?;
+    }
+    Ok(published)
 }
 
 pub fn media_cleanup_error(
@@ -242,10 +320,6 @@ pub fn media_cleanup_error(
         "{error}; note was created but media cleanup failed (note id: {note})"
     )
     .into()
-}
-
-pub fn finish_media(published: &PublishedMedia) -> Result<(), RpcError> {
-    cleanup_stage_result(&published.stage).map_err(RpcError::from)
 }
 
 pub fn cleanup_stage(stage: &Path) {
@@ -331,16 +405,15 @@ pub fn store_media_file(
         field_indices: Vec::new(),
     };
     let attachments = vec![attachment];
-    let (stage, staged) = stage_media(&attachments, media_dir)?;
-    let published =
-        match publish_media(&attachments, &staged, &stage, media_dir) {
-            Ok(published) => published,
-            Err(error) => {
-                cleanup_stage(&stage);
-                return Err(error);
-            }
-        };
-    finish_media(&published)?;
+    let staged = stage_media(&attachments, media_dir)?;
+    let published = match publish_media(&attachments, &staged, media_dir) {
+        Ok(published) => published,
+        Err(error) => {
+            staged.cleanup();
+            return Err(error);
+        }
+    };
+    published.finish()?;
     Ok(json!(true))
 }
 

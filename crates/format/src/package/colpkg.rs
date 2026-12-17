@@ -12,6 +12,7 @@ use super::compression::decode_versioned;
 use super::media::extract_media_file;
 use super::media::is_media_entry;
 use super::media::read_media_entries;
+use super::read::OpenedPackage;
 use super::read::open_package;
 use super::read::read_bytes;
 
@@ -19,8 +20,12 @@ pub fn extract_colpkg(
     package: &Path,
     destination_dir: &Path,
 ) -> Result<PathBuf, FormatError> {
-    let (mut archive, names, version, collection_name) =
-        open_package(package, "malformed colpkg package")?;
+    let OpenedPackage {
+        mut archive,
+        names,
+        version,
+    } = open_package(package, "malformed colpkg package")?;
+    let collection_name = version.collection_name();
 
     fs::create_dir_all(destination_dir).map_err(io_error(format!(
         "cannot create destination {}",

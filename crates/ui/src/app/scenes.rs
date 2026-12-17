@@ -102,7 +102,7 @@ fn scene_decks(state: &mut State) {
     state.decks_ui.forecast_done_today = 6;
     state.decks_ui.collection_start = 20_086 * 86_400;
     state.decks_ui.today = 0;
-    state.decks_ui.stale = false;
+    state.decks_ui.mark_fresh();
     state.expanded.insert(String::from("rbbk"));
     state.selected = None;
 }
@@ -114,13 +114,13 @@ fn scene_browse(state: &mut State) {
 
 const fn scene_question(state: &mut State) {
     state.view = View::Review;
-    state.review.scope_all = true;
+    state.review.set_scope_all(true);
     state.pending_scene = Some(false);
 }
 
 const fn scene_answer(state: &mut State) {
     state.view = View::Review;
-    state.review.scope_all = true;
+    state.review.set_scope_all(true);
     state.pending_scene = Some(true);
 }
 
@@ -168,12 +168,18 @@ fn scene_typing_card(state: &mut State, reveal: bool) {
         data: String::new(),
     };
     state.view = View::Review;
-    state.review.scope_all = true;
+    state.review.set_scope_all(true);
     select_first_deck(state);
-    state.review.question =
-        Some(card_view::build(&model, &note, 0, Side::Question));
-    state.review.answer =
-        Some(card_view::build(&model, &note, 0, Side::Answer));
+    state.review.question = Some(
+        card_view::CardView::new(&model, &note)
+            .page(0, Side::Question)
+            .build(),
+    );
+    state.review.answer = Some(
+        card_view::CardView::new(&model, &note)
+            .page(0, Side::Answer)
+            .build(),
+    );
     state.review.note = Some(note);
     state.review.current = Some(card);
     state.review.typed = TextEdit::new("Pariss");
@@ -196,8 +202,8 @@ fn scene_answer_rich(state: &mut State) {
     scene_rich_card(state, true);
 }
 
-fn scene_rich_card(state: &mut State, reveal: bool) {
-    let model = NoteModel {
+fn rich_cloze_model() -> NoteModel {
+    NoteModel {
         id: 1,
         name: String::from("Rich Cloze"),
         fields: vec![String::from("Text"), String::from("Back Extra")],
@@ -217,7 +223,11 @@ fn scene_rich_card(state: &mut State, reveal: bool) {
         template_ordinals: vec![0],
         raw_config: None,
         raw_json: None,
-    };
+    }
+}
+
+fn scene_rich_card(state: &mut State, reveal: bool) {
+    let model = rich_cloze_model();
     let note = Note {
         id: 1,
         guid: String::new(),
@@ -259,12 +269,18 @@ fn scene_rich_card(state: &mut State, reveal: bool) {
         data: String::new(),
     };
     state.view = View::Review;
-    state.review.scope_all = true;
+    state.review.set_scope_all(true);
     select_first_deck(state);
-    state.review.question =
-        Some(card_view::build(&model, &note, 0, Side::Question));
-    state.review.answer =
-        Some(card_view::build(&model, &note, 0, Side::Answer));
+    state.review.question = Some(
+        card_view::CardView::new(&model, &note)
+            .page(0, Side::Question)
+            .build(),
+    );
+    state.review.answer = Some(
+        card_view::CardView::new(&model, &note)
+            .page(0, Side::Answer)
+            .build(),
+    );
     state.review.note = Some(note);
     state.review.current = Some(card);
     state.review.session_weight = 2;
@@ -363,14 +379,14 @@ fn scene_settings_amoled(state: &mut State) {
 }
 
 const fn scene_help(state: &mut State) {
-    state.help_open = true;
+    state.set_help_open(true);
 }
 
 fn scene_help_editing(state: &mut State) {
-    state.help_open = true;
+    state.set_help_open(true);
     state.options.shortcuts.insert("again", "q");
     state.options.shortcuts.insert("suspend", "");
-    state.nav.help_capture = Some(super::keymap::Capture {
+    state.nav.help.capture = Some(super::keymap::Capture {
         action: super::keymap::Action::Hard,
         refusal: Some(super::keymap::Refusal::Held {
             sequence: String::from("q"),
@@ -381,10 +397,10 @@ fn scene_help_editing(state: &mut State) {
 }
 
 fn scene_help_typing(state: &mut State) {
-    state.help_open = true;
+    state.set_help_open(true);
     state.options.shortcuts.insert("again", "q");
-    state.nav.help_draft = rune::TextEdit::new(String::from("q"));
-    state.nav.help_capture = Some(super::keymap::Capture {
+    state.nav.help.draft = rune::TextEdit::new(String::from("q"));
+    state.nav.help.capture = Some(super::keymap::Capture {
         action: super::keymap::Action::Hard,
         refusal: Some(super::keymap::Refusal::Held {
             sequence: String::from("q"),
@@ -436,7 +452,7 @@ fn scene_caught_up(state: &mut State) {
     state.view = View::Review;
     let deck = state.decks.first().map(|deck| deck.id);
     state.selected = deck;
-    state.review.scope_all = false;
+    state.review.set_scope_all(false);
     state.review.study_ahead = deck;
 }
 
@@ -460,9 +476,11 @@ fn scene_study_ahead(state: &mut State) {
     if let Some(deck_id) = deck {
         study_ahead::seed_scene(
             state,
-            deck_id,
-            vec![0, 4, 6, 3, 4, 0, 0, 0],
-            17,
+            study_ahead::SceneSeed {
+                deck: deck_id,
+                per_day: vec![0, 4, 6, 3, 4, 0, 0, 0],
+                matched: 17,
+            },
         );
     }
 }
@@ -507,33 +525,24 @@ fn expand_all(state: &mut State) {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a scene seeds one plan: its deck, date, buffer and cap"
-)]
-fn plan_exam(
-    state: &mut State,
-    days: i64,
-    buffer: u8,
-    cap: u32,
-) -> Option<ranki_model::Id> {
-    let deck = exam_deck(state)?;
-    let today = exam::local_day(super::now_secs());
-    let plan = ranki_model::ExamPlan {
-        deck,
-        date: today.saturating_add(days),
-        buffer_days: buffer,
-        review_cap: cap,
-        created_at: super::now_secs(),
-    };
-    let _ = state.store.write_exam_plan(&plan);
-    note_collection_change(state);
-    Some(deck)
+impl State {
+    fn record_exam_plan(&mut self, plan: ranki_model::ExamPlan) {
+        let _ = self.store.write_exam_plan(&plan);
+        note_collection_change(self);
+    }
 }
 
 fn scene_exam_chip(state: &mut State) {
     state.view = View::Decks;
-    let _ = plan_exam(state, 24, 3, 200);
+    if let Some(deck) = exam_deck(state) {
+        let today = exam::local_day(super::now_secs());
+        state.record_exam_plan(ranki_model::ExamPlan {
+            deck,
+            date: today.saturating_add(24),
+            created_at: super::now_secs(),
+            ..ranki_model::ExamPlan::default()
+        });
+    }
     expand_all(state);
     decks::refresh(state);
 }
@@ -547,7 +556,16 @@ fn scene_exam_dialog(state: &mut State) {
 
 fn scene_exam_dialog_infeasible(state: &mut State) {
     state.view = View::Decks;
-    let _ = plan_exam(state, 1, 0, 1);
+    if let Some(deck) = exam_deck(state) {
+        let today = exam::local_day(super::now_secs());
+        state.record_exam_plan(ranki_model::ExamPlan {
+            deck,
+            date: today.saturating_add(1),
+            buffer_days: 0,
+            review_cap: 1,
+            created_at: super::now_secs(),
+        });
+    }
     expand_all(state);
     decks::refresh(state);
     if let Some(deck) = exam_deck(state) {
@@ -557,7 +575,15 @@ fn scene_exam_dialog_infeasible(state: &mut State) {
 
 fn scene_exam_consolidate(state: &mut State) {
     state.view = View::Decks;
-    let _ = plan_exam(state, 2, 3, 200);
+    if let Some(deck) = exam_deck(state) {
+        let today = exam::local_day(super::now_secs());
+        state.record_exam_plan(ranki_model::ExamPlan {
+            deck,
+            date: today.saturating_add(2),
+            created_at: super::now_secs(),
+            ..ranki_model::ExamPlan::default()
+        });
+    }
     expand_all(state);
     decks::refresh(state);
 }
@@ -575,11 +601,7 @@ fn scene_note_types_selected(state: &mut State) {
         .map(|model| model.id)
         .collect::<Vec<_>>();
     if let Some(id) = order.get(2) {
-        let shift = rune::Mods {
-            shift: true,
-            ..rune::Mods::default()
-        };
-        state.note_types.selection.click(*id, &order, shift);
+        state.note_types.selection.extend(*id, &order);
         note_types::open_menu(
             state,
             *id,
@@ -609,19 +631,11 @@ fn scene_tags(state: &mut State) {
 fn scene_tags_selected(state: &mut State) {
     scene_tags(state);
     let order = state.tags.visible_names();
-    let ctrl = rune::Mods {
-        ctrl: true,
-        ..rune::Mods::default()
-    };
     if let Some(name) = order.get(1) {
-        state.tags.selection.click(name.clone(), &order, ctrl);
+        state.tags.selection.toggle(name.clone());
     }
-    let shift = rune::Mods {
-        shift: true,
-        ..rune::Mods::default()
-    };
     if let Some(name) = order.get(2) {
-        state.tags.selection.click(name.clone(), &order, shift);
+        state.tags.selection.extend(name.clone(), &order);
         state.tags.menu = Some(rune::PointerPress { x: 300.0, y: 320.0 });
     }
 }
@@ -666,7 +680,7 @@ fn seed_sync_conflict(state: &mut State) {
     state.sync.conflict = Some(String::from(
         "both collections changed their deck or note type structure since the last sync",
     ));
-    state.sync.conflict_run = Arc::new(|_, _, _, _, _, keep_local, _| {
+    state.sync.conflict_run = Arc::new(|_, keep_local| {
         Ok(ranki_sync::SyncedCollection {
             outcome: if keep_local {
                 ranki_sync::SyncOutcome::Uploaded
@@ -677,7 +691,7 @@ fn seed_sync_conflict(state: &mut State) {
             staged: None,
         })
     });
-    state.sync.media_run = Arc::new(|_, _, _, _, _, _, _, _| Ok(()));
+    state.sync.media_run = Arc::new(|_, _, _| Ok(()));
 }
 
 fn scene_sync_conflict(state: &mut State) {

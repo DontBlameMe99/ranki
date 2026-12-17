@@ -7,6 +7,33 @@ use crate::occlusion::{IMAGE_EXTENSIONS, image_field, is_image_name};
 
 pub const SOUND_EXTENSIONS: [&str; 5] = ["mp3", "wav", "flac", "ogg", "oga"];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MediaKind {
+    Image,
+    ImageOrSound,
+}
+
+impl MediaKind {
+    fn accepts(self, extension: &str) -> bool {
+        let image = IMAGE_EXTENSIONS
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(extension));
+        if image || matches!(self, Self::Image) {
+            return image;
+        }
+        SOUND_EXTENSIONS
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(extension))
+    }
+
+    const fn rejection(self) -> &'static str {
+        match self {
+            Self::Image => "choose an image file",
+            Self::ImageOrSound => "choose an image or a sound file",
+        }
+    }
+}
+
 #[must_use]
 pub fn is_sound_name(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, extension)| {
@@ -31,12 +58,7 @@ pub fn media_field(name: &str) -> String {
 }
 
 pub fn import_media(source: &Path, media_dir: &Path) -> io::Result<String> {
-    import(
-        source,
-        media_dir,
-        &media_extensions(),
-        "choose an image or a sound file",
-    )
+    import(source, media_dir, MediaKind::ImageOrSound)
 }
 
 #[must_use]
@@ -48,15 +70,10 @@ pub fn media_extensions() -> Vec<&'static str> {
         .collect()
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a copy needs its source, its target, what it takes, and how to say no"
-)]
 pub(crate) fn import(
     source: &Path,
     media_dir: &Path,
-    extensions: &[&str],
-    wanted: &str,
+    kind: MediaKind,
 ) -> io::Result<String> {
     let invalid =
         |message: &str| io::Error::new(ErrorKind::InvalidInput, message);
@@ -64,13 +81,11 @@ pub(crate) fn import(
         .file_name()
         .and_then(OsStr::to_str)
         .ok_or_else(|| invalid("invalid media file name"))?;
-    let accepted = name.rsplit_once('.').is_some_and(|(_, extension)| {
-        extensions
-            .iter()
-            .any(|known| known.eq_ignore_ascii_case(extension))
-    });
+    let accepted = name
+        .rsplit_once('.')
+        .is_some_and(|(_, extension)| kind.accepts(extension));
     if !accepted {
-        return Err(invalid(wanted));
+        return Err(invalid(kind.rejection()));
     }
     let bracketed = is_sound_name(name) && name.contains(['[', ']']);
     if bracketed || name.contains(['\\', '"', '<', '>']) {

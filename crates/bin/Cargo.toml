@@ -50,6 +50,7 @@ rune.workspace          = true
 tempfile.workspace      = true
 
 [target.'cfg(target_os = "android")'.dependencies]
+ranki-android-jni = { path = "../android-jni" }
 ranki-ui = { path = "../ui" }
 
 [build-dependencies]

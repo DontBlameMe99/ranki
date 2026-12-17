@@ -26,28 +26,25 @@ impl Theme {
     pub const fn is_dark(self) -> bool {
         !matches!(self, Self::Light)
     }
+
+    #[must_use]
+    pub const fn amoled(self, enabled: bool) -> Self {
+        if enabled && matches!(self, Self::Dark) {
+            Self::Amoled
+        } else {
+            self
+        }
+    }
 }
 
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "the two flags answer different questions: the desktop's look, and the user's OLED choice"
-)]
 #[must_use]
-pub const fn resolve_theme(
-    system_dark: bool,
-    choice: ThemeChoice,
-    amoled: bool,
-) -> Theme {
+pub const fn resolve_theme(system_dark: bool, choice: ThemeChoice) -> Theme {
     let dark = match choice {
         ThemeChoice::Dark => true,
         ThemeChoice::Light => false,
         ThemeChoice::System => system_dark,
     };
-    match (dark, amoled) {
-        (true, true) => Theme::Amoled,
-        (true, false) => Theme::Dark,
-        (false, _) => Theme::Light,
-    }
+    if dark { Theme::Dark } else { Theme::Light }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -349,25 +346,32 @@ pub fn tag_ink(hue: Color, colors: Palette) -> Color {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a bar height needs its count, peak, and both height bounds"
-)]
-#[must_use]
-pub fn bar_height(
-    count: usize,
-    peak: usize,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BarScale {
     peak_height: f32,
     min_height: f32,
-) -> f32 {
-    if peak == 0 || count == 0 {
-        return min_height;
+}
+
+impl BarScale {
+    #[must_use]
+    pub const fn new(peak_height: f32, min_height: f32) -> Self {
+        Self {
+            peak_height,
+            min_height,
+        }
     }
-    let filled = u16::try_from(count).unwrap_or(u16::MAX);
-    let top = u16::try_from(peak).unwrap_or(u16::MAX);
-    (peak_height * f32::from(filled) / f32::from(top))
-        .round()
-        .max(min_height)
+
+    #[must_use]
+    pub fn height(self, count: usize, peak: usize) -> f32 {
+        if peak == 0 || count == 0 {
+            return self.min_height;
+        }
+        let filled = u16::try_from(count).unwrap_or(u16::MAX);
+        let top = u16::try_from(peak).unwrap_or(u16::MAX);
+        (self.peak_height * f32::from(filled) / f32::from(top))
+            .round()
+            .max(self.min_height)
+    }
 }
 pub const FONT_FAMILY: &str = "Inter";
 pub const MONO_FAMILY: &str = "JetBrains Mono";
@@ -496,24 +500,20 @@ pub fn preview_label(interval: i32) -> String {
 }
 
 #[must_use]
-#[expect(
-    clippy::integer_division,
-    reason = "Anki labels bucket whole minutes, months, and years"
-)]
 pub fn interval_label(interval: i32) -> String {
     if interval < 0 {
         let seconds = interval.unsigned_abs();
         if seconds < 60 {
             format!("{seconds}s")
         } else {
-            format!("{}m", seconds / 60)
+            format!("{}m", seconds.div_euclid(60))
         }
     } else if interval < 30 {
         format!("{interval}d")
     } else if interval < 365 {
-        format!("{}mo", interval / 30)
+        format!("{}mo", interval.div_euclid(30))
     } else {
-        format!("{}y", interval / 365)
+        format!("{}y", interval.div_euclid(365))
     }
 }
 

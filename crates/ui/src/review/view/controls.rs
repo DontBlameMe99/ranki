@@ -52,7 +52,7 @@ pub(super) fn reveal_button(state: &AppState, card_width: f32) -> El {
                 )
             })
             .on_press_tx(|app: &mut AppState, tx: &mut Tx| {
-                dispatch(app, UiAction::Reveal, tx);
+                dispatch(app, &UiAction::Reveal, tx);
             }),
     )
 }
@@ -136,7 +136,7 @@ pub(super) fn rating_row(
                         .map(|cap| components::keycap_tinted(hue, cap)),
                 ))
                 .on_press_tx(move |app: &mut AppState, tx: &mut Tx| {
-                    dispatch(app, UiAction::Grade(rating), tx);
+                    dispatch(app, &UiAction::Grade(rating), tx);
                 }),
         );
         cell = if compact {
@@ -159,11 +159,7 @@ fn next_interval_help(interval: i32) -> String {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a footer action carries its key, label, hint, icon, and handler"
-)]
-fn footer_action<F>(
+struct FooterAction<F> {
     style: Style,
     spring: rune::Spring,
     id: &'static str,
@@ -173,58 +169,73 @@ fn footer_action<F>(
     enabled: bool,
     height: f32,
     on_press: F,
-) -> El
+}
+
+impl<F> FooterAction<F>
 where
     F: Fn(&mut AppState, &mut Tx) + 'static,
 {
-    let ink = if enabled {
-        style.colors.subtext
-    } else {
-        theme::alpha(style.colors.subtext, 0.4)
-    };
-    let tight = key.is_none();
-    let gap = if tight {
-        Space::INLINE.px()
-    } else {
-        Space::GROUP.px()
-    };
-    let padding = if tight {
-        Space::INLINE.px()
-    } else {
-        Space::RELATED.px()
-    };
-    let mut button = pointer::watch::<AppState>(row())
-        .key(format!("footer-{id}"))
-        .role("button")
-        .label(label)
-        .h(height)
-        .pad_x(Space::nearest(padding))
-        .gap_by(Space::nearest(gap))
-        .items_center()
-        .rounded(Rounding::Control)
-        .font(theme::text_style(13.0, 400.0))
-        .color(ink)
-        .children(icon.map(|glyph| components::icon(glyph, 16.0, ink)))
-        .child(text(label).color(ink))
-        .children(
-            key.filter(|badge| enabled && !badge.is_empty())
-                .map(|badge| components::keycap(style.colors, false, badge)),
-        );
-    if enabled {
-        button = pointer::land_press(
-            button
-                .hover_fill(style.colors.surface1)
-                .press_fill(pointer::press_fill(
-                    style.colors.surface1,
-                    theme::alpha(style.colors.surface1, 0.75),
-                ))
-                .focus_ring(2.0, 2.0, style.colors.mauve)
-                .cursor(Cursor::Pointer)
-                .motion(spring)
-                .on_press_tx(on_press),
-        );
+    fn build(self) -> El {
+        let style = self.style;
+        let spring = self.spring;
+        let id = self.id;
+        let label = self.label;
+        let key = self.key;
+        let icon = self.icon;
+        let enabled = self.enabled;
+        let height = self.height;
+        let on_press = self.on_press;
+        let ink = if enabled {
+            style.colors.subtext
+        } else {
+            theme::alpha(style.colors.subtext, 0.4)
+        };
+        let tight = key.is_none();
+        let gap = if tight {
+            Space::INLINE.px()
+        } else {
+            Space::GROUP.px()
+        };
+        let padding = if tight {
+            Space::INLINE.px()
+        } else {
+            Space::RELATED.px()
+        };
+        let mut button = pointer::watch::<AppState>(row())
+            .key(format!("footer-{id}"))
+            .role("button")
+            .label(label)
+            .h(height)
+            .pad_x(Space::nearest(padding))
+            .gap_by(Space::nearest(gap))
+            .items_center()
+            .rounded(Rounding::Control)
+            .font(theme::text_style(13.0, 400.0))
+            .color(ink)
+            .children(icon.map(|glyph| components::icon(glyph, 16.0, ink)))
+            .child(text(label).color(ink))
+            .children(
+                key.filter(|badge| enabled && !badge.is_empty())
+                    .map(|badge| {
+                        components::keycap(style.colors, false, badge)
+                    }),
+            );
+        if enabled {
+            button = pointer::land_press(
+                button
+                    .hover_fill(style.colors.surface1)
+                    .press_fill(pointer::press_fill(
+                        style.colors.surface1,
+                        theme::alpha(style.colors.surface1, 0.75),
+                    ))
+                    .focus_ring(2.0, 2.0, style.colors.mauve)
+                    .cursor(Cursor::Pointer)
+                    .motion(spring)
+                    .on_press_tx(on_press),
+            );
+        }
+        button
     }
-    button
 }
 
 pub(super) fn footer(state: &AppState) -> El {
@@ -253,59 +264,59 @@ pub(super) fn footer(state: &AppState) -> El {
         .items_center()
         .justify_between()
         .child(row().gap_by(Space::INLINE).children(vec![
-            footer_action(
+            FooterAction {
                 style,
                 spring,
-                "Undo",
-                "Undo",
-                hint(Action::Undo),
-                Some(&icons::UNDO),
-                !state.review.undo.is_empty(),
+                id: "Undo",
+                label: "Undo",
+                key: hint(Action::Undo),
+                icon: Some(&icons::UNDO),
+                enabled: !state.review.undo.is_empty(),
                 height,
-                |app: &mut AppState, tx: &mut Tx| {
-                    dispatch(app, UiAction::Undo, tx);
+                on_press: |app: &mut AppState, tx: &mut Tx| {
+                    dispatch(app, &UiAction::Undo, tx);
                 },
-            ),
-            footer_action(
+            }.build(),
+            FooterAction {
                 style,
                 spring,
-                "Shortcuts",
-                "Shortcuts",
-                hint(Action::Shortcuts),
-                None,
-                true,
+                id: "Shortcuts",
+                label: "Shortcuts",
+                key: hint(Action::Shortcuts),
+                icon: None,
+                enabled: true,
                 height,
-                |app: &mut AppState, _tx: &mut Tx| {
-                    app.help_open = true;
+                on_press: |app: &mut AppState, _tx: &mut Tx| {
+                    app.set_help_open(true);
                 },
-            ),
+            }.build(),
         ]))
         .child(row().gap_by(Space::INLINE).children(vec![
-            footer_action(
+            FooterAction {
                 style,
                 spring,
-                "Edit",
-                edit,
-                hint(Action::EditCard),
-                Some(&icons::PENCIL),
-                state.review.current.is_some(),
+                id: "Edit",
+                label: edit,
+                key: hint(Action::EditCard),
+                icon: Some(&icons::PENCIL),
+                enabled: state.review.current.is_some(),
                 height,
-                |app: &mut AppState, tx: &mut Tx| {
-                    dispatch(app, UiAction::EditCard, tx);
+                on_press: |app: &mut AppState, tx: &mut Tx| {
+                    dispatch(app, &UiAction::EditCard, tx);
                 },
-            ),
-            footer_action(
+            }.build(),
+            FooterAction {
                 style,
                 spring,
-                "Add",
-                add,
-                hint(Action::AddCard),
-                Some(&icons::PLUS),
-                true,
+                id: "Add",
+                label: add,
+                key: hint(Action::AddCard),
+                icon: Some(&icons::PLUS),
+                enabled: true,
                 height,
-                |app: &mut AppState, tx: &mut Tx| {
-                    dispatch(app, UiAction::OpenAdd, tx);
+                on_press: |app: &mut AppState, tx: &mut Tx| {
+                    dispatch(app, &UiAction::OpenAdd, tx);
                 },
-            ),
+            }.build(),
         ]))
 }

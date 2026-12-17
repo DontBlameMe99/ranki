@@ -237,9 +237,11 @@ fn insert_model_children(
         let ord = i64::from(template.ord);
         let config = records::template_config_for(
             model,
-            position,
-            &template.question_format,
-            &template.answer_format,
+            records::TemplatePayload::new(
+                position,
+                &template.question_format,
+                &template.answer_format,
+            ),
         );
         if stamped {
             conn.execute(
@@ -274,23 +276,34 @@ pub fn models_json_without(json: &str, id: Id) -> Result<String, StoreError> {
         .map_err(|error| invalid(error.to_string()))
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "import passes explicit connection, note type, and stamps"
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImportStamp {
+    pub mtime_secs: i64,
+    pub usn: i32,
+}
+
+impl ImportStamp {
+    #[must_use]
+    pub const fn new(mtime_secs: i64, usn: i32) -> Self {
+        Self { mtime_secs, usn }
+    }
+
+    const fn to_col_stamp(self) -> ColStamp {
+        ColStamp {
+            usn: self.usn,
+            modified: self.mtime_secs,
+            scm: self.mtime_secs,
+            now_secs: self.mtime_secs,
+        }
+    }
+}
+
 pub fn insert_model_tables_for_import(
     conn: &Connection,
     model: &NoteModel,
-    mtime_secs: i64,
-    usn: i32,
+    stamp: ImportStamp,
 ) -> Result<(), StoreError> {
-    let stamp = ColStamp {
-        usn,
-        modified: mtime_secs,
-        scm: mtime_secs,
-        now_secs: mtime_secs,
-    };
-    insert_model_tables(conn, model, &stamp)
+    insert_model_tables(conn, model, &stamp.to_col_stamp())
 }
 
 pub fn placeholders(start: i64, count: usize) -> String {

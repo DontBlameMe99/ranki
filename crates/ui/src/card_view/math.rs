@@ -9,6 +9,7 @@ use latex_rust::{
     render_svg_with_metrics,
 };
 use ranki_math::NEW_COMPUTER_MODERN_MATH_OTF;
+use rune::text::primary_extents;
 use rune::{Color as RuneColor, El, ImageCache, TextStyle, text};
 
 use super::content::MathKind;
@@ -18,6 +19,7 @@ use crate::theme::Space;
 const CACHE_LIMIT: usize = 96;
 const PT_PER_PX: f64 = 72.0 / 96.0;
 const RASTER_SIZE: f32 = 32.0;
+const RASTER_SIZE_PX: u32 = 32;
 // KaTeX sets math at 1.21em so its x-height meets the surrounding text.
 const MATH_EM: f32 = 1.21;
 
@@ -94,19 +96,6 @@ fn dim_value(dim: &Dim) -> f32 {
     f32::from_bits(dim.to_ieee32_bits())
 }
 
-fn rounded_size(size_px: f32) -> u32 {
-    if !size_px.is_finite() || size_px < 1.0 {
-        return 0;
-    }
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "size is finite and positive"
-    )]
-    let rounded = size_px.round() as u32;
-    rounded
-}
-
 fn key(source: &str, kind: MathKind) -> MathKey {
     MathKey {
         source: source.to_owned(),
@@ -115,13 +104,12 @@ fn key(source: &str, kind: MathKind) -> MathKey {
 }
 
 pub(super) fn prepare(source: &str, kind: MathKind) -> Option<CachedMath> {
-    let size = rounded_size(RASTER_SIZE);
-    if size == 0 || source.trim().is_empty() {
+    if source.trim().is_empty() {
         return None;
     }
     let cache_key = key(source, kind);
-    let hit = CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
+    let hit = CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
         let hit = cache.items.get(&cache_key).cloned();
         if hit.is_some() {
             cache.order.retain(|item| item != &cache_key);
@@ -135,7 +123,8 @@ pub(super) fn prepare(source: &str, kind: MathKind) -> Option<CachedMath> {
 
     let font = font()?;
     let ast = parse(&ranki_math::for_renderer(source)).ok()?;
-    let em_size = Dim::parse(&format!("{:.3}", f64::from(size) * PT_PER_PX));
+    let em_size =
+        Dim::parse(&format!("{:.3}", f64::from(RASTER_SIZE_PX) * PT_PER_PX));
     let style = if kind == MathKind::Block {
         MathStyle::Display
     } else {
@@ -160,8 +149,8 @@ pub(super) fn prepare(source: &str, kind: MathKind) -> Option<CachedMath> {
         baseline: dim_value(&rendered.baseline_pt),
     };
 
-    CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
+    CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
         if cache
             .items
             .insert(cache_key.clone(), cached.clone())
@@ -178,34 +167,118 @@ pub(super) fn prepare(source: &str, kind: MathKind) -> Option<CachedMath> {
     Some(cached)
 }
 
-#[must_use]
-pub(super) fn fitted_element(
-    images: Option<&ImageCache>,
-    prepared: &PreparedMath,
-    source: &str,
+pub(super) struct MathView<'a> {
+    images: Option<&'a ImageCache>,
+    prepared: &'a PreparedMath,
+    source: &'a str,
     kind: MathKind,
     color: RuneColor,
     style: TextStyle,
     max_width: f32,
     scale: f32,
-) -> El {
-    let cached = prepared.get(source, kind).or_else(|| {
-        CACHE
-            .with(|cache| cache.borrow().items.get(&key(source, kind)).cloned())
-    });
-    cached
-        .and_then(|cached| {
-            image_element(images, &cached, color, style, max_width, scale)
-        })
-        .unwrap_or_else(|| fallback_text(source, color, style, max_width))
+}
+
+impl<'a> MathView<'a> {
+    pub(super) const fn new(
+        images: Option<&'a ImageCache>,
+        prepared: &'a PreparedMath,
+        source: &'a str,
+    ) -> Self {
+        Self {
+            images,
+            prepared,
+            source,
+            kind: MathKind::Text,
+            color: RuneColor::BLACK,
+            style: TextStyle::new(16.0, 400.0),
+            max_width: f32::INFINITY,
+            scale: 1.0,
+        }
+    }
+
+    pub(super) const fn kind(mut self, kind: MathKind) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    pub(super) const fn color(mut self, color: RuneColor) -> Self {
+        self.color = color;
+        self
+    }
+
+    pub(super) const fn font(mut self, style: TextStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    pub(super) const fn width(mut self, max_width: f32) -> Self {
+        self.max_width = max_width;
+        self
+    }
+
+    pub(super) const fn scale(mut self, scale: f32) -> Self {
+        self.scale = scale;
+        self
+    }
+    pub(super) fn build(self) -> El {
+        let cached = cached_math(self.prepared, self.source, self.kind);
+        if let Some(entry) = cached
+            && let Some(element) = self.image_element(&entry)
+        {
+            return element;
+        }
+        self.fallback()
+    }
+
+    fn image_element(&self, cached: &CachedMath) -> Option<El> {
+        let images = self.images?;
+        let (width, height, offset) =
+            fitted_box(cached, self.style, self.max_width);
+        let pixels = images
+            .load_scaled(Arc::clone(&cached.svg), width.max(height), self.scale)
+            .pixels()
+            .clone();
+        Some(
+            rune::el()
+                .size(width, height)
+                .margin_t(Space::nearest(offset))
+                .pixels_fit(&pixels, rune::SurfaceFit::Fit)
+                .pixels_tint(self.color),
+        )
+    }
+
+    fn fallback(&self) -> El {
+        let written = text(self.source.to_owned())
+            .font(self.style.italic())
+            .color(self.color)
+            .wrap_anywhere();
+        if self.max_width.is_finite() && self.max_width > 0.0 {
+            written.max_w(self.max_width)
+        } else {
+            written
+        }
+    }
+}
+
+fn cached_math(
+    prepared: &PreparedMath,
+    source: &str,
+    kind: MathKind,
+) -> Option<CachedMath> {
+    prepared
+        .get(source, kind)
+        .or_else(|| cached_global(&key(source, kind)))
+}
+
+fn cached_global(key: &MathKey) -> Option<CachedMath> {
+    CACHE.with(|cache| cache.borrow().items.get(key).cloned())
 }
 
 fn text_baseline(style: TextStyle) -> f32 {
-    let (ascent, descent) =
-        rune::text::primary_extents(style).unwrap_or((0.8, 0.2));
-    let ascent = (ascent * style.size).round();
-    let descent = (descent.abs() * style.size).round();
-    ascent + ((style.line_px() - (ascent + descent)) * 0.5).floor()
+    let (ascent, descent) = primary_extents(style).unwrap_or((0.8, 0.2));
+    let ascent_px = (ascent * style.size).round();
+    let descent_px = (descent.abs() * style.size).round();
+    ascent_px + ((style.line_px() - (ascent_px + descent_px)) * 0.5).floor()
 }
 
 fn fitted_box(
@@ -213,13 +286,13 @@ fn fitted_box(
     style: TextStyle,
     max_width: f32,
 ) -> (f32, f32, f32) {
-    let scale = style.size * MATH_EM / RASTER_SIZE;
-    let natural = cached.width * scale;
+    let base_scale = style.size * MATH_EM / RASTER_SIZE;
+    let natural = cached.width * base_scale;
     let scale =
         if max_width.is_finite() && max_width > 0.0 && natural > max_width {
-            scale * (max_width / natural)
+            base_scale * (max_width / natural)
         } else {
-            scale
+            base_scale
         };
     let height = cached.height * scale;
     let baseline = cached.baseline * scale;
@@ -228,44 +301,4 @@ fn fitted_box(
         height,
         text_baseline(style) - baseline,
     )
-}
-
-fn image_element(
-    images: Option<&ImageCache>,
-    cached: &CachedMath,
-    color: RuneColor,
-    style: TextStyle,
-    max_width: f32,
-    scale: f32,
-) -> Option<El> {
-    let images = images?;
-    let (width, height, offset) = fitted_box(cached, style, max_width);
-    let pixels = images
-        .load_scaled(Arc::clone(&cached.svg), width.max(height), scale)
-        .pixels()
-        .clone();
-    Some(
-        rune::el()
-            .size(width, height)
-            .margin_t(Space::nearest(offset))
-            .pixels_fit(&pixels, rune::SurfaceFit::Fit)
-            .pixels_tint(color),
-    )
-}
-
-fn fallback_text(
-    source: &str,
-    color: RuneColor,
-    style: TextStyle,
-    max_width: f32,
-) -> El {
-    let written = text(source.to_owned())
-        .font(style.italic())
-        .color(color)
-        .wrap_anywhere();
-    if max_width.is_finite() && max_width > 0.0 {
-        written.max_w(max_width)
-    } else {
-        written
-    }
 }

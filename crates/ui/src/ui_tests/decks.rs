@@ -114,7 +114,7 @@ fn arrows_move_the_cursor_and_enter_studies_the_selected_deck()
     );
     press(&mut f.rt, Key::Enter, Mods::default());
     assert_eq!(f.rt.state.view, View::Review, "Enter studies from Decks");
-    assert!(!f.rt.state.review.scope_all, "the session is one deck");
+    assert!(!f.rt.state.review.scope_all(), "the session is one deck");
     assert_eq!(f.rt.state.selected, Some(beta), "the session is Beta");
     {
         let (mut f, _) = three_decks()?;
@@ -152,7 +152,7 @@ fn space_studies_the_cursor_deck_or_all_decks_without_one() -> Result<(), String
         press(&mut f.rt, Key::Text(" ".to_owned()), Mods::default());
         assert_eq!(f.rt.state.view, View::Review);
         assert!(
-            f.rt.state.review.scope_all,
+            f.rt.state.review.scope_all(),
             "Space with no cursor studies every deck"
         );
     }
@@ -163,7 +163,7 @@ fn space_studies_the_cursor_deck_or_all_decks_without_one() -> Result<(), String
         press(&mut f.rt, Key::Text(" ".to_owned()), Mods::default());
         assert_eq!(f.rt.state.view, View::Review);
         assert!(
-            !f.rt.state.review.scope_all,
+            !f.rt.state.review.scope_all(),
             "Space with a cursor studies that deck"
         );
         assert_eq!(f.rt.state.selected, Some(beta));

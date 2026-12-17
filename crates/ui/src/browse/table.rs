@@ -7,12 +7,12 @@ use rune::{Align, Color, El, Span, TextStyle, Tx, el, rich, row, text};
 use super::{
     BrowseSort,
     actions::{
-        edit_card, long_press_card, open_card_menu, open_deck_menu,
-        press_point, set_sort, tap_card, toggle_group,
+        long_press_card, open_card_menu, press_point, set_sort, tap_card,
+        toggle_group,
     },
     data::{BrowseEntry, BrowseGroup, BrowserRow, LEECH_TAG},
     metrics::{
-        BUTTON_SIZE, CARD_INDENT, HEADER_ROW_HEIGHT, MARKER_WIDTH,
+        BUTTON_SIZE, CARD_INDENT, Columns, HEADER_ROW_HEIGHT, MARKER_WIDTH,
         MOBILE_CARD_INDENT, NAME_GAP, ROW_GAP, ROW_MIN_HEIGHT, ROW_PAD_LEFT,
         ROW_PAD_RIGHT, SUB_STEP, TILE_ICON_SIZE, TILE_SIZE,
         TILE_SMALL_ICON_SIZE, TILE_SMALL_SIZE,
@@ -23,7 +23,7 @@ use crate::icons::{
 };
 use crate::{
     app::{DeckRowHit, RowHit, State as AppState, UiAction, dispatch},
-    components::{self, Tone},
+    components::{self, BuildButton as _, Tone},
     icons,
     theme::{self, Bordered, Style},
 };
@@ -33,81 +33,124 @@ const SELECTED_DARK: &str = "#241f33";
 const OPEN_SUB_DARK: &str = "#262637";
 const SELECTED_LIGHT_MIX: f32 = 0.14;
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a header cell needs its key, label, width, and palette"
-)]
-fn header_cell(
-    key: &str,
-    label: &str,
-    width: Option<f32>,
-    colors: theme::Palette,
-) -> El {
-    let cell = text(label)
-        .key(key)
-        .font(theme::text_style(12.0, 600.0).tracking(0.72))
-        .color(colors.subtext)
-        .truncate()
-        .help_when_truncated(label.to_owned());
-    match width {
-        Some(column_width) => cell.w(column_width).align(Align::Start),
-        None => cell.grow(1.0).min_w(0.0),
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HeaderColumn {
+    Name,
+    Cards,
+    Due,
+    Interval,
+    Reps,
+}
+
+impl HeaderColumn {
+    const fn key(self) -> &'static str {
+        match self {
+            Self::Name => "browse-name-header",
+            Self::Cards => "browse-cards-header",
+            Self::Due => "browse-due-header",
+            Self::Interval => "browse-interval-header",
+            Self::Reps => "browse-reps-header",
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Name => "NAME",
+            Self::Cards => "CARDS",
+            Self::Due => "DUE",
+            Self::Interval => "INTERVAL",
+            Self::Reps => "REPS",
+        }
+    }
+
+    const fn sort(self) -> Option<BrowseSort> {
+        match self {
+            Self::Name => Some(BrowseSort::Field),
+            Self::Cards => None,
+            Self::Due => Some(BrowseSort::Due),
+            Self::Interval => Some(BrowseSort::Interval),
+            Self::Reps => Some(BrowseSort::Reps),
+        }
+    }
+
+    const fn width(self, columns: Columns) -> Option<f32> {
+        match self {
+            Self::Name => None,
+            Self::Cards => Some(columns.cards),
+            Self::Due => Some(columns.due),
+            Self::Interval => Some(columns.interval),
+            Self::Reps => Some(columns.reps),
+        }
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a sortable header needs its key, label, width, palette, and sort state"
-)]
-fn sortable_header_cell(
-    key: &str,
-    label: &str,
-    width: Option<f32>,
-    colors: theme::Palette,
-    sort_key: BrowseSort,
-    active: BrowseSort,
-    descending: bool,
-) -> El {
-    let shown = if active == sort_key {
-        if descending {
-            format!("{label} v")
-        } else {
-            format!("{label} ^")
+#[derive(Clone, Copy)]
+pub(super) struct HeaderStyle {
+    pub(super) colors: theme::Palette,
+    pub(super) active: BrowseSort,
+    pub(super) descending: bool,
+}
+
+const fn sort_tip(sort: BrowseSort) -> &'static str {
+    match sort {
+        BrowseSort::Field => "Sort by name. Press again to reverse the order.",
+        BrowseSort::Due => {
+            "Sort by due date. Press again to reverse the order."
         }
-    } else {
-        label.to_owned()
+        BrowseSort::Interval => {
+            "Sort by interval. Press again to reverse the order."
+        }
+        BrowseSort::Reps => {
+            "Sort by repetitions, meaning how many times a card was answered. \
+             Press again to reverse the order."
+        }
+    }
+}
+
+fn header_cell(
+    column: HeaderColumn,
+    columns: Columns,
+    style: HeaderStyle,
+) -> El {
+    let label = column.label();
+    let shown = match column.sort() {
+        Some(sort) if style.active == sort => {
+            if style.descending {
+                format!("{label} v")
+            } else {
+                format!("{label} ^")
+            }
+        }
+        _ => label.to_owned(),
     };
-    header_cell(key, &shown, width, colors)
+    let element = text(shown.clone())
+        .key(column.key())
+        .font(theme::text_style(12.0, 600.0).tracking(0.72))
+        .color(style.colors.subtext)
+        .truncate()
+        .help_when_truncated(shown);
+    let sized = match column.width(columns) {
+        Some(column_width) => element.w(column_width).align(Align::Start),
+        None => element.grow(1.0).min_w(0.0),
+    };
+    let Some(sort) = column.sort() else {
+        return sized;
+    };
+    sized
         .cursor(rune::Cursor::Pointer)
-        .tip(match sort_key {
-            BrowseSort::Field => "Sort by name. Press again to reverse the order.",
-            BrowseSort::Due => "Sort by due date. Press again to reverse the order.",
-            BrowseSort::Interval => {
-                "Sort by interval. Press again to reverse the order."
-            }
-            BrowseSort::Reps => {
-                "Sort by repetitions, meaning how many times a card was answered. \
-                 Press again to reverse the order."
-            }
-        })
+        .tip(sort_tip(sort))
         .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
-            set_sort(state, sort_key);
+            set_sort(state, sort);
         })
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    clippy::fn_params_excessive_bools,
-    reason = "the header needs its widths, palette, stickiness, and sort state"
-)]
 pub(super) fn header_row(
-    columns: (f32, f32, f32, f32, f32),
-    colors: theme::Palette,
+    columns: Columns,
+    style: HeaderStyle,
     sticky: bool,
-    sort: BrowseSort,
-    descending: bool,
 ) -> El {
-    let wide = columns.0 > 0.0;
+    let colors = style.colors;
+    let wide = columns.is_wide();
     let name_leading = if wide {
         Space::nearest(BUTTON_SIZE + TILE_SIZE + 2.0 * NAME_GAP.px())
     } else {
@@ -123,59 +166,21 @@ pub(super) fn header_row(
         .items_center()
         .fill(colors.crust)
         .child(
-            sortable_header_cell(
-                "browse-name-header",
-                "NAME",
-                None,
-                colors,
-                BrowseSort::Field,
-                sort,
-                descending,
-            )
-            .pad_l(name_leading),
+            header_cell(HeaderColumn::Name, columns, style).pad_l(name_leading),
         );
     if sticky {
         header = header.sticky_top(0.0);
     }
     if wide {
-        header = header.child(header_cell(
-            "browse-cards-header",
-            "CARDS",
-            Some(columns.0),
-            colors,
-        ));
+        header = header.child(header_cell(HeaderColumn::Cards, columns, style));
     }
-    header = header.child(sortable_header_cell(
-        "browse-due-header",
-        "DUE",
-        Some(columns.1),
-        colors,
-        BrowseSort::Due,
-        sort,
-        descending,
-    ));
+    header = header.child(header_cell(HeaderColumn::Due, columns, style));
     if wide {
         header = header
-            .child(sortable_header_cell(
-                "browse-interval-header",
-                "INTERVAL",
-                Some(columns.2),
-                colors,
-                BrowseSort::Interval,
-                sort,
-                descending,
-            ))
-            .child(sortable_header_cell(
-                "browse-reps-header",
-                "REPS",
-                Some(columns.3),
-                colors,
-                BrowseSort::Reps,
-                sort,
-                descending,
-            ));
+            .child(header_cell(HeaderColumn::Interval, columns, style))
+            .child(header_cell(HeaderColumn::Reps, columns, style));
     }
-    header.child(el().key("browse-actions-header").w(columns.4))
+    header.child(el().key("browse-actions-header").w(columns.actions))
 }
 
 fn marker(x: f32, colors: theme::Palette) -> El {
@@ -231,7 +236,7 @@ fn deck_tile(glyph: &'static rune::Icon, small: bool, hue: Color) -> El {
 }
 
 fn group_fill(group: &BrowseGroup, sub: bool, colors: theme::Palette) -> Color {
-    if sub && !group.expanded {
+    if sub && !group.state.is_expanded() {
         return colors.mantle;
     }
     if sub {
@@ -241,129 +246,181 @@ fn group_fill(group: &BrowseGroup, sub: bool, colors: theme::Palette) -> Color {
         }
         return theme::blend(colors.base, colors.mauve, 0.10);
     }
-    if group.expanded {
+    if group.state.is_expanded() {
         colors.surface0
     } else {
         Color::TRANSPARENT
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a row action is its deck, shade, width, and palette"
-)]
-fn deck_action(
-    deck_id: Option<Id>,
-    lit: bool,
-    width: f32,
-    colors: theme::Palette,
-) -> El {
-    let Some(id) = deck_id else {
-        return el().w(width);
-    };
-    let shades = components::Shades {
-        border: theme::alpha(colors.text, 0.0),
-        fill: if lit {
-            theme::alpha(colors.mauve, 0.16)
-        } else {
-            Color::TRANSPARENT
-        },
-        ink: colors.subtext,
-        hover: colors.surface0,
-        press: theme::blend(colors.surface0, colors.surface1, 0.5),
-        focus: colors.mauve,
-    };
-    row().w(width).child(components::pressable(
-        shades,
-        row()
-            .key(format!("browse-deck-menu-{id}-trigger"))
-            .size(BUTTON_SIZE, BUTTON_SIZE)
-            .items_center()
-            .justify_center()
-            .rounded(theme::Rounding::Control)
-            .fill(shades.fill)
-            .role("button")
-            .label("Deck actions")
-            .tip("Open deck actions")
-            .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-                let at = tx.press_point().map(|press| press.window());
-                open_deck_menu(state, id, at, true);
-            })
-            .press_on_down()
-            .child(components::icon(&MORE, TILE_ICON_SIZE, colors.subtext)),
-    ))
-}
 fn row_hover_fill(fill: Color, colors: theme::Palette) -> Color {
     let rest = if fill.a > 0.0 { fill } else { colors.base };
     theme::blend(rest, colors.surface1, 0.5)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one deck row builds the chevron, tile, name, and grid cells"
-)]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "group rows need their content, columns, palette, and fold offset"
-)]
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "the menu shade and the fold animation are independent row properties"
-)]
-pub(super) fn group_row(
-    group: &BrowseGroup,
-    deck_id: Option<Id>,
-    menu_lit: bool,
-    columns: (f32, f32, f32, f32, f32),
-    colors: theme::Palette,
-    fold_offset: f32,
-    animations: bool,
-) -> El {
-    let wide = columns.0 > 0.0;
-    let path = group.path.clone();
-    let toggle_path = group.path.clone();
-    let chevron_path = group.path.clone();
-    let chevron_label = group.path.clone();
-    let depth = group.path.matches("::").count();
-    let sub = depth > 0;
-    let indent = group_indent(depth);
-    let name_gap = if wide { NAME_GAP.px() } else { ROW_GAP.px() };
-    let glyph = if group.has_children {
-        &DECK_LAYERS
-    } else {
-        &DECK_BOOK
-    };
-    let fill = group_fill(group, sub, colors);
-    let chevron_shades = components::Shades {
-        border: theme::alpha(colors.text, 0.0),
-        fill: Color::TRANSPARENT,
-        ink: colors.subtext,
-        hover: colors.surface0,
-        press: Color::TRANSPARENT,
-        focus: colors.mauve,
-    };
-    let name = text(
-        group
-            .path
-            .rsplit("::")
-            .next()
-            .unwrap_or(&group.path)
-            .to_owned(),
-    )
-    .key(format!("browse-group-name-{}", group.path))
-    .font(theme::text_style(15.0, if sub { 500.0 } else { 600.0 }))
-    .color(colors.text)
-    .truncate()
-    .help_when_truncated(group.path.clone())
-    .w_full()
-    .min_w(24.0);
-    let mut first = row()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap_by(Space::nearest(name_gap))
-        .items_center()
-        .child(components::pressable(
-            chevron_shades,
+pub(super) struct CardRef<'a> {
+    pub(super) id: Id,
+    pub(super) row: &'a BrowserRow,
+}
+
+pub(super) struct RowView<'a> {
+    pub(super) state: &'a AppState,
+    pub(super) columns: Columns,
+    pub(super) colors: theme::Palette,
+    pub(super) fold_offset: f32,
+    pub(super) animations: bool,
+}
+
+impl RowView<'_> {
+    fn deck_action(&self, deck_id: Option<Id>, lit: bool) -> El {
+        let width = self.columns.actions;
+        let colors = self.colors;
+        let Some(id) = deck_id else {
+            return el().w(width);
+        };
+        let shades = components::Shades {
+            border: theme::alpha(colors.text, 0.0),
+            fill: if lit {
+                theme::alpha(colors.mauve, 0.16)
+            } else {
+                Color::TRANSPARENT
+            },
+            ink: colors.subtext,
+            hover: colors.surface0,
+            press: theme::blend(colors.surface0, colors.surface1, 0.5),
+            focus: colors.mauve,
+        };
+        row().w(width).child(components::pressable(
+            shades,
+            row()
+                .key(format!("browse-deck-menu-{id}-trigger"))
+                .size(BUTTON_SIZE, BUTTON_SIZE)
+                .items_center()
+                .justify_center()
+                .rounded(theme::Rounding::Control)
+                .fill(shades.fill)
+                .role("button")
+                .label("Deck actions")
+                .tip("Open deck actions")
+                .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+                    let at = tx.press_point().map(|press| press.window());
+                    state.open_lit_deck_menu(id, at);
+                })
+                .press_on_down()
+                .child(components::icon(&MORE, TILE_ICON_SIZE, colors.subtext)),
+        ))
+    }
+
+    pub(super) fn group(&self, group: &BrowseGroup) -> El {
+        let columns = self.columns;
+        let colors = self.colors;
+        let fold_offset = self.fold_offset;
+        let animations = self.animations;
+        let deck_id = group.deck_id;
+        let menu_lit = deck_id.is_some_and(|id| {
+            self.state
+                .decks_ui
+                .menu
+                .is_some_and(|menu| menu.lit_for(id))
+        });
+        let wide = columns.is_wide();
+        let path = group.path.clone();
+        let depth = group.path.matches("::").count();
+        let mut line = row()
+            .key(format!("browse-group-{path}"))
+            .min_h(ROW_MIN_HEIGHT)
+            .w_full()
+            .pad_l(ROW_PAD_LEFT)
+            .pad_r(ROW_PAD_RIGHT)
+            .gap_by(ROW_GAP)
+            .items_center()
+            .fill(group_fill(group, depth > 0, colors))
+            .hover_fill(row_hover_fill(
+                group_fill(group, depth > 0, colors),
+                colors,
+            ))
+            .rim_on(theme::Edge::Top, colors.surface0)
+            .focus_ring(2.0, 2.0, colors.mauve)
+            .cursor(rune::Cursor::Pointer)
+            .role("button")
+            .label(format!("Toggle deck {path}"))
+            .on_press_tx(move |state: &mut AppState, tx| {
+                toggle_group(state, &path, tx);
+            })
+            .child(self.group_first(group, depth));
+        line =
+            line.on_secondary_press(move |state: &mut AppState, press, _tx| {
+                open_group_secondary(state, deck_id, press);
+            });
+        if let Some(id) = deck_id {
+            line = line.data(DeckRowHit(id));
+        }
+        if wide {
+            line = line.child(group_count_cell(group, columns.cards, colors));
+        }
+        line = line
+            .child(el().w(columns.due))
+            .child(el().w(columns.interval))
+            .child(el().w(columns.reps))
+            .child(self.deck_action(deck_id, menu_lit));
+        for level in 0..depth {
+            line = line.child(marker(rule_x(level), colors));
+        }
+        components::fold::row(line, fold_offset, animations)
+    }
+
+    fn group_first(&self, group: &BrowseGroup, depth: usize) -> El {
+        let columns = self.columns;
+        let colors = self.colors;
+        let wide = columns.is_wide();
+        let sub = depth > 0;
+        let glyph = if group.state.has_children() {
+            &DECK_LAYERS
+        } else {
+            &DECK_BOOK
+        };
+        let mut first = row()
+            .grow(1.0)
+            .min_w(0.0)
+            .gap_by(Space::nearest(if wide {
+                NAME_GAP.px()
+            } else {
+                ROW_GAP.px()
+            }))
+            .items_center()
+            .child(self.group_chevron(group))
+            .child(deck_tile(
+                glyph,
+                sub || !wide,
+                theme::deck_hue(&group.path, colors),
+            ))
+            .child(self.group_title(group, sub));
+        if depth > 0 {
+            first = first.pad_l(Space::nearest(group_indent(depth)));
+        }
+        first
+    }
+
+    fn group_chevron(&self, group: &BrowseGroup) -> El {
+        let colors = self.colors;
+        let expanded = group.state.is_expanded();
+        let action = if expanded { "Collapse" } else { "Expand" };
+        let icon = if expanded {
+            &DECK_CHEVRON_DOWN
+        } else {
+            &DECK_CHEVRON_RIGHT
+        };
+        let path = group.path.clone();
+        let shades = components::Shades {
+            border: theme::alpha(colors.text, 0.0),
+            fill: Color::TRANSPARENT,
+            ink: colors.subtext,
+            hover: colors.surface0,
+            press: Color::TRANSPARENT,
+            focus: colors.mauve,
+        };
+        components::pressable(
+            shades,
             row()
                 .size(BUTTON_SIZE, BUTTON_SIZE)
                 .items_center()
@@ -371,83 +428,284 @@ pub(super) fn group_row(
                 .rounded(theme::Rounding::Control)
                 .fill(Color::TRANSPARENT)
                 .role("button")
-                .label(format!(
-                    "{} deck {chevron_label}",
-                    if group.expanded { "Collapse" } else { "Expand" }
-                ))
-                .tip(format!(
-                    "{} deck {chevron_label}",
-                    if group.expanded { "Collapse" } else { "Expand" }
-                ))
+                .label(format!("{action} deck {}", group.path))
+                .tip(format!("{action} deck {}", group.path))
                 .on_press_tx(move |state: &mut AppState, tx| {
-                    toggle_group(state, &chevron_path, tx);
+                    toggle_group(state, &path, tx);
                 })
-                .child(components::icon(
-                    if group.expanded {
-                        &DECK_CHEVRON_DOWN
-                    } else {
-                        &DECK_CHEVRON_RIGHT
-                    },
-                    TILE_ICON_SIZE,
-                    colors.subtext,
-                )),
-        ))
-        .child(deck_tile(
-            glyph,
-            sub || !wide,
-            theme::deck_hue(&group.path, colors),
-        ))
-        .child(name);
-    if depth > 0 {
-        first = first.pad_l(Space::nearest(indent));
+                .child(components::icon(icon, TILE_ICON_SIZE, colors.subtext)),
+        )
     }
-    let mut line = row()
-        .key(format!("browse-group-{path}"))
-        .min_h(ROW_MIN_HEIGHT)
+
+    fn group_title(&self, group: &BrowseGroup, sub: bool) -> El {
+        let colors = self.colors;
+        text(
+            group
+                .path
+                .rsplit("::")
+                .next()
+                .unwrap_or(&group.path)
+                .to_owned(),
+        )
+        .key(format!("browse-group-name-{}", group.path))
+        .font(theme::text_style(15.0, if sub { 500.0 } else { 600.0 }))
+        .color(colors.text)
+        .truncate()
+        .help_when_truncated(group.path.clone())
         .w_full()
-        .pad_l(ROW_PAD_LEFT)
-        .pad_r(ROW_PAD_RIGHT)
-        .gap_by(ROW_GAP)
-        .items_center()
-        .fill(fill)
-        .hover_fill(row_hover_fill(fill, colors))
-        .rim_on(theme::Edge::Top, colors.surface0)
-        .focus_ring(2.0, 2.0, colors.mauve)
-        .cursor(rune::Cursor::Pointer)
-        .role("button")
-        .label(format!("Toggle deck {path}"))
-        .on_press_tx(move |state: &mut AppState, tx| {
-            toggle_group(state, &toggle_path, tx);
-        })
-        .child(first);
-    if let Some(id) = deck_id {
-        line = line
-            .on_secondary_press(move |state: &mut AppState, press, _tx| {
-                open_deck_menu(state, id, Some(press), false);
-            })
-            .data(DeckRowHit(id));
+        .min_w(24.0)
     }
-    if wide {
-        let label = format!("{} cards", group.count);
-        line = line.child(
-            text(label.clone())
-                .font(theme::TEXT_CAPTION)
-                .color(colors.subtext)
-                .w(columns.0)
+
+    pub(super) fn card(&self, card: &CardRef<'_>) -> El {
+        let id = card.id;
+        let row_data = card.row;
+        let active = self.state.browse.selection.contains(&id);
+        let columns = self.columns;
+        let colors = self.colors;
+        let fold_offset = self.fold_offset;
+        let animations = self.animations;
+        let wide = columns.is_wide();
+        let depth = row_data.deck.matches("::").count();
+        let pad_left = ROW_PAD_LEFT.px() + card_indent(wide, depth);
+        let fill = card_fill(active, colors);
+        let label = card_label(row_data);
+        let menu_shades = card_menu_shades(colors);
+        let mut line = row()
+            .key(format!("browse-row-{id}"))
+            .min_h(ROW_MIN_HEIGHT)
+            .w_full()
+            .pad_l(Space::nearest(pad_left))
+            .pad_r(ROW_PAD_RIGHT)
+            .gap_by(ROW_GAP)
+            .items_center()
+            .fill(fill)
+            .hover_fill(row_hover_fill(fill, colors))
+            .rim_on(theme::Edge::Top, colors.surface0)
+            .focus_ring(2.0, 2.0, colors.mauve)
+            .cursor(rune::Cursor::Pointer)
+            .role("button")
+            .label(label)
+            .checked(active)
+            .on_press_tx(move |state: &mut AppState, tx| {
+                tap_card(state, id, tx);
+            })
+            .on_secondary_press(move |state: &mut AppState, press, _tx| {
+                card_secondary(state, id, press);
+            })
+            .on_double_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+                state.card_double_click(id, tx);
+            })
+            .data(RowHit(id))
+            .child(question_element(id, row_data, colors));
+        if wide {
+            line = line.child(el().w(columns.cards));
+        }
+        if row_data.is_leech() {
+            line = line.child(leech_badge(id, colors));
+        }
+        line = line.child(due_cell(&DueCell {
+            id,
+            row: row_data,
+            active,
+            columns,
+            colors,
+        }));
+        if wide {
+            line = line.children(self.detail_cells(row_data, id));
+        }
+        line = line.child(self.card_action(id, menu_shades));
+        let rules =
+            (0..rule_count(depth)).map(|level| marker(rule_x(level), colors));
+        components::fold::row(line.children(rules), fold_offset, animations)
+    }
+
+    fn detail_cells(&self, row_data: &BrowserRow, id: Id) -> [El; 2] {
+        let columns = self.columns;
+        let colors = self.colors;
+        let interval = if row_data.interval > 0 {
+            theme::interval_label(row_data.interval)
+        } else {
+            String::from("-")
+        };
+        let reps = row_data.reps.to_string();
+        [
+            text(interval.clone())
+                .key(format!("browse-interval-{id}"))
+                .font(theme::text_style(13.0, 600.0))
+                .color(colors.text)
+                .w(columns.interval)
                 .align(Align::Start)
                 .truncate()
-                .help_when_truncated(label),
-        );
+                .help_when_truncated(interval),
+            text(reps.clone())
+                .key(format!("browse-reps-{id}"))
+                .font(theme::text_style(13.0, 600.0))
+                .color(colors.text)
+                .w(columns.reps)
+                .align(Align::Start)
+                .truncate()
+                .help_when_truncated(reps),
+        ]
     }
-    line = line
-        .child(el().w(columns.1))
-        .child(el().w(columns.2))
-        .child(el().w(columns.3))
-        .child(deck_action(deck_id, menu_lit, columns.4, colors));
-    for level in 0..depth {
-        line = line.child(marker(rule_x(level), colors));
+
+    fn card_action(&self, id: Id, shades: components::Shades) -> El {
+        let columns = self.columns;
+        let colors = self.colors;
+        row().w(columns.actions).child(components::pressable(
+            shades,
+            row()
+                .key(format!("browse-menu-{id}"))
+                .size(BUTTON_SIZE, BUTTON_SIZE)
+                .items_center()
+                .justify_center()
+                .rounded(theme::Rounding::Control)
+                .fill(Color::TRANSPARENT)
+                .role("button")
+                .label("Card actions")
+                .tip("Open card actions")
+                .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+                    open_card_action(state, id, tx);
+                })
+                .press_on_down()
+                .child(components::icon(&MORE, TILE_ICON_SIZE, colors.subtext)),
+        ))
     }
-    components::fold::row(line, fold_offset, animations)
+
+    pub(super) fn entry(&self, entry: &BrowseEntry) -> El {
+        match entry {
+            BrowseEntry::Group(group) => self.group(group),
+            BrowseEntry::Card { row } => self.card_entry(*row),
+        }
+    }
+
+    fn card_entry(&self, index: usize) -> El {
+        let Some(id) = self.state.browse.hits.get(index).map(|hit| hit.card_id)
+        else {
+            return el();
+        };
+        let Some(row) = self.state.browse.rows.get(&id) else {
+            return el().h(ROW_MIN_HEIGHT).w_full();
+        };
+        self.card(&CardRef { id, row })
+    }
+}
+
+fn open_group_secondary(
+    state: &mut AppState,
+    deck_id: Option<Id>,
+    press: rune::PointerPress,
+) {
+    if let Some(id) = deck_id {
+        state.open_deck_menu(id, Some(press));
+    }
+}
+
+fn group_count_cell(
+    group: &BrowseGroup,
+    width: f32,
+    colors: theme::Palette,
+) -> El {
+    let label = format!("{} cards", group.count);
+    text(label.clone())
+        .font(theme::TEXT_CAPTION)
+        .color(colors.subtext)
+        .w(width)
+        .align(Align::Start)
+        .truncate()
+        .help_when_truncated(label)
+}
+
+fn leech_badge(id: Id, colors: theme::Palette) -> El {
+    components::keycap_tinted(colors.peach, LEECH_TAG)
+        .key(format!("browse-leech-{id}"))
+        .a11y_hidden()
+        .tip("A card you keep forgetting, tagged leech.")
+}
+
+#[derive(Clone, Copy)]
+struct DueCell<'a> {
+    id: Id,
+    row: &'a BrowserRow,
+    active: bool,
+    columns: Columns,
+    colors: theme::Palette,
+}
+
+fn due_cell(spec: &DueCell<'_>) -> El {
+    let DueCell {
+        id,
+        row,
+        active,
+        columns,
+        colors,
+    } = *spec;
+    text(row.due.clone())
+        .key(format!("browse-due-{id}"))
+        .font(theme::text_style(13.0, 600.0))
+        .color(if active { colors.mauve } else { colors.text })
+        .w(columns.due)
+        .align(Align::Start)
+        .truncate()
+        .help_when_truncated(row.due.clone())
+}
+
+fn card_fill(active: bool, colors: theme::Palette) -> Color {
+    if active {
+        selected_fill(colors)
+    } else {
+        colors.crust
+    }
+}
+
+fn card_label(row_data: &BrowserRow) -> String {
+    if row_data.is_leech() {
+        format!("Select card {}, leech", row_data.question)
+    } else {
+        format!("Select card {}", row_data.question)
+    }
+}
+
+fn card_menu_shades(colors: theme::Palette) -> components::Shades {
+    components::Shades {
+        border: theme::alpha(colors.text, 0.0),
+        fill: Color::TRANSPARENT,
+        ink: colors.overlay,
+        hover: colors.surface0,
+        press: Color::TRANSPARENT,
+        focus: colors.mauve,
+    }
+}
+
+fn card_secondary(state: &mut AppState, id: Id, press: rune::PointerPress) {
+    if theme::is_mobile_width(state.width) {
+        long_press_card(state, id);
+    } else {
+        open_card_menu(state, id, press);
+    }
+}
+
+impl AppState {
+    fn card_double_click(&mut self, id: Id, tx: &mut Tx) {
+        let toggled = self.browse.toggled_tap();
+        self.browse.set_toggled_tap(false);
+        let selecting_now =
+            self.browse.selecting() && theme::is_mobile_width(self.width);
+        if toggled || selecting_now {
+            return;
+        }
+        let Some(note_id) = self.browse.rows.get(&id).map(|row| row.note.id)
+        else {
+            return;
+        };
+        if self.edit_card(id, note_id) {
+            tx.instant();
+        }
+    }
+}
+
+fn open_card_action(state: &mut AppState, id: Id, tx: &Tx) {
+    let at = press_point(state, tx);
+    open_card_menu(state, id, at);
 }
 
 fn selected_fill(colors: theme::Palette) -> Color {
@@ -489,163 +747,6 @@ fn question_element(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    clippy::fn_params_excessive_bools,
-    reason = "one card row builds the question, cells, and action button"
-)]
-pub(super) fn card_row(
-    id: Id,
-    row_data: &BrowserRow,
-    active: bool,
-    columns: (f32, f32, f32, f32, f32),
-    colors: theme::Palette,
-    fold_offset: f32,
-    animations: bool,
-) -> El {
-    let wide = columns.0 > 0.0;
-    let question = row_data.question.clone();
-    let note_id = row_data.note.id;
-    let depth = row_data.deck.matches("::").count();
-    let pad_left = ROW_PAD_LEFT.px() + card_indent(wide, depth);
-    let fill = if active {
-        selected_fill(colors)
-    } else {
-        colors.crust
-    };
-    let label = if row_data.leech {
-        format!("Select card {question}, leech")
-    } else {
-        format!("Select card {question}")
-    };
-    let menu_shades = components::Shades {
-        border: theme::alpha(colors.text, 0.0),
-        fill: Color::TRANSPARENT,
-        ink: colors.overlay,
-        hover: colors.surface0,
-        press: Color::TRANSPARENT,
-        focus: colors.mauve,
-    };
-    let mut line = row()
-        .key(format!("browse-row-{id}"))
-        .min_h(ROW_MIN_HEIGHT)
-        .w_full()
-        .pad_l(Space::nearest(pad_left))
-        .pad_r(ROW_PAD_RIGHT)
-        .gap_by(ROW_GAP)
-        .items_center()
-        .fill(fill)
-        .hover_fill(row_hover_fill(fill, colors))
-        .rim_on(theme::Edge::Top, colors.surface0)
-        .focus_ring(2.0, 2.0, colors.mauve)
-        .cursor(rune::Cursor::Pointer)
-        .role("button")
-        .label(label)
-        .checked(active)
-        .on_press_tx(move |state: &mut AppState, tx| {
-            tap_card(state, id, tx);
-        })
-        .on_secondary_press(move |state: &mut AppState, press, _tx| {
-            if theme::is_mobile_width(state.width) {
-                long_press_card(state, id);
-            } else {
-                open_card_menu(state, id, press);
-            }
-        })
-        .on_double_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-            let toggled = state.browse.toggled_tap;
-            state.browse.toggled_tap = false;
-            let selecting_now =
-                state.browse.selecting && theme::is_mobile_width(state.width);
-            if !toggled && !selecting_now {
-                edit_card(state, id, note_id, tx);
-            }
-        })
-        .data(RowHit(id))
-        .child(question_element(id, row_data, colors));
-    if wide {
-        line = line.child(el().w(columns.0));
-    }
-    if row_data.leech {
-        line = line.child(
-            components::keycap_tinted(colors.peach, LEECH_TAG)
-                .key(format!("browse-leech-{id}"))
-                .a11y_hidden()
-                .tip("A card you keep forgetting, tagged leech."),
-        );
-    }
-    line = line.child(
-        text(row_data.due.clone())
-            .key(format!("browse-due-{id}"))
-            .font(theme::text_style(13.0, 600.0))
-            .color(if active { colors.mauve } else { colors.text })
-            .w(columns.1)
-            .align(Align::Start)
-            .truncate()
-            .help_when_truncated(row_data.due.clone()),
-    );
-    if wide {
-        let interval = if row_data.interval > 0 {
-            theme::interval_label(row_data.interval)
-        } else {
-            String::from("-")
-        };
-        let reps = row_data.reps.to_string();
-        line = line
-            .child(
-                text(interval.clone())
-                    .key(format!("browse-interval-{id}"))
-                    .font(theme::text_style(13.0, 600.0))
-                    .color(colors.text)
-                    .w(columns.2)
-                    .align(Align::Start)
-                    .truncate()
-                    .help_when_truncated(interval),
-            )
-            .child(
-                text(reps.clone())
-                    .key(format!("browse-reps-{id}"))
-                    .font(theme::text_style(13.0, 600.0))
-                    .color(colors.text)
-                    .w(columns.3)
-                    .align(Align::Start)
-                    .truncate()
-                    .help_when_truncated(reps),
-            );
-    }
-    line = line
-        .child(
-            row().w(columns.4).child(components::pressable(
-                menu_shades,
-                row()
-                    .key(format!("browse-menu-{id}"))
-                    .size(BUTTON_SIZE, BUTTON_SIZE)
-                    .items_center()
-                    .justify_center()
-                    .rounded(theme::Rounding::Control)
-                    .fill(Color::TRANSPARENT)
-                    .role("button")
-                    .label("Card actions")
-                    .tip("Open card actions")
-                    .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-                        let at = press_point(state, tx);
-                        open_card_menu(state, id, at);
-                    })
-                    .press_on_down()
-                    .child(components::icon(
-                        &MORE,
-                        TILE_ICON_SIZE,
-                        colors.subtext,
-                    )),
-            )),
-        )
-        .children(
-            (0..rule_count(depth)).map(|level| marker(rule_x(level), colors)),
-        );
-    components::fold::row(line, fold_offset, animations)
-}
-
 pub(super) fn row_offsets(state: &AppState) -> Vec<f32> {
     let hits = &state.browse.hits;
     components::fold::offsets(
@@ -685,10 +786,11 @@ pub(super) fn empty_state(
         &icons::CARD_BASIC
     };
     let clear_search = || {
-        components::button(style, Tone::Neutral, &icons::X, "Clear search")
+        components::Button::new(style, Tone::Neutral, &icons::X)
+            .app("Clear search")
             .key("browse-empty-clear")
             .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
-                dispatch(state, UiAction::ClearBrowseSearch, tx);
+                dispatch(state, &UiAction::ClearBrowseSearch, tx);
             })
     };
     let action = if problem.is_some() {
@@ -697,13 +799,19 @@ pub(super) fn empty_state(
         Some(clear_search())
     } else {
         Some(
-            components::button(style, Tone::Primary, &icons::PLUS, "Add card")
+            components::Button::new(style, Tone::Primary, &icons::PLUS)
+                .app("Add card")
                 .key("browse-empty-add")
                 .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
-                    dispatch(state, UiAction::OpenAdd, tx);
+                    dispatch(state, &UiAction::OpenAdd, tx);
                 }),
         )
     };
-    components::empty_state(style, "browse-empty", glyph, title, detail, action)
-        .grow(1.0)
+    let mut empty = components::EmptyState::new(style, "browse-empty", glyph)
+        .title(title)
+        .detail(detail);
+    if let Some(button) = action {
+        empty = empty.action(button);
+    }
+    empty.build().grow(1.0)
 }

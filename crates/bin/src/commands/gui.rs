@@ -1,5 +1,4 @@
 use ranki_storage::ReopeningCollection;
-use ranki_sync::SyncOutcome;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -8,21 +7,15 @@ use crate::CliResult;
 use crate::backup;
 use crate::config;
 use crate::optimize as optimizer;
+use crate::run::SyncRun;
 use crate::run::optimize_pass;
 use crate::store::open_or_create;
 
-#[cfg(feature = "desktop")]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "GUI startup owns settings, config, layout, and sync scheduling inputs"
-)]
-pub fn open_gui(
-    settings: &config::Settings,
+pub fn open(
+    run: &SyncRun,
     config: &config::Config,
-    sync_at_startup: bool,
-    startup_sync_result: &Arc<Mutex<Option<SyncOutcome>>>,
-    shared_update: Option<&str>,
 ) -> CliResult<Option<config::Settings>> {
+    let settings = &run.settings;
     let collection = open_or_create(&settings.paths.collection)?;
     drop(collection);
     let store = ReopeningCollection::new(&settings.paths.collection);
@@ -34,56 +27,62 @@ pub fn open_gui(
     let scheduler_update = spawn_startup_work(&saved, config, settings);
     let latest_for_saver = Arc::clone(&latest);
     let save_settings: ranki_ui::SettingsSaver = Arc::new(move |current| {
-        {
-            let mut latest_guard = latest_for_saver
-                .lock()
-                .map_err(|_| String::from("settings lock poisoned"))?;
-            *latest_guard = Some(current.clone());
-        }
-        let state_result = config::save_ui_state(&current.ui_state);
-        let mut config_guard = saved
-            .lock()
-            .map_err(|_| String::from("config lock poisoned"))?;
-        let mut updated = config_guard.clone();
-        let sync_changed = updated.sync.enabled != current.sync.enabled
-            || updated.sync.auto_sync != current.sync.auto
-            || updated.sync.username != current.sync.username;
-        let study_changed = config::apply_study_settings(&mut updated, current);
-        let backup_changed =
-            config::apply_backup_settings(&mut updated, current);
-        let ui_changed = config::apply_ui_settings(&mut updated, current);
-        let shortcuts_changed =
-            config::apply_shortcuts_settings(&mut updated, current);
-        let config_result = if sync_changed
-            || study_changed
-            || backup_changed
-            || ui_changed
-            || shortcuts_changed
-        {
-            updated.sync.enabled = current.sync.enabled;
-            updated.sync.auto_sync = current.sync.auto;
-            updated.sync.username.clone_from(&current.sync.username);
-            config::save(&updated).map(|()| *config_guard = updated)
-        } else {
-            Ok(())
-        };
-        state_result
-            .and(config_result)
-            .map_err(|error| error.to_string())
+        persist_settings(&latest_for_saver, &saved, current)
     });
-    ranki_ui::run(
-        Box::new(store),
-        options,
-        save_settings,
-        sync_at_startup,
-        Arc::clone(startup_sync_result),
-        shared_update.map(str::to_owned),
-        scheduler_update,
-    );
+    let startup =
+        ranki_ui::Startup::new(Box::new(store), options, save_settings)
+            .with_startup_sync(
+                Arc::clone(&run.startup_sync_result),
+                run.startup_sync_in_window(),
+            )
+            .with_shared_update(run.shared_update.clone())
+            .with_scheduler_update(scheduler_update);
+    ranki_ui::run(startup);
     let latest_guard = latest.lock().map_err(|_| {
         CliError::Message(String::from("settings lock poisoned"))
     })?;
     Ok(latest_guard.clone())
+}
+
+fn persist_settings(
+    latest: &Mutex<Option<config::Settings>>,
+    saved: &Mutex<config::Config>,
+    current: &config::Settings,
+) -> Result<(), String> {
+    let mut latest_guard = latest
+        .lock()
+        .map_err(|_| String::from("settings lock poisoned"))?;
+    *latest_guard = Some(current.clone());
+    drop(latest_guard);
+    let state_result = config::save_ui_state(&current.ui_state);
+    let mut config_guard = saved
+        .lock()
+        .map_err(|_| String::from("config lock poisoned"))?;
+    let mut updated = config_guard.clone();
+    let sync_changed = updated.sync.enabled != current.sync.enabled
+        || updated.sync.auto_sync != current.sync.auto
+        || updated.sync.username != current.sync.username;
+    let study_changed = config::apply_study_settings(&mut updated, current);
+    let backup_changed = config::apply_backup_settings(&mut updated, current);
+    let ui_changed = config::apply_ui_settings(&mut updated, current);
+    let shortcuts_changed =
+        config::apply_shortcuts_settings(&mut updated, current);
+    let config_result = if sync_changed
+        || study_changed
+        || backup_changed
+        || ui_changed
+        || shortcuts_changed
+    {
+        updated.sync.enabled = current.sync.enabled;
+        updated.sync.auto_sync = current.sync.auto;
+        updated.sync.username.clone_from(&current.sync.username);
+        config::save(&updated).map(|()| *config_guard = updated)
+    } else {
+        Ok(())
+    };
+    state_result
+        .and(config_result)
+        .map_err(|error| error.to_string())
 }
 
 fn spawn_startup_work(

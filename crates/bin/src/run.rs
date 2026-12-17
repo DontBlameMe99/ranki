@@ -1,11 +1,9 @@
-use ranki_format::PackageKind;
-use ranki_format::detect_package_kind;
-use ranki_format::shared::PackageState;
-use ranki_format::shared::package_state;
+use ranki_model::DataPaths;
 use ranki_storage::Collection;
 use ranki_sync::SyncError;
 use ranki_sync::SyncOutcome;
 use ranki_sync::SyncTransport;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::Once;
@@ -16,136 +14,197 @@ use crate::CliResult;
 use crate::backup;
 use crate::cli::Cli;
 use crate::cli::Command;
-use crate::commands::package::ImportSnapshot;
-use crate::commands::package::has_colpkg_extension;
+use crate::commands::limits::DeckLimitsArgs;
+use crate::commands::limits::RolloverArgs;
+use crate::commands::package::ImportPlan;
 use crate::commands::shared::update_once;
 use crate::config;
+use crate::dispatch::CommandSession;
 use crate::dispatch::dispatch_command;
 use crate::optimize;
+use crate::output::OutputFormat;
 use crate::store::now_secs;
 use crate::sync;
 
-pub fn run(cli: Cli) -> CliResult<()> {
-    let mut config = config::load();
-    let data_dir =
-        cli.data_dir
-            .clone()
-            .or_else(config::data_dir)
-            .ok_or_else(|| {
-                CliError::Message(
-                    "cannot resolve Ranki's data directory; set RANKI_DATA_DIR"
-                        .into(),
-                )
-            })?;
-    let paths = ranki_model::DataPaths::new(data_dir);
-    if let Some(requested) = cli.bench_collection.as_deref()
-        && requested != paths.collection
-    {
-        return Err(CliError::Message(format!(
-            "--collection is reserved for the benchmark harness and must be {}",
-            paths.collection.display()
-        )));
-    }
-    let settings = config::resolve_settings(&cli, &config, paths.clone());
-    let mut transport = sync::lazy_http_transport(&settings);
-    run_with_sync(cli, &mut config, &mut transport, paths)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShutdownSync {
+    Allowed,
+    Blocked,
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "CLI entry point takes injected test seams"
-)]
-pub fn run_with_sync(
-    cli: Cli,
-    config: &mut config::Config,
-    transport: &mut dyn SyncTransport,
-    paths: ranki_model::DataPaths,
-) -> CliResult<()> {
-    #[cfg(feature = "desktop")]
-    let window =
-        matches!(cli.command.as_ref(), None | Some(Command::Gui { .. }));
-    #[cfg(not(feature = "desktop"))]
-    let window = false;
-    let server = matches!(
-        cli.command.as_ref(),
-        Some(Command::Connect { .. } | Command::Mcp)
-    );
-    if !window && server {
-        spawn_launch_backup(config.clone(), paths.clone());
-    } else if !window
-        && backup_needed(cli.command.as_ref())
-        && let Err(error) = backup::at_launch(config, &paths)
-    {
-        eprintln!("ranki: backup: {error}");
-    }
-    let json = cli.json;
-    let (command, mut run) = setup_sync_run(cli, config, transport, paths)?;
-    let result = dispatch_command(command, &mut run, config, transport, json);
-    finish_sync_run(run, transport, result)
-}
-fn spawn_launch_backup(config: config::Config, paths: ranki_model::DataPaths) {
-    thread::spawn(move || {
-        if let Err(error) = backup::at_launch(&config, &paths) {
-            eprintln!("ranki: backup: {error}");
-        }
-    });
+#[cfg(feature = "desktop")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartupSyncDelivery {
+    RunNow,
+    DeferredToWindow,
 }
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "startup and shutdown flags are independent inputs"
-)]
+#[cfg(feature = "desktop")]
+impl StartupSyncDelivery {
+    const fn defers_to_window(self) -> bool {
+        matches!(self, Self::DeferredToWindow)
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QuitSync {
+    Inline,
+    AfterQuit,
+}
+
 pub struct SyncRun {
     pub settings: config::Settings,
     pub final_settings: config::Settings,
     pub auth: Option<sync::SyncAuth>,
     startup_sync: Option<SyncOutcome>,
     pub startup_sync_result: Arc<Mutex<Option<SyncOutcome>>>,
-    shutdown_allowed: bool,
+    shutdown_allowed: ShutdownSync,
     #[cfg(feature = "desktop")]
-    pub defer_startup_sync: bool,
-    pub restore_command: bool,
-    pub import_state: Option<PackageState>,
+    pub startup_delivery: StartupSyncDelivery,
+    pub import_plan: Option<ImportPlan>,
     #[cfg(feature = "desktop")]
     pub shared_update: Option<String>,
-    pub import_snapshot: Option<ImportSnapshot>,
-    pub json: bool,
-    after_quit: bool,
+    pub output: OutputFormat,
+    after_quit: QuitSync,
 }
 
-fn linked_update(
-    command: &Command,
-    settings: &config::Settings,
-) -> Option<String> {
-    if (automatic_sync_allowed(command)
-        || matches!(command, Command::Connect { .. }))
-        && !matches!(command, Command::Import { .. })
-    {
-        update_once(settings)
-    } else {
-        None
+impl SyncRun {
+    pub const fn is_restore(&self) -> bool {
+        match &self.import_plan {
+            Some(plan) => plan.is_restore(),
+            None => false,
+        }
+    }
+
+    #[cfg(feature = "desktop")]
+    pub const fn startup_sync_in_window(&self) -> bool {
+        self.startup_delivery.defers_to_window()
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "CLI setup takes the injected transport, config, and paths"
-)]
-#[cfg_attr(
-    feature = "desktop",
-    expect(
-        clippy::excessive_nesting,
-        reason = "GUI defaults add one more nested branch"
-    )
-)]
-fn setup_sync_run(
-    cli: Cli,
-    config: &mut config::Config,
-    transport: &mut dyn SyncTransport,
-    paths: ranki_model::DataPaths,
-) -> CliResult<(Command, SyncRun)> {
-    if cli.no_sync && matches!(&cli.command, Some(Command::Sync { .. })) {
+pub struct CliRunner<'a> {
+    pub config: &'a mut config::Config,
+    pub transport: &'a mut dyn SyncTransport,
+    pub paths: DataPaths,
+}
+
+impl CliRunner<'_> {
+    pub fn run(mut self, cli: Cli) -> CliResult<()> {
+        #[cfg(feature = "desktop")]
+        let window =
+            matches!(cli.command.as_ref(), None | Some(Command::Gui { .. }));
+        #[cfg(not(feature = "desktop"))]
+        let window = false;
+        let server = matches!(
+            cli.command.as_ref(),
+            Some(Command::Connect { .. } | Command::Mcp)
+        );
+        if !window && server {
+            spawn_launch_backup(self.config.clone(), self.paths.clone());
+        } else if !window
+            && backup_needed(cli.command.as_ref())
+            && let Err(error) = backup::at_launch(self.config, &self.paths)
+        {
+            eprintln!("ranki: backup: {error}");
+        }
+        let output = cli.output();
+        let (command, mut run) = self.setup(cli, output)?;
+        let result = {
+            let mut session = CommandSession {
+                run: &mut run,
+                config: self.config,
+                transport: self.transport,
+            };
+            dispatch_command(command, &mut session)
+        };
+        finish_sync_run(run, self.transport, result)
+    }
+
+    fn setup(
+        &mut self,
+        mut cli: Cli,
+        output: OutputFormat,
+    ) -> CliResult<(Command, SyncRun)> {
+        validate_sync_flags(&cli)?;
+        let mut settings =
+            resolve_sync_settings(&cli, self.config, self.paths.clone())?;
+        #[cfg(feature = "desktop")]
+        let command = cli.command.take().unwrap_or(Command::Gui {
+            rune_args: Vec::new(),
+        });
+        #[cfg(not(feature = "desktop"))]
+        let command = cli.command.take().unwrap_or(Command::Decks);
+        let collection_path = settings.paths.collection.clone();
+        let import_plan = stage_import(&command, &collection_path)?;
+        #[cfg(feature = "desktop")]
+        let shared_update = linked_update(&command, &settings);
+        #[cfg(not(feature = "desktop"))]
+        let _ = linked_update(&command, &settings);
+        let manual_sync = matches!(&command, Command::Sync { .. });
+        let needs_auth = manual_sync
+            || matches!(command, Command::SyncAfterQuit)
+            || automatic_sync_allowed(&command);
+        let (auth, auto_sync_enabled) = if needs_auth {
+            sync::startup_credentials(&settings, manual_sync)
+        } else {
+            (None, false)
+        };
+        let auto_sync = auto_sync_enabled && automatic_sync_allowed(&command);
+        #[cfg(feature = "desktop")]
+        let startup_delivery = if matches!(&command, Command::Gui { .. })
+            && sync::hand_key_to_window(&settings, auth.as_ref())
+        {
+            StartupSyncDelivery::DeferredToWindow
+        } else {
+            StartupSyncDelivery::RunNow
+        };
+        let startup_sync_result = Arc::new(Mutex::new(None::<SyncOutcome>));
+        let (startup_sync, shutdown_allowed) = StartupSyncRun {
+            settings: &settings,
+            auth: auth.as_ref(),
+            auto_sync,
+            #[cfg(feature = "desktop")]
+            delivery: startup_delivery,
+            result: &startup_sync_result,
+        }
+        .run(self.transport);
+        if startup_sync.is_some() {
+            maybe_optimize(self.config, &settings);
+            config::apply_scheduler_settings(&mut settings, self.config);
+        }
+        let final_settings = settings.clone();
+        #[cfg(feature = "desktop")]
+        let after_quit = if matches!(&command, Command::Gui { .. }) {
+            QuitSync::AfterQuit
+        } else {
+            QuitSync::Inline
+        };
+        #[cfg(not(feature = "desktop"))]
+        let after_quit = QuitSync::Inline;
+        Ok((
+            command,
+            SyncRun {
+                settings,
+                final_settings,
+                auth,
+                startup_sync,
+                startup_sync_result,
+                shutdown_allowed,
+                #[cfg(feature = "desktop")]
+                startup_delivery,
+                import_plan,
+                #[cfg(feature = "desktop")]
+                shared_update,
+                output,
+                after_quit,
+            },
+        ))
+    }
+}
+
+fn validate_sync_flags(cli: &Cli) -> CliResult<()> {
+    if matches!(cli.sync_enabled(), Some(false))
+        && matches!(&cli.command, Some(Command::Sync { .. }))
+    {
         return Err(CliError::Message(String::from(
             "sync: --no-sync cannot be combined with the sync command",
         )));
@@ -167,7 +226,15 @@ fn setup_sync_run(
             "sync: --full-upload and --full-download require --yes",
         )));
     }
-    let mut settings = config::resolve_settings(&cli, config, paths);
+    Ok(())
+}
+
+fn resolve_sync_settings(
+    cli: &Cli,
+    config: &config::Config,
+    paths: DataPaths,
+) -> CliResult<config::Settings> {
+    let settings = config::resolve_settings(cli, config, paths);
     let endpoint = settings
         .sync
         .endpoint
@@ -185,108 +252,123 @@ fn setup_sync_run(
             ranki_sync::DEFAULT_ENDPOINT,
         );
     }
-    let json = cli.json;
-    let collection_path = settings.paths.collection.as_path();
-    #[cfg(feature = "desktop")]
-    let command = cli.command.unwrap_or(Command::Gui {
-        rune_args: Vec::new(),
-    });
-    #[cfg(not(feature = "desktop"))]
-    let command = cli.command.unwrap_or(Command::Decks);
-    let (import_snapshot, import_kind, import_state) =
-        if let Command::Import { package, yes, .. } = &command {
-            let state = package_state(package);
-            let snapshot = ImportSnapshot::stage(package)?;
-            let detected = detect_package_kind(snapshot.path())?;
-            let kind = match detected {
-                PackageKind::Colpkg if !yes => {
-                    return Err(CliError::Message(format!(
-                        "import: replacing {} requires --yes; a backup of the previous collection is created automatically",
-                        collection_path.display()
-                    )));
-                }
-                PackageKind::Unknown if has_colpkg_extension(package) => {
-                    if *yes {
-                        PackageKind::Colpkg
-                    } else {
-                        return Err(CliError::Message(format!(
-                            "import: cannot determine the kind of {}; use --yes to restore it as a colpkg backup",
-                            package.display()
-                        )));
-                    }
-                }
-                PackageKind::Apkg
-                | PackageKind::Colpkg
-                | PackageKind::Unknown => detected,
-            };
-            (Some(snapshot), kind, state)
-        } else {
-            (None, PackageKind::Unknown, None)
-        };
-    #[cfg(feature = "desktop")]
-    let shared_update = linked_update(&command, &settings);
-    #[cfg(not(feature = "desktop"))]
-    linked_update(&command, &settings);
-    let manual_sync = matches!(&command, Command::Sync { .. });
-    let needs_auth = manual_sync
-        || matches!(command, Command::SyncAfterQuit)
-        || automatic_sync_allowed(&command);
-    let (auth, auto_sync_enabled) = if needs_auth {
-        sync::startup_credentials(&settings, manual_sync)
-    } else {
-        (None, false)
+    Ok(settings)
+}
+
+fn stage_import(
+    command: &Command,
+    collection_path: &Path,
+) -> CliResult<Option<ImportPlan>> {
+    let Command::Import(args) = command else {
+        return Ok(None);
     };
-    let auto_sync = auto_sync_enabled && automatic_sync_allowed(&command);
-    #[cfg(feature = "desktop")]
-    let defer_startup_sync = matches!(&command, Command::Gui { .. })
-        && sync::hand_key_to_window(&settings, auth.as_ref());
-    #[cfg(not(feature = "desktop"))]
-    let defer_startup_sync = false;
+    let plan = ImportPlan::stage(
+        &args.package,
+        collection_path,
+        args.allows_restore(),
+    )?;
+    Ok(Some(plan))
+}
 
-    let startup_sync_result = Arc::new(Mutex::new(None::<SyncOutcome>));
-    let (startup_sync, startup_auth_failed) =
-        if should_startup_sync(auto_sync, defer_startup_sync) {
-            sync_once_and_warn(transport, &settings, auth.as_ref(), true)
+struct StartupSyncRun<'a> {
+    settings: &'a config::Settings,
+    auth: Option<&'a sync::SyncAuth>,
+    auto_sync: bool,
+    #[cfg(feature = "desktop")]
+    delivery: StartupSyncDelivery,
+    result: &'a Arc<Mutex<Option<SyncOutcome>>>,
+}
+
+const fn shutdown_sync(auto_sync: bool) -> ShutdownSync {
+    if auto_sync {
+        ShutdownSync::Allowed
+    } else {
+        ShutdownSync::Blocked
+    }
+}
+
+impl StartupSyncRun<'_> {
+    fn run(
+        self,
+        transport: &mut dyn SyncTransport,
+    ) -> (Option<SyncOutcome>, ShutdownSync) {
+        if !self.auto_sync {
+            return (None, shutdown_sync(self.auto_sync));
+        }
+        #[cfg(feature = "desktop")]
+        if self.delivery.defers_to_window() {
+            return (None, shutdown_sync(self.auto_sync));
+        }
+        let (startup_sync, startup_auth_failed) = sync::SyncAttempt {
+            settings: self.settings,
+            auth: self.auth,
+        }
+        .run(sync::TransportRef(transport));
+        if startup_auth_failed && let Ok(mut guard) = self.result.lock() {
+            *guard = Some(SyncOutcome::RetryLater {
+                reason: SyncError::Auth.to_string(),
+            });
+        }
+        let shutdown = if startup_auth_failed {
+            ShutdownSync::Blocked
         } else {
-            (None, false)
+            ShutdownSync::Allowed
         };
-    if startup_auth_failed && let Ok(mut guard) = startup_sync_result.lock() {
-        *guard = Some(SyncOutcome::RetryLater {
-            reason: SyncError::Auth.to_string(),
-        });
+        (startup_sync, shutdown)
     }
-    let shutdown_allowed = auto_sync && !startup_auth_failed;
-    if startup_sync.is_some() {
-        maybe_optimize(config, &settings);
-        config::apply_scheduler_settings(&mut settings, config);
-    }
-    let final_settings = settings.clone();
-    #[cfg(feature = "desktop")]
-    let after_quit = matches!(&command, Command::Gui { .. });
-    #[cfg(not(feature = "desktop"))]
-    let after_quit = false;
-    let restore_command = import_kind == PackageKind::Colpkg;
+}
 
-    Ok((
-        command,
-        SyncRun {
-            settings,
-            final_settings,
-            auth,
-            startup_sync,
-            startup_sync_result,
-            shutdown_allowed,
-            #[cfg(feature = "desktop")]
-            defer_startup_sync,
-            restore_command,
-            import_state,
-            #[cfg(feature = "desktop")]
-            shared_update,
-            import_snapshot,
-            json,
-            after_quit,
-        },
-    ))
+pub fn run(cli: Cli) -> CliResult<()> {
+    let mut config = config::load();
+    let data_dir =
+        cli.data_dir
+            .clone()
+            .or_else(config::data_dir)
+            .ok_or_else(|| {
+                CliError::Message(
+                    "cannot resolve Ranki's data directory; set RANKI_DATA_DIR"
+                        .into(),
+                )
+            })?;
+    let paths = DataPaths::new(data_dir);
+    if let Some(requested) = cli.bench_collection.as_deref()
+        && requested != paths.collection
+    {
+        return Err(CliError::Message(format!(
+            "--collection is reserved for the benchmark harness and must be {}",
+            paths.collection.display()
+        )));
+    }
+    let settings = config::resolve_settings(&cli, &config, paths.clone());
+    let mut transport = sync::lazy_http_transport(&settings);
+    CliRunner {
+        config: &mut config,
+        transport: &mut transport,
+        paths,
+    }
+    .run(cli)
+}
+
+fn spawn_launch_backup(config: config::Config, paths: DataPaths) {
+    thread::spawn(move || {
+        if let Err(error) = backup::at_launch(&config, &paths) {
+            eprintln!("ranki: backup: {error}");
+        }
+    });
+}
+
+fn linked_update(
+    command: &Command,
+    settings: &config::Settings,
+) -> Option<String> {
+    if (automatic_sync_allowed(command)
+        || matches!(command, Command::Connect { .. }))
+        && !matches!(command, Command::Import { .. })
+    {
+        update_once(settings)
+    } else {
+        None
+    }
 }
 
 fn finish_sync_run(
@@ -300,7 +382,8 @@ fn finish_sync_run(
         run.startup_sync.clone_from(&guard);
     }
     let (shutdown_auth, shutdown_sync) = if run.shutdown_allowed
-        && !run.restore_command
+        == ShutdownSync::Allowed
+        && !run.is_restore()
         && run.final_settings.sync.enabled
         && run.final_settings.sync.auto
     {
@@ -312,15 +395,14 @@ fn finish_sync_run(
         !matches!(outcome, SyncOutcome::RetryLater { .. })
     });
     if shutdown_sync && startup_settled {
-        if run.after_quit {
+        if run.after_quit == QuitSync::AfterQuit {
             sync::after_quit(&run.final_settings);
         } else {
-            let _ = sync_once_and_warn(
-                transport,
-                &run.final_settings,
-                shutdown_auth.as_ref(),
-                true,
-            );
+            let _ = sync::SyncAttempt {
+                settings: &run.final_settings,
+                auth: shutdown_auth.as_ref(),
+            }
+            .run(sync::TransportRef(transport));
         }
     }
     result
@@ -342,17 +424,17 @@ pub const fn is_read_only(command: &Command) -> bool {
     matches!(
         command,
         Command::Decks
-            | Command::Due { .. }
-            | Command::Search { .. }
+            | Command::Due(_)
+            | Command::Search(_)
             | Command::Show { .. }
             | Command::Models
             | Command::Stats { .. }
-            | Command::DeckLimits {
+            | Command::DeckLimits(DeckLimitsArgs {
                 new: None,
                 reviews: None,
                 ..
-            }
-            | Command::Rollover { set: None }
+            })
+            | Command::Rollover(RolloverArgs { set: None })
     )
 }
 
@@ -368,41 +450,6 @@ pub const fn backup_needed(command: Option<&Command>) -> bool {
         }
         None => false,
     }
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the transport, settings, credentials, and warning flag are distinct inputs"
-)]
-fn sync_once_and_warn(
-    transport: &mut dyn SyncTransport,
-    settings: &config::Settings,
-    auth: Option<&sync::SyncAuth>,
-    warn: bool,
-) -> (Option<SyncOutcome>, bool) {
-    match sync::sync_once(sync::TransportRef(transport), settings, auth) {
-        Ok(outcome) => {
-            if warn {
-                sync::warn_outcome(&outcome);
-            }
-            (Some(outcome), false)
-        }
-        Err(error) => {
-            let auth_failed = matches!(error, SyncError::Auth);
-            if warn {
-                eprintln!("ranki: sync: {error}");
-            }
-            (None, auth_failed)
-        }
-    }
-}
-
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "auto-sync and deferred startup are separate inputs"
-)]
-pub const fn should_startup_sync(auto_sync: bool, deferred: bool) -> bool {
-    auto_sync && !deferred
 }
 
 pub fn maybe_optimize(
@@ -462,9 +509,10 @@ mod tests {
     use ranki_sync::MockResponse;
     use ranki_sync::MockTransport;
     use ranki_sync::SyncMethod;
+    use ranki_sync::SyncPaths;
     use std::fs;
 
-    use super::run_with_sync;
+    use super::CliRunner;
     use crate::store::now_secs;
     use crate::store::open_or_create;
     use crate::test_cli::parse;
@@ -518,14 +566,17 @@ mod tests {
             .to_string(),
         )
         .unwrap();
+        let sync_paths = SyncPaths::new(
+            &paths.collection,
+            &paths.media_dir,
+            &paths.sync_state,
+        );
         let mut seed = ranki_sync::SyncClient::new(
             MockTransport::new()
                 .with_response(SyncMethod::Meta, remote_meta())
                 .with_response(SyncMethod::Upload, uploaded())
                 .with_response(SyncMethod::Meta, remote_meta_after_upload()),
-            &paths.collection,
-            &paths.media_dir,
-            &paths.sync_state,
+            sync_paths,
         )
         .unwrap();
         seed.full_upload().unwrap();
@@ -540,7 +591,13 @@ mod tests {
         config.scheduler.auto_optimize = false;
         let cli =
             parse(&["ranki", "import", package.to_str().unwrap(), "--yes"]);
-        run_with_sync(cli, &mut config, &mut transport, paths).unwrap();
+        CliRunner {
+            config: &mut config,
+            transport: &mut transport,
+            paths,
+        }
+        .run(cli)
+        .unwrap();
         assert!(
             !transport
                 .requests()
@@ -553,13 +610,13 @@ mod tests {
 
         let mut next_transport =
             MockTransport::new().with_response(SyncMethod::Meta, remote_meta());
-        let mut next_config = config.clone();
-        run_with_sync(
-            parse(&["ranki", "deck-create", "After Restore"]),
-            &mut next_config,
-            &mut next_transport,
-            next_paths,
-        )
+        let mut next_config = config;
+        CliRunner {
+            config: &mut next_config,
+            transport: &mut next_transport,
+            paths: next_paths,
+        }
+        .run(parse(&["ranki", "deck-create", "After Restore"]))
         .unwrap();
         assert!(
             !next_transport

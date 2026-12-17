@@ -8,28 +8,53 @@ use crate::{
     theme::{self, Bordered, Edge, Palette, Rounding},
 };
 
-use super::color::color_buttons;
+use super::color::{ColorTarget, color_buttons};
 use super::link::link_button;
 use super::media::upload_media;
 use super::preview::update_preview;
 use super::style as s;
 use crate::theme::Pad;
 use crate::theme::Space;
+#[derive(Clone, Copy)]
+pub(super) enum Markup<'a> {
+    Bold,
+    Italic,
+    Underline,
+    Code,
+    Math(MathSyntax),
+    Cloze,
+    Color { target: ColorTarget, value: &'a str },
+}
 
-#[expect(clippy::too_many_arguments, reason = "field and markup pair")]
-pub(super) fn wrap_markup(
-    state: &mut AppState,
-    index: usize,
-    open: &str,
-    close: &str,
-) {
-    if let Some(field) = state.add.fields.get_mut(index) {
-        let (start, end) = field.range();
-        let selected =
-            field.text.get(start..end).unwrap_or_default().to_owned();
-        field.insert(&format!("{open}{selected}{close}"));
-        state.add.errors.clear();
-        update_preview(state);
+impl Markup<'_> {
+    fn tags(self) -> (String, &'static str) {
+        match self {
+            Self::Bold => (String::from("<b>"), "</b>"),
+            Self::Italic => (String::from("<i>"), "</i>"),
+            Self::Underline => (String::from("<u>"), "</u>"),
+            Self::Code => (String::from("<pre><code>"), "</code></pre>"),
+            Self::Math(MathSyntax::Typst) => (String::from("$"), "$"),
+            Self::Math(MathSyntax::Latex) => (String::from("\\("), "\\)"),
+            Self::Cloze => (String::from("{{c1::"), "}}"),
+            Self::Color { target, value } => (
+                format!("<span style=\"{}: {value}\">", target.property()),
+                "</span>",
+            ),
+        }
+    }
+}
+
+impl AppState {
+    pub(super) fn wrap_markup(&mut self, index: usize, markup: Markup<'_>) {
+        if let Some(field) = self.add.fields.get_mut(index) {
+            let (open, close) = markup.tags();
+            let (start, end) = field.range();
+            let selected =
+                field.text.get(start..end).unwrap_or_default().to_owned();
+            field.insert(&format!("{open}{selected}{close}"));
+            self.add.errors.clear();
+            update_preview(self);
+        }
     }
 }
 
@@ -43,38 +68,29 @@ pub(super) fn toolbar(state: &AppState, colors: Palette, index: usize) -> El {
         .fill(colors.mantle)
         .rim_on(Edge::Bottom, colors.surface0);
     let syntax = state.add.draft_syntax(state.options.math_syntax);
-    let (math_open, math_close) = if syntax == MathSyntax::Typst {
-        ("$", "$")
-    } else {
-        ("\\(", "\\)")
-    };
-    for (label, tip, open, close) in [
-        ("B", "Bold", "<b>", "</b>"),
-        ("I", "Italic", "<i>", "</i>"),
-        ("U", "Underline", "<u>", "</u>"),
-        ("Code", "Code block", "<pre><code>", "</code></pre>"),
-        ("Math", "Inline math", math_open, math_close),
+    for (label, markup) in [
+        ("B", Markup::Bold),
+        ("I", Markup::Italic),
+        ("U", Markup::Underline),
+        ("Code", Markup::Code),
+        ("Math", Markup::Math(syntax)),
     ] {
         row_el = row_el.child(tool_button(
+            colors,
             label,
-            tip,
-            None,
-            plain_shades(colors),
-            None,
-            move |s, _| {
-                wrap_markup(s, index, open, close);
+            move |s: &mut AppState, _tx: &mut Tx| {
+                s.wrap_markup(index, markup);
             },
         ));
     }
     row_el = row_el.children(color_buttons(colors, index));
     row_el = row_el.child(link_button(colors, index));
     row_el = row_el.child(tool_button(
+        colors,
         "Media",
-        "Add media",
-        Some((&icons::TOOL_MEDIA, 20.0)),
-        plain_shades(colors),
-        None,
-        move |_s: &mut AppState, tx: &mut Tx| upload_media(index, tx),
+        move |_s: &mut AppState, tx: &mut Tx| {
+            upload_media(index, tx);
+        },
     ));
     if state
         .models
@@ -105,43 +121,59 @@ pub(super) fn plain_shades(colors: Palette) -> components::Shades {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one button's visual and handler"
-)]
-pub(super) fn tool_button(
-    label: &str,
-    tip: impl Into<String>,
-    glyph: Option<(&'static Icon, f32)>,
-    shades: components::Shades,
-    trailing: Option<El>,
-    on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
-) -> El {
-    let content = match label {
+fn tool_tip(label: &str) -> &'static str {
+    match label {
+        "B" => "Bold",
+        "I" => "Italic",
+        "U" => "Underline",
+        "Code" => "Code block",
+        "Math" => "Inline math",
+        "Media" => "Add media",
+        "Cloze" => "Wrap the selected text as cloze blank 1 ({{c1::text}}).",
+        "Link" => "Add link",
+        "Text color" => "Text color",
+        "Background" => "Background color",
+        _ => "",
+    }
+}
+
+fn tool_glyph(label: &str) -> Option<(&'static Icon, f32)> {
+    match label {
+        "Media" => Some((&icons::TOOL_MEDIA, 20.0)),
+        "Link" => Some((&icons::LINK, 16.0)),
+        "Text color" => Some((&icons::TEXT_COLOR, 16.0)),
+        "Background" => Some((&icons::HIGHLIGHT, 16.0)),
+        _ => None,
+    }
+}
+
+pub(super) fn toolbar_content(colors: Palette, label: &str) -> El {
+    let ink = colors.text;
+    match label {
         "I" => text(label.to_owned())
             .font(s::toolbar_button().italic())
-            .color(shades.ink),
+            .color(ink),
         "U" => rich(
             label.to_owned(),
-            vec![Span::new(0, label.len()).underline(shades.ink)],
+            vec![Span::new(0, label.len()).underline(ink)],
         )
         .font(s::toolbar_button())
-        .color(shades.ink),
-        "Code" => text("</>".to_owned())
-            .font(s::toolbar_button())
-            .color(shades.ink),
-        "Math" => text("Σ".to_owned())
-            .font(s::toolbar_button())
-            .color(shades.ink),
-        _ => glyph.map_or_else(
-            || {
-                text(label.to_owned())
-                    .font(s::toolbar_button())
-                    .color(shades.ink)
-            },
-            |(icon, size)| components::icon(icon, size, shades.ink),
+        .color(ink),
+        "Code" => text("</>".to_owned()).font(s::toolbar_button()).color(ink),
+        "Math" => text("Σ".to_owned()).font(s::toolbar_button()).color(ink),
+        _ => tool_glyph(label).map_or_else(
+            || text(label.to_owned()).font(s::toolbar_button()).color(ink),
+            |(icon, size)| components::icon(icon, size, ink),
         ),
-    };
+    }
+}
+
+pub(super) fn tool_button(
+    colors: Palette,
+    label: &str,
+    on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    let shades = plain_shades(colors);
     components::pressable(
         shades,
         row()
@@ -155,30 +187,41 @@ pub(super) fn tool_button(
             .items_center()
             .justify_center()
             .gap_by(Space::GROUP)
-            .tip(tip.into())
+            .tip(tool_tip(label).to_owned())
             .on_press_tx(on_press)
-            .child(content)
-            .children(trailing),
+            .child(toolbar_content(colors, label)),
     )
 }
 
 fn cloze_button(colors: Palette, index: usize, hints: bool) -> El {
-    tool_button(
-        "Cloze",
-        "Wrap the selected text as cloze blank 1 ({{c1::text}}).",
-        None,
-        components::Shades {
-            border: colors.mauve,
-            fill: colors.mauve,
-            ink: colors.crust,
-            hover: colors.mauve,
-            press: colors.mauve,
-            focus: colors.crust,
-        },
-        hints.then(|| accent_keycap(colors, "Ctrl+Shift+C")),
-        move |s: &mut AppState, _tx: &mut Tx| {
-            wrap_markup(s, index, "{{c1::", "}}");
-        },
+    let shades = components::Shades {
+        border: colors.mauve,
+        fill: colors.mauve,
+        ink: colors.crust,
+        hover: colors.mauve,
+        press: colors.mauve,
+        focus: colors.crust,
+    };
+    let content = toolbar_content(colors, "Cloze")
+        .children(hints.then(|| accent_keycap(colors, "Ctrl+Shift+C")));
+    components::pressable(
+        shades,
+        row()
+            .min_w(s::TOOLBAR_BUTTON_H)
+            .min_h(s::TOOLBAR_BUTTON_H)
+            .pad_x(Space::RELATED)
+            .rounded(Rounding::Control)
+            .rim(shades.border)
+            .fill(shades.fill)
+            .color(shades.ink)
+            .items_center()
+            .justify_center()
+            .gap_by(Space::GROUP)
+            .tip(tool_tip("Cloze").to_owned())
+            .on_press_tx(move |s: &mut AppState, _tx: &mut Tx| {
+                s.wrap_markup(index, Markup::Cloze);
+            })
+            .child(content),
     )
 }
 

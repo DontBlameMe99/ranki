@@ -5,12 +5,13 @@ use std::{
 };
 
 use ranki_format::backup::data_dir;
+use ranki_format::shared::{PackageState, package_state, record_link};
 use ranki_model::Id;
 use rune::{El, FileDialogOptions, Tx, col, row, text};
 use rune_kit as kit;
 
 use crate::app::{State as AppState, ToastKind};
-use crate::components::{self, Tone};
+use crate::components::{self, BuildButton as _, Tone};
 use crate::icons;
 use crate::save;
 use crate::theme::{Pad, Space, TEXT_CAPTION, TEXT_LABEL};
@@ -18,6 +19,27 @@ use crate::theme::{Pad, Space, TEXT_CAPTION, TEXT_LABEL};
 use super::csv_import::{self, write_notes};
 use super::state::{ArchiveJob, ArchiveResult, Export, Import};
 use super::state_colors;
+
+struct ImportReportJob<'a> {
+    state: Option<PackageState>,
+    collection: &'a Path,
+    path: &'a Path,
+    name: &'a str,
+}
+
+impl ImportReportJob<'_> {
+    fn message(&self, report: &ranki_format::ImportReport) -> String {
+        if let Some(read) = self.state
+            && let Err(error) = record_link(self.collection, self.path, read)
+        {
+            eprintln!("ranki: shared: {error}");
+        }
+        format!(
+            "Imported {} notes, {} cards, {} media from {}",
+            report.notes, report.cards, report.media, self.name
+        )
+    }
+}
 
 fn run_archive(job: ArchiveJob) -> ArchiveResult {
     match job {
@@ -29,28 +51,18 @@ fn run_archive(job: ArchiveJob) -> ArchiveResult {
             state,
             options,
         } => {
-            let result = ranki_format::import_apkg_with_options(
-                &path,
-                &collection,
-                &media_dir,
-                options,
-            )
-            .map(|report| {
-                if let Some(read) = state
-                    && let Err(error) = ranki_format::shared::record_link(
-                        &collection,
-                        &path,
-                        read,
-                    )
-                {
-                    eprintln!("ranki: shared: {error}");
-                }
-                format!(
-                    "Imported {} notes, {} cards, {} media from {name}",
-                    report.notes, report.cards, report.media
-                )
-            })
-            .map_err(|error| error.to_string());
+            let source =
+                ranki_format::CollectionFiles::new(&collection, &media_dir);
+            let context = ImportReportJob {
+                state,
+                collection: &collection,
+                path: &path,
+                name: &name,
+            };
+            let result = options
+                .import_apkg(&path, &source)
+                .map(|report| context.message(&report))
+                .map_err(|error| error.to_string());
             ArchiveResult::Import { name, result }
         }
         ArchiveJob::Export {
@@ -61,16 +73,13 @@ fn run_archive(job: ArchiveJob) -> ArchiveResult {
             id,
             options,
         } => {
+            let source =
+                ranki_format::CollectionFiles::new(&collection, &media_dir);
             let exported =
                 save::write_package(&file, &collection, |destination| {
-                    ranki_format::export_deck_apkg_with_options(
-                        &collection,
-                        &media_dir,
-                        destination,
-                        id,
-                        options,
-                    )
-                    .map_err(|error| error.to_string())
+                    ranki_format::DeckExportOptions::new(options, id)
+                        .export(&source, destination)
+                        .map_err(|error| error.to_string())
                 });
             let result = exported
                 .map(|()| {
@@ -104,7 +113,7 @@ pub(super) fn spawn_archive(state: &mut AppState, job: ArchiveJob) {
         });
     if let Err(error) = spawned {
         if is_import {
-            state.import_running = false;
+            state.set_import_running(false);
         }
         state.toast(
             ToastKind::Error,
@@ -113,7 +122,7 @@ pub(super) fn spawn_archive(state: &mut AppState, job: ArchiveJob) {
     }
 }
 
-pub(super) fn open_export(state: &mut AppState, id: Id) {
+pub(super) const fn open_export(state: &mut AppState, id: Id) {
     state.decks_ui.export = Some(Export::new(id));
 }
 
@@ -131,46 +140,46 @@ pub(super) fn export_dialog(
         .pad(Space::SECTION)
         .pad_t(Space::NONE)
         .gap_by(Space::BLOCK)
-        .child(components::toggle_row(
+        .child(components::toggle_row(components::ToggleRow {
             kit,
-            "deck-export-scheduling",
-            "Include scheduling information",
-            text("Include scheduling information")
+            key: String::from("deck-export-scheduling"),
+            label: "Include scheduling information",
+            label_el: text("Include scheduling information")
                 .font(TEXT_LABEL)
                 .color(style.colors.text)
                 .wrap(),
-            "Keeps each card's due date and review history. Off starts the cards fresh in Anki.",
-            export.with_scheduling,
-            |state: &mut AppState, _tx: &mut Tx| {
+            help: "Keeps each card's due date and review history. Off starts the cards fresh in Anki.",
+            on: export.options.scheduling(),
+            toggle: Box::new(|state: &mut AppState, _tx: &mut Tx| {
                 if let Some(export) = state.decks_ui.export.as_mut() {
-                    export.with_scheduling = !export.with_scheduling;
+                    export.options.toggle_scheduling();
                 }
-            },
-        ))
-        .child(components::toggle_row(
+            }),
+        }))
+        .child(components::toggle_row(components::ToggleRow {
             kit,
-            "deck-export-media",
-            "Include media",
-            text("Include media")
+            key: String::from("deck-export-media"),
+            label: "Include media",
+            label_el: text("Include media")
                 .font(TEXT_LABEL)
                 .color(style.colors.text)
                 .wrap(),
-            "Adds the images and sounds the cards use.",
-            export.with_media,
-            |state: &mut AppState, _tx: &mut Tx| {
+            help: "Adds the images and sounds the cards use.",
+            on: export.options.media(),
+            toggle: Box::new(|state: &mut AppState, _tx: &mut Tx| {
                 if let Some(export) = state.decks_ui.export.as_mut() {
-                    export.with_media = !export.with_media;
+                    export.options.toggle_media();
                 }
-            },
-        ))
+            }),
+        }))
         .child(
             row().w_full().justify_end().child(
-                components::button(
+                components::Button::new(
                     style,
                     Tone::Primary,
                     &icons::ARCHIVE,
-                    "Export",
                 )
+                .app("Export")
                 .key("deck-export-submit")
                 .on_press_tx(choose_destination),
             ),
@@ -186,7 +195,7 @@ pub(super) fn export_dialog(
 }
 
 fn choose_destination(state: &mut AppState, tx: &mut Tx) {
-    if state.import_running {
+    if state.import_running() {
         state.toast(
             ToastKind::Error,
             "An import is running. Wait for it to finish.",
@@ -242,19 +251,19 @@ fn choose_destination(state: &mut AppState, tx: &mut Tx) {
 
 fn package_options(export: Export) -> ranki_format::ExportOptions {
     ranki_format::ExportOptions {
-        with_scheduling: export.with_scheduling,
-        with_media: export.with_media,
+        with_scheduling: export.options.scheduling(),
+        with_media: export.options.media(),
         ..ranki_format::ExportOptions::default()
     }
 }
 
 pub fn seed_scene(state: &mut AppState) {
-    let deck = state
+    let selected = state
         .decks
         .iter()
         .find(|deck| deck.name != "Default")
         .or_else(|| state.decks.first());
-    if let Some(deck) = deck {
+    if let Some(deck) = selected {
         state.decks_ui.export = Some(Export::new(deck.id));
     }
 }
@@ -284,7 +293,7 @@ fn export_file_name(deck_name: &str) -> String {
 }
 
 pub(super) fn import_deck(state: &mut AppState, tx: &mut Tx) {
-    if state.import_running {
+    if state.import_running() {
         state.toast(
             ToastKind::Error,
             "An import is already running. Wait for it to finish.",
@@ -365,46 +374,46 @@ pub(super) fn import_dialog(
                 .color(style.colors.subtext)
                 .wrap_anywhere(),
         )
-        .child(components::toggle_row(
+        .child(components::toggle_row(components::ToggleRow {
             kit,
-            "deck-import-scheduling",
-            "Include scheduling information",
-            text("Include scheduling information")
+            key: String::from("deck-import-scheduling"),
+            label: "Include scheduling information",
+            label_el: text("Include scheduling information")
                 .font(TEXT_LABEL)
                 .color(style.colors.text)
                 .wrap(),
-            "Keeps each card's due date and review history from the package. Off starts the cards fresh.",
-            import.with_scheduling,
-            |state: &mut AppState, _tx: &mut Tx| {
+            help: "Keeps each card's due date and review history from the package. Off starts the cards fresh.",
+            on: import.options.scheduling(),
+            toggle: Box::new(|state: &mut AppState, _tx: &mut Tx| {
                 if let Some(import) = state.decks_ui.import.as_mut() {
-                    import.with_scheduling = !import.with_scheduling;
+                    import.options.toggle_scheduling();
                 }
-            },
-        ))
-        .child(components::toggle_row(
+            }),
+        }))
+        .child(components::toggle_row(components::ToggleRow {
             kit,
-            "deck-import-media",
-            "Include media",
-            text("Include media")
+            key: String::from("deck-import-media"),
+            label: "Include media",
+            label_el: text("Include media")
                 .font(TEXT_LABEL)
                 .color(style.colors.text)
                 .wrap(),
-            "Copies the images and sounds the cards use.",
-            import.with_media,
-            |state: &mut AppState, _tx: &mut Tx| {
+            help: "Copies the images and sounds the cards use.",
+            on: import.options.media(),
+            toggle: Box::new(|state: &mut AppState, _tx: &mut Tx| {
                 if let Some(import) = state.decks_ui.import.as_mut() {
-                    import.with_media = !import.with_media;
+                    import.options.toggle_media();
                 }
-            },
-        ))
+            }),
+        }))
         .child(
             row().w_full().justify_end().child(
-                components::button(
+                components::Button::new(
                     style,
                     Tone::Primary,
                     &icons::UPLOAD,
-                    "Import",
                 )
+                .app("Import")
                 .key("deck-import-submit")
                 .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
                     start_import(state);
@@ -429,8 +438,8 @@ fn start_import(state: &mut AppState) {
     let collection = state.options.paths.collection.clone();
     let media_dir = state.options.paths.media_dir.clone();
     let options = import_options(&import);
-    let state_before = ranki_format::shared::package_state(&import.path);
-    state.import_running = true;
+    let state_before = package_state(&import.path);
+    state.set_import_running(true);
     state.toast(ToastKind::Success, format!("Importing {name}..."));
     spawn_archive(
         state,
@@ -447,8 +456,8 @@ fn start_import(state: &mut AppState) {
 
 fn import_options(import: &Import) -> ranki_format::ImportOptions {
     ranki_format::ImportOptions {
-        with_scheduling: import.with_scheduling,
-        with_media: import.with_media,
+        with_scheduling: import.options.scheduling(),
+        with_media: import.options.media(),
         ..ranki_format::ImportOptions::default()
     }
 }

@@ -8,12 +8,15 @@ use crate::media::sha1_hex;
 
 type Lookup<'a> = dyn Fn(&str) -> Option<String> + 'a;
 
+fn fixed_regex(pattern: &str) -> Regex {
+    let Ok(regex) = Regex::new(pattern) else {
+        unreachable!("fixed regex literals compile")
+    };
+    regex
+}
+
 static HTML_MEDIA_TAGS: LazyLock<Regex> = LazyLock::new(|| {
-    #[expect(
-        clippy::expect_used,
-        reason = "the media tag pattern is a fixed literal"
-    )]
-    Regex::new(
+    fixed_regex(
         r#"(?xsi)
             <\b(?:img|audio|video|object|source|script|link|embed|iframe)\b
             (?:
@@ -35,32 +38,17 @@ static HTML_MEDIA_TAGS: LazyLock<Regex> = LazyLock::new(|| {
             )
         "#,
     )
-    .expect("valid media tag pattern")
 });
 
 static CSS_URLS: LazyLock<Regex> = LazyLock::new(|| {
-    #[expect(
-        clippy::expect_used,
-        reason = "the CSS url pattern is a fixed literal"
-    )]
-    Regex::new(r#"(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^\s'")]+))\s*\)"#)
-        .expect("valid CSS url pattern")
+    fixed_regex(r#"(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^\s'")]+))\s*\)"#)
 });
 
-static SOUND_TAGS: LazyLock<Regex> = LazyLock::new(|| {
-    #[expect(
-        clippy::expect_used,
-        reason = "the sound tag pattern is a fixed literal"
-    )]
-    Regex::new(r"(?is)\[sound:(.+?)\]").expect("valid sound tag pattern")
-});
+static SOUND_TAGS: LazyLock<Regex> =
+    LazyLock::new(|| fixed_regex(r"(?is)\[sound:(.+?)\]"));
 
 static UNDERSCORED_REFERENCES: LazyLock<Regex> = LazyLock::new(|| {
-    #[expect(
-        clippy::expect_used,
-        reason = "the underscored reference pattern is a fixed literal"
-    )]
-    Regex::new(
+    fixed_regex(
         r#"(?x)
             \[sound:(_[^]]+)\]
           |
@@ -71,15 +59,10 @@ static UNDERSCORED_REFERENCES: LazyLock<Regex> = LazyLock::new(|| {
             \b(?:src|data)=(_[^ >]+)
         "#,
     )
-    .expect("valid underscored reference pattern")
 });
 
 static LATEX: LazyLock<Regex> = LazyLock::new(|| {
-    #[expect(
-        clippy::expect_used,
-        reason = "the LaTeX marker pattern is a fixed literal"
-    )]
-    Regex::new(
+    fixed_regex(
         r"(?xsi)
             \[latex\](.+?)\[/latex\]
           |
@@ -88,16 +71,10 @@ static LATEX: LazyLock<Regex> = LazyLock::new(|| {
             \[\$\$\](.+?)\[/\$\$\]
         ",
     )
-    .expect("valid LaTeX marker pattern")
 });
 
-static LATEX_NEWLINES: LazyLock<Regex> = LazyLock::new(|| {
-    #[expect(
-        clippy::expect_used,
-        reason = "the LaTeX newline pattern is a fixed literal"
-    )]
-    Regex::new(r"(?xi)<br( /)?>|<div>").expect("valid LaTeX newline pattern")
-});
+static LATEX_NEWLINES: LazyLock<Regex> =
+    LazyLock::new(|| fixed_regex(r"(?xi)<br( /)?>|<div>"));
 
 const HTML_TAG_MARKERS: [&str; 9] = [
     "<img", "<audio", "<video", "<object", "<source", "<script", "<link",
@@ -278,10 +255,6 @@ pub fn latex_media_names(text: &str) -> Vec<String> {
     names
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    reason = "each match type follows the same fixed rewrite pattern"
-)]
 pub fn rewrite_media_references<'a>(
     text: &'a str,
     lookup: &Lookup<'_>,
@@ -295,17 +268,7 @@ pub fn rewrite_media_references<'a>(
     }
     let html = if has_html_media_tag(&lower) {
         HTML_MEDIA_TAGS.replace_all(text, |captures: &regex::Captures| {
-            let whole = captures.get(0).map_or("", |value| value.as_str());
-            for group in 2..=4 {
-                let Some(name) = captures.get(group) else {
-                    continue;
-                };
-                let old = name.as_str();
-                if let Some(replacement) = reference_replacement(old, lookup) {
-                    return whole.replace(old, &replacement);
-                }
-            }
-            whole.to_owned()
+            replace_first_capture(captures, [2, 3, 4], lookup)
         })
     } else {
         Cow::Borrowed(text)
@@ -313,7 +276,7 @@ pub fn rewrite_media_references<'a>(
     let html_lower = lowercase_markers(&html);
     let css = if html_lower.contains("url(") {
         CSS_URLS.replace_all(&html, |captures: &regex::Captures| {
-            replace_capture(captures, lookup)
+            replace_first_capture(captures, [1, 2, 3], lookup)
         })
     } else {
         html
@@ -321,7 +284,7 @@ pub fn rewrite_media_references<'a>(
     let css_lower = lowercase_markers(&css);
     let sound = if css_lower.contains("[sound:") {
         SOUND_TAGS.replace_all(&css, |captures: &regex::Captures| {
-            replace_capture(captures, lookup)
+            replace_first_capture(captures, [1, 2, 3], lookup)
         })
     } else {
         css
@@ -333,9 +296,13 @@ pub fn rewrite_media_references<'a>(
     }
 }
 
-fn replace_capture(captures: &regex::Captures, lookup: &Lookup) -> String {
+fn replace_first_capture(
+    captures: &regex::Captures,
+    groups: impl IntoIterator<Item = usize>,
+    lookup: &Lookup,
+) -> String {
     let whole = captures.get(0).map_or("", |value| value.as_str());
-    for group in [1, 2, 3] {
+    for group in groups {
         let Some(name) = captures.get(group) else {
             continue;
         };

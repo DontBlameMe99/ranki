@@ -6,7 +6,7 @@ use ranki_sync::SyncResponse;
 use ranki_sync::SyncTransport;
 use ranki_sync::TransportConfig;
 
-pub(crate) struct LazyTransport<T> {
+pub struct LazyTransport<T> {
     factory: Box<dyn FnMut() -> T + Send>,
     transport: Option<T>,
     retry_policy: RetryPolicy,
@@ -31,7 +31,7 @@ impl<T> LazyTransport<T> {
 }
 
 #[must_use]
-pub(crate) fn lazy_http_transport(
+pub fn lazy_http_transport(
     settings: &ranki_model::Settings,
 ) -> LazyTransport<HttpTransport> {
     let retry_policy = RetryPolicy {
@@ -83,7 +83,7 @@ impl<T: SyncTransport> SyncTransport for LazyTransport<T> {
     }
 }
 
-pub(crate) struct TransportRef<'a>(pub &'a mut dyn SyncTransport);
+pub struct TransportRef<'a>(pub &'a mut dyn SyncTransport);
 
 impl SyncTransport for TransportRef<'_> {
     fn call(

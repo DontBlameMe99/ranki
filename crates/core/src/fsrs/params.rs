@@ -1,6 +1,9 @@
 use fsrs::FSRS;
 use fsrs::FSRS5_DEFAULT_DECAY;
 use fsrs::check_and_fill_parameters;
+use std::array::from_fn;
+
+use crate::shared::RatingSlot;
 
 pub const ANKI_DEFAULT_PARAMS: [f32; 21] = [
     0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722,
@@ -96,16 +99,16 @@ impl FsrsParams {
         -self.decay
     }
 
-    pub(super) fn init_difficulty(&self, rating_index: usize) -> f32 {
+    pub(super) fn init_difficulty(&self, slot: RatingSlot) -> f32 {
         self.init_difficulty
-            .get(rating_index)
+            .get(slot.index())
             .copied()
             .unwrap_or(0.0)
     }
 
-    pub(super) fn short_term_exp(&self, rating_index: usize) -> f32 {
+    pub(super) fn short_term_exp(&self, slot: RatingSlot) -> f32 {
         self.short_term_exp
-            .get(rating_index)
+            .get(slot.index())
             .copied()
             .unwrap_or(0.0)
     }
@@ -126,43 +129,47 @@ impl FsrsParams {
         Some(Self::from_weights(weights))
     }
 
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "cached scalars fill in one indexed pass over the weights"
-    )]
     fn from_weights(weights: [f32; PARAMS_LEN]) -> Self {
         // Clip here too: the step formulas read the stored weights directly, so the stored array must equal the crate model's array.
         let mut weights = weights;
         clip_parameters(&mut weights);
         let decay = weights.get(DECAY_INDEX).copied().unwrap_or(DEFAULT_DECAY);
-        let weight = |index: usize| weights.get(index).copied().unwrap_or(0.0);
         let neg_decay = -decay;
-        let mut init_difficulty = [0.0_f32; 4];
-        let mut short_term_exp = [0.0_f32; 4];
-        for rating_index in 0..4 {
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "rating positions 0 to 3 are exact in f32"
-            )]
-            let step = rating_index as f32;
-            if let Some(slot) = init_difficulty.get_mut(rating_index) {
-                *slot = weight(4) - (weight(5) * step).exp() + 1.0;
-            }
-            if let Some(slot) = short_term_exp.get_mut(rating_index) {
-                *slot = (weight(17) * (step + 1.0 - 3.0 + weight(18))).exp();
-            }
-        }
         Self {
             weights,
             decay,
             model: FSRS::new(&weights).unwrap_or_default(),
             forgetting_factor: (0.9_f32.ln() / neg_decay).exp() - 1.0,
-            exp_w8: weight(8).exp(),
-            failure_min_exp: (weight(17) * weight(18)).exp(),
-            init_difficulty,
-            short_term_exp,
+            exp_w8: param_weight(&weights, 8).exp(),
+            failure_min_exp: (param_weight(&weights, 17)
+                * param_weight(&weights, 18))
+            .exp(),
+            init_difficulty: init_difficulties(&weights),
+            short_term_exp: short_term_exponents(&weights),
         }
     }
+}
+
+fn param_weight(weights: &[f32; PARAMS_LEN], index: usize) -> f32 {
+    weights.get(index).copied().unwrap_or(0.0)
+}
+
+fn init_difficulties(weights: &[f32; PARAMS_LEN]) -> [f32; 4] {
+    from_fn(|index| {
+        let step =
+            RatingSlot::from_index(index).map_or(0.0, RatingSlot::index_value);
+        param_weight(weights, 4) - (param_weight(weights, 5) * step).exp() + 1.0
+    })
+}
+
+fn short_term_exponents(weights: &[f32; PARAMS_LEN]) -> [f32; 4] {
+    from_fn(|index| {
+        let step =
+            RatingSlot::from_index(index).map_or(0.0, RatingSlot::index_value);
+        (param_weight(weights, 17)
+            * (step + 1.0 - 3.0 + param_weight(weights, 18)))
+        .exp()
+    })
 }
 
 fn clip_parameters(weights: &mut [f32; PARAMS_LEN]) {

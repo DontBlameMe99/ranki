@@ -4,8 +4,8 @@ mod view;
 
 use crate::app::now_secs;
 use ranki_core::{
-    CardMemory, FsrsParams, FsrsPreset, card_memories, clamp_desired_retention,
-    estimated_reviews,
+    CardMemory, FsrsParams, FsrsPreset, ReviewEstimator, card_memories,
+    clamp_desired_retention,
 };
 use ranki_model::{Id, Timing, format_steps};
 use rune::{Cx, El, TextEdit};
@@ -40,13 +40,12 @@ impl State {
     }
 
     pub fn estimate(&self, days: usize) -> Vec<usize> {
-        estimated_reviews(
-            &self.memory,
-            self.retention(),
+        ReviewEstimator::new(
             &self.params,
+            self.retention(),
             self.preset.maximum_interval,
-            days,
         )
+        .estimated_reviews(&self.memory, days)
     }
 }
 
@@ -98,37 +97,40 @@ pub fn open(state: &mut AppState, deck: Id) {
     ui.memory = card_memories(&cards, &timing);
 }
 
-#[expect(
-    clippy::needless_pass_by_ref_mut,
-    reason = "the module contract receives the view context"
-)]
-pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
+pub fn dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     let Some(_deck) = state.deck_options.deck else {
         return;
     };
     let colors = state.colors();
     let style = Style::new(colors, state.theme());
     let kit = state.kit();
-    let (width, height, mobile) =
-        components::dialog_size(state, cx, 480.0, 752.0);
+    let (width, height, mobile) = components::dialog_size(
+        state,
+        cx,
+        components::DialogBounds {
+            max_width: 480.0,
+            max_height: 752.0,
+        },
+    );
     let title = format!("Options: {}", state.deck_options.name);
 
-    let body = view::body(&state.deck_options, &kit, colors, width);
-    let dialog = components::Modal::new(
-        "deck-options",
-        title,
+    let body = view::DeckOptionsView {
+        ui: &state.deck_options,
+        kit: &kit,
+        colors,
         width,
-        height,
-        body,
-        close,
-    )
-    .keys(|app, event, _tx| {
-        components::escape_enter(app, event, close, save::save)
-    })
-    .footer(view::footer(style))
-    .error(state.deck_options.error.clone())
-    .inset_if_mobile(mobile);
-    dialog.build(style, &kit, layer);
+    }
+    .build();
+    let dialog = components::Modal::new("deck-options", title, close)
+        .size(width, height)
+        .body(body)
+        .keys(|app, event, _tx| {
+            components::DialogKeys::new(close, save::save).handle(app, event)
+        })
+        .footer(view::footer(style))
+        .error(state.deck_options.error.clone())
+        .inset_if_mobile(mobile);
+    layer.extend(dialog.build(style, &kit));
 }
 
 pub const fn close(state: &mut AppState) {
@@ -141,14 +143,14 @@ pub fn reschedule(state: &mut AppState, deck: Id) {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     use ranki_model::{NewNote, StockModelKind, Store};
 
     use super::open;
     use super::save::save;
     use crate::app::Confirmation;
-    use crate::app::{Launch, State};
+    use crate::app::{Startup, State};
     use crate::browse::Queue;
 
     fn seeded() -> (tempfile::TempDir, State, ranki_model::Id) {
@@ -165,14 +167,11 @@ mod tests {
             tags: Vec::new(),
         };
         store.add_note(&note).expect("note");
-        let mut state = State::launch(Launch {
-            store: Box::new(store),
-            options: crate::Options::default(),
-            save_settings: Arc::new(|_| Ok(())),
-            sync_at_startup: false,
-            startup_sync_result: Arc::new(Mutex::new(None)),
-            shared_update: None,
-        });
+        let mut state = State::launch(Startup::new(
+            Box::new(store),
+            crate::Options::default(),
+            Arc::new(|_| Ok(())),
+        ));
         state.browse.queue = Queue::inline();
         (dir, state, deck.id)
     }

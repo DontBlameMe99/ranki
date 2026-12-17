@@ -74,10 +74,6 @@ impl MediaDb {
         Ok(dirmod.unwrap_or_default() == 0)
     }
 
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "each entry settles its own change before it is recorded"
-    )]
     pub fn scan(&self, media_dir: &Path) -> Result<()> {
         let Ok(dirmod) = folder_mtime(media_dir) else {
             return Ok(());
@@ -85,53 +81,12 @@ impl MediaDb {
         // No folder shortcut: an in-place rewrite leaves the folder time alone, so an unchanged stamp would skip the edit forever.
         let mut known = self.all_files()?;
         let mut changed = Vec::new();
-        for dir_entry in fs::read_dir(media_dir)? {
+        let entries = fs::read_dir(media_dir)?;
+        for dir_entry in entries {
             let entry = dir_entry?;
-            let Some(raw) = entry.file_name().to_str().map(str::to_owned)
-            else {
-                continue;
-            };
-            if !syncable_name(&raw) {
-                continue;
-            }
-            let Some(name) = media_key(&raw) else {
-                // A name the server cannot carry keeps its row: dropping it would read as a deletion and upload one.
-                known.remove(&raw.nfc().collect::<String>());
-                continue;
-            };
-            let Some(file) = describe(&entry, name) else {
-                continue;
-            };
-            let stored = known.remove(&file.name);
-            let unchanged =
-                stored.as_ref().is_some_and(|old| old.mtime == file.mtime);
-            if unchanged {
-                continue;
-            }
-            let Ok(sha1) = media::sha1_file(&entry.path()) else {
-                continue;
-            };
-            let pending = stored.as_ref().is_none_or(|old| {
-                old.sha1.as_deref() != Some(sha1.as_str()) || old.pending
-            });
-            changed.push(MediaFile {
-                name: file.name,
-                sha1: Some(sha1),
-                mtime: file.mtime,
-                pending,
-            });
+            changed.extend(scan_entry(&entry, &mut known));
         }
-        for (name, stored) in known {
-            if stored.sha1.is_none() || !is_nfc(&name) {
-                continue;
-            }
-            changed.push(MediaFile {
-                name,
-                sha1: None,
-                mtime: 0,
-                pending: true,
-            });
-        }
+        changed.extend(removed_entries(known));
         self.write(&changed, dirmod)
     }
 
@@ -296,6 +251,50 @@ fn describe(entry: &fs::DirEntry, name: String) -> Option<MediaFile> {
         mtime: i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX),
         pending: true,
     })
+}
+
+fn scan_entry(
+    entry: &fs::DirEntry,
+    known: &mut HashMap<String, MediaFile>,
+) -> Option<MediaFile> {
+    let raw = entry.file_name().to_str().map(str::to_owned)?;
+    if !syncable_name(&raw) {
+        return None;
+    }
+    let Some(name) = media_key(&raw) else {
+        // A name the server cannot carry keeps its row: dropping it would read as a deletion and upload one.
+        known.remove(&raw.nfc().collect::<String>());
+        return None;
+    };
+    let file = describe(entry, name)?;
+    let stored = known.remove(&file.name);
+    let unchanged = stored.as_ref().is_some_and(|old| old.mtime == file.mtime);
+    if unchanged {
+        return None;
+    }
+    let sha1 = media::sha1_file(&entry.path()).ok()?;
+    let pending = stored.as_ref().is_none_or(|old| {
+        old.sha1.as_deref() != Some(sha1.as_str()) || old.pending
+    });
+    Some(MediaFile {
+        name: file.name,
+        sha1: Some(sha1),
+        mtime: file.mtime,
+        pending,
+    })
+}
+
+fn removed_entries(known: HashMap<String, MediaFile>) -> Vec<MediaFile> {
+    known
+        .into_iter()
+        .filter(|(name, stored)| stored.sha1.is_some() && is_nfc(name))
+        .map(|(name, _)| MediaFile {
+            name,
+            sha1: None,
+            mtime: 0,
+            pending: true,
+        })
+        .collect()
 }
 
 fn mark_clean_rows(connection: &Connection, names: &[String]) -> Result<()> {

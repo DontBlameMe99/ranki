@@ -92,16 +92,16 @@ pub(super) struct RevLogView {
     pub(super) kind: RevLogKindView,
 }
 
-#[expect(
-    clippy::struct_field_names,
-    reason = "the MCP schema fixes these field names"
-)]
 #[derive(Debug, Serialize, JsonSchema)]
 pub(super) struct StatsView {
-    pub(super) new_cards: usize,
-    pub(super) learning_cards: usize,
-    pub(super) review_cards: usize,
-    pub(super) total_cards: usize,
+    #[serde(rename = "new_cards")]
+    pub(super) new: usize,
+    #[serde(rename = "learning_cards")]
+    pub(super) learning: usize,
+    #[serde(rename = "review_cards")]
+    pub(super) review: usize,
+    #[serde(rename = "total_cards")]
+    pub(super) total: usize,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -135,10 +135,10 @@ impl DeckConfigView {
 impl From<ranki_model::DeckStats> for StatsView {
     fn from(stats: ranki_model::DeckStats) -> Self {
         Self {
-            new_cards: stats.new_cards,
-            learning_cards: stats.learning_cards,
-            review_cards: stats.review_cards,
-            total_cards: stats.total_cards,
+            new: stats.new_cards,
+            learning: stats.learning_cards,
+            review: stats.review_cards,
+            total: stats.total_cards,
         }
     }
 }
@@ -192,12 +192,9 @@ pub(super) struct DueCards {
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
-#[expect(
-    clippy::struct_field_names,
-    reason = "the MCP schema fixes this field name"
-)]
 pub(super) struct CardIds {
-    pub(super) card_ids: Vec<Id>,
+    #[serde(rename = "card_ids")]
+    pub(super) ids: Vec<Id>,
     pub(super) next_offset: Option<usize>,
     pub(super) has_more: bool,
 }

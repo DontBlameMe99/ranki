@@ -14,7 +14,6 @@ use ranki_model::{Card, Id, Note, Rating};
 use rune::{TextEdit, Tx};
 
 use crate::{
-    add_card,
     app::{State as AppState, UiAction, View},
     card_view, study_ahead,
 };
@@ -74,10 +73,6 @@ pub enum UndoEntry {
 }
 
 #[derive(Default)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "session flags record independent state"
-)]
 pub struct State {
     pub queue: VecDeque<Card>,
     pub pending: VecDeque<Card>,
@@ -96,24 +91,73 @@ pub struct State {
     pub weights: HashMap<Id, usize>,
     pub session_weight: usize,
     pub again_count: usize,
-    pub scope_all: bool,
+    scope_all: bool,
     pub studied: f64,
     pub progress_from: f32,
     pub undo: Vec<UndoEntry>,
     pub previews: [i32; 4],
     pub animation_seq: u64,
-    pub session_dirty: bool,
-    pub session_open: bool,
+    session_open: bool,
+    session_dirty: bool,
+    undo_flight: bool,
+    sync_owed: bool,
+    more_due_due: bool,
     pub generation: u64,
-    pub undo_in_flight: bool,
     pub grade_in_flight: Option<Id>,
-    pub sync_owed: bool,
-    pub more_due: bool,
+
     pub study_ahead: Option<Id>,
     pub load_errors: usize,
     pub load_error: Option<String>,
     pub learn_ahead_secs: Option<i64>,
     shown_seconds: u64,
+}
+
+impl State {
+    pub const fn scope_all(&self) -> bool {
+        self.scope_all
+    }
+    pub const fn set_scope_all(&mut self, on: bool) {
+        self.scope_all = on;
+    }
+    pub const fn session_dirty(&self) -> bool {
+        self.session_dirty
+    }
+
+    pub const fn set_session_dirty(&mut self, dirty: bool) {
+        self.session_dirty = dirty;
+    }
+
+    pub const fn session_open(&self) -> bool {
+        self.session_open
+    }
+
+    pub const fn set_session_open(&mut self, open: bool) {
+        self.session_open = open;
+    }
+
+    pub const fn undo_in_flight(&self) -> bool {
+        self.undo_flight
+    }
+
+    pub const fn set_undo_in_flight(&mut self, in_flight: bool) {
+        self.undo_flight = in_flight;
+    }
+
+    pub const fn sync_owed(&self) -> bool {
+        self.sync_owed
+    }
+
+    pub const fn set_sync_owed(&mut self, owed: bool) {
+        self.sync_owed = owed;
+    }
+
+    pub const fn more_due(&self) -> bool {
+        self.more_due_due
+    }
+
+    pub const fn set_more_due(&mut self, more_due: bool) {
+        self.more_due_due = more_due;
+    }
 }
 
 pub fn tick(state: &mut AppState, now: f64) -> bool {
@@ -219,60 +263,58 @@ pub fn restore_cards(state: &mut AppState, cards: &[Card]) {
             state.review.queue.push_back(card.clone());
         }
     }
-    if state.review.session_open && state.review.current.is_none() {
+    if state.review.session_open() && state.review.current.is_none() {
         ensure_current(state);
     }
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    clippy::wildcard_enum_match_arm,
-    reason = "review actions arrive by value from the app dispatcher"
-)]
-pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
-    if state.view != View::Review && action != UiAction::NextDeck {
+pub fn handle(state: &mut AppState, action: &UiAction, tx: &mut Tx) {
+    if state.view != View::Review && action != &UiAction::NextDeck {
         return;
     }
-    match action {
-        UiAction::Reveal => reveal(state, tx),
-        UiAction::Space => {
-            let caught_up = state.review.current.is_none()
-                && (session_complete(state)
-                    || (state.review.answered == 0
-                        && state.review.load_errors == 0
-                        && state.review.load_error.is_none()));
-            let settled = state
-                .review
-                .last_grade_at
-                .is_none_or(|last| state.clock - last >= DEBOUNCE_SECS);
-            if caught_up && settled {
-                end(state, tx);
-            } else {
-                reveal(state, tx);
-            }
+    if action == &UiAction::Reveal {
+        reveal(state, tx);
+    } else if action == &UiAction::Space {
+        let caught_up = state.review.current.is_none()
+            && (session_complete(state)
+                || (state.review.answered == 0
+                    && state.review.load_errors == 0
+                    && state.review.load_error.is_none()));
+        let settled = state
+            .review
+            .last_grade_at
+            .is_none_or(|last| state.clock - last >= DEBOUNCE_SECS);
+        if caught_up && settled {
+            end(state, tx);
+        } else {
+            reveal(state, tx);
         }
-        UiAction::Grade(rating) => grade(state, rating, tx),
-        UiAction::SetAside(kind) => set_aside(state, kind, tx),
-        UiAction::Retry => toggle_reveal(state, tx),
-        UiAction::Undo => undo(state, tx),
-        UiAction::StudyAgain => {
-            if state.review.current.is_none()
-                && (state.review.answered > 0
-                    || state.review.load_errors > 0
-                    || state.review.load_error.is_some())
-            {
-                study_again(state, tx);
-            }
+    } else if let UiAction::Grade(rating) = &action {
+        grade(state, *rating, tx);
+    } else if let UiAction::SetAside(kind) = &action {
+        set_aside(state, *kind, tx);
+    } else if action == &UiAction::Retry {
+        toggle_reveal(state, tx);
+    } else if action == &UiAction::Undo {
+        undo(state, tx);
+    } else if action == &UiAction::StudyAgain {
+        if state.review.current.is_none()
+            && (state.review.answered > 0
+                || state.review.load_errors > 0
+                || state.review.load_error.is_some())
+        {
+            study_again(state, tx);
         }
-        UiAction::StudyAhead => {
-            if let Some(deck) = state.review.study_ahead {
-                study_ahead::open(state, deck);
-            }
+    } else if action == &UiAction::StudyAhead {
+        if let Some(deck) = state.review.study_ahead {
+            study_ahead::open(state, deck);
         }
-        UiAction::EndSession => end(state, tx),
-        UiAction::EditCard => edit_card(state, tx),
-        UiAction::NextDeck => next_deck(state, tx),
-        _ => {}
+    } else if action == &UiAction::EndSession {
+        end(state, tx);
+    } else if action == &UiAction::EditCard {
+        edit_card(state, tx);
+    } else if action == &UiAction::NextDeck {
+        next_deck(state, tx);
     }
 }
 
@@ -281,7 +323,9 @@ fn edit_card(state: &mut AppState, tx: &mut Tx) {
         return;
     };
     end_store_session(state);
-    add_card::edit_note(state, card.id, card.note_id, tx);
+    if state.edit_note(card.id, card.note_id) {
+        tx.instant();
+    }
     if state.view != View::AddCard {
         let _ = reopen_store_session(state);
     }

@@ -1,5 +1,3 @@
-use rune::Mods;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Selection<T> {
     anchor: Option<T>,
@@ -50,20 +48,6 @@ impl<T: PartialEq + Clone> Selection<T> {
         }
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the click needs the item, the on-screen order, and its modifiers"
-    )]
-    pub fn click(&mut self, item: T, order: &[T], mods: Mods) {
-        if mods.shift {
-            self.extend(item, order);
-        } else if mods.cmd || mods.ctrl {
-            self.toggle(item);
-        } else {
-            self.select(item);
-        }
-    }
-
     pub fn toggle(&mut self, item: T) {
         let Some(index) = self.items.iter().position(|held| *held == item)
         else {
@@ -77,7 +61,7 @@ impl<T: PartialEq + Clone> Selection<T> {
         }
     }
 
-    fn extend(&mut self, item: T, order: &[T]) {
+    pub fn extend(&mut self, item: T, order: &[T]) {
         let positions = self.anchor.as_ref().and_then(|anchor| {
             let from = order.iter().position(|held| held == anchor)?;
             let to = order.iter().position(|held| *held == item)?;
