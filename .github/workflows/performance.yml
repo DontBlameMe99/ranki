@@ -263,6 +263,21 @@ jobs:
           name: performance-build-${{ needs.plan.outputs.head }}
           path: performance/build
 
+      - name: Fetch reference loaders
+        run: |
+          set -euo pipefail
+          nix develop --command bash -c '
+            shopt -s nullglob
+            for binary in performance/build/*/ranki-bench performance/build/*/ranki; do
+              patchelf --print-interpreter "$binary"
+            done
+          ' | sed 's#/lib/.*##' | sort -u |
+            while IFS= read -r loader; do
+              if [ -n "$loader" ] && [ ! -e "$loader/lib" ]; then
+                nix copy --from https://cache.nixos.org "$loader"
+              fi
+            done
+
       - name: Measure
         env:
           HEAD_SHA: ${{ needs.plan.outputs.head }}
