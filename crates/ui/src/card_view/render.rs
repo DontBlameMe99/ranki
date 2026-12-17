@@ -119,8 +119,7 @@ pub fn build(
         note.fields
             .iter()
             .find(|field| occlusion_field(field))
-            .map(|field| occlusion_overlays(field, ordinal, side))
-            .unwrap_or_default()
+            .map_or_default(|field| occlusion_overlays(field, ordinal, side))
     } else {
         Vec::new()
     };

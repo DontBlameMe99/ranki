@@ -487,8 +487,7 @@ impl Occlusion {
             .selected
             .and_then(|index| self.masks.get(index))
             .filter(|mask| mask.shape.is_label())
-            .map(|mask| mask.text.clone())
-            .unwrap_or_default();
+            .map_or_default(|mask| mask.text.clone());
         self.label.replace_text(text);
         self.label.set_caret(self.label.text.len());
     }
@@ -657,8 +656,7 @@ fn mask_from_shape(shape: &ShapeMask) -> OcclusionMask {
         mask.points = shape
             .properties
             .get("points")
-            .map(|value| polygon_points(value))
-            .unwrap_or_default();
+            .map_or_default(|value| polygon_points(value));
         if mask.points.len() < 3 {
             mask.points = rect_outline(mask.rect);
         }

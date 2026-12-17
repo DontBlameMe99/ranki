@@ -133,8 +133,7 @@ impl State {
             for (index, field_name) in state
                 .models
                 .get(add.model_index)
-                .map(|model| model.fields.clone())
-                .unwrap_or_default()
+                .map_or_default(|model| model.fields.clone())
                 .into_iter()
                 .enumerate()
                 .filter(|(index, _)| *index == 2 || *index == 3)
@@ -172,8 +171,7 @@ impl State {
             for (index, field_name) in state
                 .models
                 .get(add.model_index)
-                .map(|model| model.fields.clone())
-                .unwrap_or_default()
+                .map_or_default(|model| model.fields.clone())
                 .into_iter()
                 .enumerate()
             {

@@ -103,6 +103,9 @@ allow_attributes              = "deny"
 # Error types in signatures already say what can fail, so boilerplate
 # `# Errors` doc sections are not required.
 missing_errors_doc            = { level = "allow", priority = 1 }
+# The bench workload hashes its source, so the measure harness keeps the
+# recorded form that this lint suggests rewriting.
+map_unwrap_or                 = { level = "allow", priority = 1 }
 missing_panics_doc            = "deny"
 unsafe_derive_deserialize     = "deny"
 cast_ptr_alignment            = "deny"

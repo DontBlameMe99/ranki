@@ -170,7 +170,7 @@ fn optimize_presets(
         fresh.fsrs_params_5.clear();
         fresh.fsrs_params_4.clear();
         match store.write_preset(&fresh) {
-            Ok(()) if mirror.is_none() => mirror = Some(report.params.clone()),
+            Ok(()) if mirror.is_none() => mirror = Some(report.params),
             Ok(()) => {}
             Err(error) => eprintln!("ranki: auto-optimize: {error}"),
         }

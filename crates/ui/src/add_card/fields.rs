@@ -159,8 +159,7 @@ pub(super) fn reset_fields(state: &mut AppState) {
     let names = state
         .models
         .get(state.add.model_index)
-        .map(|model| model.fields.clone())
-        .unwrap_or_default();
+        .map_or_default(|model| model.fields.clone());
     let previous = take(&mut state.add.fields);
     state.add.fields = names
         .into_iter()

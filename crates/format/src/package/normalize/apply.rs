@@ -252,7 +252,7 @@ fn prune_metadata(
     let names: BTreeMap<i64, String> = decks_state
         .as_ref()
         .and_then(|(value, _)| value.as_object())
-        .map(|object| {
+        .map_or_default(|object| {
             object
                 .iter()
                 .filter_map(|(id, deck)| {
@@ -261,8 +261,7 @@ fn prune_metadata(
                     Some((deck_id, name))
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let by_name: BTreeMap<String, i64> =
         names.iter().map(|(id, name)| (name.clone(), *id)).collect();
     for deck in used_decks.iter().copied().collect::<Vec<_>>() {
@@ -358,15 +357,12 @@ fn prune_decks_value(
                 .map_err(db_error("cannot write exported metadata"))?;
         }
     }
-    Ok(value
-        .as_object()
-        .map(|object| {
-            object
-                .values()
-                .filter_map(|deck| deck.get("conf").and_then(conf_id))
-                .collect()
-        })
-        .unwrap_or_default())
+    Ok(value.as_object().map_or_default(|object| {
+        object
+            .values()
+            .filter_map(|deck| deck.get("conf").and_then(conf_id))
+            .collect()
+    }))
 }
 
 fn prune_json_ids(

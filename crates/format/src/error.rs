@@ -6,7 +6,7 @@ use serde_json::Error as JsonError;
 use zip::result::ZipError;
 
 #[derive(Debug, thiserror::Error)]
-#[error("{message}{}", source.as_ref().map(|error| format!(": {error}")).unwrap_or_default())]
+#[error("{message}{}", source.as_ref().map_or_default(|error| format!(": {error}")))]
 pub struct FormatError {
     message: String,
     #[source]

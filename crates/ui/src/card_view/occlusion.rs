@@ -58,8 +58,7 @@ pub fn occlusion_overlays(
             let points = mask
                 .properties
                 .get("points")
-                .map(|value| parse_points(value))
-                .unwrap_or_default();
+                .map_or_default(|value| parse_points(value));
             let text = mask.properties.get("text").cloned();
             let font_size = property("fs").unwrap_or(0.05)
                 * mask

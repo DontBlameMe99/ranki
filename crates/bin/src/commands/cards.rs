@@ -268,8 +268,7 @@ pub fn delete_card(
     let card = load_card(collection, card_id)?;
     let fields = collection
         .note(card.note_id)?
-        .map(|note| note.fields)
-        .unwrap_or_default();
+        .map_or_default(|note| note.fields);
     collection.remove_card(card_id)?;
     prune_media(collection, media_dir, &fields);
     emit_status(

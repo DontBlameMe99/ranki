@@ -113,35 +113,35 @@ fn filtered_from_json(value: &Json) -> FilteredDeck {
         Some(Json::Bool(flag)) => *flag,
         other => other.and_then(Json::as_i64).unwrap_or_default() != 0,
     };
-    let terms = value
-        .get("terms")
-        .and_then(Json::as_array)
-        .map(|entries| {
-            entries
-                .iter()
-                .filter_map(|entry| entry.as_array())
-                .map(|entry| FilteredSearchTerm {
-                    limit: entry
-                        .first()
-                        .and_then(Json::as_u64)
-                        .and_then(|limit| u32::try_from(limit).ok())
-                        .unwrap_or_default(),
-                    search: entry
-                        .get(1)
-                        .and_then(Json::as_str)
-                        .unwrap_or_default()
-                        .to_owned(),
-                    order: FilteredOrder::from_code(
-                        entry
-                            .get(2)
-                            .and_then(Json::as_i64)
-                            .and_then(|code| i32::try_from(code).ok())
+    let terms =
+        value
+            .get("terms")
+            .and_then(Json::as_array)
+            .map_or_default(|entries| {
+                entries
+                    .iter()
+                    .filter_map(|entry| entry.as_array())
+                    .map(|entry| FilteredSearchTerm {
+                        limit: entry
+                            .first()
+                            .and_then(Json::as_u64)
+                            .and_then(|limit| u32::try_from(limit).ok())
                             .unwrap_or_default(),
-                    ),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+                        search: entry
+                            .get(1)
+                            .and_then(Json::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                        order: FilteredOrder::from_code(
+                            entry
+                                .get(2)
+                                .and_then(Json::as_i64)
+                                .and_then(|code| i32::try_from(code).ok())
+                                .unwrap_or_default(),
+                        ),
+                    })
+                    .collect()
+            });
     FilteredDeck {
         reschedule,
         terms,

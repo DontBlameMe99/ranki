@@ -47,16 +47,13 @@ pub(super) fn flag(value: Option<&Json>, default: bool) -> bool {
 }
 
 pub(super) fn floats(value: Option<&Json>) -> Vec<f32> {
-    value
-        .and_then(Json::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Json::as_f64)
-                .filter_map(|item| to_f32(item))
-                .collect()
-        })
-        .unwrap_or_default()
+    value.and_then(Json::as_array).map_or_default(|items| {
+        items
+            .iter()
+            .filter_map(Json::as_f64)
+            .filter_map(|item| to_f32(item))
+            .collect()
+    })
 }
 
 pub(super) fn pair(value: Option<&Json>) -> (u32, u32) {
