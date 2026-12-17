@@ -360,11 +360,6 @@ jobs:
             printf '| ranki-%s-macos-aarch64.tar.gz | macOS, Apple silicon |\n' "$VERSION"
             printf '| ranki-%s-windows-x86_64.zip | Windows, x86_64 |\n' "$VERSION"
             printf '| ranki-%s-android.apk | Android, arm64-v8a and x86_64 |\n' "$VERSION"
-            printf '\nThe APK is signed with the project release key. Builds up to v0.3.1\n'
-            printf 'used throwaway keys, so uninstall one of those once; later releases\n'
-            printf 'install over it. The desktop archives hold the ranki binary,\n'
-            printf 'LICENSE and README.md; unpack and run ranki. SHA256SUMS lists\n'
-            printf 'every file. Nix users can keep installing straight from the flake.\n'
           } > "$RUNNER_TEMP/notes.md"
           gh release create "$tag" \
             --repo "$REPO" \
