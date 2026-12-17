@@ -10,11 +10,6 @@
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-
-    git-hooks = {
-      url = "github:cachix/git-hooks.nix";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
   };
 
   outputs = {
@@ -23,7 +18,6 @@
     crane,
     flake-utils,
     rust-overlay,
-    git-hooks,
     ...
   }: let
     rankiHomeModule = import ./nix/ranki.nix self;
@@ -191,70 +185,20 @@
           }
         );
 
-        mkHook = name: entry: {
-          enable = true;
-          inherit name entry;
-          language = "system";
-          pass_filenames = false;
-          stages = ["pre-push"];
-        };
-
-        hooks = git-hooks.lib.${system}.run {
-          src = ./.;
-
-          hooks = {
-            alejandra.enable = true;
-            deadnix.enable = true;
-            flake-checker.enable = true;
-            gitlint.enable = true;
-            check-merge-conflicts.enable = true;
-            forbid-new-submodules.enable = true;
-            check-json.enable = true;
-            lychee = {
-              enable = true;
-              stages = ["pre-push"];
-            };
-            comrak = {
-              enable = true;
-              entry = "${pkgs.comrak}/bin/comrak --inplace --extension tasklist";
-            };
-            ripsecrets.enable = true;
-            typos = {
-              enable = true;
-              settings.config.files.extend-exclude = [
-                "crates/math/src/glyphs.tsv"
-                "crates/math/tests/parity/mathjax.json"
-              ];
-              settings.config.default.extend-words = {
-                PN = "PN";
-                nin = "nin";
-                hom = "hom";
-              };
-            };
-            check-toml.enable = true;
-            check-yaml.enable = true;
-            check-executables-have-shebangs.enable = true;
-            check-added-large-files = {
-              enable = true;
-              excludes = ["^crates/math/fonts/"];
-            };
-            check-symlinks.enable = true;
-            trim-trailing-whitespace.enable = true;
-            shellcheck.enable = true;
-
-            woodpecker-cli-lint = {
-              enable = true;
-              files = "\\.woodpecker/";
-            };
-
-            audit = mkHook "audit" "${pkgs.cargo-audit}/bin/cargo-audit audit";
-            deny = mkHook "deny" "${pkgs.writeShellScript "cargo-deny-check" ''
-              export PATH="${rustToolchain}/bin:${pkgs.cargo-deny}/bin:$PATH"
-              exec ${pkgs.cargo-deny}/bin/cargo-deny check
-            ''}";
-            tarpaulin = mkHook "tarpaulin" "nix build .#checks.${system}.tarpaulin --no-link --print-build-logs";
-          };
-        };
+        checkTools = with pkgs; [
+          alejandra
+          cargo-audit
+          cargo-deny
+          cargo-tarpaulin
+          comrak
+          deadnix
+          gitlint
+          lychee
+          python3Packages.pre-commit-hooks
+          ripsecrets
+          shellcheck
+          typos
+        ];
         binCargoPath = ./crates/bin/Cargo.toml;
         cargoToml = builtins.fromTOML (builtins.readFile binCargoPath);
         binName = cargoToml.package.name;
@@ -268,8 +212,6 @@
         };
 
         checks = {
-          pre-commit = hooks;
-
           build = package;
 
           vendor = vendoredSources;
@@ -321,13 +263,10 @@
               clang
               cargo-nextest
               cargo-watch
-              cargo-audit
-              cargo-deny
-              cargo-tarpaulin
               bacon
               imagemagick
             ]
-            ++ hooks.enabledPackages;
+            ++ checkTools;
 
           RUST_BACKTRACE = "1";
 
@@ -339,23 +278,24 @@
           };
 
           shellHook = ''
-            ${hooks.shellHook}
             export LD_LIBRARY_PATH="${guiLibs}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           '';
         };
 
-        # The interactive shell carries editors, coverage, git hooks and the
-        # audit tools, which is 4.7 GiB of closure to fetch on a fresh runner
-        # before the first command runs. CI needs the toolchain and the native
-        # libraries, nothing else.
+        # The interactive shell carries editors, watch, bacon and image tools,
+        # which is 4.7 GiB of closure to fetch on a fresh runner before the
+        # first command runs. CI needs the toolchain, the native libraries and
+        # the check tools, nothing else.
         devShells.ci = craneLib.devShell {
           inputsFrom = [package];
 
-          packages = [
-            rustToolchain
-            pkgs.pkg-config
-            pkgs.cargo-nextest
-          ];
+          packages =
+            [
+              rustToolchain
+              pkgs.pkg-config
+              pkgs.cargo-nextest
+            ]
+            ++ checkTools;
 
           RUST_BACKTRACE = "1";
 

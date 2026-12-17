@@ -1,0 +1,8 @@
+[files]
+extend-exclude = [
+  "crates/math/src/glyphs.tsv",
+  "crates/math/tests/parity/mathjax.json",
+]
+
+[default]
+extend-words = { PN = "PN", hom = "hom", nin = "nin" }
