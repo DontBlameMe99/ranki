@@ -57,6 +57,7 @@ pub const SCENES: &[Scene] = &[
     ("tags-many", scene_tags_many),
     ("tags-confirm", scene_tags_confirm),
     ("toast", scene_toast),
+    ("toast-long", scene_toast_long),
     ("confirm", scene_confirm),
     ("sync-conflict", scene_sync_conflict),
     ("sync-conflict-review", scene_sync_conflict_review),
@@ -668,6 +669,13 @@ fn scene_toast(state: &mut State) {
     state.toast(
         ToastKind::Error,
         "AnkiWeb sync failed: check your connection",
+    );
+}
+
+fn scene_toast_long(state: &mut State) {
+    state.toast(
+        ToastKind::Error,
+        "Sync failed: server message: Syncing failed, because your email address needs to be (re)confirmed. Please visit ankiweb.net, and log in as 2f6b9c1e-7a30-4d8e-9f64-1c2d3e4f5a6b@example.com to proceed.",
     );
 }
 
