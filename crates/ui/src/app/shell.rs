@@ -9,7 +9,8 @@ use crate::theme::Pad;
 use crate::theme::Space;
 use crate::{
     add_card, components, components::tip_layer, deck_options, decks, exam,
-    filtered_deck, nav, review, settings, sound, study_ahead, sync, theme,
+    filtered_deck, nav, review, screen_awake, settings, sound, study_ahead,
+    sync, theme,
 };
 
 pub fn setup(state: &mut State, waker: rune::Waker) {
@@ -35,6 +36,7 @@ fn track_size(
 }
 
 pub fn view(state: &State, cx: &mut Cx<State>) -> El {
+    screen_awake::set_keep_screen_awake(state.studying());
     components::pointer::set_hovers(!cx.hover_none());
     let reported = cx.system_dark();
     if state.reported_dark.get().is_none() {

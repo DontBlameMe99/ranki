@@ -347,6 +347,11 @@ impl State {
         kit
     }
 
+    #[must_use]
+    pub const fn studying(&self) -> bool {
+        matches!(self.view, View::Review) && self.review.current.is_some()
+    }
+
     pub fn goto(&mut self, view: View, tx: &mut Tx) {
         self.sound.stop();
         if view != self.view {

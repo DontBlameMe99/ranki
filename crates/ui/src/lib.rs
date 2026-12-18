@@ -83,6 +83,7 @@ mod nav;
 mod note_types;
 mod review;
 mod save;
+mod screen_awake;
 mod selection;
 mod settings;
 mod sound;
@@ -104,6 +105,7 @@ use std::time::Duration;
 pub use app::{SchedulerUpdate, Startup};
 pub use bench::{BenchApp, BenchKey};
 pub use ranki_model::ThemeChoice;
+pub use screen_awake::keep_screen_awake;
 pub use sync::foreground;
 
 pub(crate) const WINDOW_SIZE: (f32, f32) = (1280.0, 800.0);
