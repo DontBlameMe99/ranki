@@ -1,6 +1,7 @@
 use ranki_motion::animations as motion;
 use ranki_motion::land;
-use rune::{Cursor, Cx, El, Icon, Spring, Tx, el};
+use rune::text::measure;
+use rune::{Cursor, Cx, El, Icon, Spring, TextStyle, Tx, el};
 use rune_kit as kit;
 
 use crate::{
@@ -41,7 +42,7 @@ pub fn toasts(state: &AppState, _cx: &mut Cx<AppState>) -> El {
             .entries()
             .iter()
             .find(|entry| entry.id == id)
-            .map_or(0.0, |entry| toast_height(&entry.options.text, width))
+            .map_or(0.0, |entry| toast_height(&entry.options.text, width, &k))
     };
     let expanded = state.toasts.stack().expanded();
     let mut height: f32 = 0.0;
@@ -172,16 +173,12 @@ fn toast_card(spec: &ToastCard<'_, '_>) -> El {
     motion().toast.fade(settled, animations)
 }
 
-fn toast_height(text: &str, width: f32) -> f32 {
+fn toast_height(text: &str, width: f32, k: &kit::Kit) -> f32 {
     let text_width = (width - 52.0).max(1.0);
-    let per_line = if text_width >= 220.0 {
-        40
-    } else if text_width >= 160.0 {
-        30
-    } else {
-        20
+    let style = TextStyle {
+        line_height: k.text_size(20.0),
+        ..k.ty.ui_medium
     };
-    let lines = text.chars().count().div_ceil(per_line).max(1);
-    let total = lines.saturating_mul(20).saturating_add(24);
-    f32::from(u16::try_from(total).unwrap_or(u16::MAX))
+    let (_, text_height) = measure(text, &[], style, Some(text_width));
+    text_height.max(k.text_size(20.0)) + 24.0
 }
