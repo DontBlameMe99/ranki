@@ -17,6 +17,8 @@ use crate::app::now_secs;
 use crate::theme::Pad;
 use crate::theme::Space;
 
+const DISABLED_ALPHA: f32 = 0.45;
+
 pub fn view(state: &AppState, _cx: &mut Cx<AppState>) -> El {
     let colors = state.colors();
     let style = Style::new(colors, state.theme());
@@ -114,13 +116,19 @@ impl SyncPanel<'_> {
         let last_label = row()
             .items_center()
             .child(text(status).font(TEXT_LABEL).color(colors.text));
-        let sync_now =
+        let sync_now = if sync.busy() {
+            components::Button::new(style, Tone::Neutral, &icons::REFRESH_CW)
+                .app("Sync now")
+                .key("sync-now")
+                .disabled(true)
+                .dim(DISABLED_ALPHA)
+                .cursor(Cursor::Default)
+        } else {
             components::Button::new(style, Tone::Primary, &icons::REFRESH_CW)
                 .app("Sync now")
                 .key("sync-now")
-                .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
-                    start_sync(s, tx);
-                });
+                .on_press_tx(start_sync)
+        };
         let auto_sync =
             kit::Switch::new(state.options.sync.auto && !sync.auto_disabled())
                 .label("Auto sync")
