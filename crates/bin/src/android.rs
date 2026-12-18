@@ -138,7 +138,10 @@ pub fn start() {
     ranki_ui::run(startup);
 }
 
-pub use ranki_android_jni::Java_dev_ranki_android_RankiLifecycle_nativeForeground;
+pub use ranki_android_jni::{
+    Java_dev_ranki_android_RankiLifecycle_nativeForeground,
+    Java_dev_ranki_android_RankiLifecycle_nativeKeepsScreenAwake,
+};
 
 fn linked_update(paths: &DataPaths) -> Option<String> {
     match ranki_format::shared::update_linked(

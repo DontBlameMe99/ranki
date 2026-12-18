@@ -8,7 +8,7 @@ use super::{
     typing_seed,
 };
 use crate::{
-    app::{Action, View},
+    app::{Action, UiAction, View, dispatch},
     browse::Queue,
     review::{self, Phase},
     theme,
@@ -594,5 +594,25 @@ fn a_media_question_fits_without_scrolling() -> Result<(), String> {
             );
         }
     }
+    Ok(())
+}
+
+#[test]
+fn studying_keeps_the_screen_awake_only_with_a_card_on_stage()
+-> Result<(), String> {
+    let mut caught_up = seed(0, no_save())?;
+    start_review(&mut caught_up);
+    assert_eq!(caught_up.rt.state.view, View::Review);
+    assert!(!caught_up.rt.state.studying());
+
+    let mut f = seed(1, no_save())?;
+    assert!(!f.rt.state.studying());
+    start_review(&mut f);
+    assert!(f.rt.state.studying());
+    f.rt.update(|state, tx| {
+        dispatch(state, &UiAction::EndSession, tx);
+    });
+    f.rt.frame(STEP);
+    assert!(!f.rt.state.studying());
     Ok(())
 }

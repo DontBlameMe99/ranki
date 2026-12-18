@@ -61,6 +61,13 @@ assert_contains \
   "external fun nativeForeground()"
 assert_contains "$REPO_ROOT/android/app/src/main/java/dev/rune/RuneActivity.kt" \
   "RankiLifecycle.nativeForeground()"
+assert_contains "$REPO_ROOT/crates/bin/src/android.rs" \
+  "Java_dev_ranki_android_RankiLifecycle_nativeKeepsScreenAwake"
+assert_contains \
+  "$REPO_ROOT/android/app/src/main/java/dev/ranki/android/RankiLifecycle.kt" \
+  "external fun nativeKeepsScreenAwake(): Boolean"
+assert_contains "$REPO_ROOT/android/app/src/main/java/dev/rune/RuneView.kt" \
+  "RankiLifecycle.nativeKeepsScreenAwake()"
 
 SDK="$TMP/sdk"
 PROJECT="$TMP/project"

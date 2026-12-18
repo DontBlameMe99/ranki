@@ -25,6 +25,7 @@ import android.view.SurfaceView
 import android.view.ViewConfiguration
 import android.view.ViewStructure
 import android.view.WindowInsets
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
@@ -34,6 +35,7 @@ import android.view.autofill.AutofillValue
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import dev.ranki.android.RankiLifecycle
 import java.io.IOException
 
 /**
@@ -53,6 +55,7 @@ open class RuneView(
     private val mainHandler = Handler(Looper.getMainLooper())
     private var frameScheduled = false
     private var surfaceTranslucent = false
+    private var screenAwake = false
     private var imeEnabled = false
     private var imeInputType: Int = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
     private var imeOptions: Int = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
@@ -873,10 +876,23 @@ open class RuneView(
     override fun doFrame(frameTimeNanos: Long) {
         frameScheduled = false
         nativeFrame()
+        syncKeepScreenOn()
         if (!firstFrameDrawn) {
             firstFrameDrawn = true
             Choreographer.getInstance().postFrameCallback { onFirstFrame?.invoke() }
         }
+    }
+
+    private fun syncKeepScreenOn() {
+        val awake = RankiLifecycle.nativeKeepsScreenAwake()
+        if (awake == screenAwake) return
+        val window = findActivity(context)?.window ?: return
+        if (awake) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        screenAwake = awake
     }
 
     /** Called by Rust (UI thread) when a redraw is needed on the next vsync. */
