@@ -12,6 +12,7 @@ mod settings;
 mod shortcuts;
 mod sync;
 mod tags;
+mod toasts;
 
 use crate::{
     Options, SettingsSaver,

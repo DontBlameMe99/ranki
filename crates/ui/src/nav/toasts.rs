@@ -5,9 +5,9 @@ use rune::{Cursor, Cx, El, Icon, Spring, TextStyle, Tx, el};
 use rune_kit as kit;
 
 use crate::{
-    app::{State as AppState, TOAST_LIFETIME, Toast, ToastKind},
+    app::{State as AppState, TOAST_LIFETIME, Toast, ToastKind, View},
     components::{self, Tip},
-    icons,
+    icons, review,
     theme::{self, Bordered, Palette, Rounding},
 };
 
@@ -31,7 +31,9 @@ pub fn toasts(state: &AppState, _cx: &mut Cx<AppState>) -> El {
     let k = state.kit();
     let colors = state.colors();
     let width = (state.width - 32.0).clamp(0.0, 320.0);
-    let bottom = if theme::is_mobile_width(state.width) {
+    let bottom = if state.view == View::Review {
+        review::toast_clearance(state) + 16.0
+    } else if theme::is_mobile_width(state.width) {
         theme::MOBILE_NAV_HEIGHT + 16.0
     } else {
         16.0
