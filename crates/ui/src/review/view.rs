@@ -3,7 +3,7 @@ use ranki_motion::land_whole;
 use rune::{Cx, El, ScrollSpec, TextStyle, col, el, row, text};
 
 use crate::{
-    app::State as AppState,
+    app::{State as AppState, View},
     card_view, components,
     theme::{self, Bordered, Rounding, Style},
 };
@@ -39,6 +39,29 @@ pub(super) fn rating_control_height(width: f32) -> f32 {
     } else {
         theme::CONTROL_HEIGHT
     }
+}
+
+pub fn toast_clearance(state: &AppState) -> f32 {
+    if state.view != View::Review
+        || state.review.current.is_none()
+        || session_complete(state)
+    {
+        return theme::FOOTER_HEIGHT;
+    }
+    let controls = if state.review.phase == Phase::Question {
+        theme::CONTROL_HEIGHT
+    } else {
+        rating_control_height(state.width)
+    };
+    let stage_height = fitted_stage_height(state.height, state.width);
+    let available = (state.height
+        - theme::TOPBAR_HEIGHT
+        - Space::GUTTER.px()
+        - theme::FOOTER_HEIGHT)
+        .max(0.0);
+    let content = stage_height + Space::SECTION.px() + controls;
+    let centered_gap = (available - content).max(0.0) * 0.5;
+    theme::FOOTER_HEIGHT + centered_gap + controls
 }
 
 pub(super) fn balanced_progress_width(width: f32) -> f32 {

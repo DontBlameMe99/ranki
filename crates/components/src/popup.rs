@@ -334,11 +334,12 @@ impl<S: 'static> Modal<S> {
         };
         let mut built = Vec::new();
         dialog.build(kit_theme, &mut built);
-        apply_bottom_pad(built, inset, layer_margin)
+        pad_layer_bottom(built, inset, layer_margin)
     }
 }
 
-fn apply_bottom_pad(
+#[must_use]
+pub fn pad_layer_bottom(
     mut built: Vec<El>,
     inset: Space,
     layer_margin: f32,

@@ -94,7 +94,7 @@ pub use field::{
 pub use look::{kit, tooltip_look};
 pub use popup::{
     DialogKeys, Modal, PopupPlacement, close_on_outside_press, modal_actions,
-    modal_scrim, popup, popup_backdrop,
+    modal_scrim, pad_layer_bottom, popup, popup_backdrop,
 };
 pub use screen::{
     CardHeader, EmptyState, Page, PageHeader, page_title, panel_frame,

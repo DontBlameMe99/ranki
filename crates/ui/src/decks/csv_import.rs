@@ -459,6 +459,7 @@ pub(super) fn dialog(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
     .min_h(0.0);
 
     let footer = dialog_footer(state_colors(state));
+    let mut built = Vec::new();
     kit::Dialog::new("csv-import", "Import CSV")
         .preserve_focus_on_body_press(false)
         .width(width)
@@ -467,7 +468,13 @@ pub(super) fn dialog(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
         .on_close(close)
         .child(scroll)
         .child(footer)
-        .build(kit, layer);
+        .build(kit, &mut built);
+    let inset = if theme::is_mobile_width(state.width) {
+        Space::nearest(theme::MOBILE_NAV_HEIGHT)
+    } else {
+        Space::NONE
+    };
+    layer.extend(components::pad_layer_bottom(built, inset, 16.0));
 }
 
 fn section(colors: theme::Palette, label: &'static str, body: El) -> El {

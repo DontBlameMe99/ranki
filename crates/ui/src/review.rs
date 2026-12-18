@@ -31,6 +31,7 @@ pub use self::{
     grade::{reconcile_failed_grade, reveal, unstage},
     session::{next_deck, reload_stage_for, resume, start},
     store::{end_store_session, sync_after_session},
+    view::toast_clearance,
 };
 
 const LEARN_AHEAD_SECS: i64 = 20 * 60;
