@@ -129,16 +129,28 @@ fn commands(latex: &str) -> Vec<String> {
 
 fn check_environments(latex: &str) -> Result<(), String> {
     let mut open: Vec<&str> = Vec::new();
-    for name in environment_names(latex, "\\begin{")? {
-        if !ALLOWED_ENVIRONMENTS.contains(&name) {
+    let mut rest = latex;
+    while let Some((index, opening)) = next_environment(rest) {
+        let marker = if opening { "\\begin{" } else { "\\end{" };
+        let tail = rest
+            .get(index.saturating_add(marker.len())..)
+            .unwrap_or_default();
+        let Some(end) = tail.find('}') else {
+            return Err(String::from("math has an unterminated environment"));
+        };
+        let name = tail.get(..end).unwrap_or_default();
+        if opening && !ALLOWED_ENVIRONMENTS.contains(&name) {
             return Err(format!("{name} is not an Anki math environment"));
         }
-        open.push(name);
-    }
-    for name in environment_names(latex, "\\end{")? {
+        if opening {
+            open.push(name);
+            rest = tail.get(end..).unwrap_or_default();
+            continue;
+        }
         if open.pop() != Some(name) {
             return Err(format!("{name} does not close a math environment"));
         }
+        rest = tail.get(end..).unwrap_or_default();
     }
     if open.is_empty() {
         Ok(())
@@ -147,23 +159,15 @@ fn check_environments(latex: &str) -> Result<(), String> {
     }
 }
 
-fn environment_names<'a>(
-    latex: &'a str,
-    marker: &str,
-) -> Result<Vec<&'a str>, String> {
-    let mut names = Vec::new();
-    let mut rest = latex;
-    while let Some(index) = rest.find(marker) {
-        let tail = rest
-            .get(index.saturating_add(marker.len())..)
-            .unwrap_or_default();
-        let Some(end) = tail.find('}') else {
-            return Err(String::from("math has an unterminated environment"));
-        };
-        names.push(tail.get(..end).unwrap_or_default());
-        rest = tail.get(end..).unwrap_or_default();
+fn next_environment(source: &str) -> Option<(usize, bool)> {
+    let first_begin = source.find("\\begin{").map(|index| (index, true));
+    let first_end = source.find("\\end{").map(|index| (index, false));
+    match (first_begin, first_end) {
+        (Some(left), Some(right)) => {
+            Some(if left.0 <= right.0 { left } else { right })
+        }
+        (found, None) | (None, found) => found,
     }
-    Ok(names)
 }
 
 #[cfg(test)]
