@@ -49,7 +49,7 @@ fn convert_equation(
         block_math_mode: equation.display,
         ..T2LOptions::default()
     };
-    let (text, augments) = typst_repairs(source)?;
+    let (text, repairs) = typst_repairs(source)?;
     let result = tylax::typst_to_latex_with_diagnostics(&text, &options);
     if let Some(warning) = result.warnings.first() {
         return Err(format!("unsupported Typst math: {}", warning.message));
@@ -60,7 +60,7 @@ fn convert_equation(
         return Err(String::from("math is empty after conversion"));
     }
     let normalized = parenthesized(&repaired(&flat));
-    let augmented = augment_arrays(&normalized, &augments)?;
+    let augmented = augment_arrays(&normalized, &repairs)?;
     let latex = align_rows(&augmented);
     check_mathjax(&latex)?;
     let (open, close) = if equation.display {
@@ -72,15 +72,25 @@ fn convert_equation(
 }
 
 struct Repairs {
+    marker: String,
     augments: Vec<usize>,
 }
 
-fn typst_repairs(source: &str) -> Result<(String, Vec<usize>), String> {
+fn marker_prefix(source: &str) -> String {
+    let mut prefix = String::from(AUGMENT_MARKER);
+    while source.contains(&prefix) {
+        prefix.push('Z');
+    }
+    prefix
+}
+
+fn typst_repairs(source: &str) -> Result<(String, Repairs), String> {
     let mut repairs = Repairs {
+        marker: marker_prefix(source),
         augments: Vec::new(),
     };
     let text = call_repairs(&set_notation(source), &mut repairs)?;
-    Ok((delimiter_names(&text), repairs.augments))
+    Ok((delimiter_names(&text), repairs))
 }
 
 fn set_notation(source: &str) -> String {
@@ -226,7 +236,7 @@ fn matrix_text(
     };
     let index = repairs.augments.len();
     repairs.augments.push(columns);
-    let marker_cell = format!("\"{AUGMENT_MARKER}{index}\"");
+    let marker_cell = format!("\"{}{index}\"", repairs.marker);
     let with_marker = if stripped.trim().is_empty() {
         marker_cell
     } else {
@@ -242,12 +252,12 @@ fn matrix_call(inner: &str, parts: &[String]) -> String {
     }
 }
 
-fn augment_arrays(latex: &str, augments: &[usize]) -> Result<String, String> {
-    if augments.is_empty() {
+fn augment_arrays(latex: &str, repairs: &Repairs) -> Result<String, String> {
+    if repairs.augments.is_empty() {
         return Ok(latex.to_owned());
     }
-    let output = rewrite_environments(latex, augments)?;
-    if find_marker(&output, 0).is_some() {
+    let output = rewrite_environments(latex, repairs)?;
+    if find_marker(&output, 0, &repairs.marker).is_some() {
         return Err(String::from(
             "matrix augmentation did not attach to a matrix",
         ));
@@ -257,7 +267,7 @@ fn augment_arrays(latex: &str, augments: &[usize]) -> Result<String, String> {
 
 fn rewrite_environments(
     latex: &str,
-    augments: &[usize],
+    repairs: &Repairs,
 ) -> Result<String, String> {
     let mut output = String::with_capacity(latex.len());
     let mut cursor = 0usize;
@@ -283,8 +293,8 @@ fn rewrite_environments(
             continue;
         };
         let raw_body = latex.get(body_start..body_end).unwrap_or_default();
-        let body = rewrite_environments(raw_body, augments)?;
-        if let Some(replacement) = array_from_marker(&name, &body, augments)? {
+        let body = rewrite_environments(raw_body, repairs)?;
+        if let Some(replacement) = array_from_marker(&name, &body, repairs)? {
             output.push_str(&replacement);
         } else {
             output.push_str(latex.get(at..body_start).unwrap_or_default());
@@ -299,12 +309,14 @@ fn rewrite_environments(
 fn array_from_marker(
     name: &str,
     body: &str,
-    augments: &[usize],
+    repairs: &Repairs,
 ) -> Result<Option<String>, String> {
-    let Some((marker_at, index, marker_end)) = find_marker(body, 0) else {
+    let Some((marker_at, index, marker_end)) =
+        find_marker(body, 0, &repairs.marker)
+    else {
         return Ok(None);
     };
-    let Some(columns) = augments.get(index) else {
+    let Some(columns) = repairs.augments.get(index) else {
         return Err(String::from("unresolved matrix augmentation marker"));
     };
     let cleaned = strip_marker_row(body, marker_at, marker_end);
@@ -325,8 +337,12 @@ fn strip_marker_row(body: &str, marker_at: usize, marker_end: usize) -> String {
     trimmed
 }
 
-fn find_marker(latex: &str, from: usize) -> Option<(usize, usize, usize)> {
-    let needle = format!("\\text{{{AUGMENT_MARKER}");
+fn find_marker(
+    latex: &str,
+    from: usize,
+    marker: &str,
+) -> Option<(usize, usize, usize)> {
+    let needle = format!("\\text{{{marker}");
     let mut cursor = from;
     while let Some(rest) = latex.get(cursor..) {
         let offset = rest.find(&needle)?;
@@ -578,14 +594,21 @@ fn remove_named(inner: &str, name: &str) -> String {
     let Some(segment) = segments.get(target) else {
         return inner.to_owned();
     };
-    let Some(separator) = segment.separator else {
-        let prior = target.checked_sub(1).and_then(|index| segments.get(index));
-        let start = prior
-            .map_or(0, |previous| previous.separator.unwrap_or(segment.start));
-        return inner.get(..start).unwrap_or_default().to_owned();
+    let previous = target.checked_sub(1).and_then(|index| segments.get(index));
+    let previous_separator = previous.and_then(|segment| segment.separator);
+    let trailing = segment.separator;
+    let trailing_semicolon = trailing.is_some_and(|separator| {
+        inner
+            .get(separator..)
+            .is_some_and(|rest| rest.starts_with(';'))
+    });
+    let (start, end) = match trailing {
+        Some(_) if trailing_semicolon && previous_separator.is_some() => {
+            (previous_separator.unwrap_or(segment.start), segment.end)
+        }
+        Some(separator) => (segment.start, separator.saturating_add(1)),
+        None => (previous_separator.unwrap_or(0), inner.len()),
     };
-    let start = segment.start;
-    let end = separator.saturating_add(1);
     let mut output = String::with_capacity(inner.len());
     output.push_str(inner.get(..start).unwrap_or_default());
     output.push_str(inner.get(end..).unwrap_or_default());

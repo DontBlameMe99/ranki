@@ -390,6 +390,22 @@ mod tests {
         ),
         (r#"$"RANKIAUGMENT0"$"#, "\\(\\text{RANKIAUGMENT0}\\)"),
         (
+            r#"$"RANKIAUGMENT0" + mat(1, 2; augment: #1)$"#,
+            "\\(\\text{RANKIAUGMENT0} + \\begin{pmatrix}\\begin{array}{c|c} 1 & 2 \\end{array}\\end{pmatrix}\\)",
+        ),
+        (
+            "$mat(1, 2, augment: 1; 3, 4)$",
+            "\\(\\begin{pmatrix}\\begin{array}{c|c} 1 & 2 \\\\ 3 & 4 \\end{array}\\end{pmatrix}\\)",
+        ),
+        (
+            "$mat(1, 2, augment: none; 3, 4)$",
+            "\\(\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}\\)",
+        ),
+        (
+            "$mat(1, 2; augment: none, 3, 4)$",
+            "\\(\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}\\)",
+        ),
+        (
             "$ mat(1, 2; 3, 4) & mat(5, 6; 7, 8) $",
             "\\[\\begin{aligned} \\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix} & \\begin{pmatrix} 5 & 6 \\\\ 7 & 8 \\end{pmatrix} \\end{aligned}\\]",
         ),
