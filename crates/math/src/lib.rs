@@ -357,6 +357,55 @@ mod tests {
         (r"$x\ y$", "\\(\\begin{aligned} x \\\\ y \\end{aligned}\\)"),
         ("$\"a b\"$", "\\(\\text{a b}\\)"),
         (
+            "$mat(1, 0, 1; 0, 1, 2; augment: #2)$",
+            "\\(\\begin{pmatrix}\\begin{array}{cc|c} 1 & 0 & 1 \\\\ 0 & 1 & 2 \\end{array}\\end{pmatrix}\\)",
+        ),
+        (
+            r#"$mat(delim: "[", 1, 0, 1; 0, 1, 2; augment: #2)$"#,
+            "\\(\\begin{bmatrix}\\begin{array}{cc|c} 1 & 0 & 1 \\\\ 0 & 1 & 2 \\end{array}\\end{bmatrix}\\)",
+        ),
+        (
+            "$mat(1, 0; 0, 1; augment: none)$",
+            "\\(\\begin{pmatrix} 1 & 0 \\\\ 0 & 1 \\end{pmatrix}\\)",
+        ),
+        (
+            "$mat(1, 2; 3, 4; augment: #1) / 2$",
+            "\\(\\frac{\\begin{pmatrix}\\begin{array}{c|c} 1 & 2 \\\\ 3 & 4 \\end{array}\\end{pmatrix}}{2}\\)",
+        ),
+        (
+            "$2 / mat(1, 2; 3, 4; augment: #1)$",
+            "\\(\\frac{2}{\\begin{pmatrix}\\begin{array}{c|c} 1 & 2 \\\\ 3 & 4 \\end{array}\\end{pmatrix}}\\)",
+        ),
+        (
+            "$mat(delim: none, 1, 2; augment: #1)$",
+            "\\(\\begin{pmatrix}\\begin{array}{c|c} 1 & 2 \\end{array}\\end{pmatrix}\\)",
+        ),
+        (
+            "$mat(1, 2; 3, 4; augment: #1) = mat(5, 6; 7, 8)$",
+            "\\(\\begin{pmatrix}\\begin{array}{c|c} 1 & 2 \\\\ 3 & 4 \\end{array}\\end{pmatrix} = \\begin{pmatrix} 5 & 6 \\\\ 7 & 8 \\end{pmatrix}\\)",
+        ),
+        (
+            r#"$vec("a:b", c)$"#,
+            "\\(\\begin{pmatrix} \\text{a:b} \\\\ c \\end{pmatrix}\\)",
+        ),
+        (r#"$"RANKIAUGMENT0"$"#, "\\(\\text{RANKIAUGMENT0}\\)"),
+        (
+            r#"$"RANKIAUGMENT0" + mat(1, 2; augment: #1)$"#,
+            "\\(\\text{RANKIAUGMENT0} + \\begin{pmatrix}\\begin{array}{c|c} 1 & 2 \\end{array}\\end{pmatrix}\\)",
+        ),
+        (
+            "$mat(1, 2, augment: 1; 3, 4)$",
+            "\\(\\begin{pmatrix}\\begin{array}{c|c} 1 & 2 \\\\ 3 & 4 \\end{array}\\end{pmatrix}\\)",
+        ),
+        (
+            "$mat(1, 2, augment: none; 3, 4)$",
+            "\\(\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}\\)",
+        ),
+        (
+            "$mat(1, 2; augment: none, 3, 4)$",
+            "\\(\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}\\)",
+        ),
+        (
             "$ mat(1, 2; 3, 4) & mat(5, 6; 7, 8) $",
             "\\[\\begin{aligned} \\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix} & \\begin{pmatrix} 5 & 6 \\\\ 7 & 8 \\end{pmatrix} \\end{aligned}\\]",
         ),
@@ -371,6 +420,11 @@ mod tests {
         "$#import \"x.typ\"$",
         "$#include \"x.typ\"$",
         "$#if true [x]$",
+        "$#2$",
+        "$mat(1, 2; augment: #foo)$",
+        "$vec(augment: #1, 1, 2)$",
+        "$mat(1, 0; 0, 1; augment: #5)$",
+        "$mat(delim: #2, 1, 2)$",
         "$frac(1, 2",
         "a $ b $ c $",
         "{{c1::$\"}}\"$}}",
