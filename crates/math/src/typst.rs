@@ -502,12 +502,12 @@ fn column_spec(columns: usize, augment: usize) -> Result<String, String> {
 fn array_environment(name: &str, spec: &str, body: &str) -> String {
     let array = format!("\\begin{{array}}{{{spec}}}{body}\\end{{array}}");
     match name {
-        "pmatrix" => format!("\\left({array}\\right)"),
-        "bmatrix" => format!("\\left[{array}\\right]"),
-        "Bmatrix" => format!("\\left\\{{{array}\\right\\}}"),
-        "vmatrix" => format!("\\left|{array}\\right|"),
-        "Vmatrix" => format!("\\left\\|{array}\\right\\|"),
-        _ => array,
+        "pmatrix" => format!("\\begin{{pmatrix}}{array}\\end{{pmatrix}}"),
+        "bmatrix" => format!("\\begin{{bmatrix}}{array}\\end{{bmatrix}}"),
+        "Bmatrix" => format!("\\begin{{Bmatrix}}{array}\\end{{Bmatrix}}"),
+        "vmatrix" => format!("\\begin{{vmatrix}}{array}\\end{{vmatrix}}"),
+        "Vmatrix" => format!("\\begin{{Vmatrix}}{array}\\end{{Vmatrix}}"),
+        _ => format!("\\begin{{matrix}}{array}\\end{{matrix}}"),
     }
 }
 

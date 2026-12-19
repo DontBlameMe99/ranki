@@ -358,11 +358,11 @@ mod tests {
         ("$\"a b\"$", "\\(\\text{a b}\\)"),
         (
             "$mat(1, 0, 1; 0, 1, 2; augment: #2)$",
-            "\\(\\left(\\begin{array}{cc|c} 1 & 0 & 1 \\\\ 0 & 1 & 2 \\end{array}\\right)\\)",
+            "\\(\\begin{pmatrix}\\begin{array}{cc|c} 1 & 0 & 1 \\\\ 0 & 1 & 2 \\end{array}\\end{pmatrix}\\)",
         ),
         (
             r#"$mat(delim: "[", 1, 0, 1; 0, 1, 2; augment: #2)$"#,
-            "\\(\\left[\\begin{array}{cc|c} 1 & 0 & 1 \\\\ 0 & 1 & 2 \\end{array}\\right]\\)",
+            "\\(\\begin{bmatrix}\\begin{array}{cc|c} 1 & 0 & 1 \\\\ 0 & 1 & 2 \\end{array}\\end{bmatrix}\\)",
         ),
         (
             "$mat(1, 0; 0, 1; augment: none)$",
@@ -370,19 +370,19 @@ mod tests {
         ),
         (
             "$mat(1, 2; 3, 4; augment: #1) / 2$",
-            "\\(\\frac{\\left(\\begin{array}{c|c} 1 & 2 \\\\ 3 & 4 \\end{array}\\right)}{2}\\)",
+            "\\(\\frac{\\begin{pmatrix}\\begin{array}{c|c} 1 & 2 \\\\ 3 & 4 \\end{array}\\end{pmatrix}}{2}\\)",
         ),
         (
             "$2 / mat(1, 2; 3, 4; augment: #1)$",
-            "\\(\\frac{2}{\\left(\\begin{array}{c|c} 1 & 2 \\\\ 3 & 4 \\end{array}\\right)}\\)",
+            "\\(\\frac{2}{\\begin{pmatrix}\\begin{array}{c|c} 1 & 2 \\\\ 3 & 4 \\end{array}\\end{pmatrix}}\\)",
         ),
         (
             "$mat(delim: none, 1, 2; augment: #1)$",
-            "\\(\\left(\\begin{array}{c|c} 1 & 2 \\end{array}\\right)\\)",
+            "\\(\\begin{pmatrix}\\begin{array}{c|c} 1 & 2 \\end{array}\\end{pmatrix}\\)",
         ),
         (
             "$mat(1, 2; 3, 4; augment: #1) = mat(5, 6; 7, 8)$",
-            "\\(\\left(\\begin{array}{c|c} 1 & 2 \\\\ 3 & 4 \\end{array}\\right) = \\begin{pmatrix} 5 & 6 \\\\ 7 & 8 \\end{pmatrix}\\)",
+            "\\(\\begin{pmatrix}\\begin{array}{c|c} 1 & 2 \\\\ 3 & 4 \\end{array}\\end{pmatrix} = \\begin{pmatrix} 5 & 6 \\\\ 7 & 8 \\end{pmatrix}\\)",
         ),
         (
             r#"$vec("a:b", c)$"#,
