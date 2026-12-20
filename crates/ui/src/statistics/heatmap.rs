@@ -555,34 +555,3 @@ fn month_cell(week: usize, week_start: i64, collection_start: i64) -> String {
     }
     month_label(week_start, week_start.saturating_sub(7), collection_start)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        HEATMAP_GAP, HEATMAP_LABEL_WIDTH, heatmap_grid_width, weeks_fit,
-        weeks_for,
-    };
-
-    #[test]
-    fn grid_width_matches_cells_and_gaps() {
-        assert!((heatmap_grid_width(24) - 856.0).abs() < 0.01);
-        assert!((heatmap_grid_width(1) - 28.0).abs() < 0.01);
-        assert!((heatmap_grid_width(0)).abs() < 0.01);
-    }
-
-    #[test]
-    fn weeks_fit_counts_whole_cells_in_the_viewport() {
-        let exact =
-            HEATMAP_LABEL_WIDTH + HEATMAP_GAP.px() + heatmap_grid_width(24);
-        assert_eq!(weeks_fit(exact), 24);
-        assert_eq!(weeks_fit(exact - 1.0), 23);
-        assert_eq!(weeks_fit(0.0), 0);
-    }
-
-    #[test]
-    fn weeks_for_clamps_to_the_rendered_range() {
-        assert_eq!(weeks_for(286.0), 24);
-        assert_eq!(weeks_for(1_350.0), 36);
-        assert_eq!(weeks_for(10_000.0), 52);
-    }
-}

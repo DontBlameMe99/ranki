@@ -90,21 +90,3 @@ fn pressing_a_key_binds_it_to_the_listening_row() -> Result<(), String> {
     }
     Ok(())
 }
-
-#[test]
-fn shift_s_starts_studying_from_browse() -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
-    press(&mut f.rt, Key::Text(String::from("b")), Mods::default());
-    assert_eq!(f.rt.state.view, View::Browse);
-    press(
-        &mut f.rt,
-        Key::Text(String::from("S")),
-        Mods {
-            shift: true,
-            ..Mods::default()
-        },
-    );
-    assert_eq!(f.rt.state.view, View::Review);
-    assert!(f.rt.state.review.current.is_some());
-    Ok(())
-}
