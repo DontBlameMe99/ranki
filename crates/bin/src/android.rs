@@ -111,13 +111,9 @@ pub fn start() {
     let config = load_config(&config_dir);
     let mut settings = Settings::resolve(&config, paths);
     settings.ui_state = saved_ui;
-    let endpoint = settings
-        .sync
-        .endpoint
-        .clone()
-        .unwrap_or_else(|| ranki_sync::DEFAULT_ENDPOINT.to_owned());
-    if let Err(error) =
-        ranki_sync::set_endpoint(&settings.paths.sync_state, &endpoint)
+    if let Some(endpoint) = settings.sync.endpoint.as_deref()
+        && let Err(error) =
+            ranki_sync::set_endpoint(&settings.paths.sync_state, endpoint)
     {
         eprintln!("ranki: sync endpoint: {error}; using the default endpoint");
         let _ = ranki_sync::set_endpoint(

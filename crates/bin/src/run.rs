@@ -65,6 +65,7 @@ pub struct SyncRun {
     pub shared_update: Option<String>,
     pub output: OutputFormat,
     after_quit: QuitSync,
+    restore_endpoint: Option<String>,
 }
 
 impl SyncRun {
@@ -85,6 +86,7 @@ pub struct CliRunner<'a> {
     pub config: &'a mut config::Config,
     pub transport: &'a mut dyn SyncTransport,
     pub paths: DataPaths,
+    restore_endpoint: Option<String>,
 }
 
 impl CliRunner<'_> {
@@ -118,7 +120,16 @@ impl CliRunner<'_> {
         {
             eprintln!("ranki: backup: {error}");
         }
-        let (command, mut run) = self.setup(cli, settings)?;
+        let (command, mut run) = match self.setup(cli, settings) {
+            Ok(setup) => setup,
+            Err(error) => {
+                restore_sync_endpoint(
+                    &self.paths.sync_state,
+                    self.restore_endpoint.take(),
+                );
+                return Err(error);
+            }
+        };
         let result = {
             let mut session = CommandSession {
                 run: &mut run,
@@ -205,6 +216,7 @@ impl CliRunner<'_> {
                 shared_update,
                 output,
                 after_quit,
+                restore_endpoint: self.restore_endpoint.take(),
             },
         ))
     }
@@ -245,26 +257,27 @@ fn resolve_sync_settings(
     paths: DataPaths,
 ) -> CliResult<config::Settings> {
     let settings = config::resolve_settings(cli, config, paths);
-    apply_sync_endpoint(cli, &settings)?;
+    let _ = apply_sync_endpoint(cli, &settings)?;
     Ok(settings)
 }
 
 fn apply_sync_endpoint(
     cli: &Cli,
     settings: &config::Settings,
-) -> CliResult<()> {
-    let explicit =
-        settings.sync.endpoint.is_some() || cli.sync_endpoint.is_some();
-    if !explicit && !settings.paths.sync_state.is_file() {
-        return Ok(());
-    }
-    let endpoint = settings
-        .sync
-        .endpoint
-        .clone()
-        .unwrap_or_else(|| ranki_sync::DEFAULT_ENDPOINT.to_owned());
+) -> CliResult<Option<String>> {
+    let Some(endpoint) = settings.sync.endpoint.as_deref() else {
+        return Ok(None);
+    };
+    let restore = cli.sync_endpoint.is_some().then(|| {
+        ranki_sync::SyncState::load(&settings.paths.sync_state)
+            .ok()
+            .map_or_else(
+                || ranki_sync::DEFAULT_ENDPOINT.to_owned(),
+                |state| state.endpoint,
+            )
+    });
     if let Err(error) =
-        ranki_sync::set_endpoint(&settings.paths.sync_state, &endpoint)
+        ranki_sync::set_endpoint(&settings.paths.sync_state, endpoint)
     {
         if cli.sync_endpoint.is_some() {
             return Err(CliError::Message(format!("sync endpoint: {error}")));
@@ -275,7 +288,13 @@ fn apply_sync_endpoint(
             ranki_sync::DEFAULT_ENDPOINT,
         );
     }
-    Ok(())
+    Ok(restore)
+}
+
+fn restore_sync_endpoint(path: &Path, endpoint: Option<String>) {
+    if let Some(previous) = endpoint {
+        let _ = ranki_sync::set_endpoint(path, &previous);
+    }
 }
 
 fn stage_import(
@@ -364,12 +383,13 @@ pub fn run(cli: Cli) -> CliResult<()> {
         )));
     }
     let settings = config::resolve_settings(&cli, &config, paths.clone());
-    apply_sync_endpoint(&cli, &settings)?;
+    let restore_endpoint = apply_sync_endpoint(&cli, &settings)?;
     let mut transport = sync::lazy_http_transport(&settings);
     CliRunner {
         config: &mut config,
         transport: &mut transport,
         paths,
+        restore_endpoint,
     }
     .run_with_settings(cli, settings)
 }
@@ -419,8 +439,13 @@ fn finish_sync_run(
     let startup_settled = run.startup_sync.as_ref().is_some_and(|outcome| {
         !matches!(outcome, SyncOutcome::RetryLater { .. })
     });
+    let restore_endpoint = run.restore_endpoint.take();
     if shutdown_sync && startup_settled {
         if run.after_quit == QuitSync::AfterQuit {
+            restore_sync_endpoint(
+                &run.final_settings.paths.sync_state,
+                restore_endpoint,
+            );
             sync::after_quit(&run.final_settings);
         } else {
             let _ = sync::SyncAttempt {
@@ -428,7 +453,16 @@ fn finish_sync_run(
                 auth: shutdown_auth.as_ref(),
             }
             .run(sync::TransportRef(transport));
+            restore_sync_endpoint(
+                &run.final_settings.paths.sync_state,
+                restore_endpoint,
+            );
         }
+    } else {
+        restore_sync_endpoint(
+            &run.final_settings.paths.sync_state,
+            restore_endpoint,
+        );
     }
     result
 }
@@ -538,6 +572,9 @@ mod tests {
     use std::fs;
 
     use super::CliRunner;
+    use super::apply_sync_endpoint;
+    use super::restore_sync_endpoint;
+    use crate::config;
     use crate::store::now_secs;
     use crate::store::open_or_create;
     use crate::test_cli::parse;
@@ -610,7 +647,6 @@ mod tests {
             .with_response(SyncMethod::Meta, remote_meta())
             .with_response(SyncMethod::Meta, remote_meta());
         let sync_state = paths.sync_state.clone();
-        let next_paths = paths.clone();
         let mut config = ranki_model::Config::default();
         config.sync.enabled = true;
         config.scheduler.auto_optimize = false;
@@ -619,7 +655,8 @@ mod tests {
         CliRunner {
             config: &mut config,
             transport: &mut transport,
-            paths,
+            paths: paths.clone(),
+            restore_endpoint: None,
         }
         .run(cli)
         .unwrap();
@@ -639,7 +676,8 @@ mod tests {
         CliRunner {
             config: &mut next_config,
             transport: &mut next_transport,
-            paths: next_paths,
+            paths,
+            restore_endpoint: None,
         }
         .run(parse(&["ranki", "deck-create", "After Restore"]))
         .unwrap();
@@ -648,6 +686,51 @@ mod tests {
                 .requests()
                 .iter()
                 .any(|request| request.method == SyncMethod::Upload)
+        );
+    }
+
+    #[test]
+    fn startup_keeps_a_redirected_endpoint_and_restores_a_cli_override() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        ranki_sync::set_endpoint(
+            &paths.sync_state,
+            "https://sync7.ankiweb.net/",
+        )
+        .unwrap();
+        let config = ranki_model::Config::default();
+        let cli = parse(&["ranki", "decks"]);
+        let settings = config::resolve_settings(&cli, &config, paths.clone());
+        let restore = apply_sync_endpoint(&cli, &settings).unwrap();
+        assert!(restore.is_none());
+        assert_eq!(
+            ranki_sync::SyncState::load(&paths.sync_state)
+                .unwrap()
+                .endpoint,
+            "https://sync7.ankiweb.net/"
+        );
+
+        let cli = parse(&[
+            "ranki",
+            "--sync-endpoint",
+            "http://127.0.0.1:8765",
+            "decks",
+        ]);
+        let settings = config::resolve_settings(&cli, &config, paths.clone());
+        let restore = apply_sync_endpoint(&cli, &settings).unwrap();
+        assert_eq!(
+            ranki_sync::SyncState::load(&paths.sync_state)
+                .unwrap()
+                .endpoint,
+            "http://127.0.0.1:8765/"
+        );
+        assert_eq!(restore.as_deref(), Some("https://sync7.ankiweb.net/"));
+        restore_sync_endpoint(&paths.sync_state, restore);
+        assert_eq!(
+            ranki_sync::SyncState::load(&paths.sync_state)
+                .unwrap()
+                .endpoint,
+            "https://sync7.ankiweb.net/"
         );
     }
 }
