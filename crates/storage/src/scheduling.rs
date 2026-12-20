@@ -542,8 +542,16 @@ impl Collection {
         &self,
         now_secs: i64,
     ) -> Result<(Timing, TimingConfig), StoreError> {
-        // Both caches key on col.mod, so another writer's rollover or offset change invalidates them here.
         let modified = col_mod(&self.conn)?;
+        self.timing_full_at(now_secs, modified)
+    }
+
+    pub(crate) fn timing_full_at(
+        &self,
+        now_secs: i64,
+        modified: i64,
+    ) -> Result<(Timing, TimingConfig), StoreError> {
+        // Both caches key on col.mod, so another writer's rollover or offset change invalidates them here.
         let config = self.timing_config_at(modified)?;
         let cached = self.timing_now.get().into_iter().flatten().find_map(
             |(key, timing)| (key == (now_secs, modified)).then_some(timing),

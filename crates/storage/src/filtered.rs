@@ -498,6 +498,7 @@ impl Collection {
             clause: user_clause,
             mut params,
             source,
+            ..
         } = self.search_query_timed(&term.search)?;
         let clause = combine_clause(&user_clause, filtered_ids, &mut params);
         Ok(Some(TermQuery {
@@ -505,6 +506,7 @@ impl Collection {
                 clause,
                 params,
                 source,
+                clock_at: None,
             },
             limit: term.limit,
             order: term.order,

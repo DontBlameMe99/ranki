@@ -266,10 +266,13 @@ impl CommandSession<'_> {
         // before the collection opens, and a taken port fails
         // before any collection file is created.
         let server = connect::bind(port)?;
-        let collection = open_or_create(&self.run.settings.paths.collection)?;
         let scheduler = ranki_core::from_settings(&self.run.settings);
-        connect::Api::new(collection, &self.run.settings, scheduler)
-            .serve(&server)
+        connect::Api::new(
+            self.run.settings.paths.collection.clone(),
+            &self.run.settings,
+            scheduler,
+        )
+        .serve(&server)
     }
 
     fn run_shared(&self, command: &Command) -> CliResult<()> {

@@ -181,9 +181,53 @@ fn normalize_table_usns(
     if pending == 0 {
         return Ok(());
     }
+    let index = match table {
+        "notes" => Some("ix_notes_usn"),
+        "cards" => Some("ix_cards_usn"),
+        "revlog" => Some("ix_revlog_usn"),
+        _ => None,
+    };
+    let existed = match index {
+        Some(name) => drop_usn_index(conn, table, name)?,
+        None => None,
+    };
     conn.execute(&format!("UPDATE {table} SET usn = 0 WHERE usn < 0"), [])
         .map_err(db_error("cannot normalize pending sync ids"))?;
+    if let Some(name) = existed {
+        conn.execute(&format!("CREATE INDEX {name} ON {table} (usn)"), [])
+            .map_err(db_error("cannot recreate pending sync index"))?;
+    }
     Ok(())
+}
+
+fn drop_usn_index(
+    conn: &Connection,
+    table: &str,
+    name: &'static str,
+) -> Result<Option<&'static str>, FormatError> {
+    let synced: i64 = conn
+        .query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE usn >= 0)"),
+            [],
+            |row| row.get(0),
+        )
+        .map_err(db_error("cannot inspect pending sync rows"))?;
+    if synced != 0 {
+        return Ok(None);
+    }
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
+            [name],
+            |row| row.get(0),
+        )
+        .map_err(db_error("cannot inspect pending sync indexes"))?;
+    if count == 0 {
+        return Ok(None);
+    }
+    conn.execute(&format!("DROP INDEX {name}"), [])
+        .map_err(db_error("cannot drop pending sync index"))?;
+    Ok(Some(name))
 }
 
 pub(super) fn normalize_col_metadata(

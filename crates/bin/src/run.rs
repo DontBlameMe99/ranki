@@ -88,7 +88,19 @@ pub struct CliRunner<'a> {
 }
 
 impl CliRunner<'_> {
-    pub fn run(mut self, cli: Cli) -> CliResult<()> {
+    #[cfg(test)]
+    pub fn run(self, cli: Cli) -> CliResult<()> {
+        validate_sync_flags(&cli)?;
+        let settings =
+            resolve_sync_settings(&cli, self.config, self.paths.clone())?;
+        self.run_with_settings(cli, settings)
+    }
+
+    fn run_with_settings(
+        mut self,
+        cli: Cli,
+        settings: config::Settings,
+    ) -> CliResult<()> {
         #[cfg(feature = "desktop")]
         let window =
             matches!(cli.command.as_ref(), None | Some(Command::Gui { .. }));
@@ -106,8 +118,7 @@ impl CliRunner<'_> {
         {
             eprintln!("ranki: backup: {error}");
         }
-        let output = cli.output();
-        let (command, mut run) = self.setup(cli, output)?;
+        let (command, mut run) = self.setup(cli, settings)?;
         let result = {
             let mut session = CommandSession {
                 run: &mut run,
@@ -122,11 +133,9 @@ impl CliRunner<'_> {
     fn setup(
         &mut self,
         mut cli: Cli,
-        output: OutputFormat,
+        mut settings: config::Settings,
     ) -> CliResult<(Command, SyncRun)> {
-        validate_sync_flags(&cli)?;
-        let mut settings =
-            resolve_sync_settings(&cli, self.config, self.paths.clone())?;
+        let output = cli.output();
         #[cfg(feature = "desktop")]
         let command = cli.command.take().unwrap_or(Command::Gui {
             rune_args: Vec::new(),
@@ -229,12 +238,26 @@ fn validate_sync_flags(cli: &Cli) -> CliResult<()> {
     Ok(())
 }
 
+#[cfg(test)]
 fn resolve_sync_settings(
     cli: &Cli,
     config: &config::Config,
     paths: DataPaths,
 ) -> CliResult<config::Settings> {
     let settings = config::resolve_settings(cli, config, paths);
+    apply_sync_endpoint(cli, &settings)?;
+    Ok(settings)
+}
+
+fn apply_sync_endpoint(
+    cli: &Cli,
+    settings: &config::Settings,
+) -> CliResult<()> {
+    let explicit =
+        settings.sync.endpoint.is_some() || cli.sync_endpoint.is_some();
+    if !explicit && !settings.paths.sync_state.is_file() {
+        return Ok(());
+    }
     let endpoint = settings
         .sync
         .endpoint
@@ -252,7 +275,7 @@ fn resolve_sync_settings(
             ranki_sync::DEFAULT_ENDPOINT,
         );
     }
-    Ok(settings)
+    Ok(())
 }
 
 fn stage_import(
@@ -319,6 +342,7 @@ impl StartupSyncRun<'_> {
 }
 
 pub fn run(cli: Cli) -> CliResult<()> {
+    validate_sync_flags(&cli)?;
     let mut config = config::load();
     let data_dir =
         cli.data_dir
@@ -340,13 +364,14 @@ pub fn run(cli: Cli) -> CliResult<()> {
         )));
     }
     let settings = config::resolve_settings(&cli, &config, paths.clone());
+    apply_sync_endpoint(&cli, &settings)?;
     let mut transport = sync::lazy_http_transport(&settings);
     CliRunner {
         config: &mut config,
         transport: &mut transport,
         paths,
     }
-    .run(cli)
+    .run_with_settings(cli, settings)
 }
 
 fn spawn_launch_backup(config: config::Config, paths: DataPaths) {

@@ -141,7 +141,11 @@ pub(crate) use decks::deck_subtree_ids;
 
 use decks::OptionsCache;
 use decks::PresetCache;
+use ranki_model::Card;
+use ranki_model::Deck;
+use ranki_model::DeckStats;
 use ranki_model::Id;
+use ranki_model::NoteModel;
 use ranki_model::Timing;
 use rusqlite::Connection;
 use scheduling::TimingConfig;
@@ -171,6 +175,11 @@ pub struct Collection {
     options_cache: RefCell<Option<OptionsCache>>,
     preset_cache: RefCell<Option<PresetCache>>,
     tags_cache: RefCell<Option<TagsCache>>,
+    deck_cache: RefCell<Option<DeckListCache>>,
+    model_cache: RefCell<Option<ModelListCache>>,
+    search_cache: RefCell<Option<SearchCache>>,
+    stats_cache: RefCell<Option<StatsCache>>,
+    due_cache: RefCell<Option<DueCache>>,
     exam_empty_at: Cell<Option<i64>>,
     layout_normalized: Cell<Option<(i64, bool)>>,
 }
@@ -179,6 +188,39 @@ struct TagsCache {
     modified: i64,
     registry: Vec<String>,
     tags: Vec<String>,
+}
+
+pub struct DeckListCache {
+    pub modified: i64,
+    pub decks: Vec<Deck>,
+}
+
+pub struct ModelListCache {
+    pub modified: i64,
+    pub models: Vec<NoteModel>,
+}
+
+pub struct SearchCache {
+    pub modified: i64,
+    pub query: String,
+    pub ids: Vec<Id>,
+}
+
+pub struct StatsCache {
+    pub modified: i64,
+    pub deck_id: Option<Id>,
+    pub now_secs: i64,
+    pub stats: DeckStats,
+}
+
+pub struct DueCache {
+    pub modified: i64,
+    pub collection_usn: i64,
+    pub deck_id: Option<Id>,
+    pub limit: usize,
+    pub now_secs: i64,
+    pub real_today: u32,
+    pub cards: Vec<Card>,
 }
 
 #[cfg(test)]

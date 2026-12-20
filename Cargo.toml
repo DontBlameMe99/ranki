@@ -56,8 +56,6 @@ unicode-normalization = "0.1"
 unicase = "2"
 thiserror = "2"
 tiny_http = "0.12"
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # Rune's own `[patch.crates-io]` list, at the same revision as the dependency

@@ -519,7 +519,18 @@ impl Collection {
     }
 
     pub fn deck_list(&self) -> Result<Vec<Deck>, StoreError> {
-        deck_list_from(&self.conn)
+        let modified = col_mod(&self.conn)?;
+        if let Some(cache) = self.deck_cache.borrow().as_ref()
+            && cache.modified == modified
+        {
+            return Ok(cache.decks.clone());
+        }
+        let decks = deck_list_from(&self.conn)?;
+        *self.deck_cache.borrow_mut() = Some(crate::DeckListCache {
+            modified,
+            decks: decks.clone(),
+        });
+        Ok(decks)
     }
 
     pub fn deck_subtree(&self, deck_id: Id) -> Result<Vec<Id>, StoreError> {
