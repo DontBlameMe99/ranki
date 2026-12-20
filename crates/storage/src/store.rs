@@ -877,6 +877,13 @@ impl Store for Collection {
     }
 
     fn find_cards(&self, query: &str) -> Result<Vec<Id>, StoreError> {
+        let modified = col_mod(&self.conn)?;
+        if let Some(cache) = self.search_cache.borrow().as_ref()
+            && cache.modified == modified
+            && cache.query == query
+        {
+            return Ok(cache.ids.clone());
+        }
         let search = self.search_query_timed(query)?;
         let source = self.card_source(&search)?;
         let sql = format!(
@@ -892,6 +899,13 @@ impl Store for Collection {
         let mut ids = Vec::new();
         for row in rows {
             ids.push(row.map_err(backend)?);
+        }
+        if search.clock_at.is_none() {
+            *self.search_cache.borrow_mut() = Some(crate::SearchCache {
+                modified,
+                query: query.to_owned(),
+                ids: ids.clone(),
+            });
         }
         Ok(ids)
     }
@@ -942,8 +956,27 @@ impl Store for Collection {
         {
             return self.filtered_due_cards(query, now_secs);
         }
-        let timing = self.timing(now_secs)?;
-        let real_today = self.timing(anki::now_secs()?)?.days_elapsed;
+        let (modified, collection_usn): (i64, i64) = self
+            .conn
+            .query_row("SELECT mod, usn FROM col WHERE id = 1", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .map_err(backend)?;
+        let timing = self.timing_full_at(now_secs, modified)?.0;
+        let real_today = self
+            .timing_full_at(anki::now_secs()?, modified)?
+            .0
+            .days_elapsed;
+        if let Some(cache) = self.due_cache.borrow().as_ref()
+            && cache.modified == modified
+            && cache.collection_usn == collection_usn
+            && cache.deck_id == query.deck_id
+            && cache.limit == query.limit
+            && cache.now_secs == now_secs
+            && cache.real_today == real_today
+        {
+            return Ok(cache.cards.clone());
+        }
         let (mut decks, presets) = self.queue_options()?;
         let plans = self.exam_plans()?;
         if !plans.is_empty() {
@@ -966,7 +999,26 @@ impl Store for Collection {
             timing,
             real_today,
         };
-        queue::gather_due_cards(&self.conn, &request, &lookup)
+        let cards = queue::gather_due_cards(&self.conn, &request, &lookup)?;
+        let unchanged = self
+            .conn
+            .query_row("SELECT mod, usn FROM col WHERE id = 1", [], |row| {
+                Ok(row.get::<_, i64>(0)? == modified
+                    && row.get::<_, i64>(1)? == collection_usn)
+            })
+            .map_err(backend)?;
+        if unchanged {
+            *self.due_cache.borrow_mut() = Some(crate::DueCache {
+                modified,
+                collection_usn,
+                deck_id: query.deck_id,
+                limit: query.limit,
+                now_secs,
+                real_today,
+                cards: cards.clone(),
+            });
+        }
+        Ok(cards)
     }
 
     fn deck_cards(&self, deck_id: Id) -> Result<Vec<Card>, StoreError> {
@@ -1384,11 +1436,19 @@ impl Store for Collection {
         deck_id: Option<Id>,
         now_secs: i64,
     ) -> Result<DeckStats, StoreError> {
+        let modified = col_mod(&self.conn)?;
+        if let Some(cache) = self.stats_cache.borrow().as_ref()
+            && cache.modified == modified
+            && cache.deck_id == deck_id
+            && cache.now_secs == now_secs
+        {
+            return Ok(cache.stats);
+        }
         let filter = self.deck_filter(deck_id)?;
         if filter.missing {
             return Ok(DeckStats::default());
         }
-        let (timing, config) = self.timing_full(now_secs)?;
+        let (timing, config) = self.timing_full_at(now_secs, modified)?;
         let today = i64::from(timing.days_elapsed);
         let learn_cutoff = now_secs.saturating_add(config.learn_ahead);
         let (deck_and, deck_where) = if filter.params.is_empty() {
@@ -1410,12 +1470,19 @@ impl Store for Collection {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
             })
             .map_err(backend)?;
-        Ok(stats_from_counts((
+        let stats = stats_from_counts((
             Some(counts.0),
             Some(counts.1),
             Some(counts.2),
             counts.3,
-        )))
+        ));
+        *self.stats_cache.borrow_mut() = Some(crate::StatsCache {
+            modified,
+            deck_id,
+            now_secs,
+            stats,
+        });
+        Ok(stats)
     }
 
     fn due_forecast(
@@ -1802,6 +1869,11 @@ impl Collection {
             options_cache: RefCell::new(None),
             preset_cache: RefCell::new(None),
             tags_cache: RefCell::new(None),
+            deck_cache: RefCell::new(None),
+            model_cache: RefCell::new(None),
+            search_cache: RefCell::new(None),
+            stats_cache: RefCell::new(None),
+            due_cache: RefCell::new(None),
             exam_empty_at: Cell::new(None),
             layout_normalized: Cell::new(None),
         })
@@ -1871,6 +1943,11 @@ impl Collection {
             options_cache: RefCell::new(None),
             preset_cache: RefCell::new(None),
             tags_cache: RefCell::new(None),
+            deck_cache: RefCell::new(None),
+            model_cache: RefCell::new(None),
+            search_cache: RefCell::new(None),
+            stats_cache: RefCell::new(None),
+            due_cache: RefCell::new(None),
             exam_empty_at: Cell::new(None),
             layout_normalized: Cell::new(None),
         })
@@ -1915,6 +1992,11 @@ impl Collection {
             options_cache: RefCell::new(None),
             preset_cache: RefCell::new(None),
             tags_cache: RefCell::new(None),
+            deck_cache: RefCell::new(None),
+            model_cache: RefCell::new(None),
+            search_cache: RefCell::new(None),
+            stats_cache: RefCell::new(None),
+            due_cache: RefCell::new(None),
             exam_empty_at: Cell::new(None),
             layout_normalized: Cell::new(None),
         })
@@ -1989,11 +2071,30 @@ params![stamp.modified, stamp.scm, json],
     }
 
     pub(crate) fn model_list(&self) -> Result<Vec<NoteModel>, StoreError> {
-        let col = records::read_col(&self.conn)?;
-        if models_in_tables(&self.conn, &col)? {
-            return records::models_from_tables(&self.conn);
+        let modified = col_mod(&self.conn)?;
+        if let Some(cache) = self.model_cache.borrow().as_ref()
+            && cache.modified == modified
+        {
+            return Ok(cache.models.clone());
         }
-        records::models_from_json(&col.models)
+        let (version, stored_models): (i64, String) = self
+            .conn
+            .query_row("SELECT ver, models FROM col WHERE id = 1", [], |row| {
+                Ok((row.get(0)?, records::text(row.get::<_, SqlValue>(1)?)))
+            })
+            .map_err(backend)?;
+        let models = if version >= 18
+            && records::table_exists(&self.conn, "notetypes")?
+        {
+            records::models_from_tables(&self.conn)?
+        } else {
+            records::models_from_json(&stored_models)?
+        };
+        *self.model_cache.borrow_mut() = Some(crate::ModelListCache {
+            modified,
+            models: models.clone(),
+        });
+        Ok(models)
     }
 
     pub fn checkpoint(&self) -> Result<(), StoreError> {

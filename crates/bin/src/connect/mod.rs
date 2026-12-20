@@ -34,6 +34,7 @@ use crate::connect::queue::Worker;
 use crate::connect::rpc::MAX_BODY_BYTES;
 use crate::connect::rpc::RpcResponse;
 use crate::connect::rpc::parse_request;
+use crate::store::open_or_create;
 
 const WORKER_COUNT: usize = 4;
 
@@ -78,7 +79,8 @@ fn encode_failure(error: &serde_json::Error) -> String {
 }
 
 pub struct Api {
-    store: Arc<Mutex<Collection>>,
+    store: Arc<Mutex<Option<Collection>>>,
+    collection_path: PathBuf,
     media_dir: PathBuf,
     scheduler: FsrsScheduler,
     math_syntax: MathSyntax,
@@ -86,12 +88,13 @@ pub struct Api {
 
 impl Api {
     pub fn new(
-        collection: Collection,
+        collection_path: PathBuf,
         settings: &Settings,
         scheduler: FsrsScheduler,
     ) -> Self {
         Self {
-            store: Arc::new(Mutex::new(collection)),
+            store: Arc::new(Mutex::new(None)),
+            collection_path,
             media_dir: settings.paths.media_dir.clone(),
             scheduler,
             math_syntax: settings.math_syntax,
@@ -135,9 +138,19 @@ impl Api {
         }
         let mut guard =
             self.store.lock().unwrap_or_else(PoisonError::into_inner);
+        if guard.is_none() {
+            let opened = match open_or_create(&self.collection_path) {
+                Ok(opened) => opened,
+                Err(error) => return RpcResponse::error(format!("{error}")),
+            };
+            *guard = Some(opened);
+        }
+        let Some(store) = guard.as_mut() else {
+            return RpcResponse::error("collection is not open");
+        };
         catch_unwind(AssertUnwindSafe(|| {
             let mut context = ActionContext {
-                store: &mut guard,
+                store,
                 media_dir: &self.media_dir,
                 scheduler: &self.scheduler,
                 math_syntax: self.math_syntax,

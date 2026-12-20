@@ -370,12 +370,10 @@ impl ImportOptions {
 
         let result = merge::ImportRequest::new(&[], media_count, self)
             .merge(&mut connection);
-        let indexes = schema::ensure_standard_indexes(&connection);
         let detach = connection
             .execute_batch("DETACH DATABASE incoming")
             .map_err(error::db_error("cannot close package collection"));
         let report = result?;
-        indexes?;
         if let Some(staged) = copied {
             staged.keep();
         }

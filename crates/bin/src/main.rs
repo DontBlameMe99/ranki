@@ -32,10 +32,6 @@ pub(crate) use crate::error::CliError;
 pub(crate) use crate::error::CliResult;
 
 fn main() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_writer(io::stderr)
-        .without_time()
-        .init();
     if let Some(code) = cli::complete_request() {
         return code;
     }

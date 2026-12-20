@@ -22,6 +22,7 @@ pub struct SearchQuery {
     pub clause: String,
     pub params: Vec<SqlValue>,
     pub source: SearchSource,
+    pub clock_at: Option<i64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -80,6 +81,7 @@ pub fn build(
         clause,
         params: builder.params,
         source,
+        clock_at: None,
     })
 }
 
@@ -915,18 +917,19 @@ impl Collection {
         } else {
             Vec::new()
         };
-        let (today, next_day_at, learn_cutoff) = if search::needs_timing(&terms)
-        {
-            let now = anki::now_secs()?;
-            let timing = self.timing(now)?;
-            (
-                i64::from(timing.days_elapsed),
-                timing.next_day_at,
-                now.saturating_add(self.learn_ahead_secs()?),
-            )
-        } else {
-            (0, 0, 0)
-        };
+        let (today, next_day_at, learn_cutoff, clock_at) =
+            if search::needs_timing(&terms) {
+                let now = anki::now_secs()?;
+                let timing = self.timing(now)?;
+                (
+                    i64::from(timing.days_elapsed),
+                    timing.next_day_at,
+                    now.saturating_add(self.learn_ahead_secs()?),
+                    Some(now),
+                )
+            } else {
+                (0, 0, 0, None)
+            };
         let clock = search::SearchClock {
             today,
             next_day_at,
@@ -938,7 +941,9 @@ impl Collection {
             clock,
             plain,
         };
-        search::build(&expr, &context)
+        let mut query = search::build(&expr, &context)?;
+        query.clock_at = clock_at;
+        Ok(query)
     }
 
     pub(crate) fn card_source(
