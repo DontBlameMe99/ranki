@@ -25,14 +25,14 @@
   "metrics": {
     "connect/roundtrip/find-cards": {
       "budget_ms": 100.0,
-      "median_ms": 0.52829,
+      "median_ms": 0.194214,
       "method": 1,
       "repeat": 1,
       "samples": 10,
-      "sha": "28799e54cb265e318e12d2d07ec0e70e20e15653",
-      "updated_at": "2026-12-04T12:14:54.122067+00:00",
+      "sha": "1a18391d4fa21e4637e44a6f0242dec9b94096b6",
+      "updated_at": "2026-12-20T11:54:14.740509+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.56142
+      "worst_median_ms": 0.207143
     },
     "connect/roundtrip/version": {
       "budget_ms": 100.0,
@@ -113,25 +113,25 @@
     },
     "mcp/roundtrip/list-decks": {
       "budget_ms": 100.0,
-      "median_ms": 0.534346,
+      "median_ms": 0.296798,
       "method": 1,
       "repeat": 1,
       "samples": 10,
-      "sha": "5eb480b23a1d96dfe2254307bf260f7811c88413",
-      "updated_at": "2026-12-12T15:57:35.905919+00:00",
+      "sha": "1a18391d4fa21e4637e44a6f0242dec9b94096b6",
+      "updated_at": "2026-12-20T11:54:14.740509+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.540345
+      "worst_median_ms": 0.328813
     },
     "mcp/roundtrip/tools-list": {
       "budget_ms": 100.0,
-      "median_ms": 0.30239699999999997,
+      "median_ms": 0.277894,
       "method": 1,
       "repeat": 1,
       "samples": 10,
-      "sha": "5e6087adab68327a92ff058a26ef10b5f174033d",
-      "updated_at": "2026-12-13T15:14:27.009876+00:00",
+      "sha": "1a18391d4fa21e4637e44a6f0242dec9b94096b6",
+      "updated_at": "2026-12-20T11:54:14.740509+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.31392
+      "worst_median_ms": 0.28495499999999996
     },
     "mcp/startup": {
       "budget_ms": 1000.0,
@@ -179,14 +179,14 @@
     },
     "storage/due/50": {
       "budget_ms": 50.0,
-      "median_ms": 0.132449,
+      "median_ms": 0.005589,
       "method": 1,
       "repeat": 2,
       "samples": 10,
-      "sha": "387772eed1bd94c0bdd888c0c891aded1703ce4d",
-      "updated_at": "2026-12-14T17:12:17.113474+00:00",
+      "sha": "1a18391d4fa21e4637e44a6f0242dec9b94096b6",
+      "updated_at": "2026-12-20T11:54:14.740509+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.13349999999999998
+      "worst_median_ms": 0.005979
     },
     "storage/review/write": {
       "budget_ms": 100.0,
@@ -201,39 +201,39 @@
     },
     "storage/search/common": {
       "budget_ms": 50.0,
-      "median_ms": 0.319503,
+      "median_ms": 0.003936,
       "method": 1,
       "repeat": 2,
       "samples": 10,
-      "sha": "d3a7185f389dc08f7f097fc4f93929a742231794",
-      "updated_at": "2026-12-04T01:13:43.953247+00:00",
+      "sha": "1a18391d4fa21e4637e44a6f0242dec9b94096b6",
+      "updated_at": "2026-12-20T11:54:14.740509+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.323328
+      "worst_median_ms": 0.004116
     },
     "storage/search/missing": {
       "budget_ms": 20.0,
-      "median_ms": 0.222384,
+      "median_ms": 0.0013039999999999998,
       "method": 1,
       "repeat": 5,
       "samples": 10,
-      "sha": "14fbd0b06cfb1503639e3b38aa825aa99eccba83",
-      "updated_at": "2026-12-05T11:37:42.101582+00:00",
+      "sha": "1a18391d4fa21e4637e44a6f0242dec9b94096b6",
+      "updated_at": "2026-12-20T11:54:14.740509+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.224427
+      "worst_median_ms": 0.0013340000000000001
     },
     "storage/stats": {
       "budget_ms": 20.0,
-      "median_ms": 0.032920000000000005,
+      "median_ms": 0.0012950000000000001,
       "method": 1,
       "repeat": 5,
       "samples": 10,
-      "sha": "22c5d476029846a934f29d5e85d8e0cbbd06293a",
-      "updated_at": "2026-12-11T13:25:23.690622+00:00",
+      "sha": "1a18391d4fa21e4637e44a6f0242dec9b94096b6",
+      "updated_at": "2026-12-20T11:54:14.740509+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.034202
+      "worst_median_ms": 0.001316
     }
   },
-  "sha": "90a185516201c3729c6257a74d71f761afe71146",
+  "sha": "1a18391d4fa21e4637e44a6f0242dec9b94096b6",
   "version": 1,
   "workload_hash": "16e95d2528033630"
 }
