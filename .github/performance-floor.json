@@ -69,14 +69,14 @@
     },
     "format/export-apkg": {
       "budget_ms": 500.0,
-      "median_ms": 9.950138,
+      "median_ms": 8.942155,
       "method": 1,
       "repeat": 1,
       "samples": 5,
-      "sha": "42ebd3581886a686c6f40fd4006e55fd50f5fe15",
-      "updated_at": "2026-12-14T16:56:18.862795+00:00",
+      "sha": "3f905aff9092e988da60e8520656b480e8414f2c",
+      "updated_at": "2026-12-20T17:05:58.244534+00:00",
       "warmup": 2,
-      "worst_median_ms": 10.058155
+      "worst_median_ms": 9.378371999999999
     },
     "format/import-apkg": {
       "budget_ms": 1000.0,
@@ -233,7 +233,7 @@
       "worst_median_ms": 0.001316
     }
   },
-  "sha": "1a18391d4fa21e4637e44a6f0242dec9b94096b6",
+  "sha": "3f905aff9092e988da60e8520656b480e8414f2c",
   "version": 1,
   "workload_hash": "16e95d2528033630"
 }
