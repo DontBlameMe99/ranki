@@ -436,6 +436,8 @@ impl<T: SyncTransport> SyncClient<T> {
     /// Media is not part of this call; run `sync_media` afterwards.
     pub fn full_download(&mut self) -> Result<()> {
         self.require_host_key()?;
+        self.expected_local_mod =
+            Some(self.paths.read_local_info(false)?.mod_time);
         // The redirect host answers download with 303 and no location, so follow the meta redirect first.
         self.read_status(false)?;
         self.download_after_status()

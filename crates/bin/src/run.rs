@@ -292,8 +292,10 @@ fn apply_sync_endpoint(
 }
 
 fn restore_sync_endpoint(path: &Path, endpoint: Option<String>) {
-    if let Some(previous) = endpoint {
-        let _ = ranki_sync::set_endpoint(path, &previous);
+    if let Some(previous) = endpoint
+        && let Err(error) = ranki_sync::set_endpoint(path, &previous)
+    {
+        eprintln!("ranki: sync endpoint: cannot restore {previous}: {error}");
     }
 }
 
