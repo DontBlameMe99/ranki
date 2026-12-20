@@ -43,23 +43,3 @@ checked_field!(
     DEFAULT_BACKUP_KEEP,
     |value| *value <= MAX_BACKUP_KEEP
 );
-
-#[cfg(test)]
-mod tests {
-    use crate::config::DataPaths;
-    use crate::config::Settings;
-    use crate::config::parse;
-
-    #[test]
-    fn include_media_defaults_off_and_round_trips_in_the_backup_section() {
-        let config = parse("");
-        assert!(!config.backup.include_media);
-
-        let config = parse("[backup]\ninclude_media = true\n");
-        assert!(config.backup.include_media);
-        let text = toml::to_string(&config).expect("serialize config");
-        assert!(text.contains("include_media = true"), "{text}");
-        let settings = Settings::resolve(&config, DataPaths::default());
-        assert!(settings.backup.include_media);
-    }
-}

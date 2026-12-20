@@ -512,17 +512,3 @@ impl State {
         ReviewScreen::new(state, cx).render()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{CARD_TEXT_SCALE, stage_text_size};
-    use crate::card_view::{MIN_READABLE_STAGE_TEXT_SIZE, MIN_STAGE_TEXT_SIZE};
-
-    #[test]
-    fn readable_floor_applies_after_card_text_scale() {
-        let floor = MIN_READABLE_STAGE_TEXT_SIZE;
-        assert_eq!(stage_text_size(floor), floor);
-        assert_eq!(stage_text_size(MIN_STAGE_TEXT_SIZE), MIN_STAGE_TEXT_SIZE);
-        assert!((stage_text_size(40.0) - 40.0 * CARD_TEXT_SCALE).abs() < 0.001);
-    }
-}

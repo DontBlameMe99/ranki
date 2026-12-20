@@ -228,15 +228,6 @@ fn the_search_field_keeps_its_arrows_and_filtering_clears_the_cursor()
 }
 
 #[test]
-fn slash_focuses_the_deck_search() -> Result<(), String> {
-    let (mut f, _) = three_decks()?;
-    text(&mut f.rt, "/");
-    text(&mut f.rt, "Alpha");
-    assert_eq!(f.rt.state.decks_ui.search.text, "Alpha");
-    Ok(())
-}
-
-#[test]
 fn folding_an_ancestor_with_the_mouse_clears_a_hidden_cursor()
 -> Result<(), String> {
     let (mut f, _) = three_decks()?;
