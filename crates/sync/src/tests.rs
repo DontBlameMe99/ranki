@@ -1095,11 +1095,10 @@ fn empty_local_collection_downloads_a_populated_remote() -> TestResult {
         assert_eq!(cards, 1);
         assert_eq!(fs::read(fixture.media.join("image.png"))?, b"image");
         assert!(fixture.collection.with_extension("ranki-sync.bak").exists());
-        assert_eq!(client.transport().request_count(), 1);
-        assert_eq!(
-            client.transport().requests()[0].method,
-            SyncMethod::Download
-        );
+        assert_eq!(client.transport().request_count(), 2);
+        let requests = client.transport().requests();
+        assert_eq!(requests[0].method, SyncMethod::Meta);
+        assert_eq!(requests[1].method, SyncMethod::Download);
         assert_eq!(client.state().last_mod, Some(900));
         assert_eq!(client.state().last_local_mod, Some(900));
         assert_eq!(client.sync(None)?, SyncOutcome::NoChanges);
@@ -1187,18 +1186,58 @@ fn corrupt_download_keeps_old_collection() -> TestResult {
     fixture.make_collection((100, 100, 1))?;
     let before = fs::read(&fixture.collection)?;
     fixture.seed_default()?;
-    let transport = MockTransport::new().with_response(
-        SyncMethod::Download,
-        MockResponse::raw(
-            200,
-            b"nope".to_vec(),
-            headers(&[(ORIGINAL_SIZE_HEADER, "4")])?,
-        ),
-    );
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((100, 100, false, now_secs()?))?,
+        )
+        .with_response(
+            SyncMethod::Download,
+            MockResponse::raw(
+                200,
+                b"nope".to_vec(),
+                headers(&[(ORIGINAL_SIZE_HEADER, "4")])?,
+            ),
+        );
     let mut client = fixture.client(transport)?;
 
     assert!(matches!(client.full_download(), Err(SyncError::Decode(_))));
     assert_eq!(fs::read(&fixture.collection)?, before);
+    Ok(())
+}
+
+#[test]
+fn full_download_follows_the_meta_redirect_before_downloading() -> TestResult {
+    let fixture = Fixture::new()?;
+    let source = fixture.directory.path().join("source.anki2");
+    make_collection(&source, (900, 200, 1))?;
+    fixture.make_collection((100, 100, 0))?;
+    fixture.seed_default()?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            MockResponse::raw(
+                308,
+                Vec::new(),
+                headers(&[("location", "https://sync7.ankiweb.net/")])?,
+            ),
+        )
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((900, 200, false, now_secs()?))?,
+        )
+        .with_response(SyncMethod::Download, download_ok(fs::read(&source)?)?);
+    let mut client = fixture.client(transport)?;
+
+    client.full_download()?;
+
+    let requests = client.transport().requests();
+    assert_eq!(requests[0].method, SyncMethod::Meta);
+    assert_eq!(requests[0].endpoint, "https://sync.ankiweb.net/");
+    assert_eq!(requests[1].endpoint, "https://sync7.ankiweb.net/");
+    assert_eq!(requests[2].method, SyncMethod::Download);
+    assert_eq!(requests[2].endpoint, "https://sync7.ankiweb.net/");
+    assert_eq!(client.state().endpoint, "https://sync7.ankiweb.net/");
     Ok(())
 }
 

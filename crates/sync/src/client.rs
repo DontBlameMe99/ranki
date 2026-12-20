@@ -436,6 +436,14 @@ impl<T: SyncTransport> SyncClient<T> {
     /// Media is not part of this call; run `sync_media` afterwards.
     pub fn full_download(&mut self) -> Result<()> {
         self.require_host_key()?;
+        self.expected_local_mod =
+            Some(self.paths.read_local_info(false)?.mod_time);
+        // The redirect host answers download with 303 and no location, so follow the meta redirect first.
+        self.read_status(false)?;
+        self.download_after_status()
+    }
+
+    fn download_after_status(&mut self) -> Result<()> {
         let expected_local_mod = match self.expected_local_mod.take() {
             Some(expected) => Some(expected),
             None => Some(self.paths.read_local_info(false)?.mod_time),
@@ -884,7 +892,7 @@ impl<T: SyncTransport> SyncClient<T> {
                 SyncOutcome::Uploaded
             }
             SyncPlan::Download => {
-                self.full_download()?;
+                self.download_after_status()?;
                 SyncOutcome::Downloaded
             }
         };
@@ -927,7 +935,7 @@ impl<T: SyncTransport> SyncClient<T> {
             return Ok(SyncOutcome::NoChanges);
         }
         if local.cards == 0 {
-            self.full_download()?;
+            self.download_after_status()?;
             return Ok(SyncOutcome::Downloaded);
         }
         if status.empty {
