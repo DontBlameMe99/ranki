@@ -16,7 +16,7 @@ concurrency:
 jobs:
   mirror:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       TANGLED_OWNER: dontblameme.dontblameme.dev
       TANGLED_REPO: ranki
@@ -24,7 +24,7 @@ jobs:
       TANGLED_KNOT_DID: did:web:knot.dontblameme.dev
       TANGLED_PDS: https://pds.dontblameme.dev
     steps:
-      - name: Mirror branches and tags
+      - name: Mirror branches, tags, and LFS objects
         env:
           TANGLED_APP_PASSWORD: ${{ secrets.TANGLED_APP_PASSWORD }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -51,12 +51,13 @@ jobs:
           cat > "$workdir/askpass" <<'SH'
           #!/bin/sh
           case "$1" in
-            Username*) printf x-access-token ;;
-            *) printf %s "$GITHUB_TOKEN" ;;
+            *github.com*Username*) printf x-access-token ;;
+            *github.com*) printf %s "$GITHUB_TOKEN" ;;
+            *) printf %s "$TANGLED_TOKEN" ;;
           esac
           SH
           chmod +x "$workdir/askpass"
-          export GIT_ASKPASS="$workdir/askpass" GIT_TERMINAL_PROMPT=0
+          export GIT_ASKPASS="$workdir/askpass" GIT_TERMINAL_PROMPT=0 TANGLED_TOKEN="$token"
 
           git init --bare -q "$workdir/mirror.git"
           git -C "$workdir/mirror.git" remote add source "https://github.com/${GITHUB_REPOSITORY}.git"
@@ -64,7 +65,13 @@ jobs:
           git -C "$workdir/mirror.git" config --add remote.source.fetch '+refs/tags/*:refs/tags/*'
           git -C "$workdir/mirror.git" fetch --prune source
 
+          git -C "$workdir/mirror.git" lfs install --local --skip-smudge >/dev/null 2>&1 || true
+          git -C "$workdir/mirror.git" lfs fetch --all source
+
+          git -C "$workdir/mirror.git" remote add dest "$TANGLED_KNOT/$TANGLED_OWNER/$TANGLED_REPO"
+          git -C "$workdir/mirror.git" lfs push --all dest
+
           git -C "$workdir/mirror.git" -c http.extraHeader="Authorization: Bearer $token" \
             push --force --prune --push-option=skip-ci \
-            "$TANGLED_KNOT/$TANGLED_OWNER/$TANGLED_REPO" \
+            dest \
             '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*'
