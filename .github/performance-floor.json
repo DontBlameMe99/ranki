@@ -25,14 +25,14 @@
   "metrics": {
     "connect/roundtrip/find-cards": {
       "budget_ms": 100.0,
-      "median_ms": 0.194214,
+      "median_ms": 0.138699,
       "method": 1,
       "repeat": 1,
       "samples": 10,
-      "sha": "1a18391d4fa21e4637e44a6f0242dec9b94096b6",
-      "updated_at": "2026-12-20T11:54:14.740509+00:00",
+      "sha": "d2ca8bda2606fbb37bcaba762124aedb134a86dc",
+      "updated_at": "2026-12-22T23:19:39.733243+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.207143
+      "worst_median_ms": 0.161501
     },
     "connect/roundtrip/version": {
       "budget_ms": 100.0,
@@ -69,14 +69,14 @@
     },
     "format/export-apkg": {
       "budget_ms": 500.0,
-      "median_ms": 8.942155,
+      "median_ms": 8.465673,
       "method": 1,
       "repeat": 1,
       "samples": 5,
-      "sha": "3f905aff9092e988da60e8520656b480e8414f2c",
-      "updated_at": "2026-12-20T17:05:58.244534+00:00",
+      "sha": "d2ca8bda2606fbb37bcaba762124aedb134a86dc",
+      "updated_at": "2026-12-22T23:19:39.733243+00:00",
       "warmup": 2,
-      "worst_median_ms": 9.378371999999999
+      "worst_median_ms": 8.712163
     },
     "format/import-apkg": {
       "budget_ms": 1000.0,
@@ -201,14 +201,14 @@
     },
     "storage/search/common": {
       "budget_ms": 50.0,
-      "median_ms": 0.003936,
+      "median_ms": 0.002327,
       "method": 1,
       "repeat": 2,
       "samples": 10,
-      "sha": "1a18391d4fa21e4637e44a6f0242dec9b94096b6",
-      "updated_at": "2026-12-20T11:54:14.740509+00:00",
+      "sha": "d2ca8bda2606fbb37bcaba762124aedb134a86dc",
+      "updated_at": "2026-12-22T23:19:39.733243+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.004116
+      "worst_median_ms": 0.0024600000000000004
     },
     "storage/search/missing": {
       "budget_ms": 20.0,
@@ -233,7 +233,7 @@
       "worst_median_ms": 0.001316
     }
   },
-  "sha": "3f905aff9092e988da60e8520656b480e8414f2c",
+  "sha": "d2ca8bda2606fbb37bcaba762124aedb134a86dc",
   "version": 1,
   "workload_hash": "16e95d2528033630"
 }
