@@ -11,14 +11,14 @@ machine.
 With [Nix](https://nixos.org/download/) installed:
 
 ```bash
-nix profile add github:DontBlameMe99/ranki/latest
+nix profile add git+https://knot.dontblameme.dev/dontblameme.dontblameme.dev/ranki?ref=refs/tags/latest
 ranki
 ```
 
 Run it without installing:
 
 ```bash
-nix run github:DontBlameMe99/ranki/latest
+nix run git+https://knot.dontblameme.dev/dontblameme.dontblameme.dev/ranki?ref=refs/tags/latest
 ```
 
 Build from a checkout:
@@ -29,8 +29,7 @@ nix build .#default
 ```
 
 Release archives for Linux, macOS, and Windows are on the
-[releases page](https://github.com/DontBlameMe99/ranki/releases/latest), along
-with `ranki-<version>-android.apk` for Android.
+[Tangled tags page](https://tangled.org/dontblameme.dontblameme.dev/ranki/tags/latest).
 
 ![Decks on a phone-sized screen](assets/readme-phone.png)
 
