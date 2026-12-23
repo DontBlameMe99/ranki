@@ -69,6 +69,11 @@ workflows:
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_PROFILE_DEV_OPT_LEVEL: "0"
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+    cache:
+      - key: cargo-cli
+        hash: [Cargo.lock, flake.lock]
+        paths: [target, .cache/cargo]
+        when: always
     dependencies: [git, rustup, gcc, binutils, patchelf, file, python3, pkg-config, libxkbcommon, wayland, vulkan-loader, fontconfig, libxcb, libGL, libpulseaudio, alsa-lib, openssl]
     steps:
       - name: CLI checks
@@ -214,10 +219,15 @@ workflows:
       CARGO_TERM_COLOR: always
       GIT_LFS_SKIP_SMUDGE: "1"
       CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_DEV_DEBUG: "1"
-      CARGO_PROFILE_TEST_DEBUG: "1"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_PROFILE_DEV_OPT_LEVEL: "0"
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+    cache:
+      - key: cargo-coverage
+        hash: [Cargo.lock, flake.lock]
+        paths: [target, .cache/cargo]
+        when: always
     dependencies: [git, rustup, cargo-tarpaulin, gcc, binutils, patchelf, file, pkg-config, libxkbcommon, wayland, vulkan-loader, fontconfig, libxcb, libGL, libpulseaudio, alsa-lib, openssl]
     steps:
       - name: Coverage
