@@ -15,6 +15,7 @@ dependencies:
   - binutils
   - patchelf
   - file
+  - python3
   - curl
   - jq
   - unstable#atproto-goat
