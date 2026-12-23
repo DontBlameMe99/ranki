@@ -58,7 +58,6 @@ steps:
       export CARGO_PROFILE_RELEASE_LTO=off
       export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
       export CARGO_PROFILE_RELEASE_OPT_LEVEL=2
-      if [ -d target ]; then find target -type f -exec touch {} +; fi
       cargo build --release --package ranki
       name="ranki-$version-linux-x86_64"
       stage="$(mktemp -d)"

@@ -15,7 +15,7 @@ environment:
   CARGO_TERM_COLOR: always
   GIT_LFS_SKIP_SMUDGE: "1"
   CARGO_INCREMENTAL: "0"
-  CARGO_BUILD_JOBS: "2"
+  CARGO_BUILD_JOBS: "4"
   CARGO_PROFILE_RELEASE_LTO: "off"
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
   CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
@@ -88,7 +88,6 @@ steps:
     command: |
       set -eo pipefail
       export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
-      if [ -d target ]; then find target -type f -exec touch {} +; fi
       head="$(git rev-parse HEAD)"
       cargo build --release -p ranki -p ranki-bench
       for round in 1 2 3; do

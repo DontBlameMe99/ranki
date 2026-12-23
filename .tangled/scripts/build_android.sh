@@ -12,7 +12,6 @@ export CARGO_BUILD_JOBS=4
 export CARGO_PROFILE_RELEASE_LTO=off
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 export CARGO_PROFILE_RELEASE_OPT_LEVEL=z
-if [ -d target ]; then find target -type f -exec touch {} +; fi
 sdk="$(nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths --impure --expr '
 let
   flake = builtins.getFlake "nixpkgs";
