@@ -35,6 +35,10 @@ steps:
     command: |
       set -eo pipefail
       tag="${TANGLED_INPUT_TAG:-${TANGLED_REF_NAME:-}}"
+      case "$tag" in
+        v*) ;;
+        *) tag="" ;;
+      esac
       if [ -z "$tag" ]; then
         tag="v$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' Cargo.toml | head -n1)"
       fi
