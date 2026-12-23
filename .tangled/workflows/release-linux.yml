@@ -10,6 +10,11 @@ clone:
   depth: full
   tags: true
 
+cache:
+  - key: ranki-release-linux
+    hash: [Cargo.lock, flake.lock]
+    paths: [target, .cache/cargo]
+    when: always
 dependencies:
   - git
   - rustup
@@ -48,6 +53,7 @@ steps:
       export CARGO_BUILD_JOBS=1
       export CARGO_PROFILE_RELEASE_LTO=off
       export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4
+      if [ -d target ]; then find target -type f -exec touch {} +; fi
       cargo build --release --package ranki
       name="ranki-$version-linux-x86_64"
       stage="$(mktemp -d)"
