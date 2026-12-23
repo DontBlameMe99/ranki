@@ -233,4 +233,4 @@ workflows:
         command: |
           set -eo pipefail
           export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
-          cargo tarpaulin --exclude-files 'crates/bench/src/*'
+          cargo tarpaulin --skip-clean --exclude-files 'crates/bench/src/*'
