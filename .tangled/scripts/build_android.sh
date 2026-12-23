@@ -26,10 +26,13 @@ mkdir -p .release
 printf '%s\n' "$sdk" > .release/android-sdk
 export ANDROID_HOME="$sdk/libexec/android-sdk"
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
-export ANDROID_NDK_HOME="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+ANDROID_NDK_HOME="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+export ANDROID_NDK_HOME
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-tools/36.0.0:$ANDROID_HOME/cmdline-tools/24.0/bin:$PATH"
-export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
-export PATH="$(.tangled/scripts/setup-rust.sh aarch64-linux-android x86_64-linux-android):$PATH"
+JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
+export JAVA_HOME
+rust_bin="$(.tangled/scripts/setup-rust.sh aarch64-linux-android x86_64-linux-android)"
+export PATH="$rust_bin:$PATH"
 android/scripts/build-apk.sh "$mode"
 if [ "$mode" = "release" ]; then
   apk="android/app/build/outputs/apk/release/app-release-unsigned.apk"
@@ -46,8 +49,8 @@ if [ "$signed" = "true" ]; then
   b64=""
   found_chunks=0
   for n in $(env | sed -n 's/^ANDROID_KEYSTORE_BASE64_\([0-9][0-9]*\)=.*/\1/p' | sort -n); do
-    eval "part=\${ANDROID_KEYSTORE_BASE64_$n}"
-    b64="$b64$part"
+    var="ANDROID_KEYSTORE_BASE64_$n"
+    b64="$b64${!var}"
     found_chunks=1
   done
   if [ "$found_chunks" -ne 1 ] && [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
