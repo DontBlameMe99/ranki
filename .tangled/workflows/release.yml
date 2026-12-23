@@ -1,3 +1,8 @@
+# Manual release inputs:
+#   BUMP: major, minor, or patch (default patch).
+#   DRY_RUN: true prepares the bump without publishing the cache, committing,
+#     tagging, or pushing (default false).
+
 when:
   - event: manual
 
@@ -18,12 +23,20 @@ dependencies:
   - python3
   - curl
   - jq
+  - nix
+  - cachix
+  - cacert
   - unstable#atproto-goat
 
 steps:
   - name: Bump version
     command: |
       set -eo pipefail
+      branch="${TANGLED_REPO_DEFAULT_BRANCH:-main}"
+      if [ "${TANGLED_REF_NAME:-$branch}" != "$branch" ]; then
+        echo "Run the release workflow from $branch." >&2
+        exit 1
+      fi
       bump="${TANGLED_INPUT_BUMP:-patch}"
       case "$bump" in major|minor|patch) ;; *) echo "unsupported bump: $bump" >&2; exit 1 ;; esac
       dry_run="$(printf '%s' "${TANGLED_INPUT_DRY_RUN:-false}" | tr '[:upper:]' '[:lower:]')"
@@ -42,6 +55,16 @@ steps:
           exit 1
         fi
       done
+      orderable() {
+        local value=$1 minor patch
+        IFS=. read -r _ minor patch <<< "$value"
+        if (( minor >= 1000 || patch >= 1000 )); then
+          echo "$value has a minor or patch part of 1000 or more, which the APK versionCode cannot order" >&2
+          exit 1
+        fi
+      }
+      orderable "$manifest_version"
+      [ -z "$tag_version" ] || orderable "$tag_version"
       current="$manifest_version"
       if [ -n "$tag_version" ]; then
         current="$(printf '%s\n%s\n' "$tag_version" "$manifest_version" | sort -V | tail -n1)"
@@ -53,6 +76,7 @@ steps:
         patch) patch=$((patch + 1)) ;;
       esac
       next="$major.$minor.$patch"
+      orderable "$next"
       if git rev-parse --quiet --verify "refs/tags/v$next" >/dev/null; then
         echo "tag v$next already exists" >&2
         exit 1
@@ -71,16 +95,17 @@ steps:
       printf '%s\n' "$next" > .release/version
       printf '%s\n' "$dry_run" > .release/dry_run
       echo "prepared v$next (dry_run=$dry_run)"
-  - name: Commit, tag, and push
+  - name: Commit, publish cache, tag, and push
     command: |
       set -eo pipefail
       version="$(cat .release/version)"
       dry_run="$(cat .release/dry_run)"
       if [ "$dry_run" = "true" ]; then
-        echo "dry run: skipping commit, tag, and push"
+        echo "dry run: skipping commit, cache publish, tag, and push"
         exit 0
       fi
       : "${TANGLED_APP_PASSWORD:?TANGLED_APP_PASSWORD secret is missing}"
+      : "${CACHIX_AUTH_TOKEN:?CACHIX_AUTH_TOKEN secret is missing. Add it to the repository secrets}"
       git config user.name "DontBlameMe"
       git config user.email "contact@dontblameme.dev"
       git add Cargo.toml Cargo.lock
@@ -89,10 +114,17 @@ steps:
       .tangled/scripts/release_helpers.sh notes dontblameme.dontblameme.dev/ranki "v$version" "$prev"
       git -c tag.gpgsign=false tag -a "v$version" -F .release/notes.md
       git -c tag.gpgsign=false tag -f -a latest -F .release/notes.md
+      nix_cmd=(nix --extra-experimental-features 'nix-command flakes'
+        --option extra-substituters https://ranki.cachix.org
+        --option extra-trusted-public-keys ranki.cachix.org-1:HdY7BA6Tc2OMjMlsT/G37gVMOcPPCdRNs5FDX+SRP5k=)
+      "${nix_cmd[@]}" build --print-build-logs -o result .#packages.x86_64-linux.default
+      cachix authtoken "$CACHIX_AUTH_TOKEN"
+      cachix push ranki ./result
+      cachix pin ranki "v$version" ./result --keep-revisions 1
       goat account login -u dontblameme.dontblameme.dev -p "$TANGLED_APP_PASSWORD" >/dev/null
       tok="$(goat account service-auth --aud "$TANGLED_REPO_REPO_DID" --lxm org.tangled.git.receivePack)"
       branch="${TANGLED_REPO_DEFAULT_BRANCH:-main}"
-      git -c http.extraHeader="Authorization: Bearer $tok" push "$TANGLED_REPO_URL" \
+      git -c http.extraHeader="Authorization: Bearer $tok" push --atomic "$TANGLED_REPO_URL" \
         "HEAD:refs/heads/$branch" "refs/tags/v$version"
       old_latest="$(git ls-remote "$TANGLED_REPO_URL" refs/tags/latest | cut -f1)"
       if [ -n "$old_latest" ]; then
@@ -101,3 +133,4 @@ steps:
       else
         git -c http.extraHeader="Authorization: Bearer $tok" push "$TANGLED_REPO_URL" "refs/tags/latest"
       fi
+      cachix pin ranki latest ./result --keep-revisions 1

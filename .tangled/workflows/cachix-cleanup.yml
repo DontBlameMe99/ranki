@@ -1,0 +1,31 @@
+# Clears unpinned paths from the ranki Cachix cache, which has a 5 GiB cap.
+# Scheduled runs ensure the main, latest, and released version pins are live
+# and then clear everything else. Manual runs default to DRY_RUN=true and only
+# ensure the pins without clearing.
+
+when:
+  - event: schedule
+    schedule:
+      - cron: "23 3 * * *"
+  - event: manual
+
+engine: microvm
+image: nixos
+
+clone:
+  depth: full
+  tags: true
+
+dependencies:
+  - git
+  - nix
+  - cachix
+  - cacert
+  - curl
+  - jq
+
+steps:
+  - name: Ensure pins and clear unpinned paths
+    command: |
+      set -eo pipefail
+      .tangled/scripts/cachix_cleanup.sh

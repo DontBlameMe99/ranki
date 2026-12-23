@@ -34,19 +34,31 @@ steps:
   - name: Resolve tag and build APK
     command: |
       set -eo pipefail
-      tag="${TANGLED_INPUT_TAG:-${TANGLED_REF_NAME:-}}"
-      case "$tag" in
-        v*) ;;
-        *) tag="" ;;
-      esac
-      if [ -z "$tag" ]; then
+      tag_input="${TANGLED_INPUT_TAG:-}"
+      ref_name="${TANGLED_REF_NAME:-}"
+      if [ -n "$tag_input" ]; then
+        tag="$tag_input"
+      elif [[ "$ref_name" == v* ]]; then
+        tag="$ref_name"
+      else
         tag="v$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' Cargo.toml | head -n1)"
       fi
-      version="${tag#v}"
+      if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "invalid release tag: $tag" >&2
+        exit 1
+      fi
       dry_run="$(printf '%s' "${TANGLED_INPUT_DRY_RUN:-false}" | tr '[:upper:]' '[:lower:]')"
-      case "$dry_run" in true|1|yes|on) dry_run=true ;; false|0|no|off|"") dry_run=false ;; *) exit 1 ;; esac
+      case "$dry_run" in true|1|yes|on) dry_run=true ;; false|0|no|off|"") dry_run=false ;; *) echo "invalid dry_run" >&2; exit 1 ;; esac
       skip_github="$(printf '%s' "${TANGLED_INPUT_SKIP_GITHUB_RELEASE:-false}" | tr '[:upper:]' '[:lower:]')"
-      case "$skip_github" in true|1|yes|on) skip_github=true ;; false|0|no|off|"") skip_github=false ;; *) exit 1 ;; esac
+      case "$skip_github" in true|1|yes|on) skip_github=true ;; false|0|no|off|"") skip_github=false ;; *) echo "invalid skip_github_release" >&2; exit 1 ;; esac
+      git fetch --tags --force --quiet
+      if ! git rev-parse --quiet --verify "refs/tags/$tag^{commit}" >/dev/null; then
+        echo "tag $tag does not exist" >&2
+        exit 1
+      fi
+      git checkout --detach "${tag}^{commit}"
+      oid="$(git rev-parse HEAD)"
+      version="${tag#v}"
       export RANKI_VERSION="$version"
       export RANKI_ABIS=arm64-v8a
       apk="dist/ranki-$version-android.apk"
@@ -54,6 +66,7 @@ steps:
       mkdir -p .release
       printf '%s\n' "$tag" > .release/tag
       printf '%s\n' "$version" > .release/version
+      printf '%s\n' "$oid" > .release/commit
       printf '%s\n' "$dry_run" > .release/dry_run
       printf '%s\n' "$apk" > .release/apk
       printf '%s\n' "$skip_github" > .release/skip_github
@@ -69,7 +82,7 @@ steps:
       version="$(cat .release/version)"
       apk="$(cat .release/apk)"
       skip_github="$(cat .release/skip_github)"
-      oid="$(git rev-parse "${tag}^{commit}")"
+      oid="$(cat .release/commit)"
       size="$(stat -c%s "$apk")"
       if [ "$size" -gt 52428800 ]; then
         echo "APK $apk is $size bytes, over the 52428800-byte Tangled artifact limit" >&2

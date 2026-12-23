@@ -14,6 +14,31 @@ api="https://api.github.com/repos/$repo"
 auth=(-H "Authorization: Bearer $GITHUB_RELEASE_TOKEN" -H "User-Agent: tangled-ci" -H "Accept: application/vnd.github+json")
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+tag_timeout="${GITHUB_TAG_TIMEOUT_SECONDS:-300}"
+tag_interval="${GITHUB_TAG_POLL_SECONDS:-5}"
+tag_path="$(jq -rn --arg tag "$tag" '$tag|@uri')"
+started=$SECONDS
+while :; do
+  if status="$(curl -sS -o "$work/ref.json" -w '%{http_code}' "${auth[@]}" "$api/git/ref/tags/$tag_path")"; then
+    :
+  else
+    status=000
+  fi
+  case "$status" in
+    200) break ;;
+    404|000) ;;
+    *)
+      echo "failed to check GitHub tag $tag (HTTP $status)" >&2
+      cat "$work/ref.json" >&2 || true
+      exit 1
+      ;;
+  esac
+  if [ "$((SECONDS - started))" -ge "$tag_timeout" ]; then
+    echo "timed out after ${tag_timeout}s waiting for tag $tag on GitHub" >&2
+    exit 1
+  fi
+  sleep "$tag_interval"
+done
 existing="$(curl -fsS "${auth[@]}" "$api/releases/tags/$tag" 2>/dev/null || true)"
 if [ -n "$existing" ]; then
   release_id="$(printf '%s' "$existing" | jq -r '.id')"

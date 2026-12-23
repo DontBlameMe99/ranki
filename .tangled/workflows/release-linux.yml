@@ -42,17 +42,29 @@ steps:
   - name: Resolve tag and build
     command: |
       set -eo pipefail
-      tag="${TANGLED_INPUT_TAG:-${TANGLED_REF_NAME:-}}"
-      case "$tag" in
-        v*) ;;
-        *) tag="" ;;
-      esac
-      if [ -z "$tag" ]; then
+      tag_input="${TANGLED_INPUT_TAG:-}"
+      ref_name="${TANGLED_REF_NAME:-}"
+      if [ -n "$tag_input" ]; then
+        tag="$tag_input"
+      elif [[ "$ref_name" == v* ]]; then
+        tag="$ref_name"
+      else
         tag="v$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' Cargo.toml | head -n1)"
       fi
-      version="${tag#v}"
+      if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "invalid release tag: $tag" >&2
+        exit 1
+      fi
       dry_run="$(printf '%s' "${TANGLED_INPUT_DRY_RUN:-false}" | tr '[:upper:]' '[:lower:]')"
-      case "$dry_run" in true|1|yes|on) dry_run=true ;; false|0|no|off|"") dry_run=false ;; *) exit 1 ;; esac
+      case "$dry_run" in true|1|yes|on) dry_run=true ;; false|0|no|off|"") dry_run=false ;; *) echo "invalid dry_run" >&2; exit 1 ;; esac
+      git fetch --tags --force --quiet
+      if ! git rev-parse --quiet --verify "refs/tags/$tag^{commit}" >/dev/null; then
+        echo "tag $tag does not exist" >&2
+        exit 1
+      fi
+      git checkout --detach "${tag}^{commit}"
+      oid="$(git rev-parse HEAD)"
+      version="${tag#v}"
       export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
       export CARGO_BUILD_JOBS=2
       export CARGO_PROFILE_RELEASE_LTO=off
@@ -69,6 +81,7 @@ steps:
       mkdir -p .release
       printf '%s\n' "$tag" > .release/tag
       printf '%s\n' "$version" > .release/version
+      printf '%s\n' "$oid" > .release/commit
       printf '%s\n' "$dry_run" > .release/dry_run
       printf '%s\n' "dist/$name.tar.gz" > .release/assets
       (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
@@ -85,7 +98,7 @@ steps:
       tag="$(cat .release/tag)"
       version="$(cat .release/version)"
       mapfile -t assets < .release/assets
-      oid="$(git rev-parse HEAD)"
+      oid="$(cat .release/commit)"
       for asset in "${assets[@]}"; do
         case "$asset" in
           *.sha256) .tangled/scripts/upload_artifact.sh "$asset" text/plain "$oid" ;;
