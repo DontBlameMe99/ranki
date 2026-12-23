@@ -13,7 +13,7 @@ clone:
 cache:
   - key: ranki-android-gradle
     hash: [Cargo.lock, flake.lock]
-    paths: [.cache/gradle]
+    paths: [.cache/gradle, target]
     when: always
 dependencies:
   - git

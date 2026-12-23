@@ -16,6 +16,7 @@ def (versionMajor, versionMinor, versionPatch) =
 android {
     namespace "dev.ranki.android"
     compileSdk 36
+    buildToolsVersion "36.0.0"
 
     defaultConfig {
         applicationId "dev.ranki.android"
