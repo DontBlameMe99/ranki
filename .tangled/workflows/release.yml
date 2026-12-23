@@ -91,4 +91,11 @@ steps:
       tok="$(goat account service-auth --aud "$TANGLED_REPO_REPO_DID" --lxm org.tangled.git.receivePack)"
       branch="${TANGLED_REPO_DEFAULT_BRANCH:-main}"
       git -c http.extraHeader="Authorization: Bearer $tok" push "$TANGLED_REPO_URL" \
-        "HEAD:refs/heads/$branch" "refs/tags/v$version" "refs/tags/latest"
+        "HEAD:refs/heads/$branch" "refs/tags/v$version"
+      old_latest="$(git ls-remote "$TANGLED_REPO_URL" refs/tags/latest | cut -f1)"
+      if [ -n "$old_latest" ]; then
+        git -c http.extraHeader="Authorization: Bearer $tok" push \
+          --force-with-lease="refs/tags/latest:$old_latest" "$TANGLED_REPO_URL" "refs/tags/latest"
+      else
+        git -c http.extraHeader="Authorization: Bearer $tok" push "$TANGLED_REPO_URL" "refs/tags/latest"
+      fi
