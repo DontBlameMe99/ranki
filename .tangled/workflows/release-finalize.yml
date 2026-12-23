@@ -1,0 +1,31 @@
+# Finalizes a release once the Linux, Android, macOS, and Windows assets are
+# published. Manual runs take TAG, such as v0.3.35.
+
+when:
+  - event: push
+    tag: ["v*"]
+  - event: manual
+
+engine: microvm
+image: nixos
+
+clone:
+  depth: full
+  tags: true
+
+dependencies:
+  - git
+  - nix
+  - cachix
+  - cacert
+  - curl
+  - jq
+  - gnutar
+  - gzip
+  - unstable#atproto-goat
+
+steps:
+  - name: Finalize release
+    command: |
+      set -eo pipefail
+      .tangled/scripts/finalize_release.sh

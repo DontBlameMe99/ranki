@@ -1,0 +1,104 @@
+name: Release desktop
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build, such as v0.3.35
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    name: Build macOS arm64
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build the desktop app
+        run: cargo build --release --package ranki
+
+      - name: Package the tarball
+        run: |
+          set -euo pipefail
+          tag="${{ inputs.tag || github.ref_name }}"
+          version="${tag#v}"
+          stage="$(mktemp -d)"
+          install -m 755 target/release/ranki "$stage/ranki"
+          install -m 644 LICENSE README.md "$stage/"
+          tar -czf "ranki-${version}-macos-aarch64.tar.gz" -C "$stage" .
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ranki-macos-aarch64
+          path: ranki-*-macos-aarch64.tar.gz
+          if-no-files-found: error
+
+  windows:
+    name: Build Windows x86_64
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build the desktop app
+        run: cargo build --release --package ranki
+
+      - name: Package the zip
+        shell: pwsh
+        run: |
+          $tag = "${{ inputs.tag || github.ref_name }}"
+          $version = $tag -replace '^v', ''
+          New-Item -ItemType Directory -Path stage | Out-Null
+          Copy-Item target/release/ranki.exe stage/
+          Copy-Item LICENSE, README.md stage/
+          Compress-Archive -Path stage/* -DestinationPath "ranki-$version-windows-x86_64.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ranki-windows-x86_64
+          path: ranki-*-windows-x86_64.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish desktop assets
+    needs: [macos, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Upload assets to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          assets=(dist/ranki-*.tar.gz dist/ranki-*.zip)
+          if [ "${#assets[@]}" -ne 2 ]; then
+            echo "expected two desktop assets, found ${#assets[@]}" >&2
+            exit 1
+          fi
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "Ranki $TAG" --generate-notes
+          fi
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "${assets[@]}" --clobber

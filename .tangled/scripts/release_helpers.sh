@@ -72,6 +72,15 @@ prune_artifacts() {
       old_oid["$oid"]=1
     fi
   done
+  if [ -f .release/tag ]; then
+    current_tag="$(cat .release/tag)"
+    if [ -n "$current_tag" ] && git rev-parse --quiet --verify "refs/tags/$current_tag^{commit}" >/dev/null; then
+      keep_oid["$(git rev-list -n 1 "$current_tag")"]=1
+    fi
+  fi
+  if git rev-parse --quiet --verify "refs/tags/latest^{commit}" >/dev/null; then
+    keep_oid["$(git rev-list -n 1 latest)"]=1
+  fi
   echo "prune: keeping ${tags[*]:0:$keep}"
   xrpc="https://$TANGLED_REPO_KNOT/xrpc"
   work="$(mktemp -d)"

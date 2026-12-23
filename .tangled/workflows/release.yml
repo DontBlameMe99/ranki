@@ -2,6 +2,8 @@
 #   BUMP: major, minor, or patch (default patch).
 #   DRY_RUN: true prepares the bump without publishing the cache, committing,
 #     tagging, or pushing (default false).
+# The release-finalize workflow moves latest once every expected release asset
+# is attached to the tag.
 
 when:
   - event: manual
@@ -95,13 +97,13 @@ steps:
       printf '%s\n' "$next" > .release/version
       printf '%s\n' "$dry_run" > .release/dry_run
       echo "prepared v$next (dry_run=$dry_run)"
-  - name: Commit, publish cache, tag, and push
+  - name: Commit, publish cache, and push tag
     command: |
       set -eo pipefail
       version="$(cat .release/version)"
       dry_run="$(cat .release/dry_run)"
       if [ "$dry_run" = "true" ]; then
-        echo "dry run: skipping commit, cache publish, tag, and push"
+        echo "dry run: skipping commit, cache publish, and tag push"
         exit 0
       fi
       : "${TANGLED_APP_PASSWORD:?TANGLED_APP_PASSWORD secret is missing}"
@@ -113,7 +115,6 @@ steps:
       prev="$(git tag --list 'v*' --sort=-v:refname | head -n1)"
       .tangled/scripts/release_helpers.sh notes dontblameme.dontblameme.dev/ranki "v$version" "$prev"
       git -c tag.gpgsign=false tag -a "v$version" -F .release/notes.md
-      git -c tag.gpgsign=false tag -f -a latest -F .release/notes.md
       nix_cmd=(nix --extra-experimental-features 'nix-command flakes'
         --option extra-substituters https://ranki.cachix.org
         --option extra-trusted-public-keys ranki.cachix.org-1:HdY7BA6Tc2OMjMlsT/G37gVMOcPPCdRNs5FDX+SRP5k=)
@@ -126,11 +127,3 @@ steps:
       branch="${TANGLED_REPO_DEFAULT_BRANCH:-main}"
       git -c http.extraHeader="Authorization: Bearer $tok" push --atomic "$TANGLED_REPO_URL" \
         "HEAD:refs/heads/$branch" "refs/tags/v$version"
-      old_latest="$(git ls-remote "$TANGLED_REPO_URL" refs/tags/latest | cut -f1)"
-      if [ -n "$old_latest" ]; then
-        git -c http.extraHeader="Authorization: Bearer $tok" push \
-          --force-with-lease="refs/tags/latest:$old_latest" "$TANGLED_REPO_URL" "refs/tags/latest"
-      else
-        git -c http.extraHeader="Authorization: Bearer $tok" push "$TANGLED_REPO_URL" "refs/tags/latest"
-      fi
-      cachix pin ranki latest ./result --keep-revisions 1
