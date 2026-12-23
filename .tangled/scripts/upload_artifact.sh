@@ -14,7 +14,7 @@ name="${4:-$(basename "$file")}"
 goat account login -u dontblameme.dontblameme.dev -p "$TANGLED_APP_PASSWORD" >/dev/null
 token() { goat account service-auth --aud "$TANGLED_REPO_REPO_DID" --lxm "$1"; }
 xrpc="https://$TANGLED_REPO_KNOT/xrpc"
-blob="$(curl -fsS "$xrpc/com.atproto.repo.uploadBlob" \
+blob="$(curl -fsS --http1.1 --retry 5 --retry-delay 3 --retry-connrefused --retry-all-errors "$xrpc/com.atproto.repo.uploadBlob" \
   -H "Authorization: Bearer $(token com.atproto.repo.uploadBlob)" \
   -H "Content-Type: $content_type" \
   --data-binary "@$file" | jq -c .blob)"
