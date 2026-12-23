@@ -10,6 +10,11 @@ clone:
   depth: full
   tags: true
 
+cache:
+  - key: ranki-android-gradle
+    hash: [Cargo.lock, flake.lock]
+    paths: [.cache/gradle]
+    when: always
 dependencies:
   - git
   - nix

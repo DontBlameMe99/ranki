@@ -7,6 +7,10 @@ case "$mode" in debug|release) ;; *) echo "mode must be debug or release" >&2; e
 case "$signed" in true|false) ;; *) echo "signed must be true or false" >&2; exit 1 ;; esac
 export NIXPKGS_ALLOW_UNFREE=1
 export NIXPKGS_ACCEPT_ANDROID_SDK_LICENSE=1
+export GRADLE_USER_HOME="$PWD/.cache/gradle"
+export CARGO_BUILD_JOBS=4
+export CARGO_PROFILE_RELEASE_LTO=off
+export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 sdk="$(nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths --impure --expr '
 let
   flake = builtins.getFlake "nixpkgs";
