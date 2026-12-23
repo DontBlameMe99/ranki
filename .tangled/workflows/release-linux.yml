@@ -54,9 +54,10 @@ steps:
       dry_run="$(printf '%s' "${TANGLED_INPUT_DRY_RUN:-false}" | tr '[:upper:]' '[:lower:]')"
       case "$dry_run" in true|1|yes|on) dry_run=true ;; false|0|no|off|"") dry_run=false ;; *) exit 1 ;; esac
       export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
-      export CARGO_BUILD_JOBS=1
+      export CARGO_BUILD_JOBS=2
       export CARGO_PROFILE_RELEASE_LTO=off
-      export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4
+      export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+      export CARGO_PROFILE_RELEASE_OPT_LEVEL=2
       if [ -d target ]; then find target -type f -exec touch {} +; fi
       cargo build --release --package ranki
       name="ranki-$version-linux-x86_64"
