@@ -79,3 +79,11 @@ steps:
       if [ "$skip_github" != "true" ]; then
         .tangled/scripts/publish_github_release.sh DontBlameMe99/ranki "$tag" "Ranki $tag" - "$apk"
       fi
+  - name: Prune old Tangled release artifacts
+    command: |
+      set -eo pipefail
+      if [ "$(cat .release/dry_run 2>/dev/null || echo false)" = "true" ]; then
+        echo "dry run: skipping artifact pruning"
+        exit 0
+      fi
+      .tangled/scripts/release_helpers.sh prune
