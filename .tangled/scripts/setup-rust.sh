@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -eo pipefail
+toolchain="${RUST_TOOLCHAIN:-stable}"
+export RUSTUP_HOME="$PWD/.cache/rustup"
+export CARGO_HOME="$PWD/.cache/cargo"
+mkdir -p "$RUSTUP_HOME" "$CARGO_HOME"
+rustup toolchain install "$toolchain" --profile minimal \
+  --target x86_64-unknown-linux-musl \
+  --component rustfmt --component clippy >&2
+tc="$RUSTUP_HOME/toolchains/${toolchain}-x86_64-unknown-linux-gnu"
+if [ ! -d "$tc" ]; then
+  tc="$(find "$RUSTUP_HOME/toolchains" -maxdepth 1 -mindepth 1 -type d -name "${toolchain}-*" | head -n1)"
+fi
+[ -d "$tc/bin" ] || { echo "rust toolchain directory not found" >&2; exit 1; }
+ld="$(gcc -print-file-name=ld-linux-x86-64.so.2)"
+gcc_lib="$(dirname "$(gcc -print-file-name=libgcc_s.so.1)")"
+rpath="\$ORIGIN/../lib:$(dirname "$ld"):$gcc_lib"
+while IFS= read -r -d '' bin; do
+  if file "$bin" | grep -q 'ELF'; then
+    patchelf --set-interpreter "$ld" --set-rpath "$rpath" "$bin" 2>/dev/null || true
+  fi
+done < <(find "$tc/bin" -maxdepth 1 -type f -executable -print0)
+echo "$tc/bin"

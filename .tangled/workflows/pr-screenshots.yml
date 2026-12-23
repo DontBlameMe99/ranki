@@ -1,0 +1,56 @@
+when:
+  - event: pull_request
+    branch: ["**"]
+    types: [opened, reopened, synchronize]
+  - event: manual
+
+engine: microvm
+image: nixos
+
+clone:
+  depth: full
+
+dependencies:
+  - git
+  - python3
+  - curl
+  - jq
+
+steps:
+  - name: Check PR description media
+    command: |
+      set -eo pipefail
+      work="$(mktemp -d)"
+      trap 'rm -rf "$work"' EXIT
+      python3 .tangled/scripts/tangled_api.py pr-context --body-out "$work/pr-body.txt" --target-branch-out "$work/target.txt"
+      target="$(cat "$work/target.txt")"
+      git fetch --no-tags origin "refs/heads/$target"
+      base="$(git merge-base FETCH_HEAD HEAD)"
+      git diff --name-only "$base"...HEAD > "$work/changed-files.txt"
+      set +e
+      PR_BODY="$(cat "$work/pr-body.txt")" GITHUB_OUTPUT="$work/result.txt" \
+        python3 .github/scripts/check_pr_screenshots.py "$work/changed-files.txt"
+      rc=$?
+      set -e
+      if [ "$rc" -ne 0 ]; then
+        echo "check_pr_screenshots.py failed with status $rc" >&2
+        exit "$rc"
+      fi
+      if grep -qx 'missing=true' "$work/result.txt" 2>/dev/null; then
+        if [ -z "${TANGLED_APP_PASSWORD:-}" ]; then
+          echo "PR secrets unavailable; skipping missing-media comment"
+          exit 0
+        fi
+        cat > "$work/comment.md" <<'EOF'
+      ⚠️ No before/after showcase found ⚠️
+      There are no before/after images, GIFs or videos in this PR.
+      If there is any user-facing change, make sure to include these.
+
+      <!-- pr-screenshots -->
+      EOF
+        python3 .tangled/scripts/tangled_api.py comment \
+          --marker '<!-- pr-screenshots -->' --body-file "$work/comment.md"
+      elif [ -n "${TANGLED_APP_PASSWORD:-}" ]; then
+        python3 .tangled/scripts/tangled_api.py comment \
+          --marker '<!-- pr-screenshots -->' --delete
+      fi
