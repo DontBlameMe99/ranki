@@ -31,6 +31,8 @@ nix build .#default
 Release archives for Linux, macOS, and Windows are on the
 [Tangled tags page](https://tangled.org/dontblameme.dontblameme.dev/ranki/tags/latest).
 
+For Android, open [Add Ranki to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%221839274651%22%2C%22url%22%3A%22https%3A%2F%2Ftangled.org%2Fdontblameme.dontblameme.dev%2Franki%2Ftags%2Flatest%22%2C%22author%22%3A%22DontBlameMe%22%2C%22name%22%3A%22Ranki%22%2C%22preferredApkIndex%22%3A0%2C%22additionalSettings%22%3A%22%7B%5C%22customLinkFilterRegex%5C%22%3A%5C%22%5C%5C%5C%5C.apk%28%3F%21%5C%5C%5C%5C.%29%5C%22%2C%5C%22filterByLinkText%5C%22%3Atrue%2C%5C%22versionExtractWholePage%5C%22%3Atrue%2C%5C%22versionExtractionRegEx%5C%22%3A%5C%22ranki-%28%5C%5C%5C%5Cd%2B%5C%5C%5C%5C.%5C%5C%5C%5Cd%2B%5C%5C%5C%5C.%5C%5C%5C%5Cd%2B%29%5B%5E%5C%5C%5C%5Cs%5C%5C%5C%5C%5C%5C%5C%22%3C%3E%5D%2A%5C%5C%5C%5C.apk%5C%22%2C%5C%22matchGroupToUse%5C%22%3A%5C%22%241%5C%22%2C%5C%22defaultPseudoVersioningMethod%5C%22%3A%5C%22APKLinkHash%5C%22%2C%5C%22autoApkFilterByArch%5C%22%3Atrue%2C%5C%22appName%5C%22%3A%5C%22Ranki%5C%22%2C%5C%22appAuthor%5C%22%3A%5C%22DontBlameMe%5C%22%7D%22%2C%22overrideSource%22%3A%22HTML%22%7D), or download the APK from the same tags page.
+
 ![Decks on a phone-sized screen](assets/readme-phone.png)
 
 ## Binary cache

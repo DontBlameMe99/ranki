@@ -45,6 +45,8 @@ steps:
       version="${tag#v}"
       dry_run="$(printf '%s' "${TANGLED_INPUT_DRY_RUN:-false}" | tr '[:upper:]' '[:lower:]')"
       case "$dry_run" in true|1|yes|on) dry_run=true ;; false|0|no|off|"") dry_run=false ;; *) exit 1 ;; esac
+      skip_github="$(printf '%s' "${TANGLED_INPUT_SKIP_GITHUB_RELEASE:-false}" | tr '[:upper:]' '[:lower:]')"
+      case "$skip_github" in true|1|yes|on) skip_github=true ;; false|0|no|off|"") skip_github=false ;; *) exit 1 ;; esac
       export RANKI_VERSION="$version"
       export RANKI_ABIS=arm64-v8a
       apk="dist/ranki-$version-android.apk"
@@ -54,6 +56,7 @@ steps:
       printf '%s\n' "$version" > .release/version
       printf '%s\n' "$dry_run" > .release/dry_run
       printf '%s\n' "$apk" > .release/apk
+      printf '%s\n' "$skip_github" > .release/skip_github
   - name: Publish Android release
     command: |
       set -eo pipefail
@@ -65,6 +68,14 @@ steps:
       tag="$(cat .release/tag)"
       version="$(cat .release/version)"
       apk="$(cat .release/apk)"
-      oid="$(git rev-parse HEAD)"
+      skip_github="$(cat .release/skip_github)"
+      oid="$(git rev-parse "${tag}^{commit}")"
+      size="$(stat -c%s "$apk")"
+      if [ "$size" -gt 52428800 ]; then
+        echo "APK $apk is $size bytes, over the 52428800-byte Tangled artifact limit" >&2
+        exit 1
+      fi
       .tangled/scripts/upload_artifact.sh "$apk" application/vnd.android.package-archive "$oid"
-      .tangled/scripts/publish_github_release.sh DontBlameMe99/ranki "$tag" "Ranki $tag" - "$apk"
+      if [ "$skip_github" != "true" ]; then
+        .tangled/scripts/publish_github_release.sh DontBlameMe99/ranki "$tag" "Ranki $tag" - "$apk"
+      fi
