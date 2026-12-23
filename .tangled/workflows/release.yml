@@ -60,13 +60,13 @@ steps:
       sed -i -E "0,/^version[[:space:]]*=[[:space:]]*\"[^\"]*\"/s//version    = \"$next\"/" Cargo.toml
       cargo update --workspace
       python3 - "$next" <<'PY'
-import sys
-v = sys.argv[1]
-manifest = open("Cargo.toml").read()
-lock = open("Cargo.lock").read()
-assert f'version    = "{v}"' in manifest, "Cargo.toml did not take the bump"
-assert f'name = "ranki"\nversion = "{v}"' in lock, "Cargo.lock did not follow the bump"
-PY
+      import sys
+      v = sys.argv[1]
+      manifest = open("Cargo.toml").read()
+      lock = open("Cargo.lock").read()
+      assert f'version    = "{v}"' in manifest, "Cargo.toml did not take the bump"
+      assert f'name = "ranki"\nversion = "{v}"' in lock, "Cargo.lock did not follow the bump"
+      PY
       mkdir -p .release
       printf '%s\n' "$next" > .release/version
       printf '%s\n' "$dry_run" > .release/dry_run
