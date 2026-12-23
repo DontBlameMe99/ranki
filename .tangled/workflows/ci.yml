@@ -80,7 +80,6 @@ workflows:
         command: |
           set -eo pipefail
           export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
-          cargo check -p ranki --no-default-features --features cli
           cargo test -p ranki --no-default-features --features cli --bin ranki --test cli
 
   nix:
