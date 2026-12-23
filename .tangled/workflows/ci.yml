@@ -144,11 +144,11 @@ workflows:
           if [ -n "${TANGLED_PR_TARGET_BRANCH:-}" ]; then
             git fetch --no-tags origin "refs/heads/$TANGLED_PR_TARGET_BRANCH"
             base="$(git merge-base FETCH_HEAD HEAD)"
-            gitlint --commits "$base..HEAD" --ignore B6 --ignore stdin
+            gitlint --commits "$base..HEAD" --ignore body-is-missing
           elif git rev-parse --quiet --verify HEAD^ >/dev/null; then
-            gitlint --commits "HEAD^..HEAD" --ignore B6 --ignore stdin
+            gitlint --commits "HEAD^..HEAD" --ignore body-is-missing
           else
-            gitlint --commit HEAD --ignore B6 --ignore stdin
+            gitlint --commit HEAD --ignore body-is-missing
           fi
 
   audit:
