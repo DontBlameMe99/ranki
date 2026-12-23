@@ -1,0 +1,93 @@
+when:
+  - event: manual
+
+engine: microvm
+image: nixos
+
+clone:
+  depth: full
+  tags: true
+
+dependencies:
+  - git
+  - rustup
+  - gcc
+  - binutils
+  - patchelf
+  - file
+  - curl
+  - jq
+  - unstable#atproto-goat
+
+steps:
+  - name: Bump version
+    command: |
+      set -eo pipefail
+      bump="${TANGLED_INPUT_BUMP:-patch}"
+      case "$bump" in major|minor|patch) ;; *) echo "unsupported bump: $bump" >&2; exit 1 ;; esac
+      dry_run="$(printf '%s' "${TANGLED_INPUT_DRY_RUN:-false}" | tr '[:upper:]' '[:lower:]')"
+      case "$dry_run" in
+        true|1|yes|on) dry_run=true ;;
+        false|0|no|off|"") dry_run=false ;;
+        *) echo "invalid dry_run" >&2; exit 1 ;;
+      esac
+      export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
+      git fetch --tags --force --quiet
+      tag_version="$(git tag --list 'v*' --sort=-v:refname | head -n1 | sed 's/^v//')"
+      manifest_version="$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' Cargo.toml | head -n1)"
+      for candidate in "$tag_version" "$manifest_version"; do
+        if [ -n "$candidate" ] && ! [[ "$candidate" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "cannot read a version from '$candidate'" >&2
+          exit 1
+        fi
+      done
+      current="$manifest_version"
+      if [ -n "$tag_version" ]; then
+        current="$(printf '%s\n%s\n' "$tag_version" "$manifest_version" | sort -V | tail -n1)"
+      fi
+      IFS=. read -r major minor patch <<< "$current"
+      case "$bump" in
+        major) major=$((major + 1)); minor=0; patch=0 ;;
+        minor) minor=$((minor + 1)); patch=0 ;;
+        patch) patch=$((patch + 1)) ;;
+      esac
+      next="$major.$minor.$patch"
+      if git rev-parse --quiet --verify "refs/tags/v$next" >/dev/null; then
+        echo "tag v$next already exists" >&2
+        exit 1
+      fi
+      sed -i -E "0,/^version[[:space:]]*=[[:space:]]*\"[^\"]*\"/s//version    = \"$next\"/" Cargo.toml
+      cargo update --workspace
+      python3 - "$next" <<'PY'
+import sys
+v = sys.argv[1]
+manifest = open("Cargo.toml").read()
+lock = open("Cargo.lock").read()
+assert f'version    = "{v}"' in manifest, "Cargo.toml did not take the bump"
+assert f'name = "ranki"\nversion = "{v}"' in lock, "Cargo.lock did not follow the bump"
+PY
+      mkdir -p .release
+      printf '%s\n' "$next" > .release/version
+      printf '%s\n' "$dry_run" > .release/dry_run
+      echo "prepared v$next (dry_run=$dry_run)"
+  - name: Commit, tag, and push
+    command: |
+      set -eo pipefail
+      version="$(cat .release/version)"
+      dry_run="$(cat .release/dry_run)"
+      if [ "$dry_run" = "true" ]; then
+        echo "dry run: skipping commit, tag, and push"
+        exit 0
+      fi
+      : "${TANGLED_APP_PASSWORD:?TANGLED_APP_PASSWORD secret is missing}"
+      git config user.name "DontBlameMe"
+      git config user.email "contact@dontblameme.dev"
+      git add Cargo.toml Cargo.lock
+      git commit -m "chore(release): v$version"
+      git -c tag.gpgsign=false tag "v$version"
+      git -c tag.gpgsign=false tag -f latest HEAD
+      goat account login -u dontblameme.dontblameme.dev -p "$TANGLED_APP_PASSWORD" >/dev/null
+      tok="$(goat account service-auth --aud "$TANGLED_REPO_REPO_DID" --lxm org.tangled.git.receivePack)"
+      branch="${TANGLED_REPO_DEFAULT_BRANCH:-main}"
+      git -c http.extraHeader="Authorization: Bearer $tok" push "$TANGLED_REPO_URL" \
+        "HEAD:refs/heads/$branch" "refs/tags/v$version" "refs/tags/latest"

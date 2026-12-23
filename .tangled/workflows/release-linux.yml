@@ -1,0 +1,82 @@
+when:
+  - event: push
+    tag: ["v*"]
+  - event: manual
+
+engine: microvm
+image: nixos
+
+clone:
+  depth: full
+  tags: true
+
+dependencies:
+  - git
+  - rustup
+  - gcc
+  - binutils
+  - patchelf
+  - file
+  - pkg-config
+  - libxkbcommon
+  - wayland
+  - vulkan-loader
+  - fontconfig
+  - libxcb
+  - libGL
+  - libpulseaudio
+  - alsa-lib
+  - openssl
+  - curl
+  - jq
+  - gnutar
+  - gzip
+  - unstable#atproto-goat
+
+steps:
+  - name: Resolve tag and build
+    command: |
+      set -eo pipefail
+      tag="${TANGLED_INPUT_TAG:-${TANGLED_REF_NAME:-}}"
+      if [ -z "$tag" ]; then
+        tag="v$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' Cargo.toml | head -n1)"
+      fi
+      version="${tag#v}"
+      dry_run="$(printf '%s' "${TANGLED_INPUT_DRY_RUN:-false}" | tr '[:upper:]' '[:lower:]')"
+      case "$dry_run" in true|1|yes|on) dry_run=true ;; false|0|no|off|"") dry_run=false ;; *) exit 1 ;; esac
+      export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
+      cargo build --release --package ranki
+      name="ranki-$version-linux-x86_64"
+      stage="$(mktemp -d)"
+      trap 'rm -rf "$stage"' EXIT
+      install -m 755 target/release/ranki "$stage/ranki"
+      install -m 644 LICENSE README.md "$stage/"
+      mkdir -p dist
+      tar -czf "dist/$name.tar.gz" -C "$stage" .
+      mkdir -p .release
+      printf '%s\n' "$tag" > .release/tag
+      printf '%s\n' "$version" > .release/version
+      printf '%s\n' "$dry_run" > .release/dry_run
+      printf '%s\n' "dist/$name.tar.gz" > .release/assets
+      (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+      printf '%s\n' "dist/$name.tar.gz.sha256" >> .release/assets
+      ls -lh dist/$name.tar.gz*
+  - name: Publish Linux release
+    command: |
+      set -eo pipefail
+      dry_run="$(cat .release/dry_run)"
+      if [ "$dry_run" = "true" ]; then
+        echo "dry run: skipping Linux release upload"
+        exit 0
+      fi
+      tag="$(cat .release/tag)"
+      version="$(cat .release/version)"
+      mapfile -t assets < .release/assets
+      oid="$(git rev-parse HEAD)"
+      for asset in "${assets[@]}"; do
+        case "$asset" in
+          *.sha256) .tangled/scripts/upload_artifact.sh "$asset" text/plain "$oid" ;;
+          *) .tangled/scripts/upload_artifact.sh "$asset" application/gzip "$oid" ;;
+        esac
+      done
+      .tangled/scripts/publish_github_release.sh DontBlameMe99/ranki "$tag" "Ranki $tag" - "${assets[@]}"

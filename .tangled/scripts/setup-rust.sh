@@ -4,9 +4,11 @@ toolchain="${RUST_TOOLCHAIN:-stable}"
 export RUSTUP_HOME="$PWD/.cache/rustup"
 export CARGO_HOME="$PWD/.cache/cargo"
 mkdir -p "$RUSTUP_HOME" "$CARGO_HOME"
-rustup toolchain install "$toolchain" --profile minimal \
-  --target x86_64-unknown-linux-musl \
-  --component rustfmt --component clippy >&2
+args=(--profile minimal --target x86_64-unknown-linux-musl --component rustfmt --component clippy)
+for target in "$@"; do
+  args+=(--target "$target")
+done
+rustup toolchain install "$toolchain" "${args[@]}" >&2
 tc="$RUSTUP_HOME/toolchains/${toolchain}-x86_64-unknown-linux-gnu"
 if [ ! -d "$tc" ]; then
   tc="$(find "$RUSTUP_HOME/toolchains" -maxdepth 1 -mindepth 1 -type d -name "${toolchain}-*" | head -n1)"

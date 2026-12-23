@@ -1,0 +1,60 @@
+when:
+  - event: push
+    tag: ["v*"]
+  - event: manual
+
+engine: microvm
+image: nixos
+
+clone:
+  depth: full
+  tags: true
+
+dependencies:
+  - git
+  - nix
+  - rustup
+  - gcc
+  - binutils
+  - patchelf
+  - file
+  - cargo-ndk
+  - jdk17
+  - cacert
+  - curl
+  - jq
+  - unstable#atproto-goat
+
+steps:
+  - name: Resolve tag and build APK
+    command: |
+      set -eo pipefail
+      tag="${TANGLED_INPUT_TAG:-${TANGLED_REF_NAME:-}}"
+      if [ -z "$tag" ]; then
+        tag="v$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' Cargo.toml | head -n1)"
+      fi
+      version="${tag#v}"
+      dry_run="$(printf '%s' "${TANGLED_INPUT_DRY_RUN:-false}" | tr '[:upper:]' '[:lower:]')"
+      case "$dry_run" in true|1|yes|on) dry_run=true ;; false|0|no|off|"") dry_run=false ;; *) exit 1 ;; esac
+      export RANKI_VERSION="$version"
+      apk="dist/ranki-$version-android.apk"
+      .tangled/scripts/build_android.sh release "$apk" true
+      mkdir -p .release
+      printf '%s\n' "$tag" > .release/tag
+      printf '%s\n' "$version" > .release/version
+      printf '%s\n' "$dry_run" > .release/dry_run
+      printf '%s\n' "$apk" > .release/apk
+  - name: Publish Android release
+    command: |
+      set -eo pipefail
+      dry_run="$(cat .release/dry_run)"
+      if [ "$dry_run" = "true" ]; then
+        echo "dry run: skipping Android release upload"
+        exit 0
+      fi
+      tag="$(cat .release/tag)"
+      version="$(cat .release/version)"
+      apk="$(cat .release/apk)"
+      oid="$(git rev-parse HEAD)"
+      .tangled/scripts/upload_artifact.sh "$apk" application/vnd.android.package-archive "$oid"
+      .tangled/scripts/publish_github_release.sh DontBlameMe99/ranki "$tag" "Ranki $tag" - "$apk"
