@@ -42,6 +42,7 @@ steps:
       dry_run="$(printf '%s' "${TANGLED_INPUT_DRY_RUN:-false}" | tr '[:upper:]' '[:lower:]')"
       case "$dry_run" in true|1|yes|on) dry_run=true ;; false|0|no|off|"") dry_run=false ;; *) exit 1 ;; esac
       export RANKI_VERSION="$version"
+      export RANKI_ABIS=arm64-v8a
       apk="dist/ranki-$version-android.apk"
       .tangled/scripts/build_android.sh release "$apk" true
       mkdir -p .release

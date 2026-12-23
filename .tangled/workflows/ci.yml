@@ -207,10 +207,6 @@ workflows:
 
   coverage:
     when:
-      - event: ["push", "pull_request"]
-        branch: ["**"]
-      - event: push
-        tag: ["v*", "latest"]
       - event: manual
     engine: microvm
     image: nixos
