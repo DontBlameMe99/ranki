@@ -205,8 +205,12 @@ workflows:
           export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
           cargo deny check
 
-  coverage:
+  coverage-core:
     when:
+      - event: ["push", "pull_request"]
+        branch: ["**"]
+      - event: push
+        tag: ["v*", "latest"]
       - event: manual
     engine: microvm
     image: nixos
@@ -219,7 +223,7 @@ workflows:
       CARGO_PROFILE_DEV_OPT_LEVEL: "0"
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
     cache:
-      - key: cargo-coverage
+      - key: cargo-coverage-core
         hash: [Cargo.lock, flake.lock]
         paths: [target, .cache/cargo]
         when: always
@@ -229,4 +233,129 @@ workflows:
         command: |
           set -eo pipefail
           export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
-          cargo tarpaulin --skip-clean --exclude-files 'crates/bench/src/*'
+          if [ -d target ]; then find target -type f -exec touch {} +; fi
+          cargo tarpaulin --skip-clean --exclude-files 'crates/bench/src/*' -p ranki-model -p ranki-core -p ranki-storage -p ranki-format -p ranki-sync
+
+  coverage-math:
+    when:
+      - event: ["push", "pull_request"]
+        branch: ["**"]
+      - event: push
+        tag: ["v*", "latest"]
+      - event: manual
+    engine: microvm
+    image: nixos
+    environment:
+      CARGO_TERM_COLOR: always
+      GIT_LFS_SKIP_SMUDGE: "1"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_DEV_OPT_LEVEL: "0"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+    cache:
+      - key: cargo-coverage-math
+        hash: [Cargo.lock, flake.lock]
+        paths: [target, .cache/cargo]
+        when: always
+    dependencies: [git, rustup, cargo-tarpaulin, gcc, binutils, patchelf, file, pkg-config, libxkbcommon, wayland, vulkan-loader, fontconfig, libxcb, libGL, libpulseaudio, alsa-lib, openssl]
+    steps:
+      - name: Coverage
+        command: |
+          set -eo pipefail
+          export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
+          if [ -d target ]; then find target -type f -exec touch {} +; fi
+          cargo tarpaulin --skip-clean --exclude-files 'crates/bench/src/*' -p ranki-math
+
+  coverage-rune:
+    when:
+      - event: ["push", "pull_request"]
+        branch: ["**"]
+      - event: push
+        tag: ["v*", "latest"]
+      - event: manual
+    engine: microvm
+    image: nixos
+    environment:
+      CARGO_TERM_COLOR: always
+      GIT_LFS_SKIP_SMUDGE: "1"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_DEV_OPT_LEVEL: "0"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+    cache:
+      - key: cargo-coverage-rune
+        hash: [Cargo.lock, flake.lock]
+        paths: [target, .cache/cargo]
+        when: always
+    dependencies: [git, rustup, cargo-tarpaulin, gcc, binutils, patchelf, file, pkg-config, libxkbcommon, wayland, vulkan-loader, fontconfig, libxcb, libGL, libpulseaudio, alsa-lib, openssl]
+    steps:
+      - name: Coverage
+        command: |
+          set -eo pipefail
+          export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
+          if [ -d target ]; then find target -type f -exec touch {} +; fi
+          cargo tarpaulin --skip-clean --exclude-files 'crates/bench/src/*' -p ranki-motion -p ranki-components
+
+  coverage-ui:
+    when:
+      - event: ["push", "pull_request"]
+        branch: ["**"]
+      - event: push
+        tag: ["v*", "latest"]
+      - event: manual
+    engine: microvm
+    image: nixos
+    environment:
+      CARGO_TERM_COLOR: always
+      GIT_LFS_SKIP_SMUDGE: "1"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_DEV_OPT_LEVEL: "0"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+    cache:
+      - key: cargo-coverage-ui
+        hash: [Cargo.lock, flake.lock]
+        paths: [target, .cache/cargo]
+        when: always
+    dependencies: [git, rustup, cargo-tarpaulin, gcc, binutils, patchelf, file, pkg-config, libxkbcommon, wayland, vulkan-loader, fontconfig, libxcb, libGL, libpulseaudio, alsa-lib, openssl]
+    steps:
+      - name: Coverage
+        command: |
+          set -eo pipefail
+          export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
+          if [ -d target ]; then find target -type f -exec touch {} +; fi
+          cargo tarpaulin --skip-clean --exclude-files 'crates/bench/src/*' -p ranki-ui
+
+  coverage-cli:
+    when:
+      - event: ["push", "pull_request"]
+        branch: ["**"]
+      - event: push
+        tag: ["v*", "latest"]
+      - event: manual
+    engine: microvm
+    image: nixos
+    environment:
+      CARGO_TERM_COLOR: always
+      GIT_LFS_SKIP_SMUDGE: "1"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_DEV_OPT_LEVEL: "0"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+    cache:
+      - key: cargo-coverage-cli
+        hash: [Cargo.lock, flake.lock]
+        paths: [target, .cache/cargo]
+        when: always
+    dependencies: [git, rustup, cargo-tarpaulin, gcc, binutils, patchelf, file, pkg-config, libxkbcommon, wayland, vulkan-loader, fontconfig, libxcb, libGL, libpulseaudio, alsa-lib, openssl]
+    steps:
+      - name: Coverage
+        command: |
+          set -eo pipefail
+          export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
+          if [ -d target ]; then find target -type f -exec touch {} +; fi
+          cargo tarpaulin --skip-clean --exclude-files 'crates/bench/src/*' -p ranki --no-default-features --features cli

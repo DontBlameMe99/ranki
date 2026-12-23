@@ -1,0 +1,179 @@
+when:
+  - event: push
+    branch: ["main"]
+  - event: pull_request
+    branch: ["**"]
+  - event: manual
+
+engine: microvm
+image: nixos
+
+clone:
+  depth: full
+
+environment:
+  CARGO_TERM_COLOR: always
+  GIT_LFS_SKIP_SMUDGE: "1"
+  CARGO_INCREMENTAL: "0"
+  CARGO_BUILD_JOBS: "2"
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
+
+cache:
+  - key: cargo-performance
+    hash: [Cargo.lock, flake.lock]
+    paths: [target, .cache/cargo]
+    when: always
+
+dependencies:
+  - git
+  - rustup
+  - gcc
+  - binutils
+  - patchelf
+  - file
+  - pkg-config
+  - libxkbcommon
+  - wayland
+  - vulkan-loader
+  - fontconfig
+  - libxcb
+  - libGL
+  - libpulseaudio
+  - alsa-lib
+  - openssl
+  - python3
+  - curl
+  - jq
+  - unstable#atproto-goat
+
+steps:
+  - name: Plan
+    command: |
+      set -eo pipefail
+      dry_run="$(printf '%s' "${TANGLED_INPUT_DRY_RUN:-false}" | tr '[:upper:]' '[:lower:]')"
+      case "$dry_run" in true|1|yes|on) dry_run=true ;; false|0|no|off|"") dry_run=false ;; *) echo "invalid dry_run" >&2; exit 1 ;; esac
+      mkdir -p .perf/ceilings performance/raw performance/aggregated/ceilings
+      printf '%s\n' "$dry_run" > .perf/dry_run
+      kind=push
+      base=""
+      if [ "${TANGLED_PIPELINE_KIND:-}" = "pull_request" ]; then
+        kind=pull_request
+        python3 .tangled/scripts/tangled_api.py pr-context --target-branch-out .perf/target.txt
+        target="$(cat .perf/target.txt)"
+        git fetch --no-tags origin "refs/heads/$target"
+        base="$(git merge-base FETCH_HEAD HEAD)"
+      fi
+      printf '%s\n' "$base" > .perf/base
+      if git ls-remote --exit-code --heads origin floors >/dev/null 2>&1; then
+        git fetch --depth=1 origin floors
+        git show FETCH_HEAD:.github/performance-floor.json > .perf/floor.json
+        for sha in $(jq -r '.metrics[].sha' .perf/floor.json | sort -u); do
+          if git show "FETCH_HEAD:.github/performance-aggregates/$sha.json" > ".perf/ceilings/$sha.json" 2>/dev/null; then
+            :
+          else
+            rm -f ".perf/ceilings/$sha.json"
+          fi
+        done
+      else
+        python3 .github/scripts/performance.py bootstrap --out .perf/floor.json
+      fi
+      head="$(git rev-parse HEAD)"
+      python3 .github/scripts/performance.py plan \
+        --head "$head" --base "$base" --floor .perf/floor.json --kind "$kind" \
+        --out performance/meta.json > .perf/refs.txt
+      echo "measuring $head (base: ${base:-none}, kind: $kind, dry_run: $dry_run)"
+  - name: Build and measure
+    command: |
+      set -eo pipefail
+      export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
+      if [ -d target ]; then find target -type f -exec touch {} +; fi
+      head="$(git rev-parse HEAD)"
+      cargo build --release -p ranki -p ranki-bench
+      for round in 1 2 3; do
+        report="performance/raw/$head-$round.json"
+        attempt=1
+        until RANKI_BIN="$PWD/target/release/ranki" target/release/ranki-bench measure --out "$report"; do
+          rm -f "$report"
+          if [ "$attempt" -ge 2 ]; then
+            echo "Measurement round $round failed" >&2
+            exit 1
+          fi
+          attempt=$((attempt + 1))
+          echo "Retrying measurement round $round" >&2
+        done
+      done
+      python3 .github/scripts/performance.py aggregate \
+        --dir performance/raw --out performance/aggregated
+      cp .perf/ceilings/*.json performance/aggregated/ceilings/ 2>/dev/null || true
+      ls -lh "performance/aggregated/$head.json"
+  - name: Record or compare
+    command: |
+      set -eo pipefail
+      head="$(git rev-parse HEAD)"
+      dry_run="$(cat .perf/dry_run)"
+      kind="$(jq -r '.kind' performance/meta.json)"
+      base="$(cat .perf/base)"
+      if [ "$kind" = "push" ] && [ "${TANGLED_PIPELINE_KIND:-}" = "push" ] && [ "${TANGLED_REF_NAME:-main}" = "${TANGLED_REPO_DEFAULT_BRANCH:-main}" ] && [ "$dry_run" != "true" ]; then
+        python3 .github/scripts/performance.py record \
+          --floor .perf/floor.json \
+          --head "performance/aggregated/$head.json" \
+          --sha "$head" \
+          --out .perf/next-floor.json
+        floors="$(mktemp -d)"
+        set +e
+        git fetch --depth=1 origin floors
+        status=$?
+        set -e
+        if [ "$status" -eq 0 ]; then
+          git worktree add --detach "$floors" FETCH_HEAD
+        else
+          git worktree add --detach "$floors" HEAD
+        fi
+        mkdir -p "$floors/.github/performance-aggregates"
+        cp .perf/next-floor.json "$floors/.github/performance-floor.json"
+        cp "performance/aggregated/$head.json" "$floors/.github/performance-aggregates/$head.json"
+        git -C "$floors" add .github/performance-floor.json ".github/performance-aggregates/$head.json"
+        if git -C "$floors" diff --cached --quiet; then
+          echo "performance ceiling unchanged"
+        else
+          : "${TANGLED_APP_PASSWORD:?TANGLED_APP_PASSWORD secret is missing}"
+          git -C "$floors" config user.name "DontBlameMe"
+          git -C "$floors" config user.email "contact@dontblameme.dev"
+          git -C "$floors" commit -m "ci: update performance ceilings"
+          goat account login -u dontblameme.dontblameme.dev -p "$TANGLED_APP_PASSWORD" >/dev/null
+          tok="$(goat account service-auth --aud "$TANGLED_REPO_REPO_DID" --lxm org.tangled.git.receivePack)"
+          git -C "$floors" -c http.extraHeader="Authorization: Bearer $tok" push "$TANGLED_REPO_URL" "HEAD:refs/heads/floors"
+        fi
+        exit 0
+      fi
+      floors_count="$(jq '.metrics | length' .perf/floor.json)"
+      if [ "$floors_count" -eq 0 ]; then
+        mkdir -p .perf/audit
+        printf '<!-- ranki-performance -->\n### Performance audit\n\nNo performance ceiling has been recorded yet.\n' > .perf/audit/comment.md
+        printf 'pass\n' > .perf/audit/result.txt
+      else
+        mkdir -p .perf/audit
+        args=(--head "performance/aggregated/$head.json" --floor .perf/floor.json --comment .perf/audit/comment.md --result .perf/audit/result.txt)
+        if [ -n "$base" ] && [ -f "performance/aggregated/$base.json" ]; then
+          args+=(--base "performance/aggregated/$base.json")
+        fi
+        if [ -n "$(find performance/aggregated/ceilings -name '*.json' -print -quit)" ]; then
+          args+=(--ceiling-dir performance/aggregated/ceilings)
+        fi
+        rc=0
+        python3 .github/scripts/performance.py compare "${args[@]}" || rc=$?
+        echo "$rc" > .perf/audit/rc
+      fi
+      cat .perf/audit/comment.md
+      if [ "$dry_run" != "true" ] && [ "${TANGLED_PIPELINE_KIND:-}" = "pull_request" ] && [ -n "${TANGLED_APP_PASSWORD:-}" ]; then
+        python3 .tangled/scripts/tangled_api.py comment \
+          --marker '<!-- ranki-performance -->' --body-file .perf/audit/comment.md
+      fi
+      result="$(cat .perf/audit/result.txt 2>/dev/null || echo fail)"
+      rc="$(cat .perf/audit/rc 2>/dev/null || echo 0)"
+      if [ "$rc" -ne 0 ] || [ "$result" != "pass" ]; then
+        echo "Performance audit failed (result: $result)" >&2
+        exit 1
+      fi
