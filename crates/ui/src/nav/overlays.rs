@@ -234,28 +234,20 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
                 .key("help-done")
                 .on_press_tx(|state: &mut AppState, _tx| close_help(state)),
         );
-    let body = col()
-        .w_full()
-        .gap_by(Space::GROUP)
-        .child(
-            text(if mobile {
-                "Tap a key to type a new one. Cancel keeps the old key."
-            } else {
-                "Click a key to change it. Backspace clears it, Esc cancels."
-            })
-            .w_full()
-            .font(TextStyle::new(12.0, 400.0))
-            .color(colors.subtext),
-        )
-        .child(rows);
+    let description = if mobile {
+        "Tap a key to type a new one. Cancel keeps the old key."
+    } else {
+        "Click a key to change it. Backspace clears it, Esc cancels."
+    };
     let footer = col()
         .w_full()
         .gap_by(Space::GROUP)
         .child(components::divider(colors.surface0))
         .child(actions);
     let dialog = components::Modal::new("help", "Shortcuts", close_help)
+        .description(description)
         .size(width, height)
-        .body(body)
+        .body(rows)
         .keys(|app: &mut AppState, event: &rune::KeyEvent, tx: &mut Tx| {
             if app.nav.help.capture.is_none() {
                 return false;
@@ -396,7 +388,7 @@ fn keycap_button(colors: theme::Palette, action: Action, sequence: &str) -> El {
             colors.surface1
         },
         ink,
-        hover: theme::blend(colors.surface1, colors.overlay, 0.18),
+        hover: theme::blend(colors.surface1, colors.overlay, 0.35),
         press: theme::blend(colors.surface1, colors.crust, 0.12),
         focus: colors.mauve,
     };
@@ -420,7 +412,7 @@ fn keycap_button(colors: theme::Palette, action: Action, sequence: &str) -> El {
         .items_center()
         .justify_center()
         .rounded(Rounding::Chip)
-        .hover_fill(shades.hover)
+        .hover_group()
         .focus_ring(2.0, 2.0, shades.focus)
         .cursor(Cursor::Pointer)
         .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
@@ -429,6 +421,7 @@ fn keycap_button(colors: theme::Palette, action: Action, sequence: &str) -> El {
         })
         .child(
             keycap_shell(Some(28.0), shades.fill)
+                .group_fill(shades.hover)
                 .child(text(keycap_text(sequence)).font(font).color(ink)),
         )
 }
@@ -598,21 +591,7 @@ fn system_section(colors: theme::Palette) -> El {
     let mut list = col()
         .w_full()
         .gap_by(Space::INLINE)
-        .child(group_heading(colors, "System"))
-        .child(
-            text("Tab moves focus, so it always works and cannot be changed.")
-                .w_full()
-                .pad_x(Space::GROUP)
-                .font(TextStyle::new(11.0, 400.0))
-                .color(colors.overlay),
-        );
-    list = list.child(
-        text("On the Decks screen, the arrows move between decks.")
-            .w_full()
-            .pad_x(Space::GROUP)
-            .font(TextStyle::new(11.0, 400.0))
-            .color(colors.overlay),
-    );
+        .child(group_heading(colors, "Default"));
     for (label, key) in [
         ("Next control", "Tab"),
         ("Previous control", "Shift+Tab"),

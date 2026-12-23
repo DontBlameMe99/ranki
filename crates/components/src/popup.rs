@@ -176,6 +176,7 @@ impl PanelHeight {
 pub struct Modal<S: 'static> {
     key: String,
     title: String,
+    description: Option<String>,
     width: f32,
     height: PanelHeight,
     body: El,
@@ -198,6 +199,7 @@ impl<S: 'static> Modal<S> {
         Self {
             key: key.into(),
             title: title.into(),
+            description: None,
             width: DEFAULT_WIDTH,
             height: PanelHeight::Fixed(DEFAULT_HEIGHT),
             body: col(),
@@ -215,6 +217,12 @@ impl<S: 'static> Modal<S> {
     pub const fn size(mut self, width: f32, height: f32) -> Self {
         self.width = width;
         self.height = PanelHeight::Fixed(height);
+        self
+    }
+
+    #[must_use]
+    pub fn description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
         self
     }
 
@@ -287,6 +295,7 @@ impl<S: 'static> Modal<S> {
         let Self {
             key,
             title,
+            description,
             width,
             height,
             body,
@@ -312,6 +321,9 @@ impl<S: 'static> Modal<S> {
             .preserve_focus_on_body_press(false)
             .width(width)
             .layer_margin(layer_margin);
+        if let Some(subtitle) = description {
+            dialog = dialog.description(subtitle);
+        }
         dialog = match height {
             PanelHeight::Fit => dialog.fit(),
             PanelHeight::Fixed(panel_height) => dialog.height(panel_height),
