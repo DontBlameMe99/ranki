@@ -8,6 +8,14 @@ workflows:
       - event: manual
     engine: microvm
     image: nixos
+    environment:
+      CARGO_TERM_COLOR: always
+      GIT_LFS_SKIP_SMUDGE: "1"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_DEV_OPT_LEVEL: "0"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
     dependencies: [git, rustup, gcc, binutils, patchelf, file, python3, pkg-config, libxkbcommon, wayland, vulkan-loader, fontconfig, libxcb, libGL, libpulseaudio, alsa-lib, openssl]
     steps:
       - name: Format and clippy
@@ -53,6 +61,14 @@ workflows:
       - event: manual
     engine: microvm
     image: nixos
+    environment:
+      CARGO_TERM_COLOR: always
+      GIT_LFS_SKIP_SMUDGE: "1"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_DEV_OPT_LEVEL: "0"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
     dependencies: [git, rustup, gcc, binutils, patchelf, file, python3, pkg-config, libxkbcommon, wayland, vulkan-loader, fontconfig, libxcb, libGL, libpulseaudio, alsa-lib, openssl]
     steps:
       - name: CLI checks
@@ -195,8 +211,13 @@ workflows:
     engine: microvm
     image: nixos
     environment:
+      CARGO_TERM_COLOR: always
+      GIT_LFS_SKIP_SMUDGE: "1"
+      CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "1"
       CARGO_PROFILE_TEST_DEBUG: "1"
+      CARGO_PROFILE_DEV_OPT_LEVEL: "0"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
     dependencies: [git, rustup, cargo-tarpaulin, gcc, binutils, patchelf, file, pkg-config, libxkbcommon, wayland, vulkan-loader, fontconfig, libxcb, libGL, libpulseaudio, alsa-lib, openssl]
     steps:
       - name: Coverage
