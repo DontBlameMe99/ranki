@@ -1645,9 +1645,9 @@ def repro_lines(plan, stage, deck):
     return [
         "Repro:",
         "```sh",
-        f"python3 .github/scripts/anki_parity.py plan --date {plan['date']} \\",
-        "  --fixtures .github/anki-parity/fixtures --out anki-parity/plan/plan.json",
-        "python3 .github/scripts/anki_parity.py stage \\",
+        f"python3 .tangled/scripts/anki_parity.py plan --date {plan['date']} \\",
+        "  --fixtures .tangled/anki-parity/fixtures --out anki-parity/plan/plan.json",
+        "python3 .tangled/scripts/anki_parity.py stage \\",
         "  --plan anki-parity/plan/plan.json \\",
         f"  --stage {stage} --deck {deck} \\",
         "  --ranki-bin target/release/ranki --out report.json",

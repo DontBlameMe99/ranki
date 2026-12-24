@@ -41,8 +41,6 @@ api="https://api.github.com/repos/$repo_slug"
 auth=(-H "Authorization: Bearer $GITHUB_RELEASE_TOKEN" -H "User-Agent: tangled-ci")
 required=(
   "ranki-$version-linux-x86_64.tar.gz"
-  "ranki-$version-macos-aarch64.tar.gz"
-  "ranki-$version-windows-x86_64.zip"
   "ranki-$version-android.apk"
 )
 all_assets=("${required[@]}" SHA256SUMS)
@@ -140,8 +138,6 @@ upload_tangled_asset() {
 }
 
 upload_tangled_asset "$work/dist/ranki-$version-linux-x86_64.tar.gz" application/gzip
-upload_tangled_asset "$work/dist/ranki-$version-macos-aarch64.tar.gz" application/gzip
-upload_tangled_asset "$work/dist/ranki-$version-windows-x86_64.zip" application/zip
 upload_tangled_asset "$work/dist/ranki-$version-android.apk" application/vnd.android.package-archive
 upload_tangled_asset "$work/dist/SHA256SUMS" application/octet-stream
 

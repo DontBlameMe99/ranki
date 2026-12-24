@@ -1,6 +1,6 @@
-# Finalizes a release once the Linux, Android, macOS, and Windows assets are
-# published. Scheduled runs finish the newest version tag when its assets are
-# ready. Manual runs take TAG, such as v0.3.35.
+# Finalizes a release once the Linux and Android assets are published.
+# Scheduled runs finish the newest version tag when its assets are ready.
+# Manual runs take TAG, such as v0.3.35.
 
 when:
   - event: schedule

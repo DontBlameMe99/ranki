@@ -68,19 +68,19 @@ steps:
       printf '%s\n' "$base" > .perf/base
       if git ls-remote --exit-code --heads origin floors >/dev/null 2>&1; then
         git fetch --depth=1 origin floors
-        git show FETCH_HEAD:.github/performance-floor.json > .perf/floor.json
+        git show FETCH_HEAD:.tangled/performance-floor.json > .perf/floor.json
         for sha in $(jq -r '.metrics[].sha' .perf/floor.json | sort -u); do
-          if git show "FETCH_HEAD:.github/performance-aggregates/$sha.json" > ".perf/ceilings/$sha.json" 2>/dev/null; then
+          if git show "FETCH_HEAD:.tangled/performance-aggregates/$sha.json" > ".perf/ceilings/$sha.json" 2>/dev/null; then
             :
           else
             rm -f ".perf/ceilings/$sha.json"
           fi
         done
       else
-        python3 .github/scripts/performance.py bootstrap --out .perf/floor.json
+        python3 .tangled/scripts/performance.py bootstrap --out .perf/floor.json
       fi
       head="$(git rev-parse HEAD)"
-      python3 .github/scripts/performance.py plan \
+      python3 .tangled/scripts/performance.py plan \
         --head "$head" --base "$base" --floor .perf/floor.json --kind "$kind" \
         --out performance/meta.json > .perf/refs.txt
       echo "measuring $head (base: ${base:-none}, kind: $kind, dry_run: $dry_run)"
@@ -103,7 +103,7 @@ steps:
           echo "Retrying measurement round $round" >&2
         done
       done
-      python3 .github/scripts/performance.py aggregate \
+      python3 .tangled/scripts/performance.py aggregate \
         --dir performance/raw --out performance/aggregated
       cp .perf/ceilings/*.json performance/aggregated/ceilings/ 2>/dev/null || true
       ls -lh "performance/aggregated/$head.json"
@@ -115,7 +115,7 @@ steps:
       kind="$(jq -r '.kind' performance/meta.json)"
       base="$(cat .perf/base)"
       if [ "$kind" = "push" ] && [ "${TANGLED_PIPELINE_KIND:-}" = "push" ] && [ "${TANGLED_REF_NAME:-main}" = "${TANGLED_REPO_DEFAULT_BRANCH:-main}" ] && [ "$dry_run" != "true" ]; then
-        python3 .github/scripts/performance.py record \
+        python3 .tangled/scripts/performance.py record \
           --floor .perf/floor.json \
           --head "performance/aggregated/$head.json" \
           --sha "$head" \
@@ -130,10 +130,10 @@ steps:
         else
           git worktree add --detach "$floors" HEAD
         fi
-        mkdir -p "$floors/.github/performance-aggregates"
-        cp .perf/next-floor.json "$floors/.github/performance-floor.json"
-        cp "performance/aggregated/$head.json" "$floors/.github/performance-aggregates/$head.json"
-        git -C "$floors" add .github/performance-floor.json ".github/performance-aggregates/$head.json"
+        mkdir -p "$floors/.tangled/performance-aggregates"
+        cp .perf/next-floor.json "$floors/.tangled/performance-floor.json"
+        cp "performance/aggregated/$head.json" "$floors/.tangled/performance-aggregates/$head.json"
+        git -C "$floors" add .tangled/performance-floor.json ".tangled/performance-aggregates/$head.json"
         if git -C "$floors" diff --cached --quiet; then
           echo "performance ceiling unchanged"
         else
@@ -162,7 +162,7 @@ steps:
           args+=(--ceiling-dir performance/aggregated/ceilings)
         fi
         rc=0
-        python3 .github/scripts/performance.py compare "${args[@]}" || rc=$?
+        python3 .tangled/scripts/performance.py compare "${args[@]}" || rc=$?
         echo "$rc" > .perf/audit/rc
       fi
       cat .perf/audit/comment.md

@@ -29,7 +29,7 @@ steps:
       git diff --name-only "$base"...HEAD > "$work/changed-files.txt"
       set +e
       PR_BODY="$(cat "$work/pr-body.txt")" GITHUB_OUTPUT="$work/result.txt" \
-        python3 .github/scripts/check_pr_screenshots.py "$work/changed-files.txt"
+        python3 .tangled/scripts/check_pr_screenshots.py "$work/changed-files.txt"
       rc=$?
       set -e
       if [ "$rc" -ne 0 ]; then
