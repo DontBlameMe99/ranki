@@ -3,17 +3,26 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;
+use serde::Serializer;
 
 pub const MAX_KEY_CHARS: usize = 24;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-#[serde(transparent)]
-pub struct Shortcuts(BTreeMap<String, String>);
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Shortcuts {
+    map: BTreeMap<String, String>,
+    len: usize,
+}
+
+impl Serialize for Shortcuts {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.map.serialize(serializer)
+    }
+}
 
 impl Shortcuts {
     #[must_use]
     pub fn get(&self, id: &str) -> Option<&str> {
-        self.0.get(id).map(String::as_str)
+        self.map.get(id).map(String::as_str)
     }
 
     pub fn insert(&mut self, id: impl Into<String>, key: &str) -> bool {
@@ -21,21 +30,26 @@ impl Shortcuts {
         if trimmed.chars().count() > MAX_KEY_CHARS {
             return false;
         }
-        self.0.insert(id.into(), trimmed.to_owned());
+        if self.map.insert(id.into(), trimmed.to_owned()).is_none() {
+            self.len += 1;
+        }
         true
     }
 
     pub fn remove(&mut self, id: &str) {
-        self.0.remove(id);
+        if self.map.remove(id).is_some() {
+            self.len -= 1;
+        }
     }
 
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.len == 0
     }
 
     pub fn clear(&mut self) {
-        self.0.clear();
+        self.map.clear();
+        self.len = 0;
     }
 }
 
