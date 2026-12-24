@@ -1,12 +1,9 @@
 # Finalizes a release once the Linux and Android assets are published.
-# Scheduled runs finish the newest version tag when its assets are ready.
-# Manual runs take TAG, such as v0.3.35.
+# Runs automatically when a version tag is pushed.
 
 when:
-  - event: schedule
-    schedule:
-      - cron: "*/10 * * * *"
-  - event: manual
+  - event: push
+    tag: ["v*"]
 
 engine: microvm
 image: nixos

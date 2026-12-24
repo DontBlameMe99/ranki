@@ -3,19 +3,10 @@ set -eo pipefail
 
 repo_slug="DontBlameMe99/ranki"
 repo_url="${TANGLED_REPO_URL:-https://knot.dontblameme.dev/dontblameme.dontblameme.dev/ranki}"
-pipeline_kind="${TANGLED_PIPELINE_KIND:-}"
 
 git fetch --tags --force --quiet
-tag="${TANGLED_INPUT_TAG:-}"
-ref_name="${TANGLED_REF_NAME:-}"
-if [ -n "$tag" ]; then
-  :
-elif [[ "$ref_name" == v* ]]; then
-  tag="$ref_name"
-else
-  tag="$(git tag --list 'v*' --sort=-v:refname | head -n1)"
-fi
-if [ -z "$tag" ] || [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+tag="${TANGLED_REF_NAME:-}"
+if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "invalid release tag: $tag" >&2
   exit 1
 fi
@@ -35,23 +26,22 @@ oid="$(git rev-parse "refs/tags/$tag^{commit}")"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/dist"
 
 api="https://api.github.com/repos/$repo_slug"
 auth=(-H "Authorization: Bearer $GITHUB_RELEASE_TOKEN" -H "User-Agent: tangled-ci")
-required=(
+binaries=(
   "ranki-$version-linux-x86_64.tar.gz"
   "ranki-$version-android.apk"
 )
+checksums=()
+for name in "${binaries[@]}"; do
+  checksums+=("$name.sha256")
+done
+required=("${binaries[@]}" "${checksums[@]}")
 all_assets=("${required[@]}" SHA256SUMS)
 
-if [ "$pipeline_kind" = "schedule" ]; then
-  timeout_seconds=0
-  poll_seconds=0
-else
-  timeout_seconds="${RELEASE_ASSET_TIMEOUT_SECONDS:-600}"
-  poll_seconds="${RELEASE_ASSET_POLL_SECONDS:-15}"
-fi
+timeout_seconds="${RELEASE_ASSET_TIMEOUT_SECONDS:-1500}"
+poll_seconds="${RELEASE_ASSET_POLL_SECONDS:-15}"
 deadline=$((SECONDS + timeout_seconds))
 release_json=""
 missing=""
@@ -69,10 +59,6 @@ while :; do
   fi
   if [ -z "$missing" ]; then
     break
-  fi
-  if [ "$pipeline_kind" = "schedule" ]; then
-    echo "release assets for $tag are not ready:$missing"
-    exit 0
   fi
   if [ "$SECONDS" -ge "$deadline" ]; then
     echo "timed out after ${timeout_seconds}s waiting for GitHub release assets:$missing" >&2
@@ -117,15 +103,28 @@ if [ "$finalized" = "true" ]; then
   exit 0
 fi
 
-for name in "${required[@]}"; do
+for name in "${checksums[@]}"; do
   asset_url="$(printf '%s' "$release_json" | jq -r --arg name "$name" \
     '.assets[] | select(.name == $name) | .url' | head -n1)"
+  if [ -z "$asset_url" ] || [ "$asset_url" = "null" ]; then
+    echo "GitHub release asset $name is missing from tag $tag" >&2
+    exit 1
+  fi
   curl -fsSL "${auth[@]}" -H "Accept: application/octet-stream" \
-    "$asset_url" -o "$work/dist/$name"
+    "$asset_url" -o "$work/$name"
+  if ! grep -Eq "^[0-9a-f]{64}  ${name%.sha256}$" "$work/$name"; then
+    echo "invalid checksum file $name in tag $tag" >&2
+    exit 1
+  fi
 done
-(cd "$work/dist" && sha256sum -- ranki-* > SHA256SUMS && cat SHA256SUMS)
+: > "$work/SHA256SUMS"
+for name in "${checksums[@]}"; do
+  cat "$work/$name" >> "$work/SHA256SUMS"
+done
+LC_ALL=C sort -k2 -o "$work/SHA256SUMS" "$work/SHA256SUMS"
+cat "$work/SHA256SUMS"
 
-.tangled/scripts/publish_github_release.sh "$repo_slug" "$tag" "Ranki $tag" - "$work/dist/SHA256SUMS"
+.tangled/scripts/publish_github_release.sh "$repo_slug" "$tag" "Ranki $tag" - "$work/SHA256SUMS"
 
 upload_tangled_asset() {
   local file="$1" content_type="$2" name
@@ -137,9 +136,7 @@ upload_tangled_asset() {
   .tangled/scripts/upload_artifact.sh "$file" "$content_type" "$oid" "$name"
 }
 
-upload_tangled_asset "$work/dist/ranki-$version-linux-x86_64.tar.gz" application/gzip
-upload_tangled_asset "$work/dist/ranki-$version-android.apk" application/vnd.android.package-archive
-upload_tangled_asset "$work/dist/SHA256SUMS" application/octet-stream
+upload_tangled_asset "$work/SHA256SUMS" application/octet-stream
 
 list_tangled_artifacts
 for name in "${all_assets[@]}"; do
