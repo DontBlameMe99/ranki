@@ -2,7 +2,7 @@
 set -eo pipefail
 
 repo_slug="DontBlameMe99/ranki"
-repo_url="${TANGLED_REPO_URL:-https://knot.dontblameme.dev/dontblameme.dontblameme.dev/ranki}"
+repo_url="${TANGLED_REPO_URL:-https://knot.dontblameme.dev/did:plc:wytgvfd5w6moy5ewhzrnevu3}"
 
 git fetch --tags --force --quiet
 tag="${TANGLED_REF_NAME:-}"
