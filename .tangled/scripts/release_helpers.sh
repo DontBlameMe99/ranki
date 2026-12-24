@@ -122,7 +122,7 @@ prune_artifacts() {
     return 0
   fi
   : "${TANGLED_APP_PASSWORD:?TANGLED_APP_PASSWORD secret is missing}"
-  goat account login -u dontblameme.dontblameme.dev -p "$TANGLED_APP_PASSWORD" >/dev/null
+  goat account login -u bot.dontblameme.dev -p "$TANGLED_APP_PASSWORD" >/dev/null
   token="$(goat account service-auth --aud "$TANGLED_REPO_REPO_DID" --lxm com.atproto.repo.deleteRecord)"
   while IFS=$'\t' read -r rkey oid name size; do
     payload="$(jq -n --arg repo "$TANGLED_REPO_REPO_DID" --arg rkey "$rkey" \

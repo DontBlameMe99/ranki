@@ -9,7 +9,7 @@ import time
 import urllib.parse
 
 PDS = os.environ.get("TANGLED_PDS_URL", "https://pds.dontblameme.dev")
-HANDLE = os.environ.get("TANGLED_APP_HANDLE", "dontblameme.dontblameme.dev")
+HANDLE = os.environ.get("TANGLED_APP_HANDLE", "bot.dontblameme.dev")
 KNOT = os.environ.get("TANGLED_REPO_KNOT") or os.environ.get("TANGLED_KNOT_URL")
 if KNOT and not KNOT.startswith("http"):
     KNOT = "https://" + KNOT

@@ -173,7 +173,7 @@ steps:
           git -C "$floors" config user.name "DontBlameMe"
           git -C "$floors" config user.email "contact@dontblameme.dev"
           git -C "$floors" commit -m "ci: update performance ceilings"
-          goat account login -u dontblameme.dontblameme.dev -p "$TANGLED_APP_PASSWORD" >/dev/null
+          goat account login -u bot.dontblameme.dev -p "$TANGLED_APP_PASSWORD" >/dev/null
           tok="$(goat account service-auth --aud "$TANGLED_REPO_REPO_DID" --lxm org.tangled.git.receivePack)"
           git -C "$floors" -c http.extraHeader="Authorization: Bearer $tok" push "$TANGLED_REPO_URL" "HEAD:refs/heads/floors"
         fi

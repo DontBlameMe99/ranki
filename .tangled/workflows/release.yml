@@ -122,7 +122,7 @@ steps:
       cachix authtoken "$CACHIX_AUTH_TOKEN"
       cachix push ranki ./result
       cachix pin ranki "v$version" ./result --keep-revisions 1
-      goat account login -u dontblameme.dontblameme.dev -p "$TANGLED_APP_PASSWORD" >/dev/null
+      goat account login -u bot.dontblameme.dev -p "$TANGLED_APP_PASSWORD" >/dev/null
       tok="$(goat account service-auth --aud "$TANGLED_REPO_REPO_DID" --lxm org.tangled.git.receivePack)"
       branch="${TANGLED_REPO_DEFAULT_BRANCH:-main}"
       git -c http.extraHeader="Authorization: Bearer $tok" push --atomic "$TANGLED_REPO_URL" \

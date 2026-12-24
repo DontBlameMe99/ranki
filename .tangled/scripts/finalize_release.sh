@@ -171,7 +171,7 @@ if [ "$tag" != "$highest" ]; then
   exit 0
 fi
 
-goat account login -u dontblameme.dontblameme.dev -p "$TANGLED_APP_PASSWORD" >/dev/null
+goat account login -u bot.dontblameme.dev -p "$TANGLED_APP_PASSWORD" >/dev/null
 tok="$(goat account service-auth --aud "$TANGLED_REPO_REPO_DID" --lxm org.tangled.git.receivePack)"
 old_latest="$(git ls-remote "$repo_url" refs/tags/latest | cut -f1)"
 git -c tag.gpgsign=false tag -f latest "$oid"
