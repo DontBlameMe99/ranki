@@ -480,7 +480,7 @@ fn apply_json_behavior_group(
     );
 }
 
-pub(super) fn retention_percent(retention: f32) -> i64 {
+pub fn retention_percent(retention: f32) -> i64 {
     i64_from_f64_saturating((f64::from(retention) * 100.0).round())
 }
 

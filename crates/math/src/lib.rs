@@ -69,6 +69,7 @@
 //! LaTeX is canonical in storage. Only math spans convert; the rest of a field passes
 //! through byte for byte.
 
+mod commands;
 mod compat;
 mod gate;
 mod glyphs;

@@ -6,8 +6,8 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::OnceLock;
 
+use ranki_core::Store as _;
 use ranki_model::NewNote;
-use ranki_model::Store as _;
 use tempfile::Builder;
 use zip::CompressionMethod;
 use zip::ZipWriter;

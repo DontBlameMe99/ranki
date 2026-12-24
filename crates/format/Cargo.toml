@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+ranki-core.workspace = true
 ranki-model.workspace = true
 ranki-storage.workspace = true
 prost.workspace = true

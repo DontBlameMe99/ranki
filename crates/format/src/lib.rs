@@ -70,11 +70,13 @@ pub mod backup;
 pub mod csv;
 
 mod error;
+mod filename;
 mod media;
 mod media_db;
 mod merge;
 mod package;
 mod proto;
+mod references;
 mod schema;
 pub mod shared;
 mod text;
@@ -88,10 +90,10 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::str::FromStr;
 
+use ranki_core::Store as _;
 use ranki_model::Id;
 use ranki_model::Note;
 use ranki_model::NoteModel;
-use ranki_model::Store as _;
 use ranki_storage::Collection;
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
@@ -113,10 +115,10 @@ use crate::media_db::media_db_path;
 use crate::package::Normalization;
 use crate::package::PackageWriter;
 use crate::package::choose_version;
-use crate::package::collection_reference_index;
 use crate::package::rewrite_note_media;
 use crate::package::sql::placeholders;
 use crate::package::validate_collection_ids;
+use crate::references::collection_reference_index;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum UpdateCondition {
@@ -336,50 +338,48 @@ impl Default for ImportOptions {
     }
 }
 
-impl ImportOptions {
-    pub fn import_apkg(
-        self,
-        imported_package: &Path,
-        target: &CollectionFiles<'_>,
-    ) -> Result<ImportReport, FormatError> {
-        let collection = target.collection();
-        let scratch_dir = target.scratch_dir();
-        schema::ensure_parent(collection)?;
-        let mut contents =
-            package::read_apkg(imported_package, scratch_dir, self.with_media)?;
-        if contents.kind() == PackageKind::Colpkg {
-            return Err(FormatError::new(format!(
-                "package {} is a colpkg backup of a whole collection; importing it would replace {} instead of merging",
-                imported_package.display(),
-                collection.display()
-            )));
-        }
-        let source_crt = package_creation_time(contents.path())?;
-        let (copied, media_count) = if self.with_media {
-            let contents_path = contents.path().to_path_buf();
-            stage_import_media(&mut contents.media, &contents_path, target)?
-        } else {
-            (None, 0)
-        };
-        let mut connection =
-            schema::open_or_create_for_import(collection, Some(source_crt))?;
-        let incoming = contents.path().to_string_lossy().into_owned();
-        connection
-            .execute("ATTACH DATABASE ? AS incoming", params![incoming])
-            .map_err(error::db_error("cannot open package collection"))?;
-
-        let result = merge::ImportRequest::new(&[], media_count, self)
-            .merge(&mut connection);
-        let detach = connection
-            .execute_batch("DETACH DATABASE incoming")
-            .map_err(error::db_error("cannot close package collection"));
-        let report = result?;
-        if let Some(staged) = copied {
-            staged.keep();
-        }
-        detach?;
-        Ok(report)
+pub fn import_apkg_with_options(
+    options: ImportOptions,
+    imported_package: &Path,
+    target: &CollectionFiles<'_>,
+) -> Result<ImportReport, FormatError> {
+    let collection = target.collection();
+    let scratch_dir = target.scratch_dir();
+    schema::ensure_parent(collection)?;
+    let mut contents =
+        package::read_apkg(imported_package, scratch_dir, options.with_media)?;
+    if contents.kind() == PackageKind::Colpkg {
+        return Err(FormatError::new(format!(
+            "package {} is a colpkg backup of a whole collection; importing it would replace {} instead of merging",
+            imported_package.display(),
+            collection.display()
+        )));
     }
+    let source_crt = package_creation_time(contents.path())?;
+    let (copied, media_count) = if options.with_media {
+        let contents_path = contents.path().to_path_buf();
+        stage_import_media(&mut contents.media, &contents_path, target)?
+    } else {
+        (None, 0)
+    };
+    let mut connection =
+        schema::open_or_create_for_import(collection, Some(source_crt))?;
+    let incoming = contents.path().to_string_lossy().into_owned();
+    connection
+        .execute("ATTACH DATABASE ? AS incoming", params![incoming])
+        .map_err(error::db_error("cannot open package collection"))?;
+
+    let result = merge::ImportRequest::new(&[], media_count, options)
+        .merge(&mut connection);
+    let detach = connection
+        .execute_batch("DETACH DATABASE incoming")
+        .map_err(error::db_error("cannot close package collection"));
+    let report = result?;
+    if let Some(staged) = copied {
+        staged.keep();
+    }
+    detach?;
+    Ok(report)
 }
 
 pub fn import_apkg(
@@ -388,7 +388,11 @@ pub fn import_apkg(
     media_dir: &Path,
 ) -> Result<ImportReport, FormatError> {
     let target = CollectionFiles::new(collection, media_dir);
-    ImportOptions::default().import_apkg(imported_package, &target)
+    import_apkg_with_options(
+        ImportOptions::default(),
+        imported_package,
+        &target,
+    )
 }
 
 fn package_creation_time(path: &Path) -> Result<i64, FormatError> {
@@ -444,7 +448,11 @@ impl ExportOptions {
         )?;
         validate_collection_ids(&connection)?;
         if !self.with_scheduling || !self.with_deck_configs {
-            Normalization::for_colpkg(self).apply(&connection)?;
+            Normalization::for_colpkg((
+                self.with_scheduling,
+                self.with_deck_configs,
+            ))
+            .apply(&connection)?;
         }
         let media = if self.with_media {
             media::collect_media_files(media_dir)?
@@ -589,7 +597,11 @@ impl PackageExport {
         }
         let connection = schema::open_snapshot_collection(snapshot.path())?;
         validate_collection_ids(&connection)?;
-        Normalization::for_apkg(self.options).apply(&connection)?;
+        Normalization::for_apkg((
+            self.options.with_scheduling,
+            self.options.with_deck_configs,
+        ))
+        .apply(&connection)?;
         let media = if self.options.with_media {
             kept_export_media(media_dir, &connection)?
         } else {

@@ -5,8 +5,8 @@ use std::fs::File;
 use std::path::Path;
 use std::path::PathBuf;
 
+use ranki_core::Store;
 use ranki_format::{export_apkg, import_apkg};
-use ranki_model::Store;
 use ranki_storage::Collection;
 use zip::ZipArchive;
 

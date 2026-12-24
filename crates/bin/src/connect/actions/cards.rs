@@ -1,7 +1,7 @@
+use ranki_core::Store;
 use ranki_model::Note;
 use ranki_model::NoteModel;
 use ranki_model::Rating;
-use ranki_model::Store;
 use ranki_model::cloze::ClozeMarker;
 use ranki_model::cloze_markers;
 use ranki_model::template::FieldValues;
@@ -10,7 +10,7 @@ use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
 
-use crate::connect::dispatch::ActionContext;
+use crate::connect::actions::ActionContext;
 use crate::connect::params::member;
 use crate::connect::params::param_ids;
 use crate::connect::params::param_str;
@@ -271,11 +271,12 @@ pub fn answer_cards(
 
 #[cfg(test)]
 mod tests {
+    use ranki_core::Store;
     use ranki_model::MathSyntax;
-    use ranki_model::Store;
     use serde_json::json;
 
-    use crate::connect::dispatch::ActionContext;
+    use crate::connect::actions::ActionContext;
+    use crate::connect::dispatch;
     use crate::connect::rpc::RpcRequest;
     use crate::connect::test_support::add_card;
     use crate::connect::test_support::call;
@@ -312,11 +313,14 @@ mod tests {
                 scheduler: &scheduler,
                 math_syntax: MathSyntax::Latex,
             };
-            let response = context.dispatch_request(&RpcRequest {
-                action: String::from("answerCards"),
-                version: None,
-                params: Some(params),
-            });
+            let response = dispatch::dispatch_request(
+                &mut context,
+                &RpcRequest {
+                    action: String::from("answerCards"),
+                    version: None,
+                    params: Some(params),
+                },
+            );
             let error = response.error.unwrap_or_default();
             assert!(error.contains("invalid parameter"), "{error}");
             assert_eq!(store.card(first).unwrap().unwrap().reps, 0);

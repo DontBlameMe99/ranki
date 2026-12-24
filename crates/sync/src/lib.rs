@@ -73,6 +73,7 @@
 //! metadata, mode 0600 on Unix.
 
 mod client;
+mod db;
 mod error;
 mod media;
 mod media_db;
@@ -91,9 +92,10 @@ pub use media::safe_media_name;
 pub use mock::{MockResponse, MockTransport, RecordedRequest};
 pub use state::{SyncState, clear_host_key, set_endpoint, set_host_key};
 pub use transport::{
-    DEFAULT_ENDPOINT, HttpTransport, RetryPolicy, SyncMethod, SyncResponse,
-    SyncTransport, TransportConfig,
+    DEFAULT_ENDPOINT, HttpTransport, RetryPolicy, SyncMethod, SyncTransport,
+    TransportConfig,
 };
+pub use wire::SyncResponse;
 
 #[cfg(test)]
 mod tests;

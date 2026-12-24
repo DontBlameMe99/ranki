@@ -161,12 +161,14 @@ impl RankiMcp {
     }
 }
 
-fn guarded_job<F, T>(server: &RankiMcp, job: F) -> Result<T, ToolError>
-where
-    F: FnOnce(&RankiMcp) -> Result<T, ToolError>,
-{
-    catch_unwind(AssertUnwindSafe(|| job(server)))
-        .unwrap_or_else(|_| Err(ToolError::call("tool failed")))
+impl RankiMcp {
+    fn guarded_job<F, T>(&self, job: F) -> Result<T, ToolError>
+    where
+        F: FnOnce(&Self) -> Result<T, ToolError>,
+    {
+        catch_unwind(AssertUnwindSafe(|| job(self)))
+            .unwrap_or_else(|_| Err(ToolError::call("tool failed")))
+    }
 }
 fn needs_blocking(name: &str) -> bool {
     matches!(name, "import_apkg" | "export_apkg")
@@ -184,7 +186,7 @@ impl RankiMcp {
         let server = self.clone();
         spawn_blocking(move || {
             let _permit = permit;
-            guarded_job(&server, job)
+            server.guarded_job(job)
         })
         .await
         .map_err(|error| {
@@ -192,9 +194,11 @@ impl RankiMcp {
         })?
     }
 }
-fn shared_router() -> &'static ToolRouter<RankiMcp> {
-    static ROUTER: OnceLock<ToolRouter<RankiMcp>> = OnceLock::new();
-    ROUTER.get_or_init(RankiMcp::tool_router)
+impl RankiMcp {
+    fn shared_router() -> &'static ToolRouter<Self> {
+        static ROUTER: OnceLock<ToolRouter<RankiMcp>> = OnceLock::new();
+        ROUTER.get_or_init(Self::tool_router)
+    }
 }
 
 fn first_poll<F: Future>(
@@ -231,7 +235,7 @@ impl rmcp::ServerHandler for RankiMcp {
             .is_some_and(|version| version >= ProtocolVersion::V_2026_07_28);
         ready(Ok(ListToolsResult {
             result_type: Some(ResultType::COMPLETE),
-            tools: shared_router().list_all(),
+            tools: Self::shared_router().list_all(),
             meta: None,
             next_cursor: None,
             ttl_ms: supports_cache_hints.then_some(0),
@@ -240,7 +244,7 @@ impl rmcp::ServerHandler for RankiMcp {
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        shared_router().get(name).cloned()
+        Self::shared_router().get(name).cloned()
     }
 }
 
@@ -250,7 +254,7 @@ impl RankiMcp {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let router = shared_router();
+        let router = Self::shared_router();
         let job = move |server: &Self| {
             let call = ToolCallContext::new(server, request, context);
             Handle::current()
@@ -269,7 +273,7 @@ impl RankiMcp {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let call = ToolCallContext::new(self, request, context);
-        let mut future = Box::pin(shared_router().call(call));
+        let mut future = Box::pin(Self::shared_router().call(call));
         let result = match first_poll(&mut future) {
             Err(()) => {
                 return ToolError::call("tool failed").into_call_tool_result();

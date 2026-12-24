@@ -6,9 +6,9 @@ use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
 
+use ranki_core::Store;
 use ranki_model::CardTemplate;
 use ranki_model::NoteModel;
-use ranki_model::Store;
 use ranki_storage::Collection;
 use tempfile::TempDir;
 

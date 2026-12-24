@@ -1,6 +1,6 @@
+use ranki_core::Store;
 use ranki_model::Id;
 use ranki_model::NewNote;
-use ranki_model::Store;
 use ranki_storage::NoteUpdate;
 use serde_json::json;
 

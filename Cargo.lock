@@ -3794,17 +3794,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ranki-components"
-version = "0.3.35"
-dependencies = [
- "proptest",
- "ranki-model",
- "ranki-motion",
- "rune",
- "rune-kit",
-]
-
-[[package]]
 name = "ranki-core"
 version = "0.3.35"
 dependencies = [
@@ -3826,6 +3815,7 @@ dependencies = [
  "prost",
  "prost-reflect",
  "protox",
+ "ranki-core",
  "ranki-model",
  "ranki-storage",
  "regex",
@@ -3898,6 +3888,7 @@ dependencies = [
  "http",
  "proptest",
  "rand 0.10.1",
+ "ranki-core",
  "ranki-model",
  "ranki-storage",
  "rayon",
@@ -3923,7 +3914,6 @@ dependencies = [
  "latex-rust",
  "opuscule",
  "proptest",
- "ranki-components",
  "ranki-core",
  "ranki-format",
  "ranki-math",

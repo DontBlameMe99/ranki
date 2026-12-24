@@ -2,15 +2,13 @@
 
 use std::path::Path;
 use std::path::PathBuf;
-use std::time::SystemTime;
-use std::time::UNIX_EPOCH;
 
+use ranki_core::Store;
 use ranki_model::FilteredDeck;
 use ranki_model::FilteredOrder;
 use ranki_model::FilteredSearchTerm;
 use ranki_model::Id;
 use ranki_model::NewNote;
-use ranki_model::Store;
 use ranki_storage::Collection;
 use rusqlite::Connection;
 use tempfile::TempDir;
@@ -110,19 +108,15 @@ fn build_moves_cards_and_emptying_restores_them() {
     assert_eq!(store.stats(Some(home.id), 0).expect("stats").total_cards, 1);
 }
 
-fn now_secs() -> i64 {
-    i64::try_from(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock")
-            .as_secs(),
-    )
-    .expect("timestamp")
+fn now_secs(path: &Path) -> i64 {
+    let conn = Connection::open(path).expect("open");
+    conn.query_row("SELECT crt FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("created")
 }
 
 fn ordered_ids(order: FilteredOrder) -> Vec<usize> {
     let (_directory, path) = fixture();
-    let now = now_secs();
+    let now = now_secs(&path);
     let mut cards = Vec::new();
     {
         let mut store = Collection::open(&path).expect("open");

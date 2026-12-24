@@ -1,6 +1,6 @@
+use ranki_core::Store;
 use ranki_model::Id;
 use ranki_model::NewNote;
-use ranki_model::Store;
 use ranki_model::image_occlusion::ShapeKind;
 use ranki_model::occlusion::NormalizedRect;
 use ranki_model::occlusion::OcclusionMask;

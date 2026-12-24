@@ -938,13 +938,11 @@ impl<'a> ReviewModel<'a> {
     ) -> [ItemState; 4] {
         let states = self
             .params
-            .model()
             .next_states(
                 history.memory,
-                self.desired_retention,
-                history.elapsed_days,
+                (self.desired_retention, history.elapsed_days),
             )
-            .unwrap_or_else(|_| {
+            .unwrap_or_else(|| {
                 let memory = history.memory.unwrap_or(MemoryState {
                     stability: S_MIN,
                     difficulty: D_MIN,

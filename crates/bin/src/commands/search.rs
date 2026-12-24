@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
+use ranki_core::Store;
 use ranki_model::Id;
-use ranki_model::Store;
 use ranki_storage::PageRequest;
 use serde_json::json;
 

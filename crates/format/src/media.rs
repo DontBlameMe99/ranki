@@ -9,21 +9,19 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::time::UNIX_EPOCH;
 
-use percent_encoding::AsciiSet;
-use percent_encoding::NON_ALPHANUMERIC;
-use percent_encoding::utf8_percent_encode;
 use ranki_model::encode_hex;
 use sha1::Digest;
 use sha1::Sha1;
-use unicode_normalization::UnicodeNormalization;
-use unicode_normalization::is_nfc;
 
 use crate::FormatError;
 use crate::error::io_error;
+pub use crate::filename::{MAX_MEDIA_FILENAME_LENGTH, truncate_boundary};
+pub use crate::filename::{percent_encode, sanitize_filename};
 use crate::media_db::MediaRecord;
-use crate::package::collection_reference_index;
-use crate::package::is_remote_reference;
+use crate::references::collection_reference_index;
+use crate::references::is_remote_reference;
 use crate::schema;
+pub use crate::text::sha1_bytes;
 
 use crate::media_db::MediaRowBackup;
 use crate::media_db::media_checksums;
@@ -35,8 +33,6 @@ use crate::media_db::tombstone_media;
 use crate::text::latex_media_names;
 use crate::text::media_reference_names;
 use crate::text::rewrite_media_references;
-
-const MAX_MEDIA_FILENAME_LENGTH: usize = 120;
 
 #[derive(Debug, Clone)]
 pub struct MediaEntry {
@@ -78,98 +74,6 @@ impl Drop for MediaCopy {
 pub struct MediaFile {
     pub name: String,
     pub path: PathBuf,
-}
-
-pub fn sanitize_filename(name: &str) -> String {
-    let normalized: Cow<'_, str> = if is_nfc(name) {
-        Cow::Borrowed(name)
-    } else {
-        Cow::Owned(name.nfc().collect())
-    };
-    let base = normalized.rsplit(['/', '\\']).next().unwrap_or(&normalized);
-    let cleaned: String = base
-        .chars()
-        .filter(|character| !is_disallowed_char(*character))
-        .map(|character| {
-            if character == '\u{a0}' {
-                ' '
-            } else {
-                character
-            }
-        })
-        .collect();
-    let device = append_device_suffix(&cleaned);
-    let trailing = append_trailing_suffix(&device);
-    truncate_filename(&trailing)
-}
-
-const fn is_disallowed_char(character: char) -> bool {
-    matches!(
-        character,
-        '[' | ']' | '<' | '>' | ':' | '"' | '/' | '?' | '*' | '^' | '\\' | '|'
-    ) || character.is_ascii_control()
-}
-
-fn append_device_suffix(name: &str) -> String {
-    let (stem, extension) = name.split_once('.').unwrap_or((name, ""));
-    let device = stem.to_ascii_uppercase();
-    let reserved = matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (device.len() == 4
-            && (device.starts_with("COM") || device.starts_with("LPT"))
-            && device.as_bytes().get(3).is_some_and(u8::is_ascii_digit)
-            && device.as_bytes().get(3) != Some(&b'0'));
-    if reserved {
-        if extension.is_empty() {
-            format!("{name}_")
-        } else {
-            format!("{stem}_.{extension}")
-        }
-    } else {
-        name.to_owned()
-    }
-}
-
-fn append_trailing_suffix(name: &str) -> String {
-    if name.ends_with('.') || name.ends_with(' ') {
-        format!("{name}_")
-    } else {
-        name.to_owned()
-    }
-}
-
-fn truncate_filename(name: &str) -> String {
-    if name.len() <= MAX_MEDIA_FILENAME_LENGTH {
-        return name.to_owned();
-    }
-    let (stem, extension) = match name.rsplit_once('.') {
-        Some((stem, extension)) if !stem.is_empty() => (stem, extension),
-        _ => (name, ""),
-    };
-    let ext = truncate_boundary(extension, 10);
-    let stem_length = MAX_MEDIA_FILENAME_LENGTH
-        .saturating_sub(ext.len())
-        .saturating_sub(if ext.is_empty() { 1 } else { 2 });
-    let base = truncate_boundary(stem, stem_length);
-    let mut output = if ext.is_empty() {
-        base.to_owned()
-    } else {
-        format!("{base}.{ext}")
-    };
-    if output.ends_with('.') || output.ends_with(' ') {
-        output.push('_');
-    }
-    output
-}
-
-fn truncate_boundary(value: &str, maximum: usize) -> &str {
-    if value.len() <= maximum {
-        return value;
-    }
-    let mut end = maximum;
-    while !value.is_char_boundary(end) {
-        end = end.saturating_sub(1);
-    }
-    value.get(..end).unwrap_or_default()
 }
 
 pub fn collect_media_files(
@@ -574,17 +478,6 @@ pub fn is_static_media_name(name: &str) -> bool {
     name.starts_with('_') || name.starts_with("latex-")
 }
 
-pub fn sha1_bytes(bytes: &[u8]) -> [u8; 20] {
-    let digest = Sha1::digest(bytes);
-    let mut output = [0_u8; 20];
-    output.copy_from_slice(digest.as_slice());
-    output
-}
-
-pub fn sha1_hex(bytes: &[u8]) -> String {
-    encode_hex(&sha1_bytes(bytes))
-}
-
 pub fn write_new_file(
     path: &Path,
     bytes: &[u8],
@@ -780,16 +673,6 @@ impl ReferenceMatcher {
                 .or_else(|| self.lowercase.get(&name.to_lowercase()).cloned())
         })
     }
-}
-
-const MEDIA_NAME_SET: &AsciiSet = &NON_ALPHANUMERIC
-    .remove(b'-')
-    .remove(b'_')
-    .remove(b'.')
-    .remove(b'~');
-
-pub fn percent_encode(value: &str) -> String {
-    utf8_percent_encode(value, MEDIA_NAME_SET).to_string()
 }
 
 #[cfg(test)]

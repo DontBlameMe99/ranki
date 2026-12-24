@@ -1,15 +1,9 @@
 use std::collections::VecDeque;
-use std::panic::AssertUnwindSafe;
-use std::panic::catch_unwind;
-use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
 use std::sync::PoisonError;
 
-use tiny_http::Header;
 use tiny_http::Request;
-
-use crate::connect::Api;
 
 const MAX_QUEUED_REQUESTS: usize = 64;
 #[derive(Default)]
@@ -22,26 +16,6 @@ pub struct TaskQueue {
 struct QueueState {
     tasks: VecDeque<Request>,
     closed: bool,
-}
-
-pub struct Worker {
-    pub queue: Arc<TaskQueue>,
-    pub api: Arc<Api>,
-    pub header: Header,
-}
-
-impl Worker {
-    pub fn run(self) {
-        while let Some(request) = self.queue.pop() {
-            self.respond_one(request);
-        }
-    }
-
-    fn respond_one(&self, request: Request) {
-        let _ = catch_unwind(AssertUnwindSafe(|| {
-            self.api.respond(request, &self.header);
-        }));
-    }
 }
 
 impl TaskQueue {

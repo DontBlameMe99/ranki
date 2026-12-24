@@ -1,5 +1,6 @@
 use crate::error::{Result, SyncError};
-use crate::transport::{ORIGINAL_SIZE_HEADER, SyncResponse};
+use http::HeaderMap;
+
 use serde::Serialize;
 use std::io::Read;
 use zstd::stream;
@@ -7,6 +8,23 @@ use zstd::stream;
 pub const MAX_COLLECTION_BYTES: u64 = 300 * 1024 * 1024;
 pub const SYNC_VERSION: u8 = 11;
 const DECODE_RESERVE_BYTES: u64 = 8 * 1024 * 1024;
+
+pub const ORIGINAL_SIZE_HEADER: &str = "anki-original-size";
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SyncResponse {
+    pub status: u16,
+    pub headers: HeaderMap,
+    /// Raw bytes, normally a zstd frame.
+    pub body: Vec<u8>,
+}
+
+impl SyncResponse {
+    #[must_use]
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).and_then(|value| value.to_str().ok())
+    }
+}
 
 pub fn frame(bytes: &[u8]) -> Result<Vec<u8>> {
     stream::encode_all(bytes, 1)

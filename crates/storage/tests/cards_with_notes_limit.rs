@@ -1,4 +1,4 @@
-use ranki_model::Store as _;
+use ranki_core::Store as _;
 use ranki_storage::Collection;
 
 #[test]

@@ -1,5 +1,5 @@
+use ranki_core::Store;
 use ranki_model::StockModelKind;
-use ranki_model::Store;
 use serde_json::Value;
 use serde_json::json;
 

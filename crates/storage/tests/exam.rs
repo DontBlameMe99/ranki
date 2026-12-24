@@ -5,14 +5,12 @@
 )]
 
 use std::path::Path;
-use std::time::SystemTime;
-use std::time::UNIX_EPOCH;
 
+use ranki_core::Store;
 use ranki_model::DueCardsQuery;
 use ranki_model::ExamPlan;
 use ranki_model::NewNote;
 use ranki_model::StockModelKind;
-use ranki_model::Store;
 use ranki_storage::Collection;
 use rusqlite::Connection;
 use tempfile::TempDir;
@@ -24,18 +22,13 @@ fn fixture() -> (TempDir, Collection) {
     (directory, collection)
 }
 
-fn now_secs() -> i64 {
-    i64::try_from(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock")
-            .as_secs(),
-    )
-    .expect("seconds")
+fn now_secs(collection: &Collection) -> i64 {
+    collection.collection_created().expect("created")
 }
 
-fn today() -> i64 {
-    let stamp = chrono::DateTime::from_timestamp(now_secs(), 0).expect("stamp");
+fn today(collection: &Collection) -> i64 {
+    let stamp = chrono::DateTime::from_timestamp(now_secs(collection), 0)
+        .expect("stamp");
     let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1).expect("epoch");
     stamp
         .with_timezone(&chrono::Local)
@@ -44,13 +37,13 @@ fn today() -> i64 {
         .num_days()
 }
 
-fn plan(deck: i64, days: i64) -> ExamPlan {
+fn plan(collection: &Collection, deck: i64, days: i64) -> ExamPlan {
     ExamPlan {
         deck,
-        date: today().saturating_add(days),
+        date: today(collection).saturating_add(days),
         buffer_days: 3,
         review_cap: 200,
-        created_at: now_secs(),
+        created_at: now_secs(collection),
     }
 }
 
@@ -106,13 +99,13 @@ fn a_plan_leaves_scheduling_rows_byte_identical() {
     let path = directory.path().join("collection.anki2");
     let before = rows(&path);
     collection
-        .write_exam_plan(&plan(deck, 14))
+        .write_exam_plan(&plan(&collection, deck, 14))
         .expect("write plan");
     assert_eq!(rows(&path), before, "a plan is invisible to cards");
     assert_eq!(collection.exam_plans().expect("plans").len(), 1);
     assert!(
         collection
-            .due_cards(DueCardsQuery::deck(deck, 100), now_secs())
+            .due_cards(DueCardsQuery::deck(deck, 100), now_secs(&collection),)
             .is_ok(),
         "the plan does not break gathering"
     );
@@ -121,7 +114,7 @@ fn a_plan_leaves_scheduling_rows_byte_identical() {
 #[test]
 fn introduced_today_uses_the_collection_day_number() {
     let (_directory, mut collection, deck) = seeded();
-    let now = now_secs();
+    let now = now_secs(&collection);
     let collection_today =
         i64::from(collection.timing(now).expect("timing").days_elapsed);
     let mut studied = collection
@@ -135,7 +128,7 @@ fn introduced_today_uses_the_collection_day_number() {
     studied.common.new_studied = 10;
     collection.write_deck(&studied).expect("write deck");
 
-    let plan = plan(deck, 14);
+    let plan = plan(&collection, deck, 14);
     collection.write_exam_plan(&plan).expect("write plan");
     let status = collection.exam_preview(&plan, now).expect("preview");
     assert_eq!(status.projection.applied, 2);

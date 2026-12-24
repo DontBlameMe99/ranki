@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
 use std::thread;
+use std::thread::Scope;
 
 use ranki_core::FsrsScheduler;
 use ranki_model::MathSyntax;
@@ -27,10 +28,10 @@ use tiny_http::Server;
 
 use crate::CliError;
 use crate::CliResult;
-use crate::connect::dispatch::ActionContext;
+use crate::connect::actions::ActionContext;
+use crate::connect::dispatch::dispatch_request;
 use crate::connect::dispatch::dispatch_without_store;
 use crate::connect::queue::TaskQueue;
-use crate::connect::queue::Worker;
 use crate::connect::rpc::MAX_BODY_BYTES;
 use crate::connect::rpc::RpcResponse;
 use crate::connect::rpc::parse_request;
@@ -43,31 +44,6 @@ pub fn bind(port: u16) -> CliResult<Server> {
     Server::http(address).map_err(|error| {
         CliError::Message(format!("cannot listen on 127.0.0.1:{port}: {error}"))
     })
-}
-
-fn serve_api(api: &Arc<Api>, server: &Server) -> CliResult<()> {
-    eprintln!("listening on {}", server.server_addr());
-    let header =
-        Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..])
-            .map_err(|()| {
-                CliError::Message(String::from("invalid HTTP header"))
-            })?;
-    let queue = Arc::new(TaskQueue::default());
-    thread::scope(|scope| {
-        for _ in 0..WORKER_COUNT {
-            let worker = Worker {
-                queue: Arc::clone(&queue),
-                api: Arc::clone(api),
-                header: header.clone(),
-            };
-            scope.spawn(move || worker.run());
-        }
-        for request in server.incoming_requests() {
-            queue.push(request);
-        }
-        queue.close();
-    });
-    Ok(())
 }
 
 fn encode_failure(error: &serde_json::Error) -> String {
@@ -103,7 +79,23 @@ impl Api {
 
     pub fn serve(self, server: &Server) -> CliResult<()> {
         let api = Arc::new(self);
-        serve_api(&api, server)
+        eprintln!("listening on {}", server.server_addr());
+        let header =
+            Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..])
+                .map_err(|()| {
+                    CliError::Message(String::from("invalid HTTP header"))
+                })?;
+        let queue = Arc::new(TaskQueue::default());
+        thread::scope(|scope| {
+            let workers = WorkerContext {
+                queue: Arc::clone(&queue),
+                api,
+                header,
+            };
+            spawn_workers(scope, &workers);
+            accept_requests(server, &queue);
+        });
+        Ok(())
     }
 
     fn respond(&self, mut request: Request, header: &Header) {
@@ -155,8 +147,41 @@ impl Api {
                 scheduler: &self.scheduler,
                 math_syntax: self.math_syntax,
             };
-            context.dispatch_request(&request)
+            dispatch_request(&mut context, &request)
         }))
         .unwrap_or_else(|_| RpcResponse::error("request failed"))
     }
+}
+
+struct WorkerContext {
+    queue: Arc<TaskQueue>,
+    api: Arc<Api>,
+    header: Header,
+}
+
+fn spawn_workers<'scope>(
+    scope: &'scope Scope<'scope, '_>,
+    workers: &WorkerContext,
+) {
+    for _ in 0..WORKER_COUNT {
+        let q = Arc::clone(&workers.queue);
+        let a = Arc::clone(&workers.api);
+        let h = workers.header.clone();
+        scope.spawn(move || run_worker(&q, &a, &h));
+    }
+}
+
+fn run_worker(queue: &TaskQueue, api: &Api, header: &Header) {
+    while let Some(request) = queue.pop() {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            api.respond(request, header);
+        }));
+    }
+}
+
+fn accept_requests(server: &Server, queue: &TaskQueue) {
+    for request in server.incoming_requests() {
+        queue.push(request);
+    }
+    queue.close();
 }

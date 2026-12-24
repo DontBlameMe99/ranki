@@ -132,12 +132,12 @@ impl Fixture {
 
     fn import(&self, package: &Path, name: &str) -> PathBuf {
         let collection = self.path(name);
-        ImportOptions::default()
-            .import_apkg(
-                package,
-                &CollectionFiles::new(&collection, &self.media),
-            )
-            .unwrap();
+        ranki_format::import_apkg_with_options(
+            ImportOptions::default(),
+            package,
+            &CollectionFiles::new(&collection, &self.media),
+        )
+        .unwrap();
         collection
     }
 }

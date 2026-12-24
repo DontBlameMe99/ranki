@@ -5,12 +5,11 @@ use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
 use std::slice::from_ref;
-use std::time::SystemTime;
-use std::time::UNIX_EPOCH;
 
 use ranki_core::FsrsScheduler;
 use ranki_core::ReviewAnswer;
 use ranki_core::ReviewTime;
+use ranki_core::Store;
 use ranki_model::CardQueue;
 use ranki_model::CardType;
 use ranki_model::DueCardsQuery;
@@ -20,7 +19,6 @@ use ranki_model::RevLog;
 use ranki_model::RevLogKind;
 use ranki_model::ReviewDecision;
 use ranki_model::StockModelKind;
-use ranki_model::Store;
 use ranki_model::StoreError;
 use ranki_model::Timing;
 use ranki_storage::Collection;
@@ -64,11 +62,10 @@ fn wal_path(path: &Path) -> PathBuf {
     name.push("-wal");
     path.with_file_name(name)
 }
-fn now_secs() -> i64 {
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock");
-    i64::try_from(elapsed.as_secs()).expect("timestamp")
+fn now_secs(path: &Path) -> i64 {
+    let conn = Connection::open(path).expect("open");
+    conn.query_row("SELECT crt FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("created")
 }
 
 fn note(fields: &[&str], tags: &[&str]) -> NewNote {
@@ -85,7 +82,7 @@ fn due_queries_use_their_queue_indexes() {
     let (_directory, path) = fixture();
     let store = Collection::open(&path).expect("open");
     let _ = store
-        .due_cards(DueCardsQuery::all(1), now_secs())
+        .due_cards(DueCardsQuery::all(1), now_secs(&path))
         .expect("due");
     let conn = read_only(&path);
     let plan = |sql: &str, parameters: &[i64]| -> Vec<String> {
@@ -138,7 +135,7 @@ fn undo_review_restores_card_and_deletes_log() {
     store
         .add_note(&note(&["undo me", "answer"], &[]))
         .expect("add");
-    let now = now_secs();
+    let now = now_secs(&path);
     let before = store
         .due_cards(DueCardsQuery::all(1), now)
         .expect("due")
@@ -189,7 +186,7 @@ fn stale_review_writes_are_rejected() {
     store
         .add_note(&note(&["stale", "answer"], &[]))
         .expect("add");
-    let now = now_secs();
+    let now = now_secs(&path);
     let card = store
         .due_cards(DueCardsQuery::all(1), now)
         .expect("due")
@@ -219,7 +216,7 @@ fn replayed_review_is_rejected_when_the_stamp_does_not_advance() {
         .add_note(&note(&["twice", "answer"], &[]))
         .expect("add");
     let card = store
-        .due_cards(DueCardsQuery::all(1), now_secs())
+        .due_cards(DueCardsQuery::all(1), now_secs(&path))
         .expect("due")
         .pop()
         .expect("card");
@@ -246,12 +243,14 @@ fn apply_reviews_rejects_a_replayed_decision() {
         .add_note(&note(&["batch twice", "answer"], &[]))
         .expect("add");
     let card = store
-        .due_cards(DueCardsQuery::all(1), now_secs())
+        .due_cards(DueCardsQuery::all(1), now_secs(&path))
         .expect("due")
         .pop()
         .expect("card");
-    let timing =
-        Timing::v1(now_secs(), store.collection_created().expect("created"));
+    let timing = Timing::v1(
+        now_secs(&path),
+        store.collection_created().expect("created"),
+    );
     let decision = FsrsScheduler::default().schedule(
         &card,
         ReviewAnswer::new(Rating::Good, ReviewTime::at(timing)),
@@ -462,7 +461,7 @@ fn open_read_only_reads_uncheckpointed_legacy_wal_without_writing() {
 fn create_deck_skips_an_id_already_used_by_a_deck() {
     let (_directory, path) = fixture();
 
-    let first_id = now_secs()
+    let first_id = now_secs(&path)
         .saturating_mul(1_000)
         .saturating_add(1_000_000_001);
     {
@@ -781,7 +780,7 @@ fn insert_queue_card(
 #[test]
 fn due_cards_applies_remaining_daily_limits_and_parent_limits() {
     let (_directory, path) = fixture();
-    let now = now_secs();
+    let now = now_secs(&path);
     let mut store = Collection::open(&path).expect("open");
     let parent = store.create_deck("Parent").expect("parent");
     let child = store.create_deck("Parent::Child").expect("child");
@@ -852,7 +851,7 @@ pub const fn decision_time(decision: &ReviewDecision, fallback: i64) -> i64 {
 #[test]
 fn prop_due_and_ivl_match_anki() {
     let (_directory, path) = fixture();
-    let now = now_secs();
+    let now = now_secs(&path);
     let store = Collection::open(&path).expect("open");
     let timing = store.timing(now).expect("timing");
     let today = i64::from(timing.days_elapsed);
@@ -938,7 +937,7 @@ fn prop_due_and_ivl_match_anki() {
 )]
 fn search_operators_match_anki_meanings() {
     let (_directory, path) = fixture();
-    let now = now_secs();
+    let now = now_secs(&path);
     let now_ms = now.saturating_mul(1_000);
     let mut labels = BTreeMap::new();
     let mut card_ids = BTreeMap::new();
@@ -1120,7 +1119,7 @@ fn load_balancer_toggle_disables_the_window() {
         .expect("note");
     let card_id = added[0];
     let card = store.card(card_id).expect("card").expect("card");
-    let now = now_secs();
+    let now = now_secs(&path);
     let timing = store.timing(now).expect("timing");
     assert!(
         store
@@ -1183,7 +1182,7 @@ fn new_per_day_minimum_guarantees_new_cards() {
         store.add_note(&fields).expect("note");
     }
     let due = store
-        .due_cards(DueCardsQuery::deck(deck.id, 10), now_secs())
+        .due_cards(DueCardsQuery::deck(deck.id, 10), now_secs(&path))
         .expect("due cards");
     let new_in_deck = due
         .iter()
@@ -1193,7 +1192,10 @@ fn new_per_day_minimum_guarantees_new_cards() {
 }
 
 fn mark_introduced(store: &Collection, deck_id: ranki_model::Id, count: i32) {
-    let today = store.timing(now_secs()).expect("timing").days_elapsed;
+    let today = store
+        .timing(store.collection_created().expect("created"))
+        .expect("timing")
+        .days_elapsed;
     let mut row = store
         .effective_decks()
         .expect("decks")
@@ -1227,7 +1229,7 @@ fn guarantee_counts_each_introduction_once_in_nested_decks() {
     mark_introduced(&store, parent.id, 1);
     add_notes(&mut store, child.id, 5);
     let due = store
-        .due_cards(DueCardsQuery::all(10), now_secs())
+        .due_cards(DueCardsQuery::all(10), now_secs(&path))
         .expect("due cards");
     let new_in_child = due
         .iter()
@@ -1258,7 +1260,7 @@ fn guarantee_counts_each_introduction_once_in_nested_decks() {
         store.write_deck(&child_row).expect("write child");
         add_notes(&mut store, child.id, 5);
         let due = store
-            .due_cards(DueCardsQuery::deck(parent.id, 10), now_secs())
+            .due_cards(DueCardsQuery::deck(parent.id, 10), now_secs(&path))
             .expect("due cards");
         let new_in_child = due
             .iter()
@@ -1321,7 +1323,7 @@ fn subdeck_minimum_totals(parent_reviews_per_day: u32) -> (usize, usize) {
             |id| DueCardsQuery::deck(id, 100),
         );
         store
-            .due_cards(query, now_secs())
+            .due_cards(query, now_secs(&path))
             .expect("due cards")
             .iter()
             .filter(|card| card.queue == CardQueue::New)
@@ -1343,7 +1345,7 @@ fn parent_new_limit_caps_subdeck_preset_minimums() {
 )]
 fn reschedule_rewrites_due_after_a_retention_change() {
     let (_directory, path) = fixture();
-    let now = now_secs();
+    let now = now_secs(&path);
     let card_id;
     {
         let mut store = Collection::open(&path).expect("open");
@@ -1424,7 +1426,7 @@ fn reschedule_rewrites_due_after_a_retention_change() {
             store.add_note(&fields).expect("note");
         }
         let due = store
-            .due_cards(DueCardsQuery::all(10), now_secs())
+            .due_cards(DueCardsQuery::all(10), now_secs(&path))
             .expect("due cards");
         let new_in_child = due
             .iter()
@@ -1445,7 +1447,7 @@ fn reschedule_rewrites_due_after_a_retention_change() {
         mark_introduced(&store, sibling.id, 1);
         add_notes(&mut store, selected.id, 5);
         let due = store
-            .due_cards(DueCardsQuery::deck(selected.id, 10), now_secs())
+            .due_cards(DueCardsQuery::deck(selected.id, 10), now_secs(&path))
             .expect("due cards");
         let new_in_selected = due
             .iter()
@@ -1460,7 +1462,7 @@ fn reschedule_rewrites_due_after_a_retention_change() {
 #[test]
 fn forecast_counts_cards_done_today_once() {
     let (_directory, path) = fixture();
-    let now = now_secs();
+    let now = now_secs(&path);
     let mut store = Collection::open(&path).expect("open");
     let done = store
         .add_note(&note(&["done", "answer"], &[]))
@@ -1511,7 +1513,7 @@ fn forecast_counts_cards_done_today_once() {
 #[test]
 fn forecast_counts_new_cards_due_today() {
     let (_directory, path) = fixture();
-    let now = now_secs();
+    let now = now_secs(&path);
     let mut store = Collection::open(&path).expect("open");
     for index in 0..3 {
         store
@@ -1536,7 +1538,7 @@ fn forecast_counts_new_cards_due_today() {
 #[test]
 fn forecast_counts_new_cards_once_for_nested_decks() {
     let (_directory, path) = fixture();
-    let now = now_secs();
+    let now = now_secs(&path);
     let mut store = Collection::open(&path).expect("open");
     let parent = store.create_deck("Parent").expect("parent");
     let child = store.create_deck("Parent::Child").expect("child");
@@ -1566,7 +1568,7 @@ fn forecast_counts_new_cards_once_for_nested_decks() {
 #[test]
 fn forecast_caps_today_at_reviews_per_day() {
     let (_directory, path) = fixture();
-    let now = now_secs();
+    let now = now_secs(&path);
     let mut store = Collection::open(&path).expect("open");
     let mut card_ids = Vec::new();
     for index in 0..10 {
@@ -1618,7 +1620,7 @@ fn forecast_caps_today_at_reviews_per_day() {
 #[test]
 fn capped_stats_caps_new_and_review_at_the_parent_limit() {
     let (_directory, path) = fixture();
-    let now = now_secs();
+    let now = now_secs(&path);
     let mut store = Collection::open(&path).expect("open");
     let parent = store.create_deck("Parent").expect("parent");
     let child = store.create_deck("Parent::Child").expect("child");

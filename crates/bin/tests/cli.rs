@@ -5,9 +5,9 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 
+use ranki_core::Store;
 use ranki_model::Card;
 use ranki_model::Note;
-use ranki_model::Store;
 use ranki_storage::Collection;
 use serde_json::Value;
 use serde_json::json;

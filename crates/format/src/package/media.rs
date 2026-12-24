@@ -26,7 +26,7 @@ use crate::proto;
 use super::compression::MAX_ENTRY_BYTES;
 use super::compression::decode_versioned;
 use super::compression::maybe_decompress;
-use super::read::read_bytes;
+use super::compression::read_bytes;
 use super::version::PackageVersion;
 
 pub(super) const MEDIA_ENTRIES: &str = "anki.import_export.MediaEntries";

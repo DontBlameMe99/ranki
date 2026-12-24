@@ -5,15 +5,13 @@ use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
-use std::time::SystemTime;
-use std::time::UNIX_EPOCH;
 
+use ranki_core::Store;
 use ranki_format::export_apkg;
 use ranki_format::export_colpkg;
 use ranki_format::import_apkg;
 use ranki_format::import_colpkg;
 use ranki_model::DueCardsQuery;
-use ranki_model::Store;
 use ranki_storage::Collection as AnkiCollection;
 use rusqlite::Connection;
 use rusqlite::params;
@@ -243,9 +241,8 @@ fn build_zip(path: &Path, entries: &[(&str, Vec<u8>)]) {
     writer.finish().unwrap();
 }
 
-fn unix_seconds() -> i64 {
-    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-    i64::try_from(elapsed.as_secs()).unwrap()
+const fn unix_seconds() -> i64 {
+    1_700_000_000
 }
 
 fn write_review_source(path: &Path, crt: i64, due: i64) {

@@ -1,0 +1,171 @@
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::PoisonError,
+    thread,
+};
+
+use ranki_format::backup::data_dir;
+use rune::{El, FileDialogOptions, FileHandle, Tx};
+
+use crate::{
+    app::{State as AppState, ToastKind},
+    components::{self, Tip, Tone},
+    icons, save,
+    theme::{Palette, Style, TEXT_CAPTION, muted_ink},
+};
+
+use super::widgets::{SettingCopy, SettingsView};
+
+const FILE_NAME: &str = "collection.colpkg";
+
+pub(super) fn export_row(
+    state: &AppState,
+    compact: bool,
+    colors: Palette,
+) -> El {
+    let view = SettingsView { colors, compact };
+    let control = if state.settings.export.is_running() {
+        rune::text("Exporting...")
+            .key("export-progress")
+            .font(TEXT_CAPTION)
+            .color(muted_ink(colors))
+    } else {
+        components::Button::new(
+            Style::new(colors, state.theme()),
+            Tone::Neutral,
+            &icons::DOWNLOAD,
+        )
+        .build::<AppState>("Export collection")
+        .key("export-collection")
+        .on_press_tx(|app: &mut AppState, tx: &mut Tx| {
+            export_collection(app, tx);
+        })
+    };
+    let row = view.row(SettingCopy::ExportCollection, control);
+    if cfg!(target_os = "android") {
+        return row;
+    }
+    let directory = data_dir(&state.options.paths.collection)
+        .display()
+        .to_string();
+    row.tip_rows([
+        String::from("Saves to the file you choose"),
+        format!("Starting in {directory}"),
+    ])
+}
+
+pub(super) fn export_collection(state: &mut AppState, tx: &mut Tx) {
+    if state.settings.export.is_running() {
+        state.toast(
+            ToastKind::Error,
+            "An export is already running. Wait for it to finish.",
+        );
+        return;
+    }
+    let collection = state.options.paths.collection.clone();
+    let media_dir = state.options.paths.media_dir.clone();
+    let options = FileDialogOptions {
+        title: String::from("Export collection"),
+        directory: Some(data_dir(&collection).to_path_buf()),
+        file_name: Some(String::from(FILE_NAME)),
+        ..FileDialogOptions::default()
+    }
+    .filter("Anki collection package", &["colpkg"]);
+    tx.pick_save_file(options, move |app: &mut AppState, result, _tx| {
+        let file = match result {
+            Ok(Some(file)) => named(file),
+            Ok(None) => return,
+            Err(error) => {
+                app.toast(
+                    ToastKind::Error,
+                    format!("Could not choose export path: {error}"),
+                );
+                return;
+            }
+        };
+        let live = file
+            .path()
+            .is_some_and(|path| is_active_collection(path, &collection));
+        if live {
+            app.toast(
+                ToastKind::Error,
+                format!(
+                    "{} is the live collection. Choose another file.",
+                    save::describe(&file)
+                ),
+            );
+            return;
+        }
+        let slot = app.settings.export.begin();
+        app.toast(
+            ToastKind::Success,
+            format!("Exporting the collection to {}...", save::describe(&file)),
+        );
+        let spawned = thread::Builder::new()
+            .name(String::from("ranki-export"))
+            .spawn(move || {
+                let report = write(&file, &collection, &media_dir);
+                *slot.lock().unwrap_or_else(PoisonError::into_inner) =
+                    Some(report);
+            });
+        if let Err(error) = spawned {
+            app.settings.export.abandon();
+            app.toast(
+                ToastKind::Error,
+                format!("Could not start the export: {error}"),
+            );
+        }
+    });
+}
+
+fn write(
+    file: &FileHandle,
+    collection: &Path,
+    media_dir: &Path,
+) -> Result<String, String> {
+    let exported = save::write_package(file, collection, |destination| {
+        ranki_format::export_colpkg(collection, media_dir, destination)
+            .map_err(|error| error.to_string())
+    });
+    exported
+        .map(|()| {
+            format!("Exported the collection to {}", save::describe(file))
+        })
+        .map_err(|error| format!("Could not export the collection: {error}"))
+}
+
+pub fn poll(state: &mut AppState) -> bool {
+    let Some(report) = state.settings.export.take_finished() else {
+        return false;
+    };
+    match report {
+        Ok(message) => state.toast(ToastKind::Success, message),
+        Err(message) => state.toast(ToastKind::Error, message),
+    }
+    true
+}
+
+fn is_active_collection(destination: &Path, collection: &Path) -> bool {
+    let resolved = |path: &Path| {
+        fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    };
+    resolved(destination) == resolved(collection)
+}
+
+fn named(file: FileHandle) -> FileHandle {
+    let extended = file.path().map(|path| {
+        FileHandle::from_path(with_package_extension(path.to_path_buf()))
+    });
+    extended.unwrap_or(file)
+}
+
+fn with_package_extension(path: PathBuf) -> PathBuf {
+    if path.is_dir() {
+        return path.join(FILE_NAME);
+    }
+    match path.extension().and_then(|extension| extension.to_str()) {
+        Some(extension) if !extension.is_empty() => path,
+        _ => path.with_extension("colpkg"),
+    }
+}

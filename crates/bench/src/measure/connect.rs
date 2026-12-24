@@ -54,14 +54,14 @@ pub(super) fn measure(
     binary: &Path,
     recorder: &mut Recorder,
 ) -> BenchResult<()> {
-    let collection = &fixture.collection;
-    let data_dir = fixture.directory.path();
+    let collection = fixture.collection();
+    let data_dir = fixture.directory();
     recorder.measure(&STARTUP, || {
-        let server = ConnectServer::start(binary, collection, data_dir)?;
+        let server = ConnectServer::start(binary, &collection, &data_dir)?;
         drop(server);
         Ok(())
     })?;
-    let connect = ConnectServer::start(binary, collection, data_dir)?;
+    let connect = ConnectServer::start(binary, &collection, &data_dir)?;
     recorder.measure(&VERSION, || {
         let response =
             rpc(connect.port, "{\"action\":\"version\",\"version\":6}")?;

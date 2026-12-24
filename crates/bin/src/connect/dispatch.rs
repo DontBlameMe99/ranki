@@ -1,11 +1,16 @@
+#[cfg(test)]
 use std::path::Path;
 
+#[cfg(test)]
 use ranki_core::FsrsScheduler;
+#[cfg(test)]
 use ranki_model::MathSyntax;
+#[cfg(test)]
 use ranki_storage::Collection;
 use serde_json::Value;
 use serde_json::json;
 
+use crate::connect::actions::ActionContext;
 use crate::connect::actions::card_state::change_deck;
 use crate::connect::actions::card_state::set_suspended;
 use crate::connect::actions::cards::answer_cards;
@@ -49,80 +54,74 @@ use crate::error::InterfaceError;
 
 const EMPTY_PARAMS: Value = Value::Null;
 
-pub struct ActionContext<'a> {
-    pub store: &'a mut Collection,
-    pub media_dir: &'a Path,
-    pub scheduler: &'a FsrsScheduler,
-    pub math_syntax: MathSyntax,
+pub fn dispatch_request(
+    ctx: &mut ActionContext<'_>,
+    request: &RpcRequest,
+) -> RpcResponse {
+    let params = request.params.as_ref().unwrap_or(&EMPTY_PARAMS);
+    match dispatch(ctx, &request.action, params) {
+        Ok(result) => RpcResponse::ok(result),
+        Err(error) => RpcResponse::error(error),
+    }
 }
 
-impl ActionContext<'_> {
-    pub fn dispatch_request(&mut self, request: &RpcRequest) -> RpcResponse {
-        let params = request.params.as_ref().unwrap_or(&EMPTY_PARAMS);
-        match self.dispatch(&request.action, params) {
-            Ok(result) => RpcResponse::ok(result),
-            Err(error) => RpcResponse::error(error),
-        }
+fn dispatch(
+    ctx: &mut ActionContext<'_>,
+    action: &str,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    if let Some(result) = dispatch_without_store(action) {
+        return result;
     }
-
-    fn dispatch(
-        &mut self,
-        action: &str,
-        params: &Value,
-    ) -> Result<Value, RpcError> {
-        if let Some(result) = dispatch_without_store(action) {
-            return result;
+    match action {
+        "deckNames" => deck_names(ctx),
+        "deckNamesAndIds" => deck_names_and_ids(ctx),
+        "modelNames" => model_names(ctx),
+        "modelFieldNames" => model_field_names(ctx, params),
+        "addNote" => add_note(ctx, params),
+        "updateNoteFields" => update_note_fields(ctx, params),
+        "findNotes" => find_notes(ctx, params),
+        "notesInfo" => notes_info(ctx, params),
+        "deleteNotes" => delete_notes(ctx, params),
+        "canAddNotes" => can_add_notes(ctx, params),
+        "addTags" => add_tags(ctx, params),
+        "removeTags" => remove_tags(ctx, params),
+        "updateNoteTags" => update_note_tags(ctx, params),
+        "findCards" => find_cards(ctx, params),
+        "cardsInfo" => cards_info(ctx, params),
+        "answerCards" => answer_cards(ctx, params),
+        "buryCards" => bury_cards(ctx, params),
+        "getNumCardsReviewedToday" => get_num_cards_reviewed_today(ctx),
+        "createDeck" => create_deck(ctx, params),
+        "renameDeck" => rename_deck(ctx, params),
+        "deleteDeck" => delete_deck(ctx, params),
+        "getDeckConfig" => get_deck_config(ctx, params),
+        "saveDeckConfig" => save_deck_config(ctx, params),
+        "deckConfigNames" => deck_config_names(ctx),
+        "createDeckConfig" => create_deck_config(ctx, params),
+        "setDeckConfigId" => set_deck_config_id(ctx, params),
+        "cloneDeckConfig" => clone_deck_config(ctx, params),
+        "storeMediaFile" => store_media_file(ctx.media_dir, params),
+        "retrieveMediaFile" => retrieve_media_file(ctx.media_dir, params),
+        "getMediaFilesDirectory" => {
+            Ok(get_media_files_directory(ctx.media_dir))
         }
-        match action {
-            "deckNames" => deck_names(self),
-            "deckNamesAndIds" => deck_names_and_ids(self),
-            "modelNames" => model_names(self),
-            "modelFieldNames" => model_field_names(self, params),
-            "addNote" => add_note(self, params),
-            "updateNoteFields" => update_note_fields(self, params),
-            "findNotes" => find_notes(self, params),
-            "notesInfo" => notes_info(self, params),
-            "deleteNotes" => delete_notes(self, params),
-            "canAddNotes" => can_add_notes(self, params),
-            "addTags" => add_tags(self, params),
-            "removeTags" => remove_tags(self, params),
-            "updateNoteTags" => update_note_tags(self, params),
-            "findCards" => find_cards(self, params),
-            "cardsInfo" => cards_info(self, params),
-            "answerCards" => answer_cards(self, params),
-            "buryCards" => bury_cards(self, params),
-            "getNumCardsReviewedToday" => get_num_cards_reviewed_today(self),
-            "createDeck" => create_deck(self, params),
-            "renameDeck" => rename_deck(self, params),
-            "deleteDeck" => delete_deck(self, params),
-            "getDeckConfig" => get_deck_config(self, params),
-            "saveDeckConfig" => save_deck_config(self, params),
-            "deckConfigNames" => deck_config_names(self),
-            "createDeckConfig" => create_deck_config(self, params),
-            "setDeckConfigId" => set_deck_config_id(self, params),
-            "cloneDeckConfig" => clone_deck_config(self, params),
-            "storeMediaFile" => store_media_file(self.media_dir, params),
-            "retrieveMediaFile" => retrieve_media_file(self.media_dir, params),
-            "getMediaFilesDirectory" => {
-                Ok(get_media_files_directory(self.media_dir))
-            }
-            "suspend" => {
-                let suspend = params
-                    .get("suspend")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(true);
-                set_suspended(self, params, suspend)
-            }
-            "unsuspend" => {
-                set_suspended(self, params, false)?;
-                Ok(Value::Null)
-            }
-            "changeDeck" => change_deck(self, params),
-            _ => Err(InterfaceError::new(
-                ErrorCode::Unsupported,
-                format!("unsupported action: {action}"),
-            )),
+        "suspend" => {
+            let suspend = params
+                .get("suspend")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            set_suspended(ctx, params, suspend)
         }
+        "unsuspend" => {
+            set_suspended(ctx, params, false)?;
+            Ok(Value::Null)
+        }
+        "changeDeck" => change_deck(ctx, params),
+        _ => Err(InterfaceError::new(
+            ErrorCode::Unsupported,
+            format!("unsupported action: {action}"),
+        )),
     }
 }
 
@@ -148,7 +147,7 @@ pub fn handle_body(
         scheduler,
         math_syntax,
     };
-    context.dispatch_request(&request)
+    dispatch_request(&mut context, &request)
 }
 
 pub fn dispatch_without_store(action: &str) -> Option<Result<Value, RpcError>> {

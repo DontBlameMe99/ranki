@@ -56,14 +56,14 @@ pub(super) fn measure(
     binary: &Path,
     recorder: &mut Recorder,
 ) -> BenchResult<()> {
-    let collection = &fixture.collection;
-    let data_dir = fixture.directory.path();
+    let collection = fixture.collection();
+    let data_dir = fixture.directory();
     recorder.measure(&STARTUP, || {
-        let session = McpSession::start(binary, collection, data_dir)?;
+        let session = McpSession::start(binary, &collection, &data_dir)?;
         drop(session);
         Ok(())
     })?;
-    let mut mcp = McpSession::start(binary, collection, data_dir)?;
+    let mut mcp = McpSession::start(binary, &collection, &data_dir)?;
     recorder.measure(&TOOLS_LIST, || mcp.list_tools())?;
     recorder.measure(&LIST_DECKS, || mcp.list_decks())?;
     drop(mcp);

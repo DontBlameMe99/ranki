@@ -3,12 +3,12 @@ use ranki_core::FsrsParams;
 use ranki_core::MIN_TRAINING_ITEMS;
 use ranki_core::OptimizationInput;
 use ranki_core::ReviewRecord;
+use ranki_core::Store;
 use ranki_core::day_gate;
 use ranki_core::should_auto_optimize;
 use ranki_model::Config;
 use ranki_model::RevLog;
 use ranki_model::RevLogKind;
-use ranki_model::Store;
 use ranki_model::StoreError;
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -303,10 +303,10 @@ mod tests {
     use ranki_model::Timing;
     use ranki_storage::Collection;
 
+    use ranki_core::Store;
     use ranki_model::Config;
     use ranki_model::RevLog;
     use ranki_model::RevLogKind;
-    use ranki_model::Store;
     use ranki_model::StoreError;
 
     use super::MILLIS_PER_DAY;

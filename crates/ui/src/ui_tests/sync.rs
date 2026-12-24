@@ -1,13 +1,9 @@
 use super::{Rt, STEP, by_key, click_key, no_save, press, seed};
 use crate::app::View;
 use rune::{Cursor, Key, Mods};
-use std::{
-    sync::{
-        Arc, Barrier,
-        atomic::{AtomicUsize, Ordering},
-    },
-    thread,
-    time::{Duration, Instant},
+use std::sync::{
+    Arc, Barrier,
+    atomic::{AtomicUsize, Ordering},
 };
 
 #[test]
@@ -99,11 +95,10 @@ fn sync_now_is_inactive_with_default_cursor_while_syncing() -> Result<(), String
     );
 
     gate.wait();
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while fixture.rt.state.sync.busy() && Instant::now() < deadline {
-        fixture.rt.frame(0.05);
-        thread::sleep(Duration::from_millis(5));
-    }
+    fixture.rt.update(|state, _| {
+        let _ = state.sync.join_worker();
+    });
+    fixture.rt.frame(0.05);
     assert!(!fixture.rt.state.sync.busy(), "the sync finished");
     Ok(())
 }

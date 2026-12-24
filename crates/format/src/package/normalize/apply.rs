@@ -7,7 +7,6 @@ use rusqlite::params;
 use serde_json::Map;
 use serde_json::Value;
 
-use crate::ExportOptions;
 use crate::FormatError;
 use crate::error::Query;
 use crate::error::QueryExt as _;
@@ -53,22 +52,21 @@ pub struct Normalization {
 }
 
 impl Normalization {
-    pub(crate) const fn for_apkg(options: ExportOptions) -> Self {
+    pub const fn for_apkg(flags: (bool, bool)) -> Self {
         Self {
-            with_scheduling: options.with_scheduling,
-            with_deck_configs: options.with_deck_configs,
+            with_scheduling: flags.0,
+            with_deck_configs: flags.1,
             prune: true,
             preserve_filtered: false,
         }
     }
 
-    pub(crate) const fn for_colpkg(options: ExportOptions) -> Self {
+    pub const fn for_colpkg(flags: (bool, bool)) -> Self {
         Self {
-            with_scheduling: options.with_scheduling,
-            with_deck_configs: options.with_deck_configs,
+            with_scheduling: flags.0,
+            with_deck_configs: flags.1,
             prune: false,
-            preserve_filtered: options.with_scheduling
-                && !options.with_deck_configs,
+            preserve_filtered: flags.0 && !flags.1,
         }
     }
 
@@ -310,6 +308,17 @@ impl DecksState {
         Self { value, text }
     }
 
+    fn names(&self) -> BTreeMap<i64, String> {
+        let Some(object) = self.value.as_object() else {
+            return BTreeMap::new();
+        };
+        let mut names = BTreeMap::new();
+        for (id, deck) in object {
+            add_deck_name(&mut names, id, deck);
+        }
+        names
+    }
+
     fn retain_decks(
         &mut self,
         connection: &Connection,
@@ -421,19 +430,6 @@ struct DeckNames {
     by_name: BTreeMap<String, i64>,
 }
 
-fn deck_names_from_state(state: Option<&DecksState>) -> BTreeMap<i64, String> {
-    let Some(object) =
-        state.and_then(|decks_state| decks_state.value.as_object())
-    else {
-        return BTreeMap::new();
-    };
-    let mut names = BTreeMap::new();
-    for (id, deck) in object {
-        add_deck_name(&mut names, id, deck);
-    }
-    names
-}
-
 fn add_deck_name(names: &mut BTreeMap<i64, String>, id: &str, deck: &Value) {
     let Some(deck_id) = id.parse::<i64>().ok() else {
         return;
@@ -446,7 +442,7 @@ fn add_deck_name(names: &mut BTreeMap<i64, String>, id: &str, deck: &Value) {
 
 impl DeckNames {
     fn from_state(state: Option<&DecksState>) -> Self {
-        let names = deck_names_from_state(state);
+        let names = state.map_or_else(BTreeMap::new, DecksState::names);
         let by_name =
             names.iter().map(|(id, name)| (name.clone(), *id)).collect();
         Self { names, by_name }

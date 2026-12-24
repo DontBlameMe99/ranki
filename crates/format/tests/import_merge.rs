@@ -246,7 +246,9 @@ impl Fixture {
     ) -> (PathBuf, ranki_format::ImportReport) {
         let collection = self.path(name);
         let target = CollectionFiles::new(&collection, &self.media);
-        let report = options.import_apkg(package, &target).unwrap();
+        let report =
+            ranki_format::import_apkg_with_options(options, package, &target)
+                .unwrap();
         (collection, report)
     }
 }

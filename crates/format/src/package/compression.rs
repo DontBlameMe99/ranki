@@ -1,10 +1,13 @@
+use std::fs::File;
 use std::io::Read as _;
+use zip::ZipArchive;
 
 use zstd::stream::Decoder;
 use zstd::stream::encode_all;
 
 use crate::FormatError;
 use crate::error::io_error;
+use crate::error::zip_error;
 
 pub(super) const MAX_ENTRY_BYTES: u64 = 1 << 30;
 
@@ -48,4 +51,29 @@ pub(super) fn maybe_decompress(bytes: Vec<u8>) -> Result<Vec<u8>, FormatError> {
     } else {
         Ok(bytes)
     }
+}
+
+pub(super) fn read_bytes(
+    archive: &mut ZipArchive<File>,
+    name: &str,
+) -> Result<Vec<u8>, FormatError> {
+    let entry = archive
+        .by_name(name)
+        .map_err(zip_error(format!("cannot read package entry '{name}'")))?;
+    if entry.size() > MAX_ENTRY_BYTES {
+        return Err(FormatError::new(format!(
+            "package entry '{name}' exceeds the maximum entry size"
+        )));
+    }
+    let mut bytes = Vec::new();
+    entry
+        .take(MAX_ENTRY_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io_error(format!("cannot read package entry '{name}'")))?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_ENTRY_BYTES {
+        return Err(FormatError::new(format!(
+            "package entry '{name}' exceeds the maximum entry size"
+        )));
+    }
+    Ok(bytes)
 }

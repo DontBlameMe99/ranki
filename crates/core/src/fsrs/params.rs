@@ -1,5 +1,7 @@
 use fsrs::FSRS;
 use fsrs::FSRS5_DEFAULT_DECAY;
+use fsrs::MemoryState;
+use fsrs::NextStates;
 use fsrs::check_and_fill_parameters;
 use std::array::from_fn;
 
@@ -79,8 +81,12 @@ impl FsrsParams {
         Self::from_weights(weights)
     }
 
-    pub(super) const fn model(&self) -> &FSRS {
-        &self.model
+    pub(super) fn next_states(
+        &self,
+        memory: Option<MemoryState>,
+        schedule: (f32, u32),
+    ) -> Option<NextStates> {
+        self.model.next_states(memory, schedule.0, schedule.1).ok()
     }
 
     pub(super) const fn forgetting_factor(&self) -> f32 {

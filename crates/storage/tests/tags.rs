@@ -1,7 +1,7 @@
 #![expect(clippy::expect_used, reason = "test fixtures panic when setup fails")]
 
+use ranki_core::Store;
 use ranki_model::NewNote;
-use ranki_model::Store;
 use ranki_storage::Collection;
 use tempfile::TempDir;
 

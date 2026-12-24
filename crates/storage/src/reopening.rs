@@ -3,6 +3,7 @@
 //! so Anki can open it while Ranki is idle.
 
 use crate::Collection;
+use ranki_core::Store;
 use ranki_model::AddNoteOptions;
 use ranki_model::AnkiConfig;
 use ranki_model::BrowseCard;
@@ -30,7 +31,6 @@ use ranki_model::RevLog;
 use ranki_model::ReviewDecision;
 use ranki_model::Settings;
 use ranki_model::StockModelKind;
-use ranki_model::Store;
 use ranki_model::StoreError;
 use ranki_model::TagEdit;
 use ranki_model::Timing;

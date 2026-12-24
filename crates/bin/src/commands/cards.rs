@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
+use ranki_core::Store;
 use ranki_model::CardQueue;
 use ranki_model::DueCardsQuery;
 use ranki_model::Id;
-use ranki_model::Store;
 use serde_json::Value;
 use serde_json::json;
 
@@ -256,8 +256,8 @@ pub fn delete_card(ctx: &mut StoreContext<'_>, card_id: Id) -> CliResult<()> {
 
 #[cfg(test)]
 mod tests {
+    use ranki_core::Store as _;
     use ranki_model::NewNote;
-    use ranki_model::Store as _;
     use ranki_storage::Collection;
 
     use std::path::Path;

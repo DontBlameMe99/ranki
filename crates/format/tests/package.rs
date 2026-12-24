@@ -6,6 +6,7 @@ use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 
+use ranki_core::Store as _;
 use ranki_format::CollectionFiles;
 use ranki_format::ExportOptions;
 use ranki_format::ImportOptions;
@@ -13,7 +14,6 @@ use ranki_format::export_colpkg;
 use ranki_format::import_apkg;
 use ranki_format::restore_colpkg;
 use ranki_model::NewNote;
-use ranki_model::Store as _;
 use ranki_storage::Collection;
 use rusqlite::Connection;
 use sha1::Digest as _;
@@ -243,11 +243,14 @@ fn latest_package_uses_zstd_and_validates_media_metadata() {
     let collection = fixture.dir.path().join("skip-bad.anki2");
     let media = fixture.dir.path().join("skip-bad.media");
     let target = CollectionFiles::new(&collection, &media);
-    let report = ImportOptions {
-        with_media: false,
-        ..ImportOptions::default()
-    }
-    .import_apkg(&bad, &target)
+    let report = ranki_format::import_apkg_with_options(
+        ImportOptions {
+            with_media: false,
+            ..ImportOptions::default()
+        },
+        &bad,
+        &target,
+    )
     .unwrap();
     assert_eq!(report.media, 0);
     assert!(!media.join("pic.png").exists());

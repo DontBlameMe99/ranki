@@ -2,9 +2,9 @@
 
 use std::path::PathBuf;
 
+use ranki_core::Store;
 use ranki_model::NewNote;
 use ranki_model::StockModelKind;
-use ranki_model::Store;
 use ranki_storage::Collection;
 use tempfile::TempDir;
 

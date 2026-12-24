@@ -202,8 +202,8 @@ mod tests {
     use std::path::Path;
     use std::path::PathBuf;
 
+    use ranki_core::Store as _;
     use ranki_model::NewNote;
-    use ranki_model::Store as _;
 
     use super::{
         BackupRun, BackupStore, STAGING_FILE, latest_backup, rotated_copies,

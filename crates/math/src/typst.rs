@@ -6,9 +6,9 @@ use typst_syntax::ast::AstNode;
 use typst_syntax::{SyntaxKind, SyntaxNode, ast};
 
 use crate::cloze_signature;
+use crate::commands::NAMED_COMMANDS;
 use crate::gate::{check_mathjax, mask_text_bodies};
 use crate::is_name_char;
-use crate::latex::NAMED_COMMANDS;
 use crate::matrix::parenthesized;
 use crate::scan::balanced_group_end;
 use crate::scan::control_word;

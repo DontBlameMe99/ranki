@@ -1,4 +1,4 @@
-use ranki_model::Store;
+use ranki_core::Store;
 use rmcp::Json;
 
 use crate::mcp::RankiMcp;
@@ -21,51 +21,51 @@ use crate::store::find_deck_by_id;
 use crate::store::get_deck_limits;
 use crate::store::update_deck_limits;
 
-pub(super) fn list_decks(
-    server: &RankiMcp,
-) -> Result<Json<DeckList>, ToolError> {
-    let decks = server.store().decks()?;
-    Ok(Json(DeckList {
-        decks: decks.iter().map(deck_view).collect(),
-    }))
-}
+impl RankiMcp {
+    pub(super) fn list_decks_data(&self) -> Result<Json<DeckList>, ToolError> {
+        let decks = self.store().decks()?;
+        Ok(Json(DeckList {
+            decks: decks.iter().map(deck_view).collect(),
+        }))
+    }
 
-pub(super) fn create_deck(
-    server: &RankiMcp,
-    input: &CreateDeckInput,
-) -> Result<Json<DeckView>, ToolError> {
-    require_confirm(input.confirm)?;
-    let name = validate_deck_name(&input.name)?;
-    let deck = server.store().create_deck(name)?;
-    Ok(Json(deck_view(&deck)))
-}
+    pub(super) fn create_deck_data(
+        &self,
+        input: &CreateDeckInput,
+    ) -> Result<Json<DeckView>, ToolError> {
+        require_confirm(input.confirm)?;
+        let name = validate_deck_name(&input.name)?;
+        let deck = self.store().create_deck(name)?;
+        Ok(Json(deck_view(&deck)))
+    }
 
-pub(super) fn rename_deck(
-    server: &RankiMcp,
-    input: &RenameDeckInput,
-) -> Result<Json<DeckView>, ToolError> {
-    require_confirm(input.confirm)?;
-    let name = validate_deck_name(&input.name)?;
-    let deck = server.store().rename_deck(input.id, name)?;
-    Ok(Json(deck_view(&deck)))
-}
+    pub(super) fn rename_deck_data(
+        &self,
+        input: &RenameDeckInput,
+    ) -> Result<Json<DeckView>, ToolError> {
+        require_confirm(input.confirm)?;
+        let name = validate_deck_name(&input.name)?;
+        let deck = self.store().rename_deck(input.id, name)?;
+        Ok(Json(deck_view(&deck)))
+    }
 
-pub(super) fn remove_deck(
-    server: &RankiMcp,
-    input: &RemoveDeckInput,
-) -> Result<Json<DeckView>, ToolError> {
-    require_confirm(input.confirm)?;
-    let mut store = server.store();
-    let deck = find_deck_by_id(&store.deck_list()?, input.id)
-        .cloned()
-        .ok_or_else(|| {
-            ToolError::from(ranki_model::StoreError::NotFound(format!(
-                "deck {}",
-                input.id
-            )))
-        })?;
-    store.remove_deck(input.id)?;
-    Ok(Json(deck_view(&deck)))
+    pub(super) fn remove_deck_data(
+        &self,
+        input: &RemoveDeckInput,
+    ) -> Result<Json<DeckView>, ToolError> {
+        require_confirm(input.confirm)?;
+        let mut store = self.store();
+        let deck = find_deck_by_id(&store.deck_list()?, input.id)
+            .cloned()
+            .ok_or_else(|| {
+                ToolError::from(ranki_model::StoreError::NotFound(format!(
+                    "deck {}",
+                    input.id
+                )))
+            })?;
+        store.remove_deck(input.id)?;
+        Ok(Json(deck_view(&deck)))
+    }
 }
 
 fn deck_name(
@@ -81,46 +81,49 @@ fn deck_name(
         })
 }
 
-pub(super) fn get_deck_config(
-    server: &RankiMcp,
-    input: &GetDeckConfigInput,
-) -> Result<Json<DeckConfigView>, ToolError> {
-    let store = server.store();
-    let deck_id =
-        resolve_deck_id(&store, input.deck_id, input.deck_name.as_deref())?
-            .ok_or_else(|| invalid("deck_id or deck_name is required"))?;
-    let settings = get_deck_limits(&store, deck_id)?;
-    let name = deck_name(&store, deck_id)?;
-    Ok(Json(DeckConfigView::from_settings(
-        deck_id, name, &settings,
-    )))
-}
+impl RankiMcp {
+    pub(super) fn get_deck_config_data(
+        &self,
+        input: &GetDeckConfigInput,
+    ) -> Result<Json<DeckConfigView>, ToolError> {
+        let store = self.store();
+        let deck_id =
+            resolve_deck_id(&store, input.deck_id, input.deck_name.as_deref())?
+                .ok_or_else(|| invalid("deck_id or deck_name is required"))?;
+        let settings = get_deck_limits(&store, deck_id)?;
+        let name = deck_name(&store, deck_id)?;
+        Ok(Json(DeckConfigView::from_settings(
+            deck_id, name, &settings,
+        )))
+    }
 
-pub(super) fn set_deck_config(
-    server: &RankiMcp,
-    input: &SetDeckConfigInput,
-) -> Result<Json<DeckConfigView>, ToolError> {
-    require_confirm(input.confirm)?;
-    if input.new_per_day.is_none() && input.reviews_per_day.is_none() {
-        return Err(
-            invalid("new_per_day or reviews_per_day is required").into()
-        );
+    pub(super) fn set_deck_config_data(
+        &self,
+        input: &SetDeckConfigInput,
+    ) -> Result<Json<DeckConfigView>, ToolError> {
+        require_confirm(input.confirm)?;
+        if input.new_per_day.is_none() && input.reviews_per_day.is_none() {
+            return Err(
+                invalid("new_per_day or reviews_per_day is required").into()
+            );
+        }
+        let mut store = self.store();
+        let deck_id =
+            resolve_deck_id(&store, input.deck_id, input.deck_name.as_deref())?
+                .ok_or_else(|| invalid("deck_id or deck_name is required"))?;
+        let new_limit =
+            input.new_per_day.map(validate_daily_limit).transpose()?;
+        let reviews_limit = input
+            .reviews_per_day
+            .map(validate_daily_limit)
+            .transpose()?;
+        let mut settings = get_deck_limits(&store, deck_id)?;
+        if update_deck_limits(&mut settings, new_limit, reviews_limit) {
+            store.write_deck_settings(deck_id, &settings)?;
+        }
+        let name = deck_name(&store, deck_id)?;
+        Ok(Json(DeckConfigView::from_settings(
+            deck_id, name, &settings,
+        )))
     }
-    let mut store = server.store();
-    let deck_id =
-        resolve_deck_id(&store, input.deck_id, input.deck_name.as_deref())?
-            .ok_or_else(|| invalid("deck_id or deck_name is required"))?;
-    let new_limit = input.new_per_day.map(validate_daily_limit).transpose()?;
-    let reviews_limit = input
-        .reviews_per_day
-        .map(validate_daily_limit)
-        .transpose()?;
-    let mut settings = get_deck_limits(&store, deck_id)?;
-    if update_deck_limits(&mut settings, new_limit, reviews_limit) {
-        store.write_deck_settings(deck_id, &settings)?;
-    }
-    let name = deck_name(&store, deck_id)?;
-    Ok(Json(DeckConfigView::from_settings(
-        deck_id, name, &settings,
-    )))
 }

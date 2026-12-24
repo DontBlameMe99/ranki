@@ -2,60 +2,44 @@ use std::rc::Rc;
 
 use crate::app::State as AppState;
 use crate::theme::{MOBILE_NAV_HEIGHT, Pad as _, Space, is_mobile_width};
+use crate::{field, popup, screen, segmented, tone};
 use rune::{Cursor, Cx, El, Tx};
 
-pub use ranki_components::*;
+pub use crate::badge::{
+    IconButton, icon, icon_tile, keycap, keycap_tinted, status_dot,
+};
+pub use crate::button::{Button, ToolbarButton, button_keycap};
+pub use crate::deck::{label as deck_label, path as deck_path};
+pub use crate::field::{
+    LabelledField, LineInput, SEARCH_WIDTH, SearchLayout, divider,
+};
+pub use crate::look::{kit, tooltip_look};
+pub use crate::popup::{
+    DialogKeys, PopupPlacement, close_on_outside_press, modal_actions,
+    modal_scrim, pad_layer_bottom, popup, popup_backdrop,
+};
+pub use crate::screen::{
+    CardHeader, EmptyState, PageHeader, page_title, scrolling_panel,
+};
+pub use crate::tip::{Tip, tip_layer};
+pub use crate::tone::{Shades, Tone, shades};
 
-pub type Page = ranki_components::Page<AppState>;
+pub type Page = screen::Page<AppState>;
 
-pub type Modal = ranki_components::Modal<AppState>;
+pub type Modal = popup::Modal<AppState>;
 
-pub type Segmented = ranki_components::Segmented<AppState>;
+pub type Segmented = segmented::Segmented<AppState>;
 
-pub type SearchBar<'a> = ranki_components::SearchBar<'a, AppState>;
-
-pub trait BuildButton {
-    fn app(self, label: impl Into<String>) -> El;
-}
-
-impl BuildButton for Button {
-    fn app(self, label: impl Into<String>) -> El {
-        self.build::<AppState>(label)
-    }
-}
-
-impl BuildButton for IconButton {
-    fn app(self, label: impl Into<String>) -> El {
-        self.build::<AppState>(label)
-    }
-}
-
-pub trait BuildToolbarButton {
-    fn app(
-        self,
-        key: &'static str,
-        handler: impl Fn(&mut AppState, &mut Tx) + 'static,
-    ) -> El;
-}
-
-impl BuildToolbarButton for ToolbarButton {
-    fn app(
-        self,
-        key: &'static str,
-        handler: impl Fn(&mut AppState, &mut Tx) + 'static,
-    ) -> El {
-        self.build::<AppState>(key, handler)
-    }
-}
+pub type SearchBar<'a> = field::SearchBar<'a, AppState>;
 
 #[must_use]
 pub fn interaction(shades: Shades, element: El) -> El {
-    ranki_components::interaction::<AppState>(shades, element)
+    tone::interaction::<AppState>(shades, element)
 }
 
 #[must_use]
 pub fn pressable(shades: Shades, element: El) -> El {
-    ranki_components::pressable::<AppState>(shades, element)
+    tone::pressable::<AppState>(shades, element)
 }
 
 #[must_use]
@@ -64,10 +48,10 @@ pub fn text_field(field: El) -> El {
 }
 
 #[must_use]
-pub fn dialog_body(body: El) -> El {
+pub fn dialog_body<S: 'static>(body: El) -> El {
     body.preserve_focus_on_press(true)
         .cursor(Cursor::Default)
-        .on_background_press(|_: &mut AppState| {})
+        .on_background_press(|_: &mut S| {})
 }
 
 #[must_use]

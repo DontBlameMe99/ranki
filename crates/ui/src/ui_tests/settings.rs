@@ -69,7 +69,7 @@ fn settings_and_the_window_state_survive_a_restart() -> Result<(), String> {
     assert_eq!(restored.options.reduce_motion, Some(true));
     assert!(!restored.options.sync.auto);
     assert_eq!(
-        restored.nav.width(&restored),
+        crate::nav_width(&restored.nav, &restored),
         222.0,
         "the rail restores the width it was left at"
     );

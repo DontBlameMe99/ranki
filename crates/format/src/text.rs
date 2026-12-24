@@ -4,7 +4,9 @@ use std::sync::LazyLock;
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 
-use crate::media::sha1_hex;
+use ranki_model::encode_hex;
+use sha1::Digest;
+use sha1::Sha1;
 
 type Lookup<'a> = dyn Fn(&str) -> Option<String> + 'a;
 
@@ -339,6 +341,17 @@ fn reference_replacement(old: &str, lookup: &Lookup) -> Option<String> {
 
 fn percent_decode(value: &str) -> String {
     percent_decode_str(value).decode_utf8_lossy().into_owned()
+}
+
+pub fn sha1_bytes(bytes: &[u8]) -> [u8; 20] {
+    let digest = Sha1::digest(bytes);
+    let mut output = [0_u8; 20];
+    output.copy_from_slice(digest.as_slice());
+    output
+}
+
+pub fn sha1_hex(bytes: &[u8]) -> String {
+    encode_hex(&sha1_bytes(bytes))
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ pub fn parse(args: &[&str]) -> Cli {
 }
 
 pub fn seeded_package_source(path: &Path) {
-    use ranki_model::Store as _;
+    use ranki_core::Store as _;
 
     let mut store = ranki_storage::Collection::create(path).unwrap();
     store

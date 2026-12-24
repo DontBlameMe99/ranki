@@ -442,7 +442,7 @@ pub fn get_media_files_directory(media_dir: &Path) -> Value {
 mod tests {
     use std::fs;
 
-    use ranki_model::Store;
+    use ranki_core::Store;
     use serde_json::json;
 
     use crate::connect::test_support::call_media;

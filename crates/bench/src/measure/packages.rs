@@ -37,18 +37,19 @@ pub(super) fn measure(
     fixture: &Fixture,
     recorder: &mut Recorder,
 ) -> BenchResult<()> {
-    let collection = &fixture.collection;
-    let media = &fixture.media;
+    let collection = fixture.collection();
+    let media = fixture.media();
+    let package = fixture.package();
     recorder.measure(&EXPORT, || {
         let target = fixture.unique_path("export", "apkg");
-        export_apkg(collection, media, &target)?;
+        export_apkg(&collection, &media, &target)?;
         fs::remove_file(&target)?;
         Ok(())
     })?;
     recorder.measure(&IMPORT, || {
         let target = fixture.unique_path("import", "anki2");
         let target_media = fixture.unique_path("import-media", "");
-        let report = import_apkg(&fixture.package, &target, &target_media)?;
+        let report = import_apkg(&package, &target, &target_media)?;
         if report.notes != NOTE_COUNT {
             return Err(message("import returned the wrong note count"));
         }

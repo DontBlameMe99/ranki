@@ -1,4 +1,4 @@
-use ranki_model::Store;
+use ranki_core::Store;
 #[cfg(feature = "desktop")]
 pub use ranki_model::UiState;
 #[cfg(feature = "desktop")]
@@ -401,7 +401,7 @@ mod tests {
         assert!(settings.sync.enabled);
         assert!(!settings.sync.auto);
         {
-            use ranki_model::Store;
+            use ranki_core::Store;
 
             let dir = tempfile::tempdir().expect("temp dir");
             let path = dir.path().join("collection.anki2");

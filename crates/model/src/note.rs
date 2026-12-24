@@ -4,7 +4,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::Id;
 use crate::cloze::cloze_ordinals;
-use crate::stock;
+
+pub const ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION: i32 = 6;
+pub const IMAGE_OCCLUSION_MODEL_NAME: &str = "Image Occlusion";
+
+pub fn matches_stock_name(name: &str, expected: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    let base = lower
+        .strip_suffix("(genanki)")
+        .unwrap_or(lower.as_str())
+        .trim();
+    base.eq_ignore_ascii_case(expected)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Note {
@@ -97,10 +108,8 @@ impl NoteModel {
 
     #[must_use]
     pub fn is_image_occlusion(&self) -> bool {
-        self.original_stock_kind
-            == Some(stock::ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION)
-            || stock::StockModelKind::of(self)
-                == Some(stock::StockModelKind::ImageOcclusion)
+        self.original_stock_kind == Some(ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION)
+            || matches_stock_name(&self.name, IMAGE_OCCLUSION_MODEL_NAME)
     }
     #[must_use]
     pub fn template_for(&self, ordinal: u16) -> Option<&CardTemplate> {

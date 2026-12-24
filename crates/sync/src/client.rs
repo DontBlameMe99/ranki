@@ -1,38 +1,38 @@
+use crate::db::{
+    UploadStamps, checkpoint, now_ms, now_secs, register_collations,
+    stamp_for_upload, table_exists,
+};
 use crate::error::{Result, SyncError};
 use crate::media;
 use crate::media_db::{self, MediaDb, MediaFile};
 use crate::merge;
 use crate::state::SyncState;
-use crate::transport::{
-    SyncMethod, SyncResponse, SyncTransport, meta_client_version,
-    normalize_endpoint,
-};
-use crate::wire::{self, MAX_COLLECTION_BYTES, SYNC_VERSION};
-use rayon::iter::{
-    IndexedParallelIterator, IntoParallelRefIterator,
-    IntoParallelRefMutIterator, ParallelIterator,
-};
-use rayon::{ThreadPool, ThreadPoolBuilder};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use crate::transport::{SyncMethod, SyncTransport, meta_client_version};
+use crate::wire::{self, MAX_COLLECTION_BYTES, SYNC_VERSION, SyncResponse};
+use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::mem;
+
 use std::path::{Path, PathBuf};
-use std::result::Result as StdResult;
+
 use std::sync::Arc;
-use std::thread::sleep;
-use std::time::Duration;
+
 use tempfile::{Builder, NamedTempFile};
 
+mod transfer;
+
+use self::transfer::MediaWorkerPool;
+use self::transfer::Request;
+use self::transfer::RequiredChange;
+use self::transfer::required_change;
+use self::transfer::send_transport;
 const CLOCK_SKEW_SECONDS: i64 = 300;
 const MAX_REDIRECTS: u8 = 3;
 const MEDIA_DOWNLOAD_WORKERS: usize = 8;
-
-const CHECKPOINT_TRIES: u8 = 3;
-const CHECKPOINT_PAUSE: Duration = Duration::from_millis(50);
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Credentials {
@@ -302,7 +302,7 @@ impl<T: SyncTransport> SyncClient<T> {
     }
 
     #[must_use]
-    pub const fn take_staged(&mut self) -> Option<StagedCollection> {
+    const fn take_staged(&mut self) -> Option<StagedCollection> {
         self.staged.take()
     }
 
@@ -441,6 +441,27 @@ impl<T: SyncTransport> SyncClient<T> {
         // The redirect host answers download with 303 and no location, so follow the meta redirect first.
         self.read_status(false)?;
         self.download_after_status()
+    }
+
+    /// Replaces the server or local copy whole and returns any staged replacement.
+    pub fn resolve_conflict(
+        &mut self,
+        keep_local: bool,
+    ) -> Result<SyncedCollection> {
+        if keep_local {
+            self.full_upload()?;
+        } else {
+            self.full_download()?;
+        }
+        Ok(SyncedCollection {
+            outcome: if keep_local {
+                SyncOutcome::Uploaded
+            } else {
+                SyncOutcome::Downloaded
+            },
+            media_usn: 0,
+            staged: self.take_staged(),
+        })
     }
 
     fn download_after_status(&mut self) -> Result<()> {
@@ -762,22 +783,11 @@ impl<T: SyncTransport> SyncClient<T> {
         let Some(batch) = self.upload_batch(pending)? else {
             return Ok(Some(usn));
         };
-        let body = wire::frame(&media::zip_upload(&batch.entries)?)?;
+        let body = wire::frame(&batch.zip()?)?;
         let response = self.send(SyncMethod::MediaUpload, &body)?;
         let reply = media::parse_upload(&wire::decode(&response)?)?;
-        let processed = reply.processed.min(batch.entries.len());
-        let accepted = batch.entries.get(..processed).ok_or_else(|| {
-            SyncError::Decode("upload was not counted".to_owned())
-        })?;
-        let names = |kept: bool| {
-            accepted
-                .iter()
-                .filter(move |entry| entry.data.is_some() == kept)
-                .map(|entry| entry.name.clone())
-                .collect::<Vec<_>>()
-        };
-        let clean = names(true);
-        let gone = names(false);
+        let processed = reply.processed.min(batch.len());
+        let (clean, gone) = batch.names(processed)?;
         let database = self.media_db()?;
         database.mark_clean(&clean)?;
         database.forget(&gone)?;
@@ -1260,121 +1270,7 @@ enum Stamp {
     Renewed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct UploadStamps {
-    pub usn: i32,
-    scm: i64,
-    modified: Option<i64>,
-}
-
-#[derive(Clone, Copy)]
-struct Request<'a> {
-    method: SyncMethod,
-    body: &'a [u8],
-}
-
-fn send_transport<T: SyncTransport + ?Sized>(
-    transport: &mut T,
-    endpoint: &mut String,
-    request: Request<'_>,
-) -> Result<(SyncResponse, bool)> {
-    let starting_endpoint = endpoint.clone();
-    let mut redirects = 0_u8;
-    loop {
-        let response = attempt_transport(transport, request)?;
-        if response.status != 308 {
-            ensure_success(&response, request.method)?;
-            return Ok((response, *endpoint != starting_endpoint));
-        }
-        follow_redirect(transport, endpoint, &response)?;
-        redirects = redirects.saturating_add(1);
-        if redirects > MAX_REDIRECTS {
-            return Err(SyncError::TooManyRedirects);
-        }
-    }
-}
-
-fn follow_redirect<T: SyncTransport + ?Sized>(
-    transport: &mut T,
-    endpoint: &mut String,
-    response: &SyncResponse,
-) -> Result<()> {
-    let location = response.header("location").ok_or_else(|| {
-        SyncError::Network("redirect response has no location".to_owned())
-    })?;
-    let redirected_endpoint = normalize_endpoint(location)?;
-    transport.set_endpoint(&redirected_endpoint)?;
-    *endpoint = redirected_endpoint;
-    Ok(())
-}
-
-fn attempt_transport<T: SyncTransport + ?Sized>(
-    transport: &mut T,
-    request: Request<'_>,
-) -> Result<SyncResponse> {
-    let policy = transport.retry_policy();
-    let mut attempt = 0_u8;
-    let Request { method, body } = request;
-    loop {
-        let result = transport.call(method, body);
-        let retry =
-            is_retryable_result(&result, method) && attempt < policy.retries;
-        if !retry {
-            return result;
-        }
-        let delay = policy
-            .backoff
-            .saturating_mul(u32::from(attempt).saturating_add(1));
-        sleep(delay);
-        attempt = attempt.saturating_add(1);
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RequiredChange {
-    Nothing,
-    Download,
-    Delete,
-    Clean,
-}
-
-/// A file both copies changed keeps the server version, unless this copy has a deletion pending.
-fn required_change(
-    known: Option<&MediaFile>,
-    remote_sha1: &str,
-) -> RequiredChange {
-    let Some(file) = known else {
-        return if remote_sha1.is_empty() {
-            RequiredChange::Nothing
-        } else {
-            RequiredChange::Download
-        };
-    };
-    let server_deleted = remote_sha1.is_empty();
-    if file.sha1.is_none() {
-        return if server_deleted {
-            RequiredChange::Delete
-        } else {
-            RequiredChange::Download
-        };
-    }
-    if server_deleted {
-        return if file.pending {
-            RequiredChange::Nothing
-        } else {
-            RequiredChange::Delete
-        };
-    }
-    let same = file
-        .sha1
-        .as_deref()
-        .is_some_and(|sha1| sha1.eq_ignore_ascii_case(remote_sha1));
-    match (same, file.pending) {
-        (true, true) => RequiredChange::Clean,
-        (true, false) => RequiredChange::Nothing,
-        (false, _) => RequiredChange::Download,
-    }
-}
+type UploadNames = (Vec<String>, Vec<String>);
 
 #[derive(Default)]
 struct UploadBatch {
@@ -1407,6 +1303,28 @@ impl UploadBatch {
 
     fn into_ready(self) -> Option<Self> {
         (!self.entries.is_empty()).then_some(self)
+    }
+
+    fn zip(&self) -> Result<Vec<u8>> {
+        media::zip_upload(&self.entries)
+    }
+
+    const fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn names(&self, processed: usize) -> Result<UploadNames> {
+        let accepted = self.entries.get(..processed).ok_or_else(|| {
+            SyncError::Decode("upload was not counted".to_owned())
+        })?;
+        let names = |kept: bool| {
+            accepted
+                .iter()
+                .filter(move |entry| entry.data.is_some() == kept)
+                .map(|entry| entry.name.clone())
+                .collect::<Vec<_>>()
+        };
+        Ok((names(true), names(false)))
     }
 }
 
@@ -1687,77 +1605,28 @@ impl DownloadPlan {
             SyncError::Decode("media batch range is missing".to_owned())
         })
     }
-}
 
-struct MediaWorker {
-    transport: Box<dyn SyncTransport>,
-    endpoint: String,
-}
+    const fn batch_count(&self) -> usize {
+        self.bodies.len()
+    }
 
-impl MediaWorker {
-    fn download(&mut self, body: &[u8]) -> Result<SyncResponse> {
-        let request = Request {
-            method: SyncMethod::MediaDownload,
-            body,
+    fn group_done(&self, index: usize) -> Option<i32> {
+        let group = self.groups.get(index)?;
+        group.done.then_some(group.end_usn)
+    }
+
+    fn complete_batch(&mut self, batch_index: usize) -> Result<()> {
+        let group_index = self.batch_group(batch_index)?;
+        let Some(group) = self.groups.get_mut(group_index) else {
+            return Err(SyncError::Decode(
+                "media batch has no manifest group".to_owned(),
+            ));
         };
-        let (response, _) =
-            send_transport(&mut *self.transport, &mut self.endpoint, request)?;
-        Ok(response)
-    }
-}
-
-struct MediaWorkerPool {
-    pool: ThreadPool,
-    workers: Vec<MediaWorker>,
-}
-
-impl MediaWorkerPool {
-    fn new(
-        workers: Vec<Box<dyn SyncTransport>>,
-        endpoint: &str,
-    ) -> Result<Self> {
-        let media_workers = workers
-            .into_iter()
-            .map(|transport| MediaWorker {
-                transport,
-                endpoint: endpoint.to_owned(),
-            })
-            .collect::<Vec<_>>();
-        let width = media_workers.len();
-        let pool = ThreadPoolBuilder::new()
-            .num_threads(width)
-            .build()
-            .map_err(|error| SyncError::Io(error.to_string()))?;
-        Ok(Self {
-            pool,
-            workers: media_workers,
-        })
-    }
-
-    const fn width(&self) -> usize {
-        self.workers.len()
-    }
-
-    fn download_chunk(
-        &mut self,
-        bodies: &[Vec<u8>],
-    ) -> Vec<Result<SyncResponse>> {
-        let workers = &mut self.workers;
-        self.pool.install(|| {
-            bodies
-                .par_iter()
-                .zip(workers.par_iter_mut())
-                .map(|(body, worker)| worker.download(body))
-                .collect::<Vec<_>>()
-        })
-    }
-
-    fn redirected_endpoint(&self, current: &str) -> Option<String> {
-        self.workers
-            .iter()
-            .map(|worker| worker.endpoint.as_str())
-            .find(|endpoint| *endpoint != current)
-            .map(str::to_owned)
+        group.remaining = group.remaining.saturating_sub(1);
+        if group.remaining == 0 {
+            group.done = true;
+        }
+        Ok(())
     }
 }
 
@@ -1793,7 +1662,7 @@ impl<'a, T: SyncTransport> MediaDownloadRun<'a, T> {
     fn download(mut self, workers: Vec<Box<dyn SyncTransport>>) -> Result<()> {
         self.client.report_media(self.progress);
         self.advance_checkpoint()?;
-        if workers.len() > 1 && self.plan.bodies.len() > 1 {
+        if workers.len() > 1 && self.plan.batch_count() > 1 {
             self.download_parallel(workers)
         } else {
             self.download_sequential()
@@ -1801,8 +1670,7 @@ impl<'a, T: SyncTransport> MediaDownloadRun<'a, T> {
     }
 
     fn next_done_group(&self) -> Option<i32> {
-        let group = self.plan.groups.get(self.next_group)?;
-        group.done.then_some(group.end_usn)
+        self.plan.group_done(self.next_group)
     }
 
     fn advance_checkpoint(&mut self) -> Result<()> {
@@ -1814,16 +1682,7 @@ impl<'a, T: SyncTransport> MediaDownloadRun<'a, T> {
     }
 
     fn finish_batch(&mut self, batch_index: usize) -> Result<()> {
-        let group_index = self.plan.batch_group(batch_index)?;
-        let Some(group) = self.plan.groups.get_mut(group_index) else {
-            return Err(SyncError::Decode(
-                "media batch has no manifest group".to_owned(),
-            ));
-        };
-        group.remaining = group.remaining.saturating_sub(1);
-        if group.remaining == 0 {
-            group.done = true;
-        }
+        self.plan.complete_batch(batch_index)?;
         self.advance_checkpoint()
     }
 
@@ -1844,7 +1703,7 @@ impl<'a, T: SyncTransport> MediaDownloadRun<'a, T> {
     }
 
     fn download_sequential(&mut self) -> Result<()> {
-        for index in 0..self.plan.bodies.len() {
+        for index in 0..self.plan.batch_count() {
             let body = self.plan.body(index)?;
             let response = self.client.send(SyncMethod::MediaDownload, body)?;
             let remaining = self.extract_batch(index, &response)?;
@@ -1861,7 +1720,7 @@ impl<'a, T: SyncTransport> MediaDownloadRun<'a, T> {
         let endpoint = self.client.state.endpoint.clone();
         let mut pool = MediaWorkerPool::new(workers, &endpoint)?;
         let width = pool.width();
-        let batch_count = self.plan.bodies.len();
+        let batch_count = self.plan.batch_count();
         let mut offset = 0_usize;
         while offset < batch_count {
             let end = offset.saturating_add(width).min(batch_count);
@@ -1949,7 +1808,6 @@ impl<'a, T: SyncTransport> MediaDownloadRun<'a, T> {
         Ok(())
     }
 }
-
 fn conflict(reason: &str) -> SyncOutcome {
     SyncOutcome::Conflict {
         reason: reason.to_owned(),
@@ -1976,57 +1834,6 @@ fn ensure_success(response: &SyncResponse, method: SyncMethod) -> Result<()> {
     }
 }
 
-/// Pending rows are relabelled to the upload USN, and graves are kept, so change-pullers see them.
-pub fn stamp_for_upload(
-    connection: &Connection,
-    stamps: &UploadStamps,
-) -> Result<()> {
-    for table in ["notes", "cards", "revlog"] {
-        if table_exists(connection, table)? {
-            let statement =
-                format!("UPDATE {table} SET usn = ?1 WHERE usn = -1");
-            connection.execute(&statement, params![stamps.usn])?;
-        }
-    }
-    if table_exists(connection, "graves")? {
-        connection.execute(
-            "UPDATE graves SET usn = ?1 WHERE usn = -1",
-            params![stamps.usn],
-        )?;
-    }
-    let now = now_ms()?;
-    match stamps.modified {
-        Some(modified) => connection.execute(
-            "UPDATE col SET usn = ?1, scm = ?2, ls = ?3, mod = ?4 WHERE id = 1",
-            params![stamps.usn, stamps.scm, now, modified],
-        )?,
-        None => connection.execute(
-            "UPDATE col SET usn = ?1, scm = ?2, ls = ?3 WHERE id = 1",
-            params![stamps.usn, stamps.scm, now],
-        )?,
-    };
-    Ok(())
-}
-
-/// A blocked checkpoint leaves committed rows in the WAL only,
-/// and a file read after it would carry an older collection.
-pub fn checkpoint(connection: &Connection) -> Result<()> {
-    for attempt in 0..CHECKPOINT_TRIES {
-        let busy: i64 = connection.query_row(
-            "PRAGMA wal_checkpoint(TRUNCATE)",
-            [],
-            |row| row.get(0),
-        )?;
-        if busy == 0 {
-            return Ok(());
-        }
-        if attempt.saturating_add(1) < CHECKPOINT_TRIES {
-            sleep(CHECKPOINT_PAUSE);
-        }
-    }
-    Err(SyncError::Database("wal checkpoint was busy".to_owned()))
-}
-
 fn read_local_info(path: &Path, count_cards: bool) -> Result<LocalInfo> {
     if !path.exists() {
         return Ok(LocalInfo::default());
@@ -2037,12 +1844,6 @@ fn read_local_info(path: &Path, count_cards: bool) -> Result<LocalInfo> {
     local_info(&connection, count_cards)
 }
 
-pub fn register_collations(connection: &Connection) -> Result<()> {
-    connection.create_collation("unicase", |left, right| {
-        unicase::UniCase::new(left).cmp(&unicase::UniCase::new(right))
-    })?;
-    Ok(())
-}
 fn local_info(connection: &Connection, count_cards: bool) -> Result<LocalInfo> {
     let (mod_time, schema_mod_time, usn): (i64, i64, i32) = connection
         .query_row("SELECT mod, scm, usn FROM col WHERE id = 1", [], |row| {
@@ -2063,17 +1864,6 @@ fn local_info(connection: &Connection, count_cards: bool) -> Result<LocalInfo> {
         usn,
         cards,
     })
-}
-
-fn table_exists(connection: &Connection, name: &str) -> Result<bool> {
-    let found = connection
-        .query_row(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
-            [name],
-            |_| Ok(()),
-        )
-        .optional()?;
-    Ok(found.is_some())
 }
 
 fn validate_download(path: &Path) -> Result<LocalInfo> {
@@ -2126,23 +1916,4 @@ fn server_message(body: &[u8]) -> String {
 
 fn is_server_error(status: u16) -> bool {
     (500..600).contains(&status)
-}
-
-fn clock_seen(value: StdResult<i64, ranki_model::ClockError>) -> Result<i64> {
-    value.map_err(|clock_error| match clock_error {
-        ranki_model::ClockError::BeforeEpoch(error) => {
-            SyncError::State(error.to_string())
-        }
-        ranki_model::ClockError::OutOfRange => {
-            SyncError::State("clock is out of range".to_owned())
-        }
-    })
-}
-
-fn now_secs() -> Result<i64> {
-    clock_seen(ranki_model::now_secs())
-}
-
-fn now_ms() -> Result<i64> {
-    clock_seen(ranki_model::now_ms())
 }

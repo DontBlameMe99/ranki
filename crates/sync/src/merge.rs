@@ -9,10 +9,10 @@ use rusqlite::{
     Connection, OpenFlags, OptionalExtension, params, params_from_iter,
 };
 
-use crate::client::UploadStamps;
-use crate::client::checkpoint;
-use crate::client::register_collations;
-use crate::client::stamp_for_upload;
+use crate::db::UploadStamps;
+use crate::db::checkpoint;
+use crate::db::register_collations;
+use crate::db::stamp_for_upload;
 use crate::error::{Result, SyncError};
 
 const CARD_GRAVE: i64 = 0;

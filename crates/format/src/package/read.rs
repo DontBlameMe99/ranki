@@ -22,6 +22,7 @@ use crate::media::MediaEntry;
 use ranki_storage::read_varint;
 
 use super::compression::MAX_ENTRY_BYTES;
+use super::compression::read_bytes;
 use super::media::read_media_entries;
 use super::version::PackageVersion;
 
@@ -226,31 +227,6 @@ pub(super) fn entry_names(
         ));
     }
     Ok(unique)
-}
-
-pub(super) fn read_bytes(
-    archive: &mut ZipArchive<File>,
-    name: &str,
-) -> Result<Vec<u8>, FormatError> {
-    let entry = archive
-        .by_name(name)
-        .map_err(zip_error(format!("cannot read package entry '{name}'")))?;
-    if entry.size() > MAX_ENTRY_BYTES {
-        return Err(FormatError::new(format!(
-            "package entry '{name}' exceeds the maximum entry size"
-        )));
-    }
-    let mut bytes = Vec::new();
-    entry
-        .take(MAX_ENTRY_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(io_error(format!("cannot read package entry '{name}'")))?;
-    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_ENTRY_BYTES {
-        return Err(FormatError::new(format!(
-            "package entry '{name}' exceeds the maximum entry size"
-        )));
-    }
-    Ok(bytes)
 }
 
 pub(super) fn write_temp_collection(

@@ -7,10 +7,11 @@ use ranki_model::DeckPreset;
 use ranki_model::EffectiveDeck;
 
 use crate::FormatError;
-use crate::ImportCounts;
 
+use super::DeckCount;
 use super::MergeState;
 use super::Metadata;
+use super::PresetCount;
 use super::claim_id;
 use super::write::read_proto_varint;
 use super::write::remove_proto_field;
@@ -33,9 +34,7 @@ pub(super) fn merge_presets(
             .map_or(1, |preset| preset.id);
         for preset in incoming {
             let _ = mapping.insert(preset.id, target_default);
-            let _ = ImportCounts::increment(
-                &mut state.report.preset_outcomes.duplicate,
-            );
+            let _ = state.count_preset(PresetCount::Duplicate);
         }
         return Ok(mapping);
     }
@@ -43,17 +42,15 @@ pub(super) fn merge_presets(
     for source in incoming {
         if let Some(preset) = matching_preset(destination, source) {
             let _ = mapping.insert(source.id, preset.id);
-            let _ = ImportCounts::increment(
-                &mut state.report.preset_outcomes.duplicate,
-            );
+            let _ = state.count_preset(PresetCount::Duplicate);
             continue;
         }
         let id = claim_id(state, &mut used, source.id)?;
         let mut added = source.clone();
         added.id = id;
         let _ = mapping.insert(source.id, id);
-        let _ = ImportCounts::increment(&mut state.report.preset_outcomes.new);
-        let _ = state.changed_presets.insert(id);
+        let _ = state.count_preset(PresetCount::New);
+        state.mark_preset_changed(id);
         destination.push(added);
     }
     Ok(mapping)
@@ -195,14 +192,13 @@ impl<'a> DeckMerger<'a> {
         let mut incoming = self.source.decks.clone();
         incoming.sort_unstable_by_key(|deck| deck.name.split("::").count());
         for original in &incoming {
-            let _ = self.state.kind_blobs_new.insert(
-                original.id,
-                self.source
-                    .kind_blobs
-                    .get(&original.id)
-                    .cloned()
-                    .unwrap_or_default(),
-            );
+            let blob = self
+                .source
+                .kind_blobs
+                .get(&original.id)
+                .cloned()
+                .unwrap_or_default();
+            self.state.set_kind_blob(original.id, blob);
         }
         for original in &incoming {
             self.merge_deck(original)?;
@@ -215,12 +211,7 @@ impl<'a> DeckMerger<'a> {
         original: &EffectiveDeck,
     ) -> Result<(), FormatError> {
         let mut deck = original.clone();
-        deck.preset_id = self
-            .state
-            .preset_map
-            .get(&deck.preset_id)
-            .copied()
-            .unwrap_or(deck.preset_id);
+        deck.preset_id = self.state.mapped_preset(deck.preset_id);
         let new_today = self.shift.shift(deck.overrides.new_today);
         let review_today = self.shift.shift(deck.overrides.review_today);
         let update = DeckFieldUpdate {
@@ -240,9 +231,7 @@ impl<'a> DeckMerger<'a> {
             let target_id = target.id;
             update.apply_to(target, &deck);
             let _ = self.mapping.insert(original.id, target_id);
-            let _ = ImportCounts::increment(
-                &mut self.state.report.deck_outcomes.updated,
-            );
+            let _ = self.state.count_deck(DeckCount::Updated);
             return Ok(());
         }
         update.apply_limits(&mut deck);
@@ -252,10 +241,10 @@ impl<'a> DeckMerger<'a> {
                 &original.name,
                 self.state.now_secs,
             );
-            let _ = self
-                .state
-                .parent_renames
-                .insert(original.name.to_lowercase(), deck.name.clone());
+            self.state.set_parent_rename(
+                original.name.to_lowercase(),
+                deck.name.clone(),
+            );
         }
         self.ensure_parents(&mut deck)?;
         let id = claim_id(self.state, &mut self.used, deck.id)?;
@@ -263,14 +252,13 @@ impl<'a> DeckMerger<'a> {
         deck.id = id;
         self.copy_deck_blobs(old_id, id);
         let _ = self.mapping.insert(original.id, id);
-        let _ =
-            ImportCounts::increment(&mut self.state.report.deck_outcomes.new);
+        let _ = self.state.count_deck(DeckCount::New);
         self.destination.decks.push(deck);
         Ok(())
     }
 
     fn copy_deck_blobs(&mut self, old_id: i64, new_id: i64) {
-        if let Some(blob) = self.state.kind_blobs_new.get(&old_id).cloned() {
+        if let Some(blob) = self.state.kind_blob(old_id) {
             let _ = self.destination.kind_blobs.insert(new_id, blob);
         }
         if let Some(blob) = self.source.common_blobs.get(&old_id).cloned() {
@@ -345,7 +333,7 @@ impl<'a> DeckMerger<'a> {
 
     fn parent_rename(&mut self, prefix: &str) -> String {
         let key = prefix.to_lowercase();
-        if let Some(existing) = self.state.parent_renames.get(&key).cloned() {
+        if let Some(existing) = self.state.parent_rename(&key) {
             return existing;
         }
         let candidate = unique_deck_name(
@@ -353,7 +341,7 @@ impl<'a> DeckMerger<'a> {
             prefix,
             self.state.now_secs,
         );
-        let _ = self.state.parent_renames.insert(key, candidate.clone());
+        self.state.set_parent_rename(key, candidate.clone());
         candidate
     }
 

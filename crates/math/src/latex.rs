@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use crate::commands::NAMED_COMMANDS;
 use crate::glyphs::mathjax_glyph;
 use crate::is_name_char;
 use crate::scan::balanced_group_end;
@@ -91,33 +92,6 @@ fn stored_body(field: &str) -> Option<&str> {
     }
     None
 }
-
-pub const NAMED_COMMANDS: &[&str] = &[
-    "operatorname",
-    "mathrm",
-    "mathbb",
-    "mathbf",
-    "mathit",
-    "mathcal",
-    "mathfrak",
-    "mathscr",
-    "mathsf",
-    "mathtt",
-    "boldsymbol",
-    "bm",
-    "mathbbm",
-    "mathbold",
-    "text",
-    "textnormal",
-    "textup",
-    "textbf",
-    "textit",
-    "texttt",
-    "textsf",
-    "textrm",
-    "mbox",
-    "hbox",
-];
 
 const FUNCTION_COMMANDS: &[&str] = &[
     "Pr", "hom", "arg", "det", "gcd", "deg", "dim", "ker", "exp", "log", "ln",

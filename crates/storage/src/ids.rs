@@ -1,5 +1,4 @@
 use crate::anki;
-use crate::col::ColStamp;
 use crate::conn::backend;
 use crate::conn::column_exists;
 use crate::conn::invalid;
@@ -16,6 +15,13 @@ use serde_json::Value as Json;
 use serde_json::json;
 use std::slice;
 use std::str;
+
+pub struct ColStamp {
+    pub usn: i32,
+    pub modified: i64,
+    pub scm: i64,
+    pub now_secs: i64,
+}
 
 pub fn fresh_id(conn: &Connection, table: &str) -> Result<Id, StoreError> {
     let highest: Option<Id> = conn
@@ -43,16 +49,14 @@ pub fn fresh_id(conn: &Connection, table: &str) -> Result<Id, StoreError> {
             )
             .map_err(backend)?;
         // A grave id is dead: reusing it would let a later sync deletion land on the live row that took the id.
-        let graved: bool = if has_graves {
-            conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM graves WHERE oid = ?1)",
-                [id],
-                |row| row.get(0),
-            )
-            .map_err(backend)?
-        } else {
-            false
-        };
+        let graved: bool = has_graves
+            && conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM graves WHERE oid = ?1)",
+                    [id],
+                    |row| row.get(0),
+                )
+                .map_err(backend)?;
         if !exists && !graved {
             return Ok(id);
         }

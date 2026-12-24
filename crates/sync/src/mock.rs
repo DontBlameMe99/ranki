@@ -1,9 +1,9 @@
 use crate::error::{Result, SyncError};
 use crate::transport::{
-    DEFAULT_ENDPOINT, ORIGINAL_SIZE_HEADER, RetryPolicy, SyncMethod,
-    SyncResponse, SyncTransport, normalize_endpoint,
+    DEFAULT_ENDPOINT, RetryPolicy, SyncMethod, SyncTransport,
+    normalize_endpoint,
 };
-use crate::wire;
+use crate::wire::{self, ORIGINAL_SIZE_HEADER, SyncResponse};
 use http::HeaderMap;
 use http::HeaderValue;
 use serde::Serialize;

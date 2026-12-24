@@ -358,9 +358,7 @@ fn a_preview_answer_logs_the_interval_the_card_carried() {
 #[test]
 fn fsrs_parameters_are_clipped_like_fsrs_rs() {
     let mut values = [0.0_f32; 21];
-    for value in &mut values {
-        *value = -100.0;
-    }
+    values.fill(-100.0);
     values[19] = -0.2;
     values[20] = 0.1542;
     let params = FsrsParams::from_slice(&values).unwrap();

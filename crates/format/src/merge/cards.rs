@@ -7,7 +7,7 @@ use rusqlite::params;
 use rusqlite::types::Value as SqlValue;
 
 use crate::FormatError;
-use crate::ImportCounts;
+
 use crate::error::Query;
 use crate::error::QueryExt as _;
 use crate::error::db_error;
@@ -123,24 +123,21 @@ impl<'a, 'conn> CardImporter<'a, 'conn> {
         if row.id <= 0 || row.note_id <= 0 || row.ordinal < 0 {
             return Err(FormatError::new("invalid card record in package"));
         }
-        let Some(note_id) =
-            self.state.note_map.get(&row.note_id).copied().flatten()
-        else {
-            let _ = self.state.card_map.insert(row.id, None);
-            let _ =
-                ImportCounts::increment(&mut self.state.report.cards_missing);
+        let Some(note_id) = self.state.mapped_note(row.note_id) else {
+            self.state.map_card(row.id, None);
+            let _ = self.state.count_cards_missing();
             return Ok(());
         };
-        let Some(ordinal) = mapped_card_ordinal(self.state, &row) else {
-            let _ = self.state.card_map.insert(row.id, None);
+        let Some(ordinal) = self.state.mapped_card_ordinal(&row) else {
+            self.state.map_card(row.id, None);
             return Ok(());
         };
         if self.existing_ords.contains(&(note_id, ordinal)) {
-            let _ = self.state.card_map.insert(row.id, None);
+            self.state.map_card(row.id, None);
             return Ok(());
         }
-        let decks = card_decks(self.state, &row);
-        let schedule = card_schedule(self.state, &row)?;
+        let decks = self.state.card_decks(&row);
+        let schedule = self.state.card_schedule(&row)?;
         let id = claim_id(self.state, &mut self.used, row.id)?;
         self.pending.push(CardInsert {
             id,
@@ -165,9 +162,9 @@ impl<'a, 'conn> CardImporter<'a, 'conn> {
         if self.pending.len() >= 32 {
             self.flush()?;
         }
-        let _ = self.state.card_map.insert(row.id, Some(id));
+        self.state.map_card(row.id, Some(id));
         let _ = self.existing_ords.insert((note_id, ordinal));
-        ImportCounts::increment(&mut self.state.report.cards)?;
+        self.state.count_card()?;
         Ok(())
     }
 
@@ -247,89 +244,83 @@ struct CardSchedule {
     original_due: i64,
 }
 
-fn mapped_card_ordinal(state: &MergeState, row: &CardRow) -> Option<i64> {
-    let Some(source_mid) = state.note_model.get(&row.note_id).copied() else {
-        return Some(row.ordinal);
-    };
-    let restricted = state.restricted_templates.contains(&source_mid)
-        && !state.cloze_models.contains(&source_mid);
-    let Some(template_map) = state.template_maps.get(&source_mid) else {
-        return Some(row.ordinal);
-    };
-    match template_map.get(&row.ordinal).copied() {
-        Some(ordinal) => Some(ordinal),
-        None if restricted => None,
-        None => Some(row.ordinal),
-    }
-}
-
-fn card_decks(state: &MergeState, row: &CardRow) -> CardDeckLocation {
-    let deck_id = state
-        .deck_map
-        .get(&row.deck_id)
-        .copied()
-        .unwrap_or(row.deck_id);
-    let original_deck_id = if row.original_deck_id == 0 {
-        0
-    } else {
-        state
-            .deck_map
-            .get(&row.original_deck_id)
-            .copied()
-            .unwrap_or(row.original_deck_id)
-    };
-    if state.options.with_scheduling {
-        return CardDeckLocation {
-            deck_id,
-            original_deck_id,
+impl MergeState {
+    fn mapped_card_ordinal(&self, row: &CardRow) -> Option<i64> {
+        let Some(source_mid) = self.note_model_of(row.note_id) else {
+            return Some(row.ordinal);
         };
-    }
-    if original_deck_id == 0 {
-        CardDeckLocation {
-            deck_id,
-            original_deck_id: 0,
+        let restricted = self.templates_restricted(source_mid)
+            && !self.is_cloze_model(source_mid);
+        let Some(template_map) = self.template_maps.get(&source_mid) else {
+            return Some(row.ordinal);
+        };
+        match template_map.get(&row.ordinal).copied() {
+            Some(ordinal) => Some(ordinal),
+            None if restricted => None,
+            None => Some(row.ordinal),
         }
-    } else {
-        CardDeckLocation {
-            deck_id: original_deck_id,
-            original_deck_id: 0,
-        }
     }
-}
 
-fn card_schedule(
-    state: &MergeState,
-    row: &CardRow,
-) -> Result<CardSchedule, FormatError> {
-    if !state.options.with_scheduling {
-        return Ok(CardSchedule {
-            kind: 0,
-            queue: 0,
-            due: i64::try_from(state.report.cards).unwrap_or(i64::MAX),
-            interval: 0,
-            factor: 0,
-            reps: 0,
-            lapses: 0,
-            left: 0,
-            original_due: 0,
-        });
+    fn card_decks(&self, row: &CardRow) -> CardDeckLocation {
+        let deck_id = self.mapped_deck(row.deck_id);
+        let original_deck_id = if row.original_deck_id == 0 {
+            0
+        } else {
+            self.mapped_deck(row.original_deck_id)
+        };
+        if self.options.with_scheduling {
+            return CardDeckLocation {
+                deck_id,
+                original_deck_id,
+            };
+        }
+        if original_deck_id == 0 {
+            CardDeckLocation {
+                deck_id,
+                original_deck_id: 0,
+            }
+        } else {
+            CardDeckLocation {
+                deck_id: original_deck_id,
+                original_deck_id: 0,
+            }
+        }
     }
-    let original_due = if row.original_due == 0 {
-        0
-    } else {
-        shifted_due(row.original_due, row, state.source_day_delta)?
-    };
-    Ok(CardSchedule {
-        kind: row.kind,
-        queue: row.queue,
-        due: shifted_due(row.due, row, state.source_day_delta)?,
-        interval: row.interval,
-        factor: row.factor,
-        reps: row.reps,
-        lapses: row.lapses,
-        left: row.left,
-        original_due,
-    })
+
+    fn card_schedule(
+        &self,
+        row: &CardRow,
+    ) -> Result<CardSchedule, FormatError> {
+        if !self.options.with_scheduling {
+            return Ok(CardSchedule {
+                kind: 0,
+                queue: 0,
+                due: self.unscheduled_due(),
+                interval: 0,
+                factor: 0,
+                reps: 0,
+                lapses: 0,
+                left: 0,
+                original_due: 0,
+            });
+        }
+        let original_due = if row.original_due == 0 {
+            0
+        } else {
+            shifted_due(row.original_due, row, self.source_day_delta)?
+        };
+        Ok(CardSchedule {
+            kind: row.kind,
+            queue: row.queue,
+            due: shifted_due(row.due, row, self.source_day_delta)?,
+            interval: row.interval,
+            factor: row.factor,
+            reps: row.reps,
+            lapses: row.lapses,
+            left: row.left,
+            original_due,
+        })
+    }
 }
 
 pub(super) fn merge_revlog(
@@ -371,14 +362,13 @@ pub(super) fn merge_revlog(
                 "invalid review log entry in package",
             ));
         }
-        if state.used_revlog_ids.contains(&row.id) {
+        if state.revlog_id_used(row.id) {
             continue;
         }
-        let Some(card_id) = state.card_map.get(&row.card_id).copied().flatten()
-        else {
+        let Some(card_id) = state.mapped_card(row.card_id) else {
             continue;
         };
-        let _ = state.used_revlog_ids.insert(row.id);
+        state.mark_revlog_id(row.id);
         insert
             .execute(params![
                 row.id,
@@ -392,7 +382,7 @@ pub(super) fn merge_revlog(
                 row.kind,
             ])
             .map_err(db_error("cannot insert imported review log entry"))?;
-        ImportCounts::increment(&mut state.report.revlogs)?;
+        state.count_revlog()?;
     }
     Ok(())
 }

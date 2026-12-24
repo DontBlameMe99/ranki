@@ -271,7 +271,8 @@ fn forecast_counts_new_cards_and_drops_a_removed_deck() -> Result<(), String> {
 #[test]
 fn statistics_forecast_refreshes_when_the_collection_changes_under_it()
 -> Result<(), String> {
-    use ranki_model::{NewNote, Store};
+    use ranki_core::Store;
+    use ranki_model::NewNote;
     let mut f = seed(1, no_save())?;
     f.rt.update(|state, tx| state.goto(View::Statistics, tx));
     for _ in 0..50 {

@@ -442,7 +442,7 @@ pub fn row_fields(row: &[String], mapping: &[Option<usize>]) -> Vec<String> {
 }
 
 #[must_use]
-pub(crate) fn escape_field(field: &str, delimiter: char) -> String {
+pub fn escape_field(field: &str, delimiter: char) -> String {
     let needs_quotes = field.contains(delimiter)
         || field.contains('"')
         || field.contains(['\n', '\r']);

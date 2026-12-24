@@ -1,8 +1,8 @@
 use clap::Subcommand;
+use ranki_core::Store;
 use ranki_model::FilteredDeck;
 use ranki_model::FilteredOrder;
 use ranki_model::FilteredSearchTerm;
-use ranki_model::Store;
 use serde_json::json;
 
 use crate::CliError;

@@ -11,7 +11,6 @@ frame-hud = []
 [dependencies]
 chrono.workspace = true
 imagesize.workspace = true
-ranki-components.workspace = true
 ranki-format.workspace = true
 ranki-math.workspace = true
 ranki-motion.workspace = true

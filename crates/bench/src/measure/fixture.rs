@@ -2,12 +2,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use ranki_core::Store;
 use ranki_format::export_apkg;
 use ranki_model::Card;
 use ranki_model::DEFAULT_DECK_ID;
 use ranki_model::DEFAULT_MODEL_ID;
 use ranki_model::NewNote;
-use ranki_model::Store;
 use ranki_storage::Collection;
 use tempfile::TempDir;
 
@@ -17,13 +17,13 @@ use super::REVIEW_COUNT;
 use super::message;
 
 pub(super) struct Fixture {
-    pub(super) directory: TempDir,
-    pub(super) collection: PathBuf,
-    pub(super) media: PathBuf,
-    pub(super) package: PathBuf,
-    pub(super) created: i64,
-    pub(super) now: i64,
-    pub(super) cards: Vec<Card>,
+    directory: TempDir,
+    collection: PathBuf,
+    media: PathBuf,
+    package: PathBuf,
+    created: i64,
+    now: i64,
+    cards: Vec<Card>,
     counter: AtomicUsize,
 }
 
@@ -69,6 +69,34 @@ impl Fixture {
             cards,
             counter: AtomicUsize::new(0),
         })
+    }
+
+    pub(super) fn collection(&self) -> PathBuf {
+        self.collection.clone()
+    }
+
+    pub(super) fn media(&self) -> PathBuf {
+        self.media.clone()
+    }
+
+    pub(super) fn package(&self) -> PathBuf {
+        self.package.clone()
+    }
+
+    pub(super) fn directory(&self) -> PathBuf {
+        self.directory.path().to_path_buf()
+    }
+
+    pub(super) const fn now(&self) -> i64 {
+        self.now
+    }
+
+    pub(super) const fn created(&self) -> i64 {
+        self.created
+    }
+
+    pub(super) fn cards(&self) -> Vec<Card> {
+        self.cards.clone()
     }
 
     pub(super) fn unique_path(&self, prefix: &str, suffix: &str) -> PathBuf {

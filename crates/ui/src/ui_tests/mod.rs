@@ -3,7 +3,6 @@ mod browse;
 mod decks;
 mod exam;
 mod filtered_deck;
-mod math_parity;
 mod motion_off;
 mod note_types;
 mod overflow;
@@ -20,7 +19,8 @@ use crate::{
     browse::Queue,
     review::start,
 };
-use ranki_model::{Id, NewNote, StockModelKind, Store};
+use ranki_core::Store;
+use ranki_model::{Id, NewNote, StockModelKind};
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime};
 use std::sync::Arc;
 

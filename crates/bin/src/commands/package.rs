@@ -216,7 +216,11 @@ pub struct ImportJob<'a> {
 impl ImportJob<'_> {
     pub fn run(self) -> CliResult<()> {
         let target = CollectionFiles::new(self.collection, self.media_dir);
-        let report = self.options.import_apkg(self.package, &target)?;
+        let report = ranki_format::import_apkg_with_options(
+            self.options,
+            self.package,
+            &target,
+        )?;
         self.output.emit_status(
             &json!({
                 "action": "import",
@@ -664,8 +668,8 @@ fn csv_delimiter(package: &Path) -> char {
 #[cfg(test)]
 mod tests {
 
+    use ranki_core::Store as _;
     use ranki_model::NewNote;
-    use ranki_model::Store as _;
     use ranki_storage::Collection;
 
     use std::fs;

@@ -2,6 +2,7 @@ use crate::anki;
 use crate::conn::backend;
 use crate::conn::column_exists;
 use crate::conn::invalid;
+use crate::ids::ColStamp;
 use crate::ids::placeholders;
 use crate::records;
 use ranki_model::Id;
@@ -184,17 +185,10 @@ fn upgraded_conf(conn: &Connection) -> Result<Json, StoreError> {
     Ok(conf_json)
 }
 
-pub struct ColStamp {
-    pub(crate) usn: i32,
-    pub(crate) modified: i64,
-    pub(crate) scm: i64,
-    pub(crate) now_secs: i64,
-}
-
 pub struct Graves {
-    pub(crate) cards: Vec<Id>,
-    pub(crate) notes: Vec<Id>,
-    pub(crate) decks: Vec<Id>,
+    pub cards: Vec<Id>,
+    pub notes: Vec<Id>,
+    pub decks: Vec<Id>,
 }
 
 pub fn uses_deck_table(
@@ -318,8 +312,8 @@ pub fn update_col(
 }
 
 pub struct Stamps {
-    pub(crate) modified: i64,
-    pub(crate) scm: i64,
+    pub modified: i64,
+    pub scm: i64,
 }
 
 pub fn read_stamps(conn: &Connection) -> Result<Stamps, StoreError> {

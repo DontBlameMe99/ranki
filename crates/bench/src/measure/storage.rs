@@ -1,8 +1,8 @@
 use ranki_core::FsrsPreset;
 use ranki_core::FsrsScheduler;
 use ranki_core::ReviewAnswer;
+use ranki_core::Store;
 use ranki_model::DueCardsQuery;
-use ranki_model::Store;
 use ranki_storage::Collection;
 
 use super::BenchResult;
@@ -91,9 +91,9 @@ pub(super) fn measure(
 }
 
 fn measure_open(fixture: &Fixture, recorder: &mut Recorder) -> BenchResult<()> {
-    let collection = &fixture.collection;
+    let collection = fixture.collection();
     recorder.measure(&OPEN, || {
-        let store = Collection::open(collection)?;
+        let store = Collection::open(&collection)?;
         drop(store);
         Ok(())
     })
@@ -103,8 +103,9 @@ fn measure_queries(
     fixture: &Fixture,
     recorder: &mut Recorder,
 ) -> BenchResult<()> {
-    let store = Collection::open(&fixture.collection)?;
-    let now = fixture.now;
+    let collection = fixture.collection();
+    let store = Collection::open(&collection)?;
+    let now = fixture.now();
     recorder.measure(&SEARCH_COMMON, || {
         let found = store.find_cards("Common")?;
         if found.len() != NOTE_COUNT {
@@ -147,9 +148,10 @@ fn measure_review_write(
     recorder: &mut Recorder,
 ) -> BenchResult<()> {
     let fsrs = FsrsScheduler::new(FsrsPreset::default());
-    let mut store = Collection::open(&fixture.collection)?;
+    let collection = fixture.collection();
+    let mut store = Collection::open(&collection)?;
     let mut index = 0usize;
-    let cards = &fixture.cards;
+    let cards = fixture.cards();
     recorder.measure(&REVIEW_WRITE, || {
         let fixture_card = cards
             .get(index.checked_rem(cards.len()).unwrap_or(0))

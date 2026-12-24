@@ -1,0 +1,357 @@
+use std::collections::HashMap;
+
+use ranki_core::plan::ExamWindow;
+use ranki_core::plan::ProjectionPolicy;
+use ranki_core::plan::limit as plan_limit;
+use ranki_model::DeckPreset;
+use ranki_model::DeckStats;
+use ranki_model::EXAM_PLANS_KEY;
+use ranki_model::EffectiveDeck;
+use ranki_model::ExamDeckState;
+use ranki_model::ExamPlan;
+use ranki_model::ExamStatus;
+use ranki_model::Id;
+use ranki_model::StoreError;
+use rusqlite::Connection;
+use rusqlite::OptionalExtension;
+use rusqlite::types::Value as SqlValue;
+use serde_json::Value as Json;
+
+use crate::Collection;
+use crate::anki;
+use crate::col::ConfigEntry;
+use crate::col::conf_has_duplicate_key;
+use crate::col::conf_text;
+use crate::col::parse_conf;
+use crate::col::update_col;
+use crate::conn::backend;
+use crate::conn::invalid;
+use crate::ops::decks::deck_list_from;
+use crate::ops::scheduling::clamped_retention;
+use crate::records;
+
+pub fn read_exam_plans(conn: &Connection) -> Result<Vec<ExamPlan>, StoreError> {
+    let Some(stored) = config_value(conn, EXAM_PLANS_KEY)? else {
+        return Ok(Vec::new());
+    };
+    serde_json::from_value(stored).map_err(|error| invalid(error.to_string()))
+}
+
+impl Collection {
+    pub fn write_exam_plan(
+        &mut self,
+        plan: &ExamPlan,
+    ) -> Result<(), StoreError> {
+        let today = anki::local_day(anki::now_secs()?)?;
+        if let Some(rejection) = plan.rejection(today) {
+            return Err(invalid(rejection.message()));
+        }
+        let transaction = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(backend)?;
+        if !deck_list_from(&transaction)?
+            .iter()
+            .any(|deck| deck.id == plan.deck)
+        {
+            return Err(StoreError::NotFound(format!("deck {}", plan.deck)));
+        }
+        let mut plans = read_exam_plans(&transaction)?;
+        plans
+            .retain(|stored| stored.deck != plan.deck && stored.is_live(today));
+        plans.push(*plan);
+        let _ = update_col(&transaction, false)?;
+        write_plans(&transaction, &plans)?;
+        transaction.commit().map_err(backend)
+    }
+
+    pub fn delete_exam_plan(&mut self, deck: Id) -> Result<bool, StoreError> {
+        let transaction = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(backend)?;
+        let mut plans = read_exam_plans(&transaction)?;
+        let before = plans.len();
+        plans.retain(|plan| plan.deck != deck);
+        if plans.len() == before {
+            return Ok(false);
+        }
+        let _ = update_col(&transaction, false)?;
+        write_plans(&transaction, &plans)?;
+        transaction.commit().map_err(backend)?;
+        Ok(true)
+    }
+
+    pub fn exam_status(
+        &self,
+        now_secs: i64,
+    ) -> Result<Vec<ExamStatus>, StoreError> {
+        let today = anki::local_day(now_secs)?;
+        let mut statuses = Vec::new();
+        for plan in read_exam_plans(&self.conn)? {
+            let status = self.live_exam_status(&plan, (today, now_secs))?;
+            statuses.extend(status);
+        }
+        Ok(statuses)
+    }
+
+    fn live_exam_status(
+        &self,
+        plan: &ExamPlan,
+        clock: (i64, i64),
+    ) -> Result<Option<ExamStatus>, StoreError> {
+        if !plan.is_live(clock.0) {
+            return Ok(None);
+        }
+        match self.exam_preview(plan, clock.1) {
+            Ok(status) => Ok(Some(status)),
+            Err(StoreError::NotFound(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn exam_preview(
+        &self,
+        plan: &ExamPlan,
+        now_secs: i64,
+    ) -> Result<ExamStatus, StoreError> {
+        let today = anki::local_day(now_secs)?;
+        let collection_day = i64::from(self.timing(now_secs)?.days_elapsed);
+        let decks = self.effective_decks()?;
+        let deck = decks.iter().find(|deck| deck.id == plan.deck).ok_or_else(
+            || StoreError::NotFound(format!("deck {}", plan.deck)),
+        )?;
+        let preset = self.preset(deck.preset_id)?.unwrap_or_default();
+        let counts = self.uncapped_deck_stats(now_secs)?;
+        let state = ExamDeckSeed {
+            preset_limit: preset.new_per_day,
+            collection_day,
+            counts: counts.get(&plan.deck).copied().unwrap_or_default(),
+        }
+        .state(deck);
+        let policy = ProjectionPolicy::new(
+            &preset,
+            clamped_retention(deck.desired_retention(&preset)),
+        );
+        let window = ExamWindow::new(today, plan, state);
+        Ok(ExamStatus {
+            plan: *plan,
+            phase: plan.phase(today),
+            projection: policy.project(&window),
+        })
+    }
+}
+
+pub fn drop_plans(conn: &Connection, ids: &[Id]) -> Result<(), StoreError> {
+    let mut plans = read_exam_plans(conn)?;
+    let before = plans.len();
+    plans.retain(|plan| !ids.contains(&plan.deck));
+    if plans.len() == before {
+        return Ok(());
+    }
+    write_plans(conn, &plans)
+}
+
+pub struct ExamLimits<'a> {
+    pub presets: &'a [DeckPreset],
+    pub plans: &'a [ExamPlan],
+    pub stats: &'a HashMap<Id, DeckStats>,
+    pub today: i64,
+    pub collection_day: i64,
+}
+
+impl ExamLimits<'_> {
+    pub fn apply(&self, decks: &mut [EffectiveDeck]) {
+        let index = PlanIndex::new(self.plans, decks);
+        if index.is_empty() {
+            return;
+        }
+        for deck in decks {
+            apply_plan_to_deck(self, &index, deck);
+        }
+    }
+}
+
+struct PlanIndex {
+    by_deck: HashMap<Id, ExamPlan>,
+    names: HashMap<Id, String>,
+}
+
+impl PlanIndex {
+    fn new(plans: &[ExamPlan], decks: &[EffectiveDeck]) -> Self {
+        let mut by_deck = HashMap::with_capacity(plans.len());
+        for plan in plans {
+            let _ = by_deck.entry(plan.deck).or_insert(*plan);
+        }
+        let names = decks
+            .iter()
+            .map(|deck| (deck.id, deck.name.clone()))
+            .collect();
+        Self { by_deck, names }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.by_deck.is_empty()
+    }
+
+    fn governing(&self, deck: &EffectiveDeck) -> Option<ExamPlan> {
+        governing_plan(deck, &self.by_deck, &self.names)
+    }
+}
+
+fn apply_plan_to_deck(
+    limits: &ExamLimits<'_>,
+    index: &PlanIndex,
+    deck: &mut EffectiveDeck,
+) {
+    let Some(plan) = index.governing(deck) else {
+        return;
+    };
+    let counts = limits.stats.get(&deck.id).copied().unwrap_or_default();
+    let preset_limit = limits
+        .presets
+        .iter()
+        .find(|preset| preset.id == deck.preset_id)
+        .map_or_else(
+            || DeckPreset::default().new_per_day,
+            |preset| preset.new_per_day,
+        );
+    let seed = ExamDeckSeed {
+        preset_limit,
+        collection_day: limits.collection_day,
+        counts,
+    };
+    if let Some(applied) = plan_limit(limits.today, &plan, seed.state(deck)) {
+        deck.overrides.new_limit = Some(applied);
+    }
+}
+
+struct ExamDeckSeed {
+    preset_limit: u32,
+    collection_day: i64,
+    counts: DeckStats,
+}
+
+impl ExamDeckSeed {
+    fn state(self, deck: &EffectiveDeck) -> ExamDeckState {
+        ExamDeckState {
+            unseen: u32::try_from(self.counts.new_cards).unwrap_or(u32::MAX),
+            due: u32::try_from(self.counts.review_cards).unwrap_or(u32::MAX),
+            manual_new_limit: deck.overrides.new_limit,
+            preset_new_limit: self.preset_limit,
+            introduced_today: introduced_today(deck, self.collection_day),
+        }
+    }
+}
+
+fn introduced_today(deck: &EffectiveDeck, collection_day: i64) -> u32 {
+    if i64::from(deck.common.last_day_studied) != collection_day {
+        return 0;
+    }
+    deck.common.new_studied.max(0).unsigned_abs()
+}
+
+fn governing_plan(
+    deck: &EffectiveDeck,
+    plans: &HashMap<Id, ExamPlan>,
+    names: &HashMap<Id, String>,
+) -> Option<ExamPlan> {
+    if let Some(plan) = plans.get(&deck.id) {
+        return Some(*plan);
+    }
+    let mut prefix = deck.name.as_str();
+    while let Some((parent, _)) = prefix.rsplit_once("::") {
+        let ancestor = names
+            .iter()
+            .find(|(_, name)| name.as_str() == parent)
+            .map(|(id, _)| *id);
+        if let Some(id) = ancestor
+            && let Some(plan) = plans.get(&id)
+        {
+            return Some(*plan);
+        }
+        prefix = parent;
+    }
+    None
+}
+
+fn write_plans(
+    conn: &Connection,
+    plans: &[ExamPlan],
+) -> Result<(), StoreError> {
+    let value = serde_json::to_value(plans).map_err(backend)?;
+    ConfigEntry::synced(EXAM_PLANS_KEY, &value).write(conn)
+}
+
+fn config_value(
+    conn: &Connection,
+    key: &str,
+) -> Result<Option<Json>, StoreError> {
+    if records::table_exists(conn, "config")? {
+        let stored: Option<SqlValue> = conn
+            .query_row("SELECT val FROM config WHERE key = ?1", [key], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(backend)?;
+        return stored.map(stored_json).transpose();
+    }
+    if conf_has_duplicate_key(conn, key) {
+        let config = parse_conf(&conf_text(conn)?)?;
+        return Ok(config.get(key).cloned());
+    }
+    let path = format!("$.\"{key}\"");
+    let fast = conn.query_row(
+        "SELECT json_type(conf, ?1), json_extract(conf, ?1) FROM col WHERE id = 1",
+        [&path],
+        |row| {
+            Ok((
+                row.get::<_, Option<String>>(0)?,
+                row.get::<_, SqlValue>(1)?,
+            ))
+        },
+    );
+    match fast {
+        Ok((None, _)) => return Ok(None),
+        Ok((Some(kind), SqlValue::Text(text))) if kind == "text" => {
+            return Ok(Some(Json::String(text)));
+        }
+        Ok((Some(kind), _)) if kind == "true" => {
+            return Ok(Some(Json::Bool(true)));
+        }
+        Ok((Some(kind), _)) if kind == "false" => {
+            return Ok(Some(Json::Bool(false)));
+        }
+        Ok((Some(_), SqlValue::Null)) => return Ok(Some(Json::Null)),
+        Ok((Some(_), SqlValue::Text(text))) => {
+            return serde_json::from_str(&text)
+                .map(Some)
+                .map_err(|error| invalid(error.to_string()));
+        }
+        Ok((Some(_), SqlValue::Integer(number))) => {
+            return Ok(Some(Json::from(number)));
+        }
+        Ok((Some(_), SqlValue::Real(number))) => {
+            return Ok(Some(
+                serde_json::Number::from_f64(number)
+                    .map_or(Json::Null, Json::Number),
+            ));
+        }
+        _ => {}
+    }
+    let config = parse_conf(&conf_text(conn)?)?;
+    Ok(config.get(key).cloned())
+}
+
+fn stored_json(value: SqlValue) -> Result<Json, StoreError> {
+    match value {
+        SqlValue::Blob(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|error| invalid(error.to_string())),
+        SqlValue::Text(text) => serde_json::from_str(&text)
+            .map_err(|error| invalid(error.to_string())),
+        SqlValue::Integer(number) => Ok(Json::from(number)),
+        SqlValue::Real(_) | SqlValue::Null => Err(invalid(format!(
+            "{EXAM_PLANS_KEY} holds an unreadable value"
+        ))),
+    }
+}

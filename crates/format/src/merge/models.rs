@@ -16,10 +16,11 @@ use serde_json::Value;
 use serde_json::json;
 
 use crate::FormatError;
-use crate::ImportCounts;
 
 use super::MergeState;
 use super::Metadata;
+use super::NotetypeCount;
+use super::TemplateBlobMap;
 use super::claim_id;
 use super::ords::TemplateBlobTarget;
 use super::ords::existing_templates;
@@ -30,6 +31,22 @@ use super::ords::record_template_blobs;
 use super::raw_stamps;
 use super::should_update;
 use crate::UpdateCondition;
+
+impl MergeState {
+    fn remap_model_decks(&self, model: &mut NoteModel) {
+        if !self.deck_map.is_empty() {
+            remap_model_decks(model, &self.deck_map);
+        }
+    }
+
+    fn record_template_overrides(
+        &mut self,
+        blobs: &TemplateBlobMap,
+        target: &TemplateBlobTarget<'_>,
+    ) {
+        record_template_blobs(&mut self.template_blob_overrides, blobs, target);
+    }
+}
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct SchemaKey {
@@ -156,6 +173,22 @@ impl ModelIndex {
             }
             (None, None) => None,
         }
+    }
+
+    fn first_named_position(
+        &self,
+        name: &str,
+        matches: impl Fn(usize) -> bool,
+    ) -> Option<usize> {
+        self.names
+            .get(name)?
+            .iter()
+            .copied()
+            .find(|&position| matches(position))
+    }
+
+    fn has_name(&self, name: &str) -> bool {
+        self.names.contains_key(name)
     }
 }
 
@@ -329,9 +362,7 @@ impl ModelMerger<'_> {
 
     fn merge_one(&mut self, incoming: &NoteModel) -> Result<(), FormatError> {
         let mut source = incoming.clone();
-        if !self.state.deck_map.is_empty() {
-            remap_model_decks(&mut source, &self.state.deck_map);
-        }
+        self.state.remap_model_decks(&mut source);
         let source_identity = model_identity(&source);
         let original = source_identity.original_id.unwrap_or(source.id);
         let candidate = ModelCandidate {
@@ -341,7 +372,7 @@ impl ModelMerger<'_> {
         };
         let position = self.find_match(&candidate);
         if source.kind == NoteKind::Cloze {
-            let _ = self.state.cloze_models.insert(source.id);
+            self.state.mark_cloze_model(source.id);
         }
         if let Some(matched) = position {
             return self.merge_matching(&candidate, matched);
@@ -404,10 +435,12 @@ impl ModelMerger<'_> {
     }
 
     fn first_same_name(&self, candidate: &ModelCandidate<'_>) -> Option<usize> {
-        let positions = self.index.names.get(&candidate.identity.ascii_name)?;
-        positions.iter().copied().find(|position| {
-            self.identity_has_schema(*position, &candidate.identity.schema)
-        })
+        self.index.first_named_position(
+            &candidate.identity.ascii_name,
+            |position| {
+                self.identity_has_schema(position, &candidate.identity.schema)
+            },
+        )
     }
 
     fn identity_has_schema(&self, position: usize, schema: &SchemaKey) -> bool {
@@ -422,13 +455,9 @@ impl ModelMerger<'_> {
         conflicting: bool,
     ) -> Result<i64, FormatError> {
         if conflicting {
-            ImportCounts::increment(
-                &mut self.state.report.notetype_outcomes.conflicting,
-            )?;
+            self.state.count_notetype(NotetypeCount::Conflicting)?;
         } else {
-            ImportCounts::increment(
-                &mut self.state.report.notetype_outcomes.new,
-            )?;
+            self.state.count_notetype(NotetypeCount::New)?;
         }
         let id = claim_id(self.state, &mut self.used, candidate.source.id)?;
         let mut added = candidate.source.clone();
@@ -439,11 +468,10 @@ impl ModelMerger<'_> {
         set_field_tags(&mut added);
         let accepted = candidate.identity.mtime;
         let _ = self.effective_mtimes.insert(id, accepted);
-        let _ = self.state.accepted_mtimes.insert(id, accepted);
+        self.state.accept_mtime(id, accepted);
         let source = self.source;
         let templates = identity_templates(candidate.source);
-        record_template_blobs(
-            &mut self.state.template_blob_overrides,
+        self.state.record_template_overrides(
             &source.template_blobs,
             &TemplateBlobTarget {
                 old_id: candidate.source.id,
@@ -451,7 +479,7 @@ impl ModelMerger<'_> {
                 ord_map: &templates,
             },
         );
-        let _ = self.state.changed_models.insert(id);
+        self.state.mark_model_changed(id);
         self.push_model(added);
         Ok(id)
     }
@@ -548,7 +576,7 @@ impl ModelMerger<'_> {
         let template_map = existing_templates(target, candidate.source);
         let restrict = !target.templates.is_empty();
         if restrict {
-            let _ = self.state.restricted_templates.insert(candidate.source.id);
+            self.state.restrict_templates(candidate.source.id);
         }
         ModelMergeResult {
             template_map,
@@ -582,7 +610,7 @@ impl ModelMerger<'_> {
         let template_map = existing_templates(target, candidate.source);
         let restrict = !target.templates.is_empty();
         if restrict {
-            let _ = self.state.restricted_templates.insert(candidate.source.id);
+            self.state.restrict_templates(candidate.source.id);
         }
         ModelMergeResult {
             template_map,
@@ -597,21 +625,20 @@ impl ModelMerger<'_> {
     ) -> Result<(), FormatError> {
         let candidate = plan.candidate;
         if let Some(mut updated) = result.committed {
-            let _ = self
-                .state
-                .template_maps
-                .insert(candidate.source.id, result.template_map.clone());
+            self.state.set_template_maps(
+                candidate.source.id,
+                result.template_map.clone(),
+            );
             let accepted = candidate.identity.mtime;
             set_model_mtime(&mut updated, accepted);
             set_requirements(&mut updated);
             set_field_tags(&mut updated);
             self.replace_model(plan.position, updated);
-            let _ = self.state.changed_models.insert(plan.target_id);
+            self.state.mark_model_changed(plan.target_id);
             let _ = self.effective_mtimes.insert(plan.target_id, accepted);
-            let _ = self.state.accepted_mtimes.insert(plan.target_id, accepted);
+            self.state.accept_mtime(plan.target_id, accepted);
             let source = self.source;
-            record_template_blobs(
-                &mut self.state.template_blob_overrides,
+            self.state.record_template_overrides(
                 &source.template_blobs,
                 &TemplateBlobTarget {
                     old_id: candidate.source.id,
@@ -619,17 +646,11 @@ impl ModelMerger<'_> {
                     ord_map: &result.template_map,
                 },
             );
-            ImportCounts::increment(
-                &mut self.state.report.notetype_outcomes.updated,
-            )?;
+            self.state.count_notetype(NotetypeCount::Updated)?;
         } else {
-            let _ = self
-                .state
-                .template_maps
-                .insert(candidate.source.id, result.template_map);
-            ImportCounts::increment(
-                &mut self.state.report.notetype_outcomes.duplicate,
-            )?;
+            self.state
+                .set_template_maps(candidate.source.id, result.template_map);
+            self.state.count_notetype(NotetypeCount::Duplicate)?;
         }
         Ok(())
     }
@@ -668,9 +689,12 @@ impl ModelMerger<'_> {
         let field_map = final_field_map(target, entry.source_model);
         let sort_field = usize::from(target.sort_field_index);
         let templates = existing_templates(target, entry.source_model);
-        let _ = self.state.field_maps.insert(entry.source_id, field_map);
-        let _ = self.state.sort_fields.insert(entry.source_id, sort_field);
-        let _ = self.state.template_maps.insert(entry.source_id, templates);
+        self.state.record_model_maps(super::ModelMapping {
+            source_id: entry.source_id,
+            field_map,
+            sort_field,
+            templates,
+        });
     }
 
     fn push_model(&mut self, model: NoteModel) {
@@ -763,7 +787,7 @@ fn remap_template_decks(
 
 fn unique_model_name(index: &ModelIndex, name: &str) -> String {
     let mut candidate = name.to_owned();
-    while index.names.contains_key(&ascii_lower(&candidate)) {
+    while index.has_name(&ascii_lower(&candidate)) {
         candidate.push('+');
     }
     candidate

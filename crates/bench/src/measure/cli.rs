@@ -60,12 +60,12 @@ fn run(
     binary: &Path,
     arguments: &[&str],
 ) -> BenchResult<Output> {
-    let collection = fixture
-        .collection
+    let collection_path = fixture.collection();
+    let collection = collection_path
         .to_str()
         .ok_or_else(|| message("collection path is not valid UTF-8"))?;
     let output = Command::new(binary)
-        .env("RANKI_DATA_DIR", fixture.directory.path())
+        .env("RANKI_DATA_DIR", fixture.directory())
         .args(["--collection", collection])
         .args(arguments)
         .output()?;

@@ -67,20 +67,28 @@
     )
 )]
 mod card;
+#[path = "base/clock.rs"]
 mod clock;
 pub mod cloze;
 pub mod config;
+#[path = "base/deck.rs"]
 mod deck;
 pub mod exam;
+#[path = "base/filtered.rs"]
 mod filtered;
+#[path = "base/id.rs"]
 mod id;
+#[path = "base/image_occlusion.rs"]
 pub mod image_occlusion;
+#[path = "base/media.rs"]
 pub mod media;
 mod note;
 #[doc(hidden)]
 pub mod num;
+#[path = "base/occlusion.rs"]
 pub mod occlusion;
 pub mod options;
+#[path = "base/raw.rs"]
 pub mod raw;
 mod review;
 pub mod stock;
@@ -147,7 +155,6 @@ pub use store::DueForecast;
 pub use store::DuplicateDeck;
 pub use store::DuplicateScope;
 pub use store::RemovedCards;
-pub use store::Store;
 pub use store::StoreError;
 pub use store::TagEdit;
 pub use store::TagUsage;

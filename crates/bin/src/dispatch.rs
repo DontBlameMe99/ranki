@@ -1,6 +1,6 @@
+use ranki_core::Store;
 use ranki_format::shared::PackageState;
 use ranki_format::shared::record_link;
-use ranki_model::Store;
 use ranki_sync::SyncTransport;
 use std::path::Path;
 use std::path::PathBuf;

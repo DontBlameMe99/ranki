@@ -4,7 +4,7 @@ mod compression;
 mod media;
 mod normalize;
 mod read;
-mod references;
+
 mod rewrite;
 pub mod sql;
 mod version;
@@ -20,8 +20,7 @@ pub use self::normalize::Normalization;
 pub use self::read::PackageKind;
 pub use self::read::detect_package_kind;
 pub use self::read::read_apkg;
-pub use self::references::collection_reference_index;
-pub use self::references::is_remote_reference;
+
 pub use self::rewrite::rewrite_note_media;
 pub use self::version::choose_version;
 pub use self::write::PackageContent;

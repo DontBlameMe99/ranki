@@ -10,7 +10,6 @@ use crate::{
 use ranki_model::StockModelKind;
 use rune::{Key, Mods};
 use std::fs;
-use std::time::Instant;
 
 fn settle_hits(rt: &mut Rt, text: &str) -> usize {
     for _ in 0..40 {
@@ -176,17 +175,13 @@ fn typing_in_browse_search_filters_rows() -> Result<(), String> {
 #[test]
 fn browse_ten_thousand_cards_stays_virtual() -> Result<(), String> {
     let mut f = seed(10_000, no_save())?;
-    let start = Instant::now();
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
     f.rt.frame(STEP);
     expand_browse_decks(&mut f.rt)?;
-    let elapsed = start.elapsed();
     assert_eq!(f.rt.state.browse.hits.len(), 10_000);
     let mounted = row_count(&f.rt, "browse-row-");
     let loaded = f.rt.state.browse.rows.len();
-    println!(
-        "10k browse open: {elapsed:?}, mounted {mounted}, loaded {loaded}"
-    );
+    println!("10k browse open: mounted {mounted}, loaded {loaded}");
     assert!(mounted < 120, "mounted card rows: {mounted}");
     assert!(loaded < 120, "loaded card rows: {loaded}");
     Ok(())

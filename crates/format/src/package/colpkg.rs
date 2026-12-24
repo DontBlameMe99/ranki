@@ -9,12 +9,12 @@ use crate::media::sanitize_filename;
 use crate::media::write_new_file;
 
 use super::compression::decode_versioned;
+use super::compression::read_bytes;
 use super::media::extract_media_file;
 use super::media::is_media_entry;
 use super::media::read_media_entries;
 use super::read::OpenedPackage;
 use super::read::open_package;
-use super::read::read_bytes;
 
 pub fn extract_colpkg(
     package: &Path,

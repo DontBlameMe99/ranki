@@ -1,6 +1,7 @@
 use ranki_core::FsrsScheduler;
 use ranki_core::ReviewAnswer;
 use ranki_core::ReviewTime;
+use ranki_core::Store;
 use ranki_core::StoreScheduler;
 use ranki_math::FieldError;
 use ranki_model::Deck;
@@ -10,7 +11,6 @@ use ranki_model::NoteModel;
 use ranki_model::Rating;
 use ranki_model::ReviewDecision;
 use ranki_model::StockModelKind;
-use ranki_model::Store;
 use ranki_model::config::MAX_LIMIT;
 use ranki_storage::Collection;
 use serde_json::Value;

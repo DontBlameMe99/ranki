@@ -1,5 +1,5 @@
+use ranki_core::Store;
 use ranki_model::NewNote;
-use ranki_model::Store;
 
 use super::Collection;
 

@@ -7,6 +7,7 @@ mod source;
 mod write;
 
 use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::collections::HashSet;
 
 use ranki_model::DeckPreset;
@@ -18,6 +19,7 @@ use rusqlite::Transaction;
 use serde_json::Value;
 
 use crate::FormatError;
+use crate::ImportCounts;
 use crate::ImportOptions;
 use crate::ImportReport;
 use crate::UpdateCondition;
@@ -86,11 +88,49 @@ impl ImportClock {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct MergeOptions {
+    update_notes: UpdateCondition,
+    update_notetypes: UpdateCondition,
+    merge_notetypes: bool,
+    with_scheduling: bool,
+    with_deck_configs: bool,
+}
+
+#[derive(Clone, Copy)]
+enum NoteCount {
+    Empty,
+    Conflicting,
+    Duplicate,
+    Updated,
+    New,
+}
+
+#[derive(Clone, Copy)]
+enum NotetypeCount {
+    Conflicting,
+    New,
+    Updated,
+    Duplicate,
+}
+
+#[derive(Clone, Copy)]
+enum DeckCount {
+    Updated,
+    New,
+}
+
+#[derive(Clone, Copy)]
+enum PresetCount {
+    Duplicate,
+    New,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct ImportSchedule {
     clock: ImportClock,
     usn: i32,
-    options: ImportOptions,
+    options: MergeOptions,
 }
 
 type TemplateBlobMap = BTreeMap<(i64, i64), Vec<u8>>;
@@ -107,6 +147,13 @@ struct Metadata {
     template_blobs: TemplateBlobMap,
 }
 
+struct ModelMapping {
+    source_id: i64,
+    field_map: FieldMap,
+    sort_field: usize,
+    templates: BTreeMap<i64, i64>,
+}
+
 #[derive(Default)]
 struct MergeState {
     next_id: i64,
@@ -116,7 +163,7 @@ struct MergeState {
     source_day_delta: i64,
     source_today: i64,
     target_today: i64,
-    options: ImportOptions,
+    options: MergeOptions,
     model_map: BTreeMap<i64, i64>,
     field_maps: BTreeMap<i64, FieldMap>,
     sort_fields: BTreeMap<i64, usize>,
@@ -227,14 +274,21 @@ impl<'a> ImportRequest<'a> {
             read_metadata(&transaction, "incoming", incoming)?;
         source_metadata.template_blobs =
             read_source_blobs(&transaction, incoming_layout)?;
+        let options = MergeOptions {
+            update_notes: self.options.update_notes,
+            update_notetypes: self.options.update_notetypes,
+            merge_notetypes: self.options.merge_notetypes,
+            with_scheduling: self.options.with_scheduling,
+            with_deck_configs: self.options.with_deck_configs,
+        };
         let schedule = ImportSchedule {
             clock,
             usn: target_usn,
-            options: self.options,
+            options,
         };
         let mut state =
             MergeState::new(&transaction, &target_metadata, schedule)?;
-        state.report.media = self.media_count;
+        state.set_media_count(self.media_count);
         MetadataMerge {
             target: &mut target_metadata,
             source: &source_metadata,
@@ -252,7 +306,7 @@ impl<'a> ImportRequest<'a> {
         transaction
             .commit()
             .map_err(db_error("cannot commit imported collection"))?;
-        Ok(state.report)
+        Ok(state.into_report())
     }
 }
 
@@ -292,33 +346,16 @@ impl MetadataMerge<'_> {
             source,
             state,
         } = self;
-        state.preset_map =
+        let presets =
             merge_presets(&mut target.presets, &source.presets, state)?;
-        copy_preset_blobs(target, source, state);
-        state.deck_map = merge_decks(target, source, state)?;
-        state.model_map = merge_models(&mut target.models, source, state)?;
-        copy_template_blob_overrides(target, state);
+        state.set_preset_map(presets);
+        state.copy_preset_blobs(target, source);
+        let decks = merge_decks(target, source, state)?;
+        state.set_deck_map(decks);
+        let models = merge_models(&mut target.models, source, state)?;
+        state.set_model_map(models);
+        state.copy_template_blob_overrides(target);
         Ok(())
-    }
-}
-
-fn copy_preset_blobs(
-    target: &mut Metadata,
-    source: &Metadata,
-    state: &MergeState,
-) {
-    for (old_id, new_id) in &state.preset_map {
-        let changed =
-            old_id != new_id && state.changed_presets.contains(new_id);
-        if changed && let Some(blob) = source.preset_blobs.get(old_id) {
-            let _ = target.preset_blobs.insert(*new_id, blob.clone());
-        }
-    }
-}
-
-fn copy_template_blob_overrides(target: &mut Metadata, state: &MergeState) {
-    for ((ntid, ord), blob) in &state.template_blob_overrides {
-        let _ = target.template_blobs.insert((*ntid, *ord), blob.clone());
     }
 }
 
@@ -327,6 +364,16 @@ fn day_number(now_secs: i64, crt: i64) -> Result<i64, FormatError> {
         .checked_sub(crt)
         .map(|elapsed| elapsed.div_euclid(DAY_SECS))
         .ok_or_else(|| FormatError::new("invalid collection creation time"))
+}
+
+fn map_is_identity(map: &FieldMap) -> bool {
+    if map.positions.len() != map.len {
+        return false;
+    }
+    map.positions
+        .iter()
+        .enumerate()
+        .all(|(position, target)| u16::try_from(position).ok() == *target)
 }
 
 impl MergeState {
@@ -383,6 +430,273 @@ impl MergeState {
         })?;
         let _ = self.used_ids.insert(id);
         Ok(id)
+    }
+
+    fn identity_by_model(&self) -> HashMap<i64, bool> {
+        let mut identity = HashMap::new();
+        for (mid, map) in &self.field_maps {
+            let ordered = map_is_identity(map);
+            let _ = identity.insert(*mid, ordered);
+        }
+        identity
+    }
+
+    fn reorder_note_fields(&self, note: &mut NoteRow) {
+        let Some(fields) = self.field_maps.get(&note.mid) else {
+            return;
+        };
+        if fields.is_empty() {
+            return;
+        }
+        note.fields = notes::reorder_fields(&note.fields, fields);
+    }
+
+    const fn set_media_count(&mut self, media: usize) {
+        self.report.media = media;
+    }
+
+    fn into_report(self) -> ImportReport {
+        self.report
+    }
+
+    fn unscheduled_due(&self) -> i64 {
+        i64::try_from(self.report.cards).unwrap_or(i64::MAX)
+    }
+
+    fn count_note(&mut self, count: NoteCount) -> Result<(), FormatError> {
+        let slot = match count {
+            NoteCount::Empty => &mut self.report.note_outcomes.empty,
+            NoteCount::Conflicting => {
+                &mut self.report.note_outcomes.conflicting
+            }
+            NoteCount::Duplicate => &mut self.report.note_outcomes.duplicate,
+            NoteCount::Updated => &mut self.report.note_outcomes.updated,
+            NoteCount::New => &mut self.report.note_outcomes.new,
+        };
+        ImportCounts::increment(slot)
+    }
+
+    fn count_notetype(
+        &mut self,
+        count: NotetypeCount,
+    ) -> Result<(), FormatError> {
+        let slot = match count {
+            NotetypeCount::Conflicting => {
+                &mut self.report.notetype_outcomes.conflicting
+            }
+            NotetypeCount::New => &mut self.report.notetype_outcomes.new,
+            NotetypeCount::Updated => {
+                &mut self.report.notetype_outcomes.updated
+            }
+            NotetypeCount::Duplicate => {
+                &mut self.report.notetype_outcomes.duplicate
+            }
+        };
+        ImportCounts::increment(slot)
+    }
+
+    fn count_deck(&mut self, count: DeckCount) -> Result<(), FormatError> {
+        let slot = match count {
+            DeckCount::Updated => &mut self.report.deck_outcomes.updated,
+            DeckCount::New => &mut self.report.deck_outcomes.new,
+        };
+        ImportCounts::increment(slot)
+    }
+
+    fn count_preset(&mut self, count: PresetCount) -> Result<(), FormatError> {
+        let slot = match count {
+            PresetCount::Duplicate => {
+                &mut self.report.preset_outcomes.duplicate
+            }
+            PresetCount::New => &mut self.report.preset_outcomes.new,
+        };
+        ImportCounts::increment(slot)
+    }
+
+    fn count_cards_missing(&mut self) -> Result<(), FormatError> {
+        ImportCounts::increment(&mut self.report.cards_missing)
+    }
+
+    fn count_card(&mut self) -> Result<(), FormatError> {
+        ImportCounts::increment(&mut self.report.cards)
+    }
+
+    fn count_revlog(&mut self) -> Result<(), FormatError> {
+        ImportCounts::increment(&mut self.report.revlogs)
+    }
+
+    fn bump_notes(&mut self) -> Result<(), FormatError> {
+        self.report.notes = self
+            .report
+            .notes
+            .checked_add(1)
+            .ok_or_else(|| FormatError::new("too many imported notes"))?;
+        Ok(())
+    }
+
+    fn set_preset_map(&mut self, map: BTreeMap<i64, i64>) {
+        self.preset_map.extend(map);
+    }
+
+    fn mapped_preset(&self, source_id: i64) -> i64 {
+        self.preset_map
+            .get(&source_id)
+            .copied()
+            .unwrap_or(source_id)
+    }
+
+    fn copy_preset_blobs(&self, target: &mut Metadata, source: &Metadata) {
+        let blobs: Vec<(i64, Vec<u8>)> = self
+            .preset_map
+            .iter()
+            .filter(|(old_id, new_id)| {
+                old_id != new_id && self.changed_presets.contains(new_id)
+            })
+            .filter_map(|(old_id, new_id)| {
+                let blob = source.preset_blobs.get(old_id)?;
+                Some((*new_id, blob.clone()))
+            })
+            .collect();
+        target.preset_blobs.extend(blobs);
+    }
+
+    fn copy_template_blob_overrides(&self, target: &mut Metadata) {
+        for ((ntid, ord), blob) in &self.template_blob_overrides {
+            let _ = target.template_blobs.insert((*ntid, *ord), blob.clone());
+        }
+    }
+
+    fn mark_preset_changed(&mut self, id: i64) {
+        let _ = self.changed_presets.insert(id);
+    }
+
+    fn preset_changed(&self, id: i64) -> bool {
+        self.changed_presets.contains(&id)
+    }
+
+    fn set_deck_map(&mut self, map: BTreeMap<i64, i64>) {
+        self.deck_map.extend(map);
+    }
+
+    fn deck_mapping(&self, source_id: i64) -> Option<i64> {
+        self.deck_map.get(&source_id).copied()
+    }
+
+    fn mapped_deck(&self, source_id: i64) -> i64 {
+        self.deck_map.get(&source_id).copied().unwrap_or(source_id)
+    }
+
+    fn set_model_map(&mut self, map: BTreeMap<i64, i64>) {
+        self.model_map.extend(map);
+    }
+
+    fn mapped_model(&self, source_mid: i64) -> Option<i64> {
+        self.model_map.get(&source_mid).copied()
+    }
+
+    fn record_model_maps(&mut self, mapping: ModelMapping) {
+        let _ = self.field_maps.insert(mapping.source_id, mapping.field_map);
+        let _ = self
+            .sort_fields
+            .insert(mapping.source_id, mapping.sort_field);
+        let _ = self
+            .template_maps
+            .insert(mapping.source_id, mapping.templates);
+    }
+
+    fn set_template_maps(
+        &mut self,
+        source_id: i64,
+        templates: BTreeMap<i64, i64>,
+    ) {
+        let _ = self.template_maps.insert(source_id, templates);
+    }
+
+    fn sort_field_for(&self, source_mid: i64) -> usize {
+        self.sort_fields
+            .get(&source_mid)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn map_note(&mut self, source_id: i64, target: Option<i64>) {
+        let _ = self.note_map.insert(source_id, target);
+    }
+
+    fn mapped_note(&self, source_id: i64) -> Option<i64> {
+        self.note_map.get(&source_id).copied().flatten()
+    }
+
+    fn map_card(&mut self, source_id: i64, target: Option<i64>) {
+        let _ = self.card_map.insert(source_id, target);
+    }
+
+    fn mapped_card(&self, source_id: i64) -> Option<i64> {
+        self.card_map.get(&source_id).copied().flatten()
+    }
+
+    fn set_note_model(&mut self, note_id: i64, source_mid: i64) {
+        let _ = self.note_model.insert(note_id, source_mid);
+    }
+
+    fn note_model_of(&self, note_id: i64) -> Option<i64> {
+        self.note_model.get(&note_id).copied()
+    }
+
+    fn set_kind_blob(&mut self, id: i64, blob: Vec<u8>) {
+        let _ = self.kind_blobs_new.insert(id, blob);
+    }
+
+    fn kind_blob(&self, id: i64) -> Option<Vec<u8>> {
+        self.kind_blobs_new.get(&id).cloned()
+    }
+
+    fn set_parent_rename(&mut self, key: String, name: String) {
+        let _ = self.parent_renames.insert(key, name);
+    }
+
+    fn parent_rename(&self, key: &str) -> Option<String> {
+        self.parent_renames.get(key).cloned()
+    }
+
+    fn accept_mtime(&mut self, id: i64, mtime: i64) {
+        let _ = self.accepted_mtimes.insert(id, mtime);
+    }
+
+    fn accepted_mtime(&self, id: i64) -> Option<i64> {
+        self.accepted_mtimes.get(&id).copied()
+    }
+
+    fn mark_model_changed(&mut self, id: i64) {
+        let _ = self.changed_models.insert(id);
+    }
+
+    fn model_changed(&self, id: i64) -> bool {
+        self.changed_models.contains(&id)
+    }
+
+    fn restrict_templates(&mut self, id: i64) {
+        let _ = self.restricted_templates.insert(id);
+    }
+
+    fn templates_restricted(&self, id: i64) -> bool {
+        self.restricted_templates.contains(&id)
+    }
+
+    fn mark_cloze_model(&mut self, id: i64) {
+        let _ = self.cloze_models.insert(id);
+    }
+
+    fn is_cloze_model(&self, id: i64) -> bool {
+        self.cloze_models.contains(&id)
+    }
+
+    fn revlog_id_used(&self, id: i64) -> bool {
+        self.used_revlog_ids.contains(&id)
+    }
+
+    fn mark_revlog_id(&mut self, id: i64) {
+        let _ = self.used_revlog_ids.insert(id);
     }
 }
 

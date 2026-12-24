@@ -29,7 +29,7 @@ pub(super) fn measure(
 ) -> BenchResult<()> {
     let fsrs = FsrsScheduler::new(FsrsPreset::default());
     let mut index = 0usize;
-    let cards = &fixture.cards;
+    let cards = fixture.cards();
     let sink = AtomicI64::new(0);
     recorder.measure(&SCHEDULE, || {
         let card = cards

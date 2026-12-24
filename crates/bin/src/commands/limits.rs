@@ -1,4 +1,4 @@
-use ranki_model::Store;
+use ranki_core::Store;
 use serde_json::json;
 
 use crate::CliResult;

@@ -1,11 +1,11 @@
 use std::fs;
 
+use ranki_core::Store as _;
 use ranki_format::CollectionFiles;
 use ranki_format::DeckExportOptions;
 use ranki_format::ExportOptions;
 use ranki_format::import_apkg;
 use ranki_model::NewNote;
-use ranki_model::Store as _;
 use ranki_storage::Collection;
 use rusqlite::Connection;
 

@@ -226,7 +226,7 @@ fn write_presets(
             .execute(params![
                 preset.id,
                 preset.name,
-                if state.changed_presets.contains(&preset.id) {
+                if state.preset_changed(preset.id) {
                     state.now_secs
                 } else {
                     preset.mtime_secs
@@ -287,12 +287,8 @@ fn write_models(
         )
         .map_err(db_error("cannot remap template target deck"))?;
     for model in &metadata.models {
-        let mtime = if state.changed_models.contains(&model.id) {
-            state
-                .accepted_mtimes
-                .get(&model.id)
-                .copied()
-                .unwrap_or(state.now_secs)
+        let mtime = if state.model_changed(model.id) {
+            state.accepted_mtime(model.id).unwrap_or(state.now_secs)
         } else {
             raw_stamps(model.raw_json.as_deref()).1
         };
@@ -307,7 +303,7 @@ fn write_models(
         let range = (model.id, i64::MIN)..=(model.id, i64::MAX);
         for ((_, ord), blob) in metadata.template_blobs.range(range) {
             let applied = read_proto_varint(blob, 5)
-                .and_then(|source| state.deck_map.get(&source).copied())
+                .and_then(|source| state.deck_mapping(source))
                 .and_then(|mapped| replace_proto_varint(blob, 5, mapped))
                 .unwrap_or_else(|| blob.clone());
             update
@@ -419,7 +415,7 @@ fn write_preset_config(
     state: &MergeState,
 ) -> Vec<u8> {
     let original = metadata.preset_blobs.get(&preset.id);
-    if !state.changed_presets.contains(&preset.id)
+    if !state.preset_changed(preset.id)
         && let Some(bytes) = original
     {
         return bytes.clone();

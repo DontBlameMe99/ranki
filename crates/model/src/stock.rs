@@ -1,13 +1,14 @@
 use crate::CardTemplate;
 use crate::NoteKind;
 use crate::NoteModel;
+use crate::note::{IMAGE_OCCLUSION_MODEL_NAME, matches_stock_name};
 
 pub const ORIGINAL_STOCK_KIND_BASIC: i32 = 1;
 pub const ORIGINAL_STOCK_KIND_BASIC_AND_REVERSED: i32 = 2;
 pub const ORIGINAL_STOCK_KIND_BASIC_OPTIONAL_REVERSED: i32 = 3;
 pub const ORIGINAL_STOCK_KIND_BASIC_TYPING: i32 = 4;
 pub const ORIGINAL_STOCK_KIND_CLOZE: i32 = 5;
-pub const ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION: i32 = 6;
+pub use crate::note::ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION;
 
 pub const NORMAL_CSS: &str = ".card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n";
 pub const STOCK_LATEX_PRE: &str = "\\documentclass[12pt]{article}\n\\special{papersize=3in,5in}\n\\usepackage[utf8]{inputenc}\n\\usepackage{amssymb,amsmath}\n\\pagestyle{empty}\n\\setlength{\\parindent}{0in}\n\\begin{document}\n";
@@ -45,20 +46,15 @@ impl StockModelKind {
             Self::BasicOptionalReversed => "Basic (optional reversed card)",
             Self::BasicTyping => "Basic (type in the answer)",
             Self::Cloze => "Cloze",
-            Self::ImageOcclusion => "Image Occlusion",
+            Self::ImageOcclusion => IMAGE_OCCLUSION_MODEL_NAME,
         }
     }
 
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
-        let lower = name.trim().to_ascii_lowercase();
-        let base = lower
-            .strip_suffix("(genanki)")
-            .unwrap_or(lower.as_str())
-            .trim();
         Self::ALL
             .into_iter()
-            .find(|kind| kind.name().eq_ignore_ascii_case(base))
+            .find(|kind| matches_stock_name(name, kind.name()))
     }
 
     #[must_use]

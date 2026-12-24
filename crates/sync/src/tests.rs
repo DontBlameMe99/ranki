@@ -1,5 +1,5 @@
 use crate::media::sha1_hex;
-use crate::transport::ORIGINAL_SIZE_HEADER;
+use crate::wire::ORIGINAL_SIZE_HEADER;
 use crate::{
     Credentials, MockResponse, MockTransport, RetryPolicy, SyncClient,
     SyncError, SyncMethod, SyncOutcome, SyncPaths, SyncResponse, SyncState,
@@ -8,7 +8,7 @@ use crate::{
 use http::HeaderMap;
 use http::HeaderName;
 use http::HeaderValue;
-use ranki_model::Store;
+use ranki_core::Store;
 use ranki_storage::Collection as AnkiCollection;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
@@ -17,7 +17,7 @@ use std::fs;
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use tempfile::TempDir;
 use zip::result::ZipError;
 use zip::write::FileOptions;
@@ -92,13 +92,8 @@ impl Fixture {
     }
 }
 
-fn now_secs() -> TestResult<i64> {
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|error| SyncError::State(error.to_string()))?
-        .as_secs();
-    i64::try_from(seconds)
-        .map_err(|_| SyncError::State("clock out of range".to_owned()))
+fn now_secs() -> i64 {
+    1_700_000_000
 }
 
 fn headers(entries: &[(&str, &str)]) -> TestResult<HeaderMap> {
@@ -534,12 +529,12 @@ fn a_failed_confirm_read_does_not_adopt_the_server_stamp() -> TestResult {
     let transport = MockTransport::new()
         .with_response(
             SyncMethod::Meta,
-            meta_response((100, 100, false, now_secs()?))?,
+            meta_response((100, 100, false, now_secs()))?,
         )
         .with_response(SyncMethod::Upload, upload_ok()?)
         .with_response(
             SyncMethod::Meta,
-            meta_upload((400, 100, false, now_secs()?))?,
+            meta_upload((400, 100, false, now_secs()))?,
         );
     let mut client = fixture.client(transport)?;
 
@@ -559,12 +554,12 @@ fn an_unconfirmed_first_upload_reconciles_on_the_next_sync() -> TestResult {
     let transport = MockTransport::new()
         .with_response(
             SyncMethod::Meta,
-            meta_response((100, 100, false, now_secs()?))?,
+            meta_response((100, 100, false, now_secs()))?,
         )
         .with_response(SyncMethod::Upload, upload_ok()?)
         .with_response(
             SyncMethod::Meta,
-            meta_upload((400, 100, false, now_secs()?))?,
+            meta_upload((400, 100, false, now_secs()))?,
         );
     let mut client = fixture.client(transport)?;
     client.full_upload()?;
@@ -584,7 +579,7 @@ fn an_unconfirmed_first_upload_reconciles_on_the_next_sync() -> TestResult {
     let transport = MockTransport::new()
         .with_response(
             SyncMethod::Meta,
-            meta_upload((400, scm, false, now_secs()?))?,
+            meta_upload((400, scm, false, now_secs()))?,
         )
         .with_response(
             SyncMethod::Download,
@@ -593,11 +588,11 @@ fn an_unconfirmed_first_upload_reconciles_on_the_next_sync() -> TestResult {
         .with_response(SyncMethod::Upload, upload_ok()?)
         .with_response(
             SyncMethod::Meta,
-            meta_stamps((500, scm, false, now_secs()?), 0, 9)?,
+            meta_stamps((500, scm, false, now_secs()), 0, 9)?,
         )
         .with_response(
             SyncMethod::Meta,
-            meta_stamps((500, scm, false, now_secs()?), 0, 9)?,
+            meta_stamps((500, scm, false, now_secs()), 0, 9)?,
         );
     let mut client = fixture.client(transport)?;
 
@@ -620,7 +615,7 @@ fn sync_refuses_conflict_without_writing() -> TestResult {
     write_state(&fixture.state_path, &state)?;
     let transport = MockTransport::new().with_response(
         SyncMethod::Meta,
-        meta_response((300, 100, false, now_secs()?))?,
+        meta_response((300, 100, false, now_secs()))?,
     );
     let mut client = fixture.client(transport)?;
 
@@ -654,7 +649,7 @@ fn sync_refuses_conflict_without_writing() -> TestResult {
         let transport = MockTransport::new()
             .with_response(
                 SyncMethod::Meta,
-                meta_response((500, 100, false, now_secs()?))?,
+                meta_response((500, 100, false, now_secs()))?,
             )
             .with_response(
                 SyncMethod::Download,
@@ -686,16 +681,16 @@ fn local_changes_upload_when_remote_is_unchanged() -> TestResult {
     let transport = MockTransport::new()
         .with_response(
             SyncMethod::Meta,
-            meta_response((100, 100, false, now_secs()?))?,
+            meta_response((100, 100, false, now_secs()))?,
         )
         .with_response(SyncMethod::Upload, upload_ok()?)
         .with_response(
             SyncMethod::Meta,
-            meta_upload((250, 500, false, now_secs()?))?,
+            meta_upload((250, 500, false, now_secs()))?,
         )
         .with_response(
             SyncMethod::Meta,
-            meta_upload((250, 500, false, now_secs()?))?,
+            meta_upload((250, 500, false, now_secs()))?,
         );
     let mut client = fixture.client(transport)?;
 
@@ -716,16 +711,16 @@ fn local_changes_upload_when_remote_is_unchanged() -> TestResult {
         let transport = MockTransport::new()
             .with_response(
                 SyncMethod::Meta,
-                meta_response((0, 50, true, now_secs()?))?,
+                meta_response((0, 50, true, now_secs()))?,
             )
             .with_response(SyncMethod::Upload, upload_ok()?)
             .with_response(
                 SyncMethod::Meta,
-                meta_upload((250, 500, false, now_secs()?))?,
+                meta_upload((250, 500, false, now_secs()))?,
             )
             .with_response(
                 SyncMethod::Meta,
-                meta_upload((250, 500, false, now_secs()?))?,
+                meta_upload((250, 500, false, now_secs()))?,
             );
         let mut client = fixture.client(transport)?;
         assert_eq!(client.sync(None)?, SyncOutcome::Uploaded);
@@ -736,7 +731,7 @@ fn local_changes_upload_when_remote_is_unchanged() -> TestResult {
         fixture.seed(&seeded_state(&fixture.key()))?;
         let transport = MockTransport::new().with_response(
             SyncMethod::Meta,
-            meta_stamps((200, 100, false, now_secs()? + 100_000), 0, 0)?,
+            meta_stamps((200, 100, false, now_secs() + 100_000), 0, 0)?,
         );
         let mut client = fixture.client(transport)?;
         assert_eq!(client.sync(None)?, SyncOutcome::NoChanges);
@@ -774,17 +769,17 @@ fn both_changed_merges_the_local_change_into_the_download() -> TestResult {
     let transport = MockTransport::new()
         .with_response(
             SyncMethod::Meta,
-            meta_response((500, 100, false, now_secs()?))?,
+            meta_response((500, 100, false, now_secs()))?,
         )
         .with_response(SyncMethod::Download, download_ok(fs::read(&remote)?)?)
         .with_response(SyncMethod::Upload, upload_ok()?)
         .with_response(
             SyncMethod::Meta,
-            meta_upload((600, 100, false, now_secs()?))?,
+            meta_upload((600, 100, false, now_secs()))?,
         )
         .with_response(
             SyncMethod::Meta,
-            meta_upload((600, 100, false, now_secs()?))?,
+            meta_upload((600, 100, false, now_secs()))?,
         );
     let mut client = fixture.client(transport)?;
 
@@ -845,7 +840,7 @@ fn both_changed_merges_the_local_change_into_the_download() -> TestResult {
         let transport = MockTransport::new()
             .with_response(
                 SyncMethod::Meta,
-                meta_response((500, 100, false, now_secs()?))?,
+                meta_response((500, 100, false, now_secs()))?,
             )
             .with_response(
                 SyncMethod::Download,
@@ -854,11 +849,11 @@ fn both_changed_merges_the_local_change_into_the_download() -> TestResult {
             .with_response(SyncMethod::Upload, upload_ok()?)
             .with_response(
                 SyncMethod::Meta,
-                meta_upload((600, 300, false, now_secs()?))?,
+                meta_upload((600, 300, false, now_secs()))?,
             )
             .with_response(
                 SyncMethod::Meta,
-                meta_upload((600, 300, false, now_secs()?))?,
+                meta_upload((600, 300, false, now_secs()))?,
             );
         let mut client = fixture.client(transport)?;
         assert_eq!(client.sync(None)?, SyncOutcome::Merged);
@@ -937,13 +932,13 @@ fn merge_applies_a_local_deletion() -> TestResult {
     let transport = MockTransport::new()
         .with_response(
             SyncMethod::Meta,
-            meta_response((mod_time + 400, scm, false, now_secs()?))?,
+            meta_response((mod_time + 400, scm, false, now_secs()))?,
         )
         .with_response(SyncMethod::Download, download_ok(fs::read(&remote)?)?)
         .with_response(SyncMethod::Upload, upload_ok()?)
         .with_response(
             SyncMethod::Meta,
-            meta_upload((mod_time + 500, scm, false, now_secs()?))?,
+            meta_upload((mod_time + 500, scm, false, now_secs()))?,
         );
     let mut client = fixture.client(transport)?;
 
@@ -1006,17 +1001,17 @@ fn replayed_note_text_maps_onto_the_base_field_layout() -> TestResult {
     let transport = MockTransport::new()
         .with_response(
             SyncMethod::Meta,
-            meta_response((500, 300, false, now_secs()?))?,
+            meta_response((500, 300, false, now_secs()))?,
         )
         .with_response(SyncMethod::Download, download_ok(fs::read(&remote)?)?)
         .with_response(SyncMethod::Upload, upload_ok()?)
         .with_response(
             SyncMethod::Meta,
-            meta_upload((600, 300, false, now_secs()?))?,
+            meta_upload((600, 300, false, now_secs()))?,
         )
         .with_response(
             SyncMethod::Meta,
-            meta_upload((600, 300, false, now_secs()?))?,
+            meta_upload((600, 300, false, now_secs()))?,
         );
     let mut client = fixture.client(transport)?;
     assert_eq!(client.sync(None)?, SyncOutcome::Merged);
@@ -1037,12 +1032,12 @@ fn empty_local_collection_downloads_a_populated_remote() -> TestResult {
     let transport = MockTransport::new()
         .with_response(
             SyncMethod::Meta,
-            meta_response((900, 500, false, now_secs()?))?,
+            meta_response((900, 500, false, now_secs()))?,
         )
         .with_response(SyncMethod::Download, download_ok(fs::read(&source)?)?)
         .with_response(
             SyncMethod::Meta,
-            meta_response((900, 500, false, now_secs()?))?,
+            meta_response((900, 500, false, now_secs()))?,
         );
     let mut client = fixture.client(transport)?;
 
@@ -1069,11 +1064,11 @@ fn empty_local_collection_downloads_a_populated_remote() -> TestResult {
             )
             .with_response(
                 SyncMethod::Meta,
-                meta_response((900, 200, false, now_secs()?))?,
+                meta_response((900, 200, false, now_secs()))?,
             )
             .with_response(
                 SyncMethod::Meta,
-                meta_response((900, 200, false, now_secs()?))?,
+                meta_response((900, 200, false, now_secs()))?,
             );
         let mut client = fixture.client(transport)?;
         client.full_download()?;
@@ -1189,7 +1184,7 @@ fn corrupt_download_keeps_old_collection() -> TestResult {
     let transport = MockTransport::new()
         .with_response(
             SyncMethod::Meta,
-            meta_response((100, 100, false, now_secs()?))?,
+            meta_response((100, 100, false, now_secs()))?,
         )
         .with_response(
             SyncMethod::Download,
@@ -1224,7 +1219,7 @@ fn full_download_follows_the_meta_redirect_before_downloading() -> TestResult {
         )
         .with_response(
             SyncMethod::Meta,
-            meta_response((900, 200, false, now_secs()?))?,
+            meta_response((900, 200, false, now_secs()))?,
         )
         .with_response(SyncMethod::Download, download_ok(fs::read(&source)?)?);
     let mut client = fixture.client(transport)?;
@@ -1291,7 +1286,7 @@ fn download_does_not_replace_a_collection_edited_while_it_runs() -> TestResult {
     let transport = MockTransport::new()
         .with_response(
             SyncMethod::Meta,
-            meta_response((900, 100, false, now_secs()?))?,
+            meta_response((900, 100, false, now_secs()))?,
         )
         .with_response(SyncMethod::Download, download_ok(fs::read(&source)?)?);
     let mut client = fixture.client(EditingDownload {

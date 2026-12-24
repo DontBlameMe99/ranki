@@ -15,6 +15,7 @@ use crate::ImportOptions;
 use crate::ImportReport;
 use crate::error::io_error;
 use crate::error::json_error;
+use crate::import_apkg_with_options;
 use crate::package::PackageKind;
 use crate::package::detect_package_kind;
 
@@ -229,14 +230,17 @@ fn apply(
     if detect_package_kind(package)? == PackageKind::Colpkg {
         return Ok(None);
     }
-    ImportOptions {
-        merge_notetypes: false,
-        with_scheduling: false,
-        with_deck_configs: false,
-        with_media: true,
-        ..ImportOptions::default()
-    }
-    .import_apkg(package, &CollectionFiles::new(collection, media_dir))
+    import_apkg_with_options(
+        ImportOptions {
+            merge_notetypes: false,
+            with_scheduling: false,
+            with_deck_configs: false,
+            with_media: true,
+            ..ImportOptions::default()
+        },
+        package,
+        &CollectionFiles::new(collection, media_dir),
+    )
     .map(Some)
 }
 

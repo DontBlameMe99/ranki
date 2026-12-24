@@ -73,6 +73,7 @@ mod fsrs;
 mod optimizer;
 pub mod plan;
 pub(crate) mod shared;
+mod store;
 
 #[cfg(test)]
 mod tests;
@@ -89,12 +90,12 @@ pub use optimizer::{
     should_auto_optimize,
 };
 pub use shared::{ReviewAnswer, ReviewTime};
+pub use store::Store;
 
 use ranki_model::Card;
 use ranki_model::LoadBalance;
 use ranki_model::ReviewDecision;
 use ranki_model::Settings;
-use ranki_model::Store;
 use ranki_model::Timing;
 
 #[must_use]

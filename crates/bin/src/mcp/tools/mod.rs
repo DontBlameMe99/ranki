@@ -66,7 +66,7 @@ impl RankiMcp {
         &self,
         Parameters(_): Parameters<ListDecksInput>,
     ) -> Result<Json<DeckList>, ToolError> {
-        decks::list_decks(self)
+        self.list_decks_data()
     }
 
     #[tool(
@@ -84,7 +84,7 @@ impl RankiMcp {
         &self,
         Parameters(_): Parameters<ListDecksInput>,
     ) -> Result<Json<ModelList>, ToolError> {
-        models::list_models(self)
+        self.list_models_data()
     }
 
     #[tool(
@@ -102,7 +102,7 @@ impl RankiMcp {
         &self,
         Parameters(input): Parameters<CreateDeckInput>,
     ) -> Result<Json<DeckView>, ToolError> {
-        decks::create_deck(self, &input)
+        self.create_deck_data(&input)
     }
 
     #[tool(
@@ -120,7 +120,7 @@ impl RankiMcp {
         &self,
         Parameters(input): Parameters<RenameDeckInput>,
     ) -> Result<Json<DeckView>, ToolError> {
-        decks::rename_deck(self, &input)
+        self.rename_deck_data(&input)
     }
 
     #[tool(
@@ -138,7 +138,7 @@ impl RankiMcp {
         &self,
         Parameters(input): Parameters<RemoveDeckInput>,
     ) -> Result<Json<DeckView>, ToolError> {
-        decks::remove_deck(self, &input)
+        self.remove_deck_data(&input)
     }
 
     #[tool(
@@ -156,7 +156,7 @@ impl RankiMcp {
         &self,
         Parameters(input): Parameters<GetDeckConfigInput>,
     ) -> Result<Json<DeckConfigView>, ToolError> {
-        decks::get_deck_config(self, &input)
+        self.get_deck_config_data(&input)
     }
 
     #[tool(
@@ -174,7 +174,7 @@ impl RankiMcp {
         &self,
         Parameters(input): Parameters<SetDeckConfigInput>,
     ) -> Result<Json<DeckConfigView>, ToolError> {
-        decks::set_deck_config(self, &input)
+        self.set_deck_config_data(&input)
     }
 
     #[tool(
@@ -192,7 +192,7 @@ impl RankiMcp {
         &self,
         Parameters(_): Parameters<GetRolloverInput>,
     ) -> Result<Json<RolloverView>, ToolError> {
-        collection::get_rollover(self)
+        self.get_rollover_data()
     }
 
     #[tool(
@@ -210,7 +210,7 @@ impl RankiMcp {
         &self,
         Parameters(input): Parameters<SetRolloverInput>,
     ) -> Result<Json<RolloverView>, ToolError> {
-        collection::set_rollover(self, &input)
+        self.set_rollover_data(&input)
     }
 
     #[tool(
@@ -228,7 +228,7 @@ impl RankiMcp {
         &self,
         Parameters(input): Parameters<DueCardsInput>,
     ) -> Result<Json<DueCards>, ToolError> {
-        cards::due_cards(self, &input)
+        self.due_cards_data(&input)
     }
 
     #[tool(
@@ -246,7 +246,7 @@ impl RankiMcp {
         &self,
         Parameters(input): Parameters<FindCardsInput>,
     ) -> Result<Json<CardIds>, ToolError> {
-        search::find_cards(self, &input)
+        self.find_cards_data(&input)
     }
 
     #[tool(
@@ -264,7 +264,7 @@ impl RankiMcp {
         &self,
         Parameters(input): Parameters<GetCardInput>,
     ) -> Result<Json<CardAndNote>, ToolError> {
-        cards::get_card(self, &input)
+        self.get_card_data(&input)
     }
 
     #[tool(
@@ -282,7 +282,7 @@ impl RankiMcp {
         &self,
         Parameters(input): Parameters<GetCardsInput>,
     ) -> Result<Json<CardList>, ToolError> {
-        cards::get_cards(self, &input)
+        self.get_cards_data(&input)
     }
 
     #[tool(
@@ -300,7 +300,7 @@ impl RankiMcp {
         &self,
         Parameters(input): Parameters<GetNoteInput>,
     ) -> Result<Json<NoteView>, ToolError> {
-        notes::get_note(self, &input)
+        self.get_note_data(&input)
     }
 
     #[tool(
@@ -318,7 +318,7 @@ impl RankiMcp {
         &self,
         Parameters(input): Parameters<AddNoteInput>,
     ) -> Result<Json<NoteCards>, ToolError> {
-        notes::add_note(self, input)
+        self.add_note_data(input)
     }
 
     #[tool(
@@ -336,7 +336,7 @@ impl RankiMcp {
         &self,
         Parameters(input): Parameters<UpdateNoteInput>,
     ) -> Result<Json<NoteView>, ToolError> {
-        notes::update_note(self, input)
+        self.update_note_data(input)
     }
 
     #[tool(
@@ -354,7 +354,7 @@ impl RankiMcp {
         &self,
         Parameters(input): Parameters<AnswerCardInput>,
     ) -> Result<Json<ReviewResult>, ToolError> {
-        review::answer_card(self, input)
+        self.answer_card_data(input)
     }
 
     #[tool(
@@ -372,7 +372,7 @@ impl RankiMcp {
         &self,
         Parameters(input): Parameters<StatsInput>,
     ) -> Result<Json<StatsResult>, ToolError> {
-        stats::stats(self, &input)
+        self.stats_data(&input)
     }
 
     #[tool(
@@ -390,7 +390,7 @@ impl RankiMcp {
         &self,
         Parameters(input): Parameters<PackageInput>,
     ) -> Result<Json<ImportResult>, ToolError> {
-        package::import_apkg(self, input)
+        self.import_apkg_data(input)
     }
 
     #[tool(
@@ -408,6 +408,6 @@ impl RankiMcp {
         &self,
         Parameters(input): Parameters<PackageInput>,
     ) -> Result<Json<ExportResult>, ToolError> {
-        package::export_apkg(self, input)
+        self.export_apkg_data(input)
     }
 }

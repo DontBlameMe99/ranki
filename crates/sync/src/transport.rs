@@ -1,6 +1,6 @@
 use crate::error::{Result, SyncError};
-use crate::wire::{MAX_COLLECTION_BYTES, SYNC_VERSION};
-use http::HeaderMap;
+use crate::wire::{MAX_COLLECTION_BYTES, SYNC_VERSION, SyncResponse};
+
 use http::Uri;
 use rand::distr::{Alphanumeric, SampleString as _};
 use std::env::consts;
@@ -26,8 +26,6 @@ pub fn client_version() -> String {
 pub fn meta_client_version() -> String {
     format!("anki,ranki-0.1.0,{SYNC_PLATFORM}")
 }
-
-pub const ORIGINAL_SIZE_HEADER: &str = "anki-original-size";
 
 const SESSION_KEY_LEN: usize = 11;
 
@@ -56,21 +54,6 @@ impl fmt::Display for SyncMethod {
             Self::MediaDownload => "msync/downloadFiles",
         };
         formatter.write_str(name)
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct SyncResponse {
-    pub status: u16,
-    pub headers: HeaderMap,
-    /// Raw bytes, normally a zstd frame.
-    pub body: Vec<u8>,
-}
-
-impl SyncResponse {
-    #[must_use]
-    pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.get(name).and_then(|value| value.to_str().ok())
     }
 }
 
@@ -217,8 +200,10 @@ impl HttpTransport {
         }
     }
 
-    pub fn set_cancel_token(&mut self, cancel: Arc<AtomicBool>) {
+    #[must_use]
+    pub fn with_cancel_token(mut self, cancel: Arc<AtomicBool>) -> Self {
         self.cancel = Some(cancel);
+        self
     }
 
     fn url(&self, method: SyncMethod) -> Result<Uri> {

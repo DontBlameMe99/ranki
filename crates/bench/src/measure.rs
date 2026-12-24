@@ -76,7 +76,7 @@ pub struct Report {
 pub fn run() -> BenchResult<Report> {
     let fixture = Fixture::new()?;
     let mut recorder = Recorder::default();
-    let timing = Timing::v1(fixture.now, fixture.created);
+    let timing = Timing::v1(fixture.now(), fixture.created());
     let answer = ReviewAnswer::new(Rating::Good, ReviewTime::at(timing));
     fsrs::measure(&fixture, answer, &mut recorder)?;
     storage::measure(&fixture, answer, &mut recorder)?;

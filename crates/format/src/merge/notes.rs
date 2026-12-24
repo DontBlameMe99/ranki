@@ -10,7 +10,7 @@ use rusqlite::params;
 use rusqlite::types::Value as SqlValue;
 
 use crate::FormatError;
-use crate::ImportCounts;
+
 use crate::error::Query;
 use crate::error::QueryExt as _;
 use crate::error::db_error;
@@ -18,6 +18,7 @@ use crate::media::MediaRename;
 use crate::media::ReferenceMatcher;
 
 use super::MergeState;
+use super::NoteCount;
 use super::NoteRow;
 use super::claim_id;
 use super::should_update;
@@ -125,7 +126,7 @@ impl<'a, 'conn> NoteImporter<'a, 'conn> {
         let incoming = read_notes(transaction, "incoming")?;
         let tag_cache = canonify_note_tags(transaction, &incoming, state.usn)?;
         let card_counts = read_card_counts(transaction)?;
-        let identity_by_model = identity_by_model(state);
+        let identity_by_model = state.identity_by_model();
         let update = transaction
             .prepare_cached(
                 "UPDATE main.notes SET mid = ?, mod = ?, usn = ?, tags = ?, flds = ?, sfld = ?, csum = ?, flags = ?, data = ?
@@ -163,34 +164,26 @@ impl<'a, 'conn> NoteImporter<'a, 'conn> {
             return Err(FormatError::new("invalid note record in package"));
         }
         if self.card_counts.get(&note.id).copied().unwrap_or_default() == 0 {
-            let _ = ImportCounts::increment(
-                &mut self.state.report.note_outcomes.empty,
-            );
+            let _ = self.state.count_note(NoteCount::Empty);
         }
-        let Some(model_id) = self.state.model_map.get(&note.mid).copied()
-        else {
+        let Some(model_id) = self.state.mapped_model(note.mid) else {
             return Err(FormatError::new(format!(
                 "a note in the package uses model {} the package does not carry",
                 note.mid
             )));
         };
-        let sort_index = self
-            .state
-            .sort_fields
-            .get(&note.mid)
-            .copied()
-            .unwrap_or_default();
+        let sort_index = self.state.sort_field_for(note.mid);
         let identity = self
             .identity_by_model
             .get(&note.mid)
             .copied()
             .unwrap_or(false);
         if !identity {
-            reorder_note_fields(self.state, &mut note);
+            self.state.reorder_note_fields(&mut note);
         }
         apply_sort_fields(&mut note, sort_index);
         note.tags = self.tag_cache.get(&note.tags).cloned().unwrap_or_default();
-        let _ = self.state.note_model.insert(note.id, note.mid);
+        self.state.set_note_model(note.id, note.mid);
         let existing = self.existing.get(&note.guid).copied();
         if let Some(record) = existing {
             return self.import_existing_note(note, record);
@@ -203,8 +196,7 @@ impl<'a, 'conn> NoteImporter<'a, 'conn> {
         note: NoteRow,
         existing: ExistingNote,
     ) -> Result<(), FormatError> {
-        let Some(model_id) = self.state.model_map.get(&note.mid).copied()
-        else {
+        let Some(model_id) = self.state.mapped_model(note.mid) else {
             return Err(FormatError::new(format!(
                 "a note in the package uses model {} the package does not carry",
                 note.mid
@@ -223,10 +215,8 @@ impl<'a, 'conn> NoteImporter<'a, 'conn> {
             ..
         } = note;
         if model_id != existing.model_id {
-            let _ = self.state.note_map.insert(id, None);
-            let _ = ImportCounts::increment(
-                &mut self.state.report.note_outcomes.conflicting,
-            );
+            self.state.map_note(id, None);
+            let _ = self.state.count_note(NoteCount::Conflicting);
             return Ok(());
         }
         if !should_update(
@@ -234,10 +224,8 @@ impl<'a, 'conn> NoteImporter<'a, 'conn> {
             existing.modified,
             modified,
         ) {
-            let _ = self.state.note_map.insert(id, Some(existing.id));
-            let _ = ImportCounts::increment(
-                &mut self.state.report.note_outcomes.duplicate,
-            );
+            self.state.map_note(id, Some(existing.id));
+            let _ = self.state.count_note(NoteCount::Duplicate);
             return Ok(());
         }
         self.flush()?;
@@ -256,10 +244,8 @@ impl<'a, 'conn> NoteImporter<'a, 'conn> {
                 existing.id,
             ])
             .map_err(db_error("cannot update imported note"))?;
-        let _ = self.state.note_map.insert(id, Some(existing.id));
-        let _ = ImportCounts::increment(
-            &mut self.state.report.note_outcomes.updated,
-        );
+        self.state.map_note(id, Some(existing.id));
+        let _ = self.state.count_note(NoteCount::Updated);
         self.bump_notes()?;
         let _ = self.existing.insert(
             guid,
@@ -294,7 +280,7 @@ impl<'a, 'conn> NoteImporter<'a, 'conn> {
         if self.pending.len() >= 64 {
             self.flush()?;
         }
-        let _ = self.state.note_map.insert(note.id, Some(id));
+        self.state.map_note(note.id, Some(id));
         let _ = self.existing.insert(
             note.guid,
             ExistingNote {
@@ -303,19 +289,12 @@ impl<'a, 'conn> NoteImporter<'a, 'conn> {
                 modified: note.modified,
             },
         );
-        let _ =
-            ImportCounts::increment(&mut self.state.report.note_outcomes.new);
+        let _ = self.state.count_note(NoteCount::New);
         self.bump_notes()
     }
 
     fn bump_notes(&mut self) -> Result<(), FormatError> {
-        self.state.report.notes = self
-            .state
-            .report
-            .notes
-            .checked_add(1)
-            .ok_or_else(|| FormatError::new("too many imported notes"))?;
-        Ok(())
+        self.state.bump_notes()
     }
 
     fn flush(&mut self) -> Result<(), FormatError> {
@@ -425,28 +404,6 @@ fn read_card_counts(
     Ok(counts)
 }
 
-fn identity_by_model(state: &MergeState) -> HashMap<i64, bool> {
-    let mut identity = HashMap::new();
-    for (mid, map) in &state.field_maps {
-        let ordered = map.positions.len() == map.len
-            && map.positions.iter().enumerate().all(|(position, target)| {
-                *target == u16::try_from(position).ok()
-            });
-        let _ = identity.insert(*mid, ordered);
-    }
-    identity
-}
-
-fn reorder_note_fields(state: &MergeState, note: &mut NoteRow) {
-    let Some(fields) = state.field_maps.get(&note.mid) else {
-        return;
-    };
-    if fields.is_empty() {
-        return;
-    }
-    note.fields = reorder_fields(&note.fields, fields);
-}
-
 fn apply_sort_fields(note: &mut NoteRow, sort_index: usize) {
     let mut parts = note.fields.split('\u{001f}');
     let first = parts.next().unwrap_or_default();
@@ -464,7 +421,7 @@ fn apply_sort_fields(note: &mut NoteRow, sort_index: usize) {
     }
 }
 
-fn reorder_fields(fields: &str, map: &FieldMap) -> String {
+pub(super) fn reorder_fields(fields: &str, map: &FieldMap) -> String {
     let mut result: Vec<Option<&str>> = vec![None; map.len];
     for (position, value) in fields.split('\u{001f}').enumerate() {
         if let Some(Some(target)) = map.positions.get(position)
@@ -487,7 +444,7 @@ pub(super) struct FieldMap {
 }
 
 impl FieldMap {
-    const fn is_empty(&self) -> bool {
+    pub(super) const fn is_empty(&self) -> bool {
         self.positions.is_empty()
     }
 }

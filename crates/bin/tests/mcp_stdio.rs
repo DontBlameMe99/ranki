@@ -20,8 +20,6 @@ use std::sync::mpsc;
 use std::sync::mpsc::Receiver;
 use std::thread;
 use std::time::Duration;
-use std::time::SystemTime;
-use std::time::UNIX_EPOCH;
 
 use serde_json::Value;
 use serde_json::json;
@@ -232,14 +230,8 @@ fn add_card(client: &mut McpClient) -> i64 {
     add_note(client, "MCP front", None)
 }
 
-fn now_secs() -> i64 {
-    i64::try_from(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs(),
-    )
-    .unwrap()
+const fn now_secs() -> i64 {
+    1_000_000
 }
 
 #[test]
