@@ -23,7 +23,7 @@ environment:
 cache:
   - key: cargo-performance
     hash: [Cargo.lock, flake.lock]
-    paths: [target, .cache/cargo]
+    paths: [target, .cache/cargo, .perf, performance]
     when: always
 
 dependencies:
@@ -52,10 +52,16 @@ steps:
   - name: Plan
     command: |
       set -eo pipefail
+      stage="${TANGLED_INPUT_STAGE:-build}"
+      if [ "$stage" = "build" ] && [ -z "${TANGLED_APP_PASSWORD:-}" ]; then stage=all; fi
+      case "$stage" in build|all) ;; *) exit 0 ;; esac
       dry_run="$(printf '%s' "${TANGLED_INPUT_DRY_RUN:-false}" | tr '[:upper:]' '[:lower:]')"
       case "$dry_run" in true|1|yes|on) dry_run=true ;; false|0|no|off|"") dry_run=false ;; *) echo "invalid dry_run" >&2; exit 1 ;; esac
       mkdir -p .perf/ceilings performance/raw performance/aggregated/ceilings
       printf '%s\n' "$dry_run" > .perf/dry_run
+      printf '%s\n' "${TANGLED_PIPELINE_KIND:-}" > .perf/trigger_kind
+      printf '%s\n' "${TANGLED_REF_NAME:-}" > .perf/ref_name
+      printf '%s\n' "${TANGLED_PR_AT_URI:-}" > .perf/pr_at_uri
       kind=push
       base=""
       if [ "${TANGLED_PIPELINE_KIND:-}" = "pull_request" ]; then
@@ -84,12 +90,33 @@ steps:
         --head "$head" --base "$base" --floor .perf/floor.json --kind "$kind" \
         --out performance/meta.json > .perf/refs.txt
       echo "measuring $head (base: ${base:-none}, kind: $kind, dry_run: $dry_run)"
-  - name: Build and measure
+  - name: Build benchmark
     command: |
       set -eo pipefail
+      stage="${TANGLED_INPUT_STAGE:-build}"
+      if [ "$stage" = "build" ] && [ -z "${TANGLED_APP_PASSWORD:-}" ]; then stage=all; fi
+      case "$stage" in build|all) ;; *) exit 0 ;; esac
       export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
+      cargo build --release -p ranki-bench
+      ls -lh target/release/ranki-bench
+  - name: Build CLI
+    command: |
+      set -eo pipefail
+      stage="${TANGLED_INPUT_STAGE:-build}"
+      if [ "$stage" = "build" ] && [ -z "${TANGLED_APP_PASSWORD:-}" ]; then stage=all; fi
+      case "$stage" in build-cli|all) ;; *) exit 0 ;; esac
+      export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
+      cargo build --release -p ranki
+      ls -lh target/release/ranki
+  - name: Measure
+    command: |
+      set -eo pipefail
+      stage="${TANGLED_INPUT_STAGE:-build}"
+      if [ "$stage" = "build" ] && [ -z "${TANGLED_APP_PASSWORD:-}" ]; then stage=all; fi
+      case "$stage" in measure|all) ;; *) exit 0 ;; esac
       head="$(git rev-parse HEAD)"
-      cargo build --release -p ranki -p ranki-bench
+      test -x target/release/ranki
+      test -x target/release/ranki-bench
       for round in 1 2 3; do
         report="performance/raw/$head-$round.json"
         attempt=1
@@ -110,11 +137,16 @@ steps:
   - name: Record or compare
     command: |
       set -eo pipefail
+      stage="${TANGLED_INPUT_STAGE:-build}"
+      if [ "$stage" = "build" ] && [ -z "${TANGLED_APP_PASSWORD:-}" ]; then stage=all; fi
+      case "$stage" in record|all) ;; *) exit 0 ;; esac
       head="$(git rev-parse HEAD)"
       dry_run="$(cat .perf/dry_run)"
       kind="$(jq -r '.kind' performance/meta.json)"
       base="$(cat .perf/base)"
-      if [ "$kind" = "push" ] && [ "${TANGLED_PIPELINE_KIND:-}" = "push" ] && [ "${TANGLED_REF_NAME:-main}" = "${TANGLED_REPO_DEFAULT_BRANCH:-main}" ] && [ "$dry_run" != "true" ]; then
+      trigger_kind="$(cat .perf/trigger_kind)"
+      ref_name="$(cat .perf/ref_name)"
+      if [ "$kind" = "push" ] && [ "$trigger_kind" = "push" ] && [ "${ref_name:-main}" = "${TANGLED_REPO_DEFAULT_BRANCH:-main}" ] && [ "$dry_run" != "true" ]; then
         python3 .tangled/scripts/performance.py record \
           --floor .perf/floor.json \
           --head "performance/aggregated/$head.json" \
@@ -166,9 +198,13 @@ steps:
         echo "$rc" > .perf/audit/rc
       fi
       cat .perf/audit/comment.md
-      if [ "$dry_run" != "true" ] && [ "${TANGLED_PIPELINE_KIND:-}" = "pull_request" ] && [ -n "${TANGLED_APP_PASSWORD:-}" ]; then
-        python3 .tangled/scripts/tangled_api.py comment \
-          --marker '<!-- ranki-performance -->' --body-file .perf/audit/comment.md
+      if [ "$dry_run" != "true" ] && [ "$kind" = "pull_request" ] && [ -n "${TANGLED_APP_PASSWORD:-}" ]; then
+        ticket="$(cat .perf/pr_at_uri 2>/dev/null || true)"
+        comment_args=(--marker '<!-- ranki-performance -->' --body-file .perf/audit/comment.md)
+        if [ -n "$ticket" ]; then
+          comment_args+=(--ticket "$ticket")
+        fi
+        python3 .tangled/scripts/tangled_api.py comment "${comment_args[@]}"
       fi
       result="$(cat .perf/audit/result.txt 2>/dev/null || echo fail)"
       rc="$(cat .perf/audit/rc 2>/dev/null || echo 0)"

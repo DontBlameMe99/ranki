@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.parse
 
 PDS = os.environ.get("TANGLED_PDS_URL", "https://pds.dontblameme.dev")
@@ -207,6 +208,99 @@ def read_body(args):
     return getattr(args, "body", "") or ""
 
 
+def spindle_info():
+    override = os.environ.get("TANGLED_SPINDLE_URL")
+    if override:
+        return None, override.rstrip("/")
+    if not KNOT or not REPO_DID:
+        fail("TANGLED_REPO_KNOT and TANGLED_REPO_REPO_DID are required")
+    query = urllib.parse.urlencode({
+        "repo": REPO_DID,
+        "collection": "org.tangled.repo.manifest",
+        "rkey": "self",
+    })
+    result = curl("GET", f"{KNOT}/xrpc/com.atproto.repo.getRecord?{query}")
+    did = (result.get("value") or {}).get("spindle") or ""
+    if not did.startswith("did:web:"):
+        fail(f"unsupported spindle DID: {did}")
+    host = urllib.parse.unquote(did[len("did:web:"):])
+    return did, "https://" + host
+
+
+def trigger_pipeline(args):
+    if not REPO_DID:
+        fail("TANGLED_REPO_REPO_DID is required")
+    if args.revision:
+        sha = args.revision
+    else:
+        proc = subprocess.run(
+            ["git", "rev-parse", "HEAD"], text=True, capture_output=True
+        )
+        if proc.returncode != 0:
+            fail(f"cannot resolve HEAD: {proc.stderr.strip()}")
+        sha = proc.stdout.strip()
+    inputs = []
+    for item in args.input:
+        key, sep, value = item.partition("=")
+        if not sep or not key:
+            fail(f"invalid input: {item}")
+        inputs.append({"key": key, "value": value})
+    event = {
+        "$type": "org.tangled.ci.trigger.manual",
+        "repo": REPO_DID,
+        "commit": sha,
+    }
+    if args.ref:
+        event["ref"] = args.ref
+    if args.workflow:
+        event["workflows"] = args.workflow
+    if inputs:
+        event["inputs"] = inputs
+    spindle_did, spindle_url = spindle_info()
+    access, _ = login()
+    token = service_token(access, spindle_did or spindle_url, "org.tangled.event.notifyEvent")
+    result = curl(
+        "POST",
+        f"{spindle_url}/xrpc/org.tangled.event.notifyEvent",
+        {"repo": REPO_DID, "event": event},
+        token=token,
+    )
+    pipelines = ((result.get("ci") or {}).get("pipelines") or [])
+    if pipelines:
+        print(pipelines[0])
+
+
+def wait_workflow(args):
+    if not REPO_DID:
+        fail("TANGLED_REPO_REPO_DID is required")
+    _, spindle_url = spindle_info()
+    terminal = {"success", "failed", "timeout", "cancelled"}
+    deadline = time.monotonic() + args.timeout
+    last = None
+    while True:
+        query = urllib.parse.urlencode({"repo": REPO_DID, "pipeline": args.pipeline})
+        result = curl("GET", f"{spindle_url}/xrpc/org.tangled.ci.getPipeline?{query}")
+        workflow = next(
+            (
+                item
+                for item in result.get("workflows", [])
+                if item.get("name") == args.workflow or item.get("id") == args.workflow
+            ),
+            None,
+        )
+        status = (workflow or {}).get("status") or "missing"
+        if status != last:
+            print(f"{args.workflow}: {status}", flush=True)
+            last = status
+        if status in terminal:
+            if status == "success":
+                return
+            fail(f"workflow {args.workflow} ended with {status}")
+        if time.monotonic() >= deadline:
+            fail(f"timed out waiting for {args.workflow} in pipeline {args.pipeline}")
+        time.sleep(2)
+
+
 def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -224,6 +318,15 @@ def main():
     i.add_argument("--title", required=True)
     i.add_argument("--body", default="")
     i.add_argument("--body-file")
+    t = sub.add_parser("trigger")
+    t.add_argument("--revision", default=None)
+    t.add_argument("--ref", default="")
+    t.add_argument("--workflow", action="append", default=[])
+    t.add_argument("--input", action="append", default=[])
+    w = sub.add_parser("wait-workflow")
+    w.add_argument("--pipeline", required=True)
+    w.add_argument("--workflow", required=True)
+    w.add_argument("--timeout", type=int, default=780)
     args = parser.parse_args()
     if args.cmd == "comment":
         if args.delete:
@@ -245,6 +348,10 @@ def main():
                 stream.write((value.get("targetBranch") or "") + "\n")
     elif args.cmd == "issue-create":
         create_issue(args)
+    elif args.cmd == "trigger":
+        trigger_pipeline(args)
+    elif args.cmd == "wait-workflow":
+        wait_workflow(args)
 
 if __name__ == "__main__":
     main()

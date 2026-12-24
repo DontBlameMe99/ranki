@@ -1,0 +1,43 @@
+when:
+  - event: push
+    branch: ["main"]
+  - event: pull_request
+    branch: ["**"]
+  - event: manual
+
+engine: microvm
+image: nixos
+
+dependencies:
+  - git
+  - python3
+  - curl
+  - jq
+
+steps:
+  - name: Continue performance stages
+    command: |
+      set -eo pipefail
+      stage="${TANGLED_INPUT_STAGE:-build}"
+      if [ -z "${TANGLED_APP_PASSWORD:-}" ]; then
+        exit 0
+      fi
+      case "$stage" in
+        record|all) exit 0 ;;
+        build) next=build-cli ;;
+        build-cli) next=measure ;;
+        measure) next=record ;;
+        *) echo "invalid stage: $stage" >&2; exit 1 ;;
+      esac
+      python3 .tangled/scripts/tangled_api.py wait-workflow \
+        --pipeline "${TANGLED_PIPELINE_ID:?}" \
+        --workflow performance.yml
+      ref="${TANGLED_REF:-}"
+      if [ -z "$ref" ] && [ "${TANGLED_PIPELINE_KIND:-}" = "pull_request" ]; then
+        ref="refs/heads/${TANGLED_PR_SOURCE_BRANCH:?}"
+      fi
+      args=(--workflow performance.yml --workflow performance-next.yml --input "STAGE=$next")
+      if [ -n "$ref" ]; then
+        args+=(--ref "$ref")
+      fi
+      python3 .tangled/scripts/tangled_api.py trigger "${args[@]}"
