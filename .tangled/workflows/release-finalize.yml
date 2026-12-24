@@ -1,9 +1,11 @@
 # Finalizes a release once the Linux, Android, macOS, and Windows assets are
-# published. Manual runs take TAG, such as v0.3.35.
+# published. Scheduled runs finish the newest version tag when its assets are
+# ready. Manual runs take TAG, such as v0.3.35.
 
 when:
-  - event: push
-    tag: ["v*"]
+  - event: schedule
+    schedule:
+      - cron: "*/10 * * * *"
   - event: manual
 
 engine: microvm

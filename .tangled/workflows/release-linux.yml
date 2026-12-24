@@ -12,7 +12,9 @@ clone:
 
 cache:
   - key: ranki-release-linux
-    hash: [Cargo.lock, flake.lock]
+    # Release bumps only change the workspace version in Cargo.lock, so reuse
+    # the compiled dependency cache across releases.
+    hash: [flake.lock]
     paths: [target, .cache/cargo]
     when: always
 dependencies:

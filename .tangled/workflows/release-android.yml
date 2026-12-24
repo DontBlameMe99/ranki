@@ -12,7 +12,9 @@ clone:
 
 cache:
   - key: ranki-android-gradle
-    hash: [Cargo.lock, flake.lock]
+    # Release bumps only change the workspace version in Cargo.lock, so reuse
+    # the compiled dependency cache across releases.
+    hash: [flake.lock]
     paths: [.cache/gradle, target]
     when: always
 dependencies:
