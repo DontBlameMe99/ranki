@@ -1,9 +1,11 @@
 # Clears unpinned paths from the ranki Cachix cache, which has a 5 GiB cap.
 # Scheduled runs ensure the main, latest, and released version pins are live
-# and then clear everything else. Manual runs default to DRY_RUN=true and only
-# ensure the pins without clearing.
+# and then clear everything else. Pushes to main and manual runs only ensure
+# the pins without clearing.
 
 when:
+  - event: push
+    branch: ["main"]
   - event: schedule
     schedule:
       - cron: "23 3 * * *"

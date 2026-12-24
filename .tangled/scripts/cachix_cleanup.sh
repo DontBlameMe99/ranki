@@ -22,9 +22,6 @@ flake_url="git+$repo_url"
 
 git fetch --tags --force --quiet
 
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
-
 nix_cmd=(nix --extra-experimental-features 'nix-command flakes'
   --option extra-substituters https://ranki.cachix.org
   --option extra-trusted-public-keys ranki.cachix.org-1:HdY7BA6Tc2OMjMlsT/G37gVMOcPPCdRNs5FDX+SRP5k=)
@@ -44,22 +41,23 @@ live() {
 }
 
 ensure_pin() {
-  local pin="$1" ref="$2" store_path result
+  local pin="$1" ref="$2" store_path built
   store_path="$(pin_path "$pin")"
-  if [ -n "$store_path" ] && live "$store_path"; then
-    echo "pin $pin already covers $store_path"
+  built="$("${nix_cmd[@]}" build --no-link --print-out-paths \
+    "$flake_url?ref=$ref#packages.x86_64-linux.default")"
+  if [ "$store_path" = "$built" ] && live "$built"; then
+    echo "pin $pin already covers $built"
     return
   fi
-  if [ -n "$store_path" ]; then
-    echo "pin $pin covers $store_path, which is no longer in the cache. Rebuilding $ref."
+  if [ -z "$store_path" ]; then
+    echo "pin $pin is missing. Pinning $built from $ref."
+  elif [ "$store_path" != "$built" ]; then
+    echo "pin $pin covers $store_path; updating to $built from $ref."
   else
-    echo "pin $pin is missing. Building $ref."
+    echo "pin $pin covers $built, which is no longer in the cache. Republishing it."
   fi
-  result="$work/result-$pin"
-  "${nix_cmd[@]}" build --print-build-logs -o "$result" \
-    "$flake_url?ref=$ref#packages.x86_64-linux.default"
-  cachix push ranki "$result"
-  cachix pin ranki "$pin" "$result" --keep-revisions 1
+  cachix push ranki "$built"
+  cachix pin ranki "$pin" "$built" --keep-revisions 1
 }
 
 ensure_pin main refs/heads/main
@@ -85,7 +83,9 @@ if [ -n "$version" ]; then
     cachix push ranki "$built"
     cachix pin ranki latest "$built" --keep-revisions 1
   fi
-  cachix pin ranki "$version" "$built" --keep-revisions 1
+  if [ "$(pin_path "$version")" != "$built" ]; then
+    cachix pin ranki "$version" "$built" --keep-revisions 1
+  fi
 fi
 
 if [ "$dry_run" = "true" ]; then
