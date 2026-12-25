@@ -7,7 +7,7 @@ resolver = "3"
 name = "ranki"
 
 [workspace.package]
-version    = "0.3.36"
+version    = "0.3.37"
 repository = "https://tangled.org/dontblameme.dontblameme.dev/ranki"
 edition    = "2024"
 license    = "GPL-3.0-or-later"
