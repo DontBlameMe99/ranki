@@ -13,7 +13,6 @@ fi
 version="${tag#v}"
 
 : "${GITHUB_RELEASE_TOKEN:?GITHUB_RELEASE_TOKEN secret is missing}"
-: "${TANGLED_APP_PASSWORD:?TANGLED_APP_PASSWORD secret is missing}"
 : "${TANGLED_REPO_REPO_DID:?TANGLED_REPO_REPO_DID is missing}"
 : "${TANGLED_REPO_KNOT:?TANGLED_REPO_KNOT is missing}"
 : "${CACHIX_AUTH_TOKEN:?CACHIX_AUTH_TOKEN secret is missing. Add it to the repository secrets}"
@@ -88,20 +87,6 @@ list_tangled_artifacts() {
 }
 
 list_tangled_artifacts
-remote_latest="$(git ls-remote "$repo_url" refs/tags/latest | cut -f1)"
-finalized=true
-for name in "${all_assets[@]}"; do
-  if ! grep -Fxq "$name" <<<"$asset_names" || ! grep -Fxq "$name" "$work/names.txt"; then
-    finalized=false
-  fi
-done
-if [ "$remote_latest" != "$oid" ]; then
-  finalized=false
-fi
-if [ "$finalized" = "true" ]; then
-  echo "release $tag is already finalized"
-  exit 0
-fi
 
 for name in "${checksums[@]}"; do
   asset_url="$(printf '%s' "$release_json" | jq -r --arg name "$name" \
@@ -168,26 +153,4 @@ cachix push ranki "$deps"
 cachix pin ranki "$tag" "$result" --keep-revisions 1
 cachix pin ranki deps "$deps" --keep-revisions 1
 
-highest="$(git tag --list 'v*' --sort=-v:refname | head -n1)"
-if [ "$tag" != "$highest" ]; then
-  echo "tag $tag is not the newest version tag ($highest), leaving latest unchanged"
-  exit 0
-fi
-
-goat account login -u bot.dontblameme.dev -p "$TANGLED_APP_PASSWORD" >/dev/null
-tok="$(goat account service-auth --aud "$TANGLED_REPO_REPO_DID" --lxm org.tangled.git.receivePack)"
-old_latest="$(git ls-remote "$repo_url" refs/tags/latest | cut -f1)"
-git -c tag.gpgsign=false tag -f latest "$oid"
-if [ -n "$old_latest" ]; then
-  git -c http.extraHeader="Authorization: Bearer $tok" push \
-    --force-with-lease="refs/tags/latest:$old_latest" "$repo_url" "refs/tags/latest"
-else
-  git -c http.extraHeader="Authorization: Bearer $tok" push "$repo_url" "refs/tags/latest"
-fi
-new_latest="$(git ls-remote "$repo_url" refs/tags/latest | cut -f1)"
-if [ "$new_latest" != "$oid" ]; then
-  echo "latest tag moved to $new_latest instead of $oid" >&2
-  exit 1
-fi
-cachix pin ranki latest "$result" --keep-revisions 1
 echo "finalized $tag with the full artifact set"

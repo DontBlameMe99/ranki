@@ -11,14 +11,14 @@ machine.
 With [Nix](https://nixos.org/download/) installed:
 
 ```bash
-nix profile add git+https://knot.dontblameme.dev/dontblameme.dontblameme.dev/ranki?ref=refs/tags/latest
+nix profile add git+https://knot.dontblameme.dev/dontblameme.dontblameme.dev/ranki
 ranki
 ```
 
 Run it without installing:
 
 ```bash
-nix run git+https://knot.dontblameme.dev/dontblameme.dontblameme.dev/ranki?ref=refs/tags/latest
+nix run git+https://knot.dontblameme.dev/dontblameme.dontblameme.dev/ranki
 ```
 
 Build from a checkout:
@@ -31,7 +31,7 @@ nix build .#default
 Release archives for Linux, macOS, and Windows are on the
 [Tangled tags page](https://tangled.org/dontblameme.dontblameme.dev/ranki/tags).
 
-For Android, open [Add Ranki to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%221839274651%22%2C%22url%22%3A%22https%3A%2F%2Ftangled.org%2Fdontblameme.dontblameme.dev%2Franki%2Ftags%2Flatest%22%2C%22author%22%3A%22DontBlameMe%22%2C%22name%22%3A%22Ranki%22%2C%22preferredApkIndex%22%3A0%2C%22additionalSettings%22%3A%22%7B%5C%22customLinkFilterRegex%5C%22%3A%5C%22%5C%5C%5C%5C.apk%28%3F%21%5C%5C%5C%5C.%29%5C%22%2C%5C%22filterByLinkText%5C%22%3Atrue%2C%5C%22versionExtractWholePage%5C%22%3Atrue%2C%5C%22versionExtractionRegEx%5C%22%3A%5C%22ranki-%28%5C%5C%5C%5Cd%2B%5C%5C%5C%5C.%5C%5C%5C%5Cd%2B%5C%5C%5C%5C.%5C%5C%5C%5Cd%2B%29%5B%5E%5C%5C%5C%5Cs%5C%5C%5C%5C%5C%5C%5C%22%3C%3E%5D%2A%5C%5C%5C%5C.apk%5C%22%2C%5C%22matchGroupToUse%5C%22%3A%5C%22%241%5C%22%2C%5C%22defaultPseudoVersioningMethod%5C%22%3A%5C%22APKLinkHash%5C%22%2C%5C%22autoApkFilterByArch%5C%22%3Atrue%2C%5C%22appName%5C%22%3A%5C%22Ranki%5C%22%2C%5C%22appAuthor%5C%22%3A%5C%22DontBlameMe%5C%22%7D%22%2C%22overrideSource%22%3A%22HTML%22%7D), or download the APK from the same tags page.
+For Android, open [Add Ranki to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22dev.ranki.android%22%2C%22url%22%3A%22https%3A%2F%2Ftangled.org%2Fdontblameme.dontblameme.dev%2Franki%2Ftags%22%2C%22author%22%3A%22tangled.org%22%2C%22name%22%3A%22Ranki%22%2C%22preferredApkIndex%22%3A0%2C%22additionalSettings%22%3A%22%7B%5C%22intermediateLink%5C%22%3A%5B%5D%2C%5C%22customLinkFilterRegex%5C%22%3A%5C%22%5C%5C%5C%5C.apk(%3F!%5C%5C%5C%5C.)%5C%22%2C%5C%22filterByLinkText%5C%22%3Atrue%2C%5C%22matchLinksOutsideATags%5C%22%3Afalse%2C%5C%22skipSort%5C%22%3Afalse%2C%5C%22reverseSort%5C%22%3Afalse%2C%5C%22sortByLastLinkSegment%5C%22%3Afalse%2C%5C%22versionExtractWholePage%5C%22%3Atrue%2C%5C%22defaultPseudoVersioningMethod%5C%22%3A%5C%22APKLinkHash%5C%22%2C%5C%22releaseDateRegEx%5C%22%3A%5C%22%5C%22%2C%5C%22releaseDateMatchGroup%5C%22%3A%5C%22%5C%22%2C%5C%22releaseDateDateFormat%5C%22%3A%5C%22%5C%22%2C%5C%22requestHeader%5C%22%3A%5B%7B%5C%22requestHeader%5C%22%3A%5C%22User-Agent%3A%20Mozilla%2F5.0%20(Linux%3B%20Android%2010%3B%20K)%20AppleWebKit%2F537.36%20(KHTML%2C%20like%20Gecko)%20Chrome%2F114.0.0.0%20Mobile%20Safari%2F537.36%5C%22%7D%5D%2C%5C%22zippedApkFilterRegEx%5C%22%3A%5C%22%5C%22%2C%5C%22versionExtractionRegEx%5C%22%3A%5C%22ranki-(%5C%5C%5C%5Cd%2B%5C%5C%5C%5C.%5C%5C%5C%5Cd%2B%5C%5C%5C%5C.%5C%5C%5C%5Cd%2B)(.*)%5C%5C%5C%5C.apk%5C%22%2C%5C%22matchGroupToUse%5C%22%3A%5C%22%241%5C%22%2C%5C%22versionDetection%5C%22%3Atrue%2C%5C%22releaseDateAsVersion%5C%22%3Afalse%2C%5C%22useVersionCodeAsOSVersion%5C%22%3Afalse%2C%5C%22apkFilterRegEx%5C%22%3A%5C%22%5C%22%2C%5C%22invertAPKFilter%5C%22%3Afalse%2C%5C%22autoApkFilterByArch%5C%22%3Atrue%2C%5C%22minimumUpdateAgeDays%5C%22%3A%5C%22%5C%22%2C%5C%22exemptFromBackgroundUpdates%5C%22%3Afalse%2C%5C%22skipUpdateNotifications%5C%22%3Afalse%2C%5C%22refreshBeforeDownload%5C%22%3Afalse%2C%5C%22detectionDateAsReleaseDate%5C%22%3Afalse%2C%5C%22trackOnly%5C%22%3Afalse%2C%5C%22appName%5C%22%3A%5C%22Ranki%5C%22%2C%5C%22appAuthor%5C%22%3A%5C%22DontBlameMe%5C%22%2C%5C%22installerMode%5C%22%3A%5C%22%5C%22%2C%5C%22shizukuPretendToBeGooglePlay%5C%22%3Afalse%2C%5C%22allowInsecure%5C%22%3Afalse%2C%5C%22allowedSigningCertHashes%5C%22%3A%5C%22%5C%22%2C%5C%22about%5C%22%3A%5C%22%5C%22%2C%5C%22updateHealthStaleRelease%5C%22%3A%5C%22%5C%22%2C%5C%22updateHealthStaleVersion%5C%22%3A%5C%22%5C%22%2C%5C%22updateHealthFailedChecks%5C%22%3A%5C%22%5C%22%2C%5C%22updateHealthArchived%5C%22%3A%5C%22%5C%22%2C%5C%22updateHealthFilteredReleases%5C%22%3A%5C%22%5C%22%7D%22%2C%22overrideSource%22%3A%22HTML%22%7D), or download the APK from the same tags page.
 
 ![Decks on a phone-sized screen](assets/readme-phone.png)
 
@@ -58,8 +58,9 @@ extra-substituters = https://ranki.cachix.org
 extra-trusted-public-keys = ranki.cachix.org-1:HdY7BA6Tc2OMjMlsT/G37gVMOcPPCdRNs5FDX+SRP5k=
 ```
 
-The flake input tracks the moving `latest` tag, and the release workflow
-builds and pushes that exact commit to the cache before it moves the tag.
+The release workflow builds and pushes each tagged release to the cache before
+publishing it. Flake inputs follow the default branch; pin a release by
+appending its tag to the input URL, for example `?ref=refs/tags/v0.3.37`.
 To update, run `nix flake update ranki` in your own flake and then rebuild
 however you normally do, for example with `nixos-rebuild switch` or
 `home-manager switch`. The cache holds `x86_64-linux` builds for now. Other
@@ -146,13 +147,14 @@ Anything you leave out keeps its default.
 
 ## Home Manager
 
-Add Ranki as a flake input tracking the `latest` tag:
+Add Ranki as a flake input:
 
 ```nix
 {
-  inputs.ranki.url = "github:DontBlameMe99/ranki/latest";
+  inputs.ranki.url = "github:DontBlameMe99/ranki";
 }
 ```
+Pin a release by appending `/<tag>` to the input URL.
 
 Do not add `inputs.ranki.inputs.nixpkgs.follows`, and do not follow crane or
 rust-overlay either. A followed input builds a different derivation than CI

@@ -4,7 +4,7 @@ workflows:
       - event: ["push", "pull_request"]
         branch: ["**"]
       - event: push
-        tag: ["v*", "latest"]
+        tag: ["v*"]
       - event: manual
     engine: microvm
     image: nixos
@@ -43,7 +43,7 @@ workflows:
       - event: ["push", "pull_request"]
         branch: ["**"]
       - event: push
-        tag: ["v*", "latest"]
+        tag: ["v*"]
       - event: manual
     engine: microvm
     image: nixos
@@ -80,7 +80,7 @@ workflows:
       - event: ["push", "pull_request"]
         branch: ["**"]
       - event: push
-        tag: ["v*", "latest"]
+        tag: ["v*"]
       - event: manual
     engine: microvm
     image: nixos
@@ -117,7 +117,7 @@ workflows:
       - event: ["push", "pull_request"]
         branch: ["**"]
       - event: push
-        tag: ["v*", "latest"]
+        tag: ["v*"]
       - event: manual
     engine: microvm
     image: nixos
@@ -134,7 +134,7 @@ workflows:
       - event: ["push", "pull_request"]
         branch: ["**"]
       - event: push
-        tag: ["v*", "latest"]
+        tag: ["v*"]
       - event: manual
     engine: microvm
     image: nixos
@@ -166,7 +166,7 @@ workflows:
       - event: ["push", "pull_request"]
         branch: ["**"]
       - event: push
-        tag: ["v*", "latest"]
+        tag: ["v*"]
       - event: manual
     engine: microvm
     image: nixos
@@ -180,7 +180,7 @@ workflows:
       - event: ["push", "pull_request"]
         branch: ["**"]
       - event: push
-        tag: ["v*", "latest"]
+        tag: ["v*"]
       - event: manual
     engine: microvm
     image: nixos
@@ -206,7 +206,7 @@ workflows:
       - event: ["push", "pull_request"]
         branch: ["**"]
       - event: push
-        tag: ["v*", "latest"]
+        tag: ["v*"]
       - event: manual
     engine: microvm
     image: nixos
@@ -229,7 +229,7 @@ workflows:
       - event: ["push", "pull_request"]
         branch: ["**"]
       - event: push
-        tag: ["v*", "latest"]
+        tag: ["v*"]
       - event: manual
     engine: microvm
     image: nixos
@@ -252,7 +252,7 @@ workflows:
       - event: ["push", "pull_request"]
         branch: ["**"]
       - event: push
-        tag: ["v*", "latest"]
+        tag: ["v*"]
       - event: manual
     engine: microvm
     image: nixos
@@ -289,7 +289,7 @@ workflows:
       - event: ["push", "pull_request"]
         branch: ["**"]
       - event: push
-        tag: ["v*", "latest"]
+        tag: ["v*"]
       - event: manual
     engine: microvm
     image: nixos
@@ -326,7 +326,7 @@ workflows:
       - event: ["push", "pull_request"]
         branch: ["**"]
       - event: push
-        tag: ["v*", "latest"]
+        tag: ["v*"]
       - event: manual
     engine: microvm
     image: nixos
@@ -363,7 +363,7 @@ workflows:
       - event: ["push", "pull_request"]
         branch: ["**"]
       - event: push
-        tag: ["v*", "latest"]
+        tag: ["v*"]
       - event: manual
     engine: microvm
     image: nixos
@@ -400,7 +400,7 @@ workflows:
       - event: ["push", "pull_request"]
         branch: ["**"]
       - event: push
-        tag: ["v*", "latest"]
+        tag: ["v*"]
       - event: manual
     engine: microvm
     image: nixos

@@ -32,23 +32,12 @@ live() {
   [ "$code" = "200" ]
 }
 
-if git rev-parse --quiet --verify refs/tags/latest >/dev/null; then
-  latest_ref=refs/tags/latest
-else
-  latest_tag="$(git tag --list 'v*' --sort=-v:refname | head -n1)"
-  if [ -z "$latest_tag" ]; then
-    echo "no latest or version tag exists, so there is no release pin to keep" >&2
-    exit 1
-  fi
-  latest_ref="refs/tags/$latest_tag"
+version="$(git tag --list 'v*' --sort=-v:refname | head -n1)"
+if [ -z "$version" ]; then
+  echo "no version tag exists, so there is no release pin to keep" >&2
+  exit 1
 fi
-commit="$(git rev-parse "$latest_ref^{commit}")"
-version="$(git tag --list 'v*' --points-at "$commit" --sort=-v:refname | head -n1 || true)"
-
-pins=(latest)
-if [ -n "$version" ]; then
-  pins+=("$version")
-fi
+pins=("$version")
 if [ -n "$(pin_path deps)" ]; then
   pins+=(deps)
 fi

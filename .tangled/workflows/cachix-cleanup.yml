@@ -1,7 +1,7 @@
 # Clears unpinned paths from the ranki Cachix cache, which has a 5 GiB cap.
-# Scheduled runs verify the latest and released version pins are live and then
-# clear every unpinned path from the cache. Pushes to main and manual runs only
-# verify the pins without clearing.
+# Scheduled runs verify the released version pin is live and then clear every
+# unpinned path from the cache. Pushes to main and manual runs only verify the
+# pins without clearing.
 
 when:
   - event: push
