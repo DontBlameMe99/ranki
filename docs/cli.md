@@ -7,11 +7,11 @@
 ## Install and launch
 
 ```bash
-nix profile add git+https://knot.dontblameme.dev/dontblameme.dontblameme.dev/ranki
+nix profile add git+https://tangled.org/dontblameme.dontblameme.dev/ranki
 ranki
 ```
 
-Run without installing with `nix run git+https://knot.dontblameme.dev/dontblameme.dontblameme.dev/ranki`.
+Run without installing with `nix run git+https://tangled.org/dontblameme.dontblameme.dev/ranki`.
 
 Bare `ranki` opens the review window, and `ranki gui` is the explicit form.
 Flags after `--` go to Rune: `ranki gui -- --snap review.png`. When stdout is not
