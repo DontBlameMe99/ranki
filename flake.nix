@@ -145,6 +145,11 @@
 
         commonArgs = {
           inherit src;
+          # Match the release-linux and performance CI builds so Nix builds
+          # fit the CI timeout.
+          CARGO_PROFILE_RELEASE_LTO = "off";
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16";
+          CARGO_PROFILE_RELEASE_OPT_LEVEL = "2";
           cargoVendorDir =
             pkgs.runCommandLocal "ranki-cargo-vendor" {
               nativeBuildInputs = [pkgs.python3];
