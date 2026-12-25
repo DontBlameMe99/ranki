@@ -11,14 +11,14 @@ machine.
 With [Nix](https://nixos.org/download/) installed:
 
 ```bash
-nix profile add git+https://knot.dontblameme.dev/dontblameme.dontblameme.dev/ranki
+nix profile add git+https://tangled.org/dontblameme.dontblameme.dev/ranki
 ranki
 ```
 
 Run it without installing:
 
 ```bash
-nix run git+https://knot.dontblameme.dev/dontblameme.dontblameme.dev/ranki
+nix run git+https://tangled.org/dontblameme.dontblameme.dev/ranki
 ```
 
 Build from a checkout:
