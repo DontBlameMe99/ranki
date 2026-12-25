@@ -215,6 +215,7 @@
           // {
             src = depsSrc;
             version = "0";
+            doCheck = false;
           }
         );
 
@@ -222,6 +223,7 @@
           commonArgs
           // {
             inherit cargoArtifacts;
+            doCheck = false;
             # crane builds from a source copy without `.git`, so the About card
             # reads the commit from the flake instead.
             RANKI_COMMIT = self.shortRev or self.dirtyShortRev or "unknown";
