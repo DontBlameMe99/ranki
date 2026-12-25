@@ -216,6 +216,7 @@
             src = depsSrc;
             version = "0";
             doCheck = false;
+            buildPhaseCargoCommand = "cargoWithProfile build --locked";
           }
         );
 
