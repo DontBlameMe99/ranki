@@ -15,6 +15,12 @@ clone:
   depth: full
   tags: true
 
+cache:
+  - key: cargo-home
+    hash: [flake.lock]
+    fallback: true
+    paths: [.cache/cargo/registry/index, .cache/cargo/registry/cache, .cache/cargo/git/db, .cache/rustup]
+    when: always
 dependencies:
   - git
   - rustup
@@ -47,7 +53,7 @@ steps:
         false|0|no|off|"") dry_run=false ;;
         *) echo "invalid dry_run" >&2; exit 1 ;;
       esac
-      export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
+      eval "$(.tangled/scripts/setup-rust.sh)"
       git fetch --tags --force --quiet
       tag_version="$(git tag --list 'v*' --sort=-v:refname | head -n1 | sed 's/^v//')"
       manifest_version="$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' Cargo.toml | head -n1)"
@@ -119,9 +125,12 @@ steps:
         --option extra-substituters https://ranki.cachix.org
         --option extra-trusted-public-keys ranki.cachix.org-1:HdY7BA6Tc2OMjMlsT/G37gVMOcPPCdRNs5FDX+SRP5k=)
       "${nix_cmd[@]}" build --print-build-logs -o result .#packages.x86_64-linux.default
+      deps="$("${nix_cmd[@]}" build --no-link --print-out-paths .#packages.x86_64-linux.deps)"
       cachix authtoken "$CACHIX_AUTH_TOKEN"
       cachix push ranki ./result
+      cachix push ranki "$deps"
       cachix pin ranki "v$version" ./result --keep-revisions 1
+      cachix pin ranki deps "$deps" --keep-revisions 1
       goat account login -u bot.dontblameme.dev -p "$TANGLED_APP_PASSWORD" >/dev/null
       tok="$(goat account service-auth --aud "$TANGLED_REPO_REPO_DID" --lxm org.tangled.git.receivePack)"
       branch="${TANGLED_REPO_DEFAULT_BRANCH:-main}"

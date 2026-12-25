@@ -14,7 +14,13 @@ cache:
     # Release bumps only change the workspace version in Cargo.lock, so reuse
     # the compiled dependency cache across releases.
     hash: [flake.lock]
+    fallback: true
     paths: [.cache/gradle, target]
+    when: always
+  - key: cargo-home
+    hash: [flake.lock]
+    fallback: true
+    paths: [.cache/cargo/registry/index, .cache/cargo/registry/cache, .cache/cargo/git/db, .cache/rustup]
     when: always
 dependencies:
   - git

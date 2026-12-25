@@ -92,21 +92,63 @@
           filter = path: type: let
             name = baseNameOf (toString path);
             isDirectory = type == "directory";
+            root = toString ./.;
           in
             isDirectory
-            || name == "Cargo.toml"
-            || name == "Cargo.lock"
-            || name == "lib.rs"
-            || name == "main.rs";
+            || (
+              toString path
+              != "${root}/Cargo.toml"
+              && toString path != "${root}/Cargo.lock"
+              && (
+                name
+                == "Cargo.toml"
+                || name == "lib.rs"
+                || name == "main.rs"
+              )
+            );
         };
+
+        # Keep dependency artifacts across release version bumps: the version is
+        # only a workspace label, so pin it in the dependency-only inputs.
+        lockData = builtins.fromTOML (builtins.readFile ./Cargo.lock);
+        normalizedLockData =
+          lockData
+          // {
+            package =
+              map (
+                package:
+                  if package ? source
+                  then package
+                  else package // {version = "0.0.0";}
+              )
+              lockData.package;
+          };
+        normalizedLock = (pkgs.formats.toml {}).generate "Cargo.lock" normalizedLockData;
+        manifestData = builtins.fromTOML (builtins.readFile ./Cargo.toml);
+        normalizedManifest = (pkgs.formats.toml {}).generate "Cargo.toml" (
+          manifestData
+          // {
+            workspace =
+              manifestData.workspace
+              // {
+                package = manifestData.workspace.package // {version = "0.0.0";};
+              };
+          }
+        );
+        depsSrc = pkgs.runCommand "ranki-deps-src" {} ''
+          mkdir -p $out
+          cp -r ${manifestSrc}/. $out/
+          cp ${normalizedManifest} $out/Cargo.toml
+          cp ${normalizedLock} $out/Cargo.lock
+        '';
 
         vendoredSources = pkgs.stdenvNoCC.mkDerivation {
           # A fixed-output path is keyed by name and outputHash only, so a
           # warm store would reuse the old tree after a lockfile-only change
           # and build success would hide the stale hash. Tie the name to the
           # lockfile so a moved lock always rebuilds and mismatches loudly.
-          name = "ranki-cargo-vendor-sources-${builtins.substring 0 12 (builtins.hashFile "sha256" ./Cargo.lock)}";
-          src = manifestSrc;
+          name = "ranki-cargo-vendor-sources-${builtins.substring 0 12 (builtins.hashString "sha256" (builtins.toJSON normalizedLockData))}";
+          src = depsSrc;
           nativeBuildInputs = [rustToolchain pkgs.git pkgs.cacert];
           outputHashMode = "recursive";
           outputHashAlgo = "sha256";
@@ -133,10 +175,7 @@
         # not depend on the rest of the source. Files are addressed one by one
         # for that, since `./Cargo.lock` alone would drag in the whole flake
         # tree and rebuild every dependency on each edit.
-        cargoLock = builtins.path {
-          path = ./Cargo.lock;
-          name = "Cargo.lock";
-        };
+        cargoLock = normalizedLock;
 
         vendorConfig = builtins.path {
           path = ./nix/vendor-config.py;
@@ -145,6 +184,11 @@
 
         commonArgs = {
           inherit src;
+          # The release and performance builds already use this profile. Keeping
+          # Nix builds on it lets them finish inside the CI timeout too.
+          CARGO_PROFILE_RELEASE_LTO = "off";
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16";
+          CARGO_PROFILE_RELEASE_OPT_LEVEL = "2";
           cargoVendorDir =
             pkgs.runCommandLocal "ranki-cargo-vendor" {
               nativeBuildInputs = [pkgs.python3];
@@ -166,7 +210,13 @@
           ];
         };
 
-        cargoArtifacts = craneLib.buildDepsOnly commonArgs;
+        cargoArtifacts = craneLib.buildDepsOnly (
+          commonArgs
+          // {
+            src = depsSrc;
+            version = "0";
+          }
+        );
 
         package = craneLib.buildPackage (
           commonArgs
@@ -205,6 +255,7 @@
       in {
         formatter = pkgs.alejandra;
         packages.default = package;
+        packages.deps = cargoArtifacts;
 
         apps.default = {
           type = "app";

@@ -161,9 +161,12 @@ flake_url="git+$repo_url"
 result="$work/result"
 "${nix_cmd[@]}" build --print-build-logs -o "$result" \
   "$flake_url?rev=$oid#packages.x86_64-linux.default"
+deps="$("${nix_cmd[@]}" build --no-link --print-out-paths "$flake_url?rev=$oid#packages.x86_64-linux.deps")"
 cachix authtoken "$CACHIX_AUTH_TOKEN"
 cachix push ranki "$result"
+cachix push ranki "$deps"
 cachix pin ranki "$tag" "$result" --keep-revisions 1
+cachix pin ranki deps "$deps" --keep-revisions 1
 
 highest="$(git tag --list 'v*' --sort=-v:refname | head -n1)"
 if [ "$tag" != "$highest" ]; then

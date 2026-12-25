@@ -23,7 +23,13 @@ environment:
 cache:
   - key: cargo-performance
     hash: [Cargo.lock, flake.lock]
-    paths: [target, .cache/cargo, .perf, performance]
+    fallback: true
+    paths: [target, .perf, performance]
+    when: always
+  - key: cargo-home
+    hash: [flake.lock]
+    fallback: true
+    paths: [.cache/cargo/registry/index, .cache/cargo/registry/cache, .cache/cargo/git/db, .cache/rustup]
     when: always
 
 dependencies:
@@ -96,7 +102,7 @@ steps:
       stage="${TANGLED_INPUT_STAGE:-build}"
       if [ "$stage" = "build" ] && [ -z "${TANGLED_APP_PASSWORD:-}" ]; then stage=all; fi
       case "$stage" in build|all) ;; *) exit 0 ;; esac
-      export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
+      eval "$(.tangled/scripts/setup-rust.sh)"
       cargo build --release -p ranki-bench
       ls -lh target/release/ranki-bench
   - name: Build CLI
@@ -105,7 +111,7 @@ steps:
       stage="${TANGLED_INPUT_STAGE:-build}"
       if [ "$stage" = "build" ] && [ -z "${TANGLED_APP_PASSWORD:-}" ]; then stage=all; fi
       case "$stage" in build-cli|all) ;; *) exit 0 ;; esac
-      export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
+      eval "$(.tangled/scripts/setup-rust.sh)"
       cargo build --release -p ranki
       ls -lh target/release/ranki
   - name: Measure

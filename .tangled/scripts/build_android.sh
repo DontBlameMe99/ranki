@@ -36,8 +36,7 @@ export ANDROID_NDK_HOME
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-tools/36.0.0:$ANDROID_HOME/cmdline-tools/24.0/bin:$PATH"
 JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
 export JAVA_HOME
-rust_bin="$(.tangled/scripts/setup-rust.sh aarch64-linux-android x86_64-linux-android)"
-export PATH="$rust_bin:$PATH"
+eval "$(.tangled/scripts/setup-rust.sh aarch64-linux-android x86_64-linux-android)"
 printf '\nandroid.aapt2FromMavenOverride=%s\n' "$ANDROID_HOME/build-tools/36.0.0/aapt2" >> android/gradle.properties
 android/scripts/build-apk.sh "$mode"
 if [ "$mode" = "release" ]; then

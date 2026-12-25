@@ -14,7 +14,13 @@ cache:
     # Release bumps only change the workspace version in Cargo.lock, so reuse
     # the compiled dependency cache across releases.
     hash: [flake.lock]
-    paths: [target, .cache/cargo]
+    fallback: true
+    paths: [target]
+    when: always
+  - key: cargo-home
+    hash: [flake.lock]
+    fallback: true
+    paths: [.cache/cargo/registry/index, .cache/cargo/registry/cache, .cache/cargo/git/db, .cache/rustup]
     when: always
 dependencies:
   - git
@@ -56,7 +62,7 @@ steps:
       git checkout --detach "${tag}^{commit}"
       oid="$(git rev-parse HEAD)"
       version="${tag#v}"
-      export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
+      eval "$(.tangled/scripts/setup-rust.sh)"
       export CARGO_BUILD_JOBS=2
       export CARGO_PROFILE_RELEASE_LTO=off
       export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16

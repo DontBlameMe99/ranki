@@ -16,12 +16,23 @@ workflows:
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_PROFILE_DEV_OPT_LEVEL: "0"
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+    cache:
+      - key: cargo-lint
+        hash: [Cargo.lock, flake.lock]
+        fallback: true
+        paths: [target]
+        when: always
+      - key: cargo-home
+        hash: [flake.lock]
+        fallback: true
+        paths: [.cache/cargo/registry/index, .cache/cargo/registry/cache, .cache/cargo/git/db, .cache/rustup]
+        when: always
     dependencies: [git, rustup, gcc, binutils, patchelf, file, python3, pkg-config, libxkbcommon, wayland, vulkan-loader, fontconfig, libxcb, libGL, libpulseaudio, alsa-lib, openssl]
     steps:
       - name: Format and clippy
         command: |
           set -eo pipefail
-          export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
+          eval "$(.tangled/scripts/setup-rust.sh)"
           cargo fmt --all -- --check
           python3 scripts/check-lint-attributes.py --self-test
           python3 scripts/check-lint-attributes.py
@@ -44,13 +55,25 @@ workflows:
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_PROFILE_DEV_OPT_LEVEL: "0"
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+    cache:
+      - key: cargo-test
+        hash: [Cargo.lock, flake.lock]
+        fallback: true
+        paths: [target]
+        when: always
+      - key: cargo-home
+        hash: [flake.lock]
+        fallback: true
+        paths: [.cache/cargo/registry/index, .cache/cargo/registry/cache, .cache/cargo/git/db, .cache/rustup]
+        when: always
     dependencies: [git, rustup, cargo-nextest, gcc, binutils, patchelf, file, python3, pkg-config, libxkbcommon, wayland, vulkan-loader, fontconfig, libxcb, libGL, libpulseaudio, alsa-lib, openssl]
     steps:
       - name: Test
         command: |
           set -eo pipefail
-          export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
+          eval "$(.tangled/scripts/setup-rust.sh)"
           cargo nextest run --profile ci --workspace --all-features --all-targets --no-fail-fast
+          find target/debug/build -path '*/out/*' -type f -perm -u+x -name '*-????????????????' ! -name '*.*' -delete 2>/dev/null || true
 
   cli:
     when:
@@ -72,15 +95,22 @@ workflows:
     cache:
       - key: cargo-cli
         hash: [Cargo.lock, flake.lock]
-        paths: [target, .cache/cargo]
+        fallback: true
+        paths: [target]
+        when: always
+      - key: cargo-home
+        hash: [flake.lock]
+        fallback: true
+        paths: [.cache/cargo/registry/index, .cache/cargo/registry/cache, .cache/cargo/git/db, .cache/rustup]
         when: always
     dependencies: [git, rustup, gcc, binutils, patchelf, file, python3, pkg-config, libxkbcommon, wayland, vulkan-loader, fontconfig, libxcb, libGL, libpulseaudio, alsa-lib, openssl]
     steps:
       - name: CLI checks
         command: |
           set -eo pipefail
-          export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
+          eval "$(.tangled/scripts/setup-rust.sh)"
           cargo test -p ranki --no-default-features --features cli --bin ranki --test cli
+          find target/debug/build -path '*/out/*' -type f -perm -u+x -name '*-????????????????' ! -name '*.*' -delete 2>/dev/null || true
 
   nix:
     when:
@@ -180,12 +210,18 @@ workflows:
       - event: manual
     engine: microvm
     image: nixos
+    cache:
+      - key: cargo-home
+        hash: [flake.lock]
+        fallback: true
+        paths: [.cache/cargo/registry/index, .cache/cargo/registry/cache, .cache/cargo/git/db, .cache/rustup]
+        when: always
     dependencies: [git, rustup, gcc, binutils, patchelf, file, cargo-audit]
     steps:
       - name: Cargo audit
         command: |
           set -eo pipefail
-          export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
+          eval "$(.tangled/scripts/setup-rust.sh)"
           cargo audit
 
   deny:
@@ -197,12 +233,18 @@ workflows:
       - event: manual
     engine: microvm
     image: nixos
+    cache:
+      - key: cargo-home
+        hash: [flake.lock]
+        fallback: true
+        paths: [.cache/cargo/registry/index, .cache/cargo/registry/cache, .cache/cargo/git/db, .cache/rustup]
+        when: always
     dependencies: [git, rustup, gcc, binutils, patchelf, file, cargo-deny]
     steps:
       - name: Cargo deny
         command: |
           set -eo pipefail
-          export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
+          eval "$(.tangled/scripts/setup-rust.sh)"
           cargo deny check
 
   coverage-core:
@@ -225,15 +267,22 @@ workflows:
     cache:
       - key: cargo-coverage-core
         hash: [Cargo.lock, flake.lock]
-        paths: [target, .cache/cargo]
+        fallback: true
+        paths: [target]
+        when: always
+      - key: cargo-home
+        hash: [flake.lock]
+        fallback: true
+        paths: [.cache/cargo/registry/index, .cache/cargo/registry/cache, .cache/cargo/git/db, .cache/rustup]
         when: always
     dependencies: [git, rustup, cargo-tarpaulin, gcc, binutils, patchelf, file, pkg-config, libxkbcommon, wayland, vulkan-loader, fontconfig, libxcb, libGL, libpulseaudio, alsa-lib, openssl]
     steps:
       - name: Coverage
         command: |
           set -eo pipefail
-          export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
+          eval "$(.tangled/scripts/setup-rust.sh)"
           cargo tarpaulin --skip-clean --exclude-files 'crates/bench/src/*' -p ranki-model -p ranki-core -p ranki-storage -p ranki-format -p ranki-sync
+          find target/debug/build -path '*/out/*' -type f -perm -u+x -name '*-????????????????' ! -name '*.*' -delete 2>/dev/null || true
 
   coverage-math:
     when:
@@ -255,15 +304,22 @@ workflows:
     cache:
       - key: cargo-coverage-math
         hash: [Cargo.lock, flake.lock]
-        paths: [target, .cache/cargo]
+        fallback: true
+        paths: [target]
+        when: always
+      - key: cargo-home
+        hash: [flake.lock]
+        fallback: true
+        paths: [.cache/cargo/registry/index, .cache/cargo/registry/cache, .cache/cargo/git/db, .cache/rustup]
         when: always
     dependencies: [git, rustup, cargo-tarpaulin, gcc, binutils, patchelf, file, pkg-config, libxkbcommon, wayland, vulkan-loader, fontconfig, libxcb, libGL, libpulseaudio, alsa-lib, openssl]
     steps:
       - name: Coverage
         command: |
           set -eo pipefail
-          export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
+          eval "$(.tangled/scripts/setup-rust.sh)"
           cargo tarpaulin --skip-clean --exclude-files 'crates/bench/src/*' -p ranki-math
+          find target/debug/build -path '*/out/*' -type f -perm -u+x -name '*-????????????????' ! -name '*.*' -delete 2>/dev/null || true
 
   coverage-rune:
     when:
@@ -285,15 +341,22 @@ workflows:
     cache:
       - key: cargo-coverage-rune
         hash: [Cargo.lock, flake.lock]
-        paths: [target, .cache/cargo]
+        fallback: true
+        paths: [target]
+        when: always
+      - key: cargo-home
+        hash: [flake.lock]
+        fallback: true
+        paths: [.cache/cargo/registry/index, .cache/cargo/registry/cache, .cache/cargo/git/db, .cache/rustup]
         when: always
     dependencies: [git, rustup, cargo-tarpaulin, gcc, binutils, patchelf, file, pkg-config, libxkbcommon, wayland, vulkan-loader, fontconfig, libxcb, libGL, libpulseaudio, alsa-lib, openssl]
     steps:
       - name: Coverage
         command: |
           set -eo pipefail
-          export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
+          eval "$(.tangled/scripts/setup-rust.sh)"
           cargo tarpaulin --skip-clean --exclude-files 'crates/bench/src/*' -p ranki-motion
+          find target/debug/build -path '*/out/*' -type f -perm -u+x -name '*-????????????????' ! -name '*.*' -delete 2>/dev/null || true
 
   coverage-ui:
     when:
@@ -315,15 +378,22 @@ workflows:
     cache:
       - key: cargo-coverage-ui
         hash: [Cargo.lock, flake.lock]
-        paths: [target, .cache/cargo]
+        fallback: true
+        paths: [target]
+        when: always
+      - key: cargo-home
+        hash: [flake.lock]
+        fallback: true
+        paths: [.cache/cargo/registry/index, .cache/cargo/registry/cache, .cache/cargo/git/db, .cache/rustup]
         when: always
     dependencies: [git, rustup, cargo-tarpaulin, gcc, binutils, patchelf, file, pkg-config, libxkbcommon, wayland, vulkan-loader, fontconfig, libxcb, libGL, libpulseaudio, alsa-lib, openssl]
     steps:
       - name: Coverage
         command: |
           set -eo pipefail
-          export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
+          eval "$(.tangled/scripts/setup-rust.sh)"
           cargo tarpaulin --skip-clean --exclude-files 'crates/bench/src/*' -p ranki-ui
+          find target/debug/build -path '*/out/*' -type f -perm -u+x -name '*-????????????????' ! -name '*.*' -delete 2>/dev/null || true
 
   coverage-cli:
     when:
@@ -345,12 +415,19 @@ workflows:
     cache:
       - key: cargo-coverage-cli
         hash: [Cargo.lock, flake.lock]
-        paths: [target, .cache/cargo]
+        fallback: true
+        paths: [target]
+        when: always
+      - key: cargo-home
+        hash: [flake.lock]
+        fallback: true
+        paths: [.cache/cargo/registry/index, .cache/cargo/registry/cache, .cache/cargo/git/db, .cache/rustup]
         when: always
     dependencies: [git, rustup, cargo-tarpaulin, gcc, binutils, patchelf, file, pkg-config, libxkbcommon, wayland, vulkan-loader, fontconfig, libxcb, libGL, libpulseaudio, alsa-lib, openssl]
     steps:
       - name: Coverage
         command: |
           set -eo pipefail
-          export PATH="$(.tangled/scripts/setup-rust.sh):$PATH"
+          eval "$(.tangled/scripts/setup-rust.sh)"
           cargo tarpaulin --skip-clean --exclude-files 'crates/bench/src/*' -p ranki --no-default-features --features cli
+          find target/debug/build -path '*/out/*' -type f -perm -u+x -name '*-????????????????' ! -name '*.*' -delete 2>/dev/null || true
