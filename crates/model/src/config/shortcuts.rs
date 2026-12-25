@@ -14,7 +14,10 @@ pub struct Shortcuts {
 }
 
 impl Serialize for Shortcuts {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    fn serialize<S: Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
         self.map.serialize(serializer)
     }
 }
@@ -30,16 +33,14 @@ impl Shortcuts {
         if trimmed.chars().count() > MAX_KEY_CHARS {
             return false;
         }
-        if self.map.insert(id.into(), trimmed.to_owned()).is_none() {
-            self.len += 1;
-        }
+        self.map.insert(id.into(), trimmed.to_owned());
+        self.len = self.map.len();
         true
     }
 
     pub fn remove(&mut self, id: &str) {
-        if self.map.remove(id).is_some() {
-            self.len -= 1;
-        }
+        self.map.remove(id);
+        self.len = self.map.len();
     }
 
     #[must_use]

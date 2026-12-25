@@ -8,7 +8,7 @@ pub const ISSUES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues/new");
 
 #[must_use]
 pub fn release() -> String {
-    format!("{SOURCE}/releases/tag/v{VERSION}")
+    format!("{SOURCE}/tags/v{VERSION}")
 }
 
 #[must_use]
