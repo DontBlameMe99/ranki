@@ -189,6 +189,7 @@
           CARGO_PROFILE_RELEASE_LTO = "off";
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16";
           CARGO_PROFILE_RELEASE_OPT_LEVEL = "2";
+          CARGO_BUILD_JOBS = "2";
           cargoVendorDir =
             pkgs.runCommandLocal "ranki-cargo-vendor" {
               nativeBuildInputs = [pkgs.python3];
