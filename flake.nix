@@ -248,7 +248,6 @@
           deadnix
           gitlint
           lychee
-          python3Packages.pre-commit-hooks
           ripsecrets
           shellcheck
           typos
