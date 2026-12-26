@@ -796,5 +796,82 @@ class ClonedNoteTypeTest(unittest.TestCase):
                          ["note_types.Basic++.css"])
 
 
+class TangledIssueTest(unittest.TestCase):
+    def ticket(self, key="abc123", state="open", target_branch=None):
+        value = {
+            "$type": "org.tangled.track.ticket",
+            "state": state,
+            "title": {"text": "[ranki-anki-parity] replay deck 7: cards.count"},
+            "body": {"text": "\n".join([
+                f"<!-- ranki-anki-parity:{key} -->",
+                "Anki parity finding for stage `replay`, deck `7`.",
+                "",
+                f"- Deck hash: `{SHA}`",
+                "- Occurrences: 2",
+            ])},
+        }
+        if target_branch is not None:
+            value["targetBranch"] = target_branch
+        return {"uri": f"at://did:plc:repo/org.tangled.track.ticket/{key}",
+                "cid": "bafyreicid", "value": value}
+
+    def test_ticket_payload_reads_an_open_issue(self):
+        payload = harness.ticket_payload(self.ticket())
+        self.assertEqual(payload["key"], "abc123")
+        self.assertEqual(payload["stage"], "replay")
+        self.assertEqual(payload["deck"], "7")
+        self.assertEqual(payload["deck_hash"], SHA)
+        self.assertEqual(payload["occurrences"], 2)
+
+    def test_ticket_payload_skips_pull_requests_and_other_tickets(self):
+        self.assertIsNone(harness.ticket_payload(
+            self.ticket(target_branch="main")))
+        other = self.ticket()
+        other["value"]["body"]["text"] = "no parity marker"
+        self.assertIsNone(harness.ticket_payload(other))
+
+    def test_tickets_exports_open_issues(self):
+        client = mock.Mock()
+        client.list_repo_records.return_value = [
+            self.ticket(key="abc123"),
+            self.ticket(key="def456", state="closed"),
+            self.ticket(key="aaa999", target_branch="main"),
+        ]
+        with tempfile.TemporaryDirectory() as root:
+            with mock.patch.object(harness, "tangled_client", return_value=client):
+                self.assertEqual(harness.main(["tickets", "--out", root]), 0)
+            files = sorted(path.name for path in Path(root).glob("*.json"))
+            self.assertEqual(files, ["abc123.json"])
+
+    def test_issues_apply_creates_and_closes_tickets(self):
+        client = mock.Mock()
+        existing = self.ticket(key="dead01")
+        existing["value"]["tangledLabels"] = {"tag": {"$type": "org.tangled.label.definition"}}
+        existing["value"]["x-tngl-editor"] = "did:plc:editor"
+        client.list_repo_records.return_value = [existing]
+        client.create_repo_record.return_value = {"uri": "at://new"}
+        with tempfile.TemporaryDirectory() as root:
+            payloads = Path(root) / "payloads"
+            payloads.mkdir()
+            for key, state in (("beef02", "open"), ("dead01", "closed")):
+                body = f"<!-- ranki-anki-parity:{key} -->\nbody"
+                (payloads / f"{key}.json").write_text(json.dumps({
+                    "key": key, "state": state, "title": f"title {key}",
+                    "body": body,
+                }), encoding="utf-8")
+            with mock.patch.object(harness, "tangled_client", return_value=client):
+                self.assertEqual(harness.main(
+                    ["issues", "--payloads", str(payloads), "--apply"]), 0)
+        created = client.create_repo_record.call_args.args[1]
+        self.assertEqual(created["state"], "open")
+        client.put_repo_record.assert_called_once()
+        rkey, record = client.put_repo_record.call_args.args[1:3]
+        self.assertEqual(rkey, "dead01")
+        self.assertEqual(record["state"], "closed")
+        self.assertTrue(record["createdAt"])
+        self.assertEqual(record["tangledLabels"], existing["value"]["tangledLabels"])
+        self.assertEqual(record["x-tngl-editor"], "did:plc:editor")
+
+
 if __name__ == "__main__":
     unittest.main()

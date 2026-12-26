@@ -44,12 +44,12 @@ thiserror.workspace     = true
 rmcp                    = { version = "=3.11.0", features = ["transport-io"] }
 tokio                   = { version = "1", features = ["macros", "rt-multi-thread"] }
 unicode-normalization = { workspace = true }
-rune.workspace          = true
 tempfile.workspace      = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 ranki-android-jni = { path = "../android-jni" }
 ranki-ui = { path = "../ui" }
+rune.workspace = true
 
 [build-dependencies]
 winresource = "0.1"

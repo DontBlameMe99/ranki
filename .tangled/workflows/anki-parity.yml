@@ -1,0 +1,131 @@
+# Runs the nightly Anki parity watchdog. This workflow resolves the plan and
+# builds the Ranki CLI, then fans the 150 stage/deck shards out over short
+# workflows. Inputs: DATE (YYYY-MM-DD, default today UTC) and DRY_RUN (default
+# true for manual runs, false for scheduled runs).
+
+when:
+  - event: schedule
+    schedule:
+      - cron: "17 2 * * *"
+  - event: manual
+
+engine: microvm
+image: nixos
+
+environment:
+  CARGO_TERM_COLOR: always
+  GIT_LFS_SKIP_SMUDGE: "0"
+  CARGO_INCREMENTAL: "0"
+  CARGO_BUILD_JOBS: "4"
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
+  PARITY_SHARDS: "6"
+
+cache:
+  - key: cargo-anki-parity
+    hash: [Cargo.lock, flake.lock]
+    fallback: true
+    paths: [target]
+    when: always
+  - key: cargo-home
+    hash: [flake.lock]
+    fallback: true
+    paths: [.cache/cargo/registry/index, .cache/cargo/registry/cache, .cache/cargo/git/db, .cache/rustup]
+    when: always
+
+dependencies:
+  - git
+  - git-lfs
+  - rustup
+  - gcc
+  - binutils
+  - patchelf
+  - file
+  - pkg-config
+  - libxkbcommon
+  - wayland
+  - vulkan-loader
+  - fontconfig
+  - libxcb
+  - libGL
+  - libpulseaudio
+  - alsa-lib
+  - openssl
+  - python3
+  - curl
+  - jq
+  - cacert
+  - unstable#atproto-goat
+
+steps:
+  - name: Plan the parity run
+    command: |
+      set -eo pipefail
+      . .tangled/scripts/anki_parity_artifacts.sh
+      parity_fetch_fixtures
+      python3 -m unittest discover -s .tangled/scripts -p 'anki_parity_test.py'
+      date="${TANGLED_INPUT_DATE:-$(date -u +%F)}"
+      if ! [[ "$date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+        echo "invalid DATE: $date" >&2
+        exit 1
+      fi
+      dry_run="${TANGLED_INPUT_DRY_RUN:-}"
+      if [ -z "$dry_run" ]; then
+        if [ "${TANGLED_PIPELINE_KIND:-}" = "manual" ]; then dry_run=true; else dry_run=false; fi
+      fi
+      dry_run="$(printf '%s' "$dry_run" | tr '[:upper:]' '[:lower:]')"
+      case "$dry_run" in
+        true|1|yes|on) dry_run=true ;;
+        false|0|no|off) dry_run=false ;;
+        *) echo "invalid DRY_RUN: $dry_run" >&2; exit 1 ;;
+      esac
+      mkdir -p anki-parity/plan
+      python3 .tangled/scripts/anki_parity.py plan \
+        --date "$date" \
+        --fixtures .tangled/anki-parity/fixtures \
+        --out anki-parity/plan/plan.json
+      plan_id="$(jq -r '.id' anki-parity/plan/plan.json)"
+      if [ -z "$plan_id" ] || [ "$plan_id" = "null" ]; then
+        echo "plan has no id" >&2
+        exit 1
+      fi
+      printf '%s\n' "$plan_id" > anki-parity/plan-id
+      printf '%s\n' "$dry_run" > anki-parity/dry_run
+      echo "planned $plan_id for $date (Anki $(jq -r '.anki.version' anki-parity/plan/plan.json), dry_run=$dry_run)"
+  - name: Build Ranki CLI
+    command: |
+      set -eo pipefail
+      eval "$(.tangled/scripts/setup-rust.sh)"
+      cargo build --release -p ranki --no-default-features --features cli
+      mkdir -p anki-parity/build
+      install -m 755 target/release/ranki anki-parity/build/ranki
+      ls -lh anki-parity/build/ranki
+  - name: Upload artifacts and trigger shards
+    command: |
+      set -eo pipefail
+      . .tangled/scripts/anki_parity_artifacts.sh
+      plan_id="$(cat anki-parity/plan-id)"
+      dry_run="$(cat anki-parity/dry_run)"
+      oid="$(git rev-parse HEAD)"
+      shards="${PARITY_SHARDS:-6}"
+      artifact_records_tsv > anki-parity/artifacts.tsv
+      mapfile -t stale < <(awk -F '\t' '$1 ~ /^anki-parity-/ { print $4 }' anki-parity/artifacts.tsv)
+      if [ "${#stale[@]}" -gt 0 ]; then
+        delete_args=(--collection org.tangled.repo.artifact)
+        for rkey in "${stale[@]}"; do delete_args+=(--rkey "$rkey"); done
+        python3 .tangled/scripts/tangled_api.py delete-record "${delete_args[@]}"
+      fi
+      .tangled/scripts/upload_artifact.sh anki-parity/plan/plan.json application/json "$oid" \
+        "anki-parity-$plan_id-plan"
+      .tangled/scripts/upload_artifact.sh anki-parity/build/ranki application/octet-stream "$oid" \
+        "anki-parity-$plan_id-ranki"
+      trigger=(python3 .tangled/scripts/tangled_api.py trigger)
+      if [ -n "${TANGLED_REF:-}" ]; then trigger+=(--ref "$TANGLED_REF"); fi
+      for i in $(seq 0 $((shards - 1))); do
+        "${trigger[@]}" --workflow anki-parity-shard.yml \
+          --input "PLAN_ID=$plan_id" --input "SHARD=$i" --input "SHARDS=$shards"
+        sleep 1
+      done
+      "${trigger[@]}" --workflow anki-parity-report.yml \
+        --input "PLAN_ID=$plan_id" --input "SHARDS=$shards" --input "DRY_RUN=$dry_run"

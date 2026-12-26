@@ -1,0 +1,104 @@
+# One shard of the nightly Anki parity matrix. Triggered by anki-parity.yml
+# with PLAN_ID, SHARD and SHARDS inputs.
+
+when:
+  - event: manual
+
+engine: microvm
+image: nixos
+
+dependencies:
+  - git
+  - git-lfs
+  - python3
+  - libfaketime
+  - curl
+  - jq
+  - cacert
+  - gnutar
+  - gzip
+  - unstable#atproto-goat
+
+steps:
+  - name: Fetch plan, Ranki binary and fixtures
+    command: |
+      set -eo pipefail
+      . .tangled/scripts/anki_parity_artifacts.sh
+      : "${TANGLED_INPUT_PLAN_ID:?PLAN_ID input is missing}"
+      : "${TANGLED_INPUT_SHARD:?SHARD input is missing}"
+      : "${TANGLED_INPUT_SHARDS:?SHARDS input is missing}"
+      oid="$(git rev-parse HEAD)"
+      mkdir -p anki-parity/plan anki-parity/build anki-parity/reports
+      artifact_fetch "anki-parity-$TANGLED_INPUT_PLAN_ID-plan" "$oid" anki-parity/plan/plan.json
+      artifact_fetch "anki-parity-$TANGLED_INPUT_PLAN_ID-ranki" "$oid" anki-parity/build/ranki
+      chmod +x anki-parity/build/ranki
+      if [ "$(jq -r '.id' anki-parity/plan/plan.json)" != "$TANGLED_INPUT_PLAN_ID" ]; then
+        echo "plan id does not match PLAN_ID" >&2
+        exit 1
+      fi
+      parity_fetch_fixtures
+  - name: Install planned Anki
+    command: |
+      set -eo pipefail
+      version="$(jq -r '.anki.version' anki-parity/plan/plan.json)"
+      python3 -m venv anki-parity/venv
+      anki-parity/venv/bin/python -m pip install --disable-pip-version-check \
+        --only-binary=:all: "anki==$version"
+      anki-parity/venv/bin/python -c 'import importlib.metadata as m; print("Anki", m.version("anki"))'
+  - name: Run shard stages
+    command: |
+      set -eo pipefail
+      . .tangled/scripts/anki_parity_artifacts.sh
+      shard="${TANGLED_INPUT_SHARD:?}"
+      shards="${TANGLED_INPUT_SHARDS:?}"
+      plan_id="${TANGLED_INPUT_PLAN_ID:?}"
+      oid="$(git rev-parse HEAD)"
+      python3 - "$shard" "$shards" <<'PY' > anki-parity/tasks.txt
+      import json
+      import sys
+
+      plan = json.load(open("anki-parity/plan/plan.json"))
+      shard = int(sys.argv[1])
+      shards = int(sys.argv[2])
+      decks = plan["fixtures"]["decks"]
+
+
+      def weight(deck):
+          return 50 + int(deck.get("size") or 0) / 2_000_000 + int(deck.get("cards") or 0) / 300
+
+
+      ordered = sorted(range(len(decks)), key=lambda i: (-weight(decks[i]), i))
+      groups = [[] for _ in range(shards)]
+      loads = [0] * shards
+      for index in ordered:
+          target = min(range(shards), key=lambda j: (loads[j], j))
+          groups[target].append(index)
+          loads[target] += weight(decks[index])
+      chosen = set(groups[shard])
+      for stage in ("import", "replay", "export", "reimport", "filtered"):
+          for index, deck in enumerate(decks):
+              if index in chosen:
+                  print(stage, deck["id"])
+      PY
+      export ANKI_PYTHON="$PWD/anki-parity/venv/bin/python"
+      export TZ=UTC
+      failed=0
+      ran=0
+      while read -r stage deck; do
+        [ -n "$stage" ] || continue
+        ran=$((ran + 1))
+        echo "== $stage deck $deck"
+        if ! python3 .tangled/scripts/anki_parity.py stage \
+          --plan anki-parity/plan/plan.json \
+          --stage "$stage" \
+          --deck "$deck" \
+          --ranki-bin anki-parity/build/ranki \
+          --out "anki-parity/reports/$stage-$deck.json"; then
+          failed=1
+        fi
+      done < anki-parity/tasks.txt
+      echo "shard $shard ran $ran task(s)"
+      tar -czf anki-parity/reports.tar.gz -C anki-parity/reports .
+      .tangled/scripts/upload_artifact.sh anki-parity/reports.tar.gz application/gzip "$oid" \
+        "anki-parity-$plan_id-reports-$shard"
+      exit "$failed"

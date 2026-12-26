@@ -1,0 +1,113 @@
+# Collects the nightly Anki parity shard reports, aggregates findings and
+# updates the Tangled issue tracker. Triggered by anki-parity.yml with
+# PLAN_ID, SHARDS and DRY_RUN inputs.
+
+when:
+  - event: manual
+
+engine: microvm
+image: nixos
+
+dependencies:
+  - git
+  - python3
+  - curl
+  - jq
+  - cacert
+  - gnutar
+  - gzip
+
+steps:
+  - name: Collect shard reports
+    command: |
+      set -eo pipefail
+      . .tangled/scripts/anki_parity_artifacts.sh
+      plan_id="${TANGLED_INPUT_PLAN_ID:?PLAN_ID input is missing}"
+      shards="${TANGLED_INPUT_SHARDS:?SHARDS input is missing}"
+      oid="$(git rev-parse HEAD)"
+      mkdir -p anki-parity/plan anki-parity/reports anki-parity/downloads
+      artifact_records_tsv > anki-parity/artifacts.tsv
+      artifact_cid="$(artifact_cid_from_tsv anki-parity/artifacts.tsv "anki-parity-$plan_id-plan" "$oid")"
+      if [ -z "$artifact_cid" ]; then
+        echo "plan artifact is missing" >&2
+        exit 1
+      fi
+      artifact_download "$artifact_cid" anki-parity/plan/plan.json
+      wait_seconds="${TANGLED_INPUT_WAIT_SECONDS:-720}"
+      deadline=$((SECONDS + wait_seconds))
+      while :; do
+        missing=0
+        missing_list=""
+        for i in $(seq 0 $((shards - 1))); do
+          name="anki-parity-$plan_id-reports-$i"
+          if [ -z "$(artifact_cid_from_tsv anki-parity/artifacts.tsv "$name" "$oid")" ]; then
+            missing=$((missing + 1))
+            missing_list="$missing_list $i"
+          fi
+        done
+        if [ "$missing" -eq 0 ]; then
+          break
+        fi
+        if [ "$SECONDS" -ge "$deadline" ]; then
+          echo "timed out waiting for reports from shards:$missing_list" >&2
+          break
+        fi
+        sleep 15
+        artifact_records_tsv > anki-parity/artifacts.tsv
+      done
+      for i in $(seq 0 $((shards - 1))); do
+        name="anki-parity-$plan_id-reports-$i"
+        artifact_cid="$(artifact_cid_from_tsv anki-parity/artifacts.tsv "$name" "$oid")"
+        if [ -z "$artifact_cid" ]; then
+          echo "report artifact missing: $name" >&2
+          continue
+        fi
+        archive="anki-parity/downloads/$i.tar.gz"
+        artifact_download "$artifact_cid" "$archive"
+        tar -xzf "$archive" -C anki-parity/reports
+      done
+  - name: Aggregate and apply findings
+    command: |
+      set -eo pipefail
+      . .tangled/scripts/anki_parity_artifacts.sh
+      plan_id="$(jq -r '.id' anki-parity/plan/plan.json)"
+      dry_run="${TANGLED_INPUT_DRY_RUN:-}"
+      if [ -z "$dry_run" ]; then
+        if [ "${TANGLED_PIPELINE_KIND:-}" = "manual" ]; then dry_run=true; else dry_run=false; fi
+      fi
+      dry_run="$(printf '%s' "$dry_run" | tr '[:upper:]' '[:lower:]')"
+      case "$dry_run" in
+        true|1|yes|on) dry_run=true ;;
+        false|0|no|off) dry_run=false ;;
+        *) echo "invalid DRY_RUN: $dry_run" >&2; exit 1 ;;
+      esac
+      mkdir -p anki-parity/final/issues anki-parity/previous/final/issues
+      python3 .tangled/scripts/anki_parity.py tickets \
+        --out anki-parity/previous/final/issues
+      report_rc=0
+      python3 .tangled/scripts/anki_parity.py report \
+        --plan anki-parity/plan/plan.json \
+        --reports anki-parity/reports \
+        --out anki-parity/final/summary.json \
+        --issues-dir anki-parity/final/issues \
+        --previous anki-parity/previous/final/issues \
+        --summary-md anki-parity/final/summary.md || report_rc=$?
+      if [ -f anki-parity/final/summary.md ]; then cat anki-parity/final/summary.md; fi
+      if [ "$dry_run" = "true" ]; then mode=--dry-run; else mode=--apply; fi
+      issues_rc=0
+      python3 .tangled/scripts/anki_parity.py issues \
+        --payloads anki-parity/final/issues "$mode" || issues_rc=$?
+      cleanup_rc=0
+      mapfile -t stale < <(awk -F '\t' -v prefix="anki-parity-$plan_id-" \
+        'index($1, prefix) == 1 { print $4 }' anki-parity/artifacts.tsv)
+      if [ "${#stale[@]}" -gt 0 ]; then
+        delete_args=(--collection org.tangled.repo.artifact)
+        for rkey in "${stale[@]}"; do delete_args+=(--rkey "$rkey"); done
+        python3 .tangled/scripts/tangled_api.py delete-record "${delete_args[@]}" || cleanup_rc=$?
+      fi
+      if [ "$cleanup_rc" -ne 0 ]; then
+        echo "warning: artifact cleanup failed" >&2
+      fi
+      if [ "$report_rc" -ne 0 ] || [ "$issues_rc" -ne 0 ]; then
+        exit 1
+      fi

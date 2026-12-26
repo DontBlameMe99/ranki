@@ -128,6 +128,61 @@ def delete_comment(access, owner_did, uri):
         "rkey": rkey,
     }, token=token)
 
+def list_repo_records(collection):
+    if not REPO_DID or not KNOT:
+        fail("TANGLED_REPO_REPO_DID and TANGLED_REPO_KNOT are required")
+    records = []
+    cursor = None
+    while True:
+        params = {"repo": REPO_DID, "collection": collection, "limit": "100"}
+        if cursor:
+            params["cursor"] = cursor
+        result = curl("GET", f"{KNOT}/xrpc/com.atproto.repo.listRecords?{urllib.parse.urlencode(params)}")
+        records.extend(result.get("records", []))
+        cursor = result.get("cursor")
+        if not cursor:
+            return records
+
+
+def create_repo_record(collection, record):
+    if not REPO_DID or not KNOT:
+        fail("TANGLED_REPO_REPO_DID and TANGLED_REPO_KNOT are required")
+    access, _ = login()
+    token = service_token(access, REPO_DID, "com.atproto.repo.createRecord")
+    return curl("POST", f"{KNOT}/xrpc/com.atproto.repo.createRecord", {
+        "repo": REPO_DID,
+        "collection": collection,
+        "record": record,
+    }, token=token)
+
+
+def put_repo_record(collection, rkey, record):
+    if not REPO_DID or not KNOT:
+        fail("TANGLED_REPO_REPO_DID and TANGLED_REPO_KNOT are required")
+    access, _ = login()
+    token = service_token(access, REPO_DID, "com.atproto.repo.putRecord")
+    payload = {
+        "repo": REPO_DID,
+        "collection": collection,
+        "rkey": rkey,
+        "record": record,
+    }
+    return curl("POST", f"{KNOT}/xrpc/com.atproto.repo.putRecord", payload, token=token)
+
+
+def delete_repo_records(collection, rkeys):
+    if not REPO_DID or not KNOT:
+        fail("TANGLED_REPO_REPO_DID and TANGLED_REPO_KNOT are required")
+    access, _ = login()
+    token = service_token(access, REPO_DID, "com.atproto.repo.deleteRecord")
+    for rkey in rkeys:
+        curl("POST", f"{KNOT}/xrpc/com.atproto.repo.deleteRecord", {
+            "repo": REPO_DID,
+            "collection": collection,
+            "rkey": rkey,
+        }, token=token)
+        print(f"deleted {collection}/{rkey}")
+
 
 def upsert_comment(ticket, body, marker):
     access, owner_did = login()
@@ -327,6 +382,9 @@ def main():
     w.add_argument("--pipeline", required=True)
     w.add_argument("--workflow", required=True)
     w.add_argument("--timeout", type=int, default=780)
+    d = sub.add_parser("delete-record")
+    d.add_argument("--collection", required=True)
+    d.add_argument("--rkey", action="append", required=True)
     args = parser.parse_args()
     if args.cmd == "comment":
         if args.delete:
@@ -352,6 +410,8 @@ def main():
         trigger_pipeline(args)
     elif args.cmd == "wait-workflow":
         wait_workflow(args)
+    elif args.cmd == "delete-record":
+        delete_repo_records(args.collection, args.rkey)
 
 if __name__ == "__main__":
     main()

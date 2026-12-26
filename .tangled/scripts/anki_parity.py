@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Nightly Anki and Ranki parity harness.
 
-The four commands are independent: plan resolves the run, stage runs one
+The commands are independent: plan resolves the run, stage runs one
 fixture through one stage, report aggregates shards and prepares issue
-payloads, and issues applies or reviews those payloads. Anki is only imported
-by a short-lived helper so this harness itself needs no third-party modules.
+payloads, tickets exports open issues from the Tangled tracker, and issues
+applies or reviews those payloads. Anki is only imported by a short-lived
+helper so this harness itself needs no third-party modules.
 """
 
 from __future__ import annotations
@@ -1862,27 +1863,61 @@ def validate_payload(payload, label):
     return payload
 
 
-def gh_api(endpoint, arguments, repository, token, paginate=False):
-    command = ["gh", "api"]
-    if paginate:
-        command.extend(["--paginate", "--slurp"])
-    command.append(endpoint)
-    command.extend(arguments)
-    env = os.environ.copy()
-    env["GH_TOKEN"] = token
-    output = run(command, env=env)
-    if not output.strip():
+MARKER_RE = re.compile(rf"<!-- {re.escape(LABEL)}:([0-9a-f]+) -->")
+
+
+def tangled_client():
+    import tangled_api
+
+    return tangled_api
+
+
+def ticket_payload(record):
+    value = record.get("value")
+    if not isinstance(value, dict) or value.get("targetBranch"):
         return None
-    parsed = json.loads(output)
-    if paginate and isinstance(parsed, list):
-        flattened = []
-        for page in parsed:
-            if isinstance(page, list):
-                flattened.extend(page)
-            elif isinstance(page, dict):
-                flattened.append(page)
-        return flattened
-    return parsed
+    body = ((value.get("body") or {}).get("text") or "")
+    marker = MARKER_RE.search(body)
+    if not marker:
+        return None
+    title = ((value.get("title") or {}).get("text") or "")
+    stage_match = re.search(
+        r"Anki parity finding for stage `([^`]+)`, deck `([^`]+)`", body)
+    if stage_match:
+        stage, deck = stage_match.group(1), stage_match.group(2)
+    else:
+        title_match = re.match(
+            rf"\[{re.escape(LABEL)}\] (.+) deck ([^:]+): ", title)
+        stage, deck = ((title_match.group(1), title_match.group(2))
+                       if title_match else ("", ""))
+    hash_match = re.search(r"- Deck hash: `([0-9a-f]+)`", body)
+    occurrences_match = re.search(r"- Occurrences: (\d+)", body)
+    return {
+        "key": marker.group(1),
+        "state": str(value.get("state") or "open"),
+        "title": title,
+        "body": body,
+        "stage": stage,
+        "deck": deck,
+        "deck_hash": hash_match.group(1) if hash_match else "",
+        "signature": "",
+        "occurrences": int(occurrences_match.group(1)) if occurrences_match else 0,
+    }
+
+
+def command_tickets(args):
+    records = tangled_client().list_repo_records("org.tangled.track.ticket")
+    written = 0
+    seen = set()
+    for record in records:
+        payload = ticket_payload(record)
+        if not payload or payload["state"] != "open" or payload["key"] in seen:
+            continue
+        seen.add(payload["key"])
+        write_json(Path(args.out) / f"{payload['key']}.json", payload)
+        written += 1
+    print(f"exported {written} open parity ticket(s)")
+    return 0
 
 
 def command_issues(args):
@@ -1897,58 +1932,47 @@ def command_issues(args):
             print(json.dumps(payload, ensure_ascii=False, sort_keys=True))
         print(f"dry-run: validated {len(payloads)} payload(s), no network calls")
         return 0
-    token = os.environ.get("GITHUB_TOKEN", "").strip()
-    if not token:
-        fail("GITHUB_TOKEN is required for --apply")
-    cache = {}
-
-    def issues_for(repository):
-        if repository not in cache:
-            found = gh_api(f"repos/{repository}/issues", [
-                "-X", "GET", "-f", "state=all", "-f", "per_page=100",
-            ], repository, token, paginate=True)
-            cache[repository] = [item for item in (found or [])
-                                 if isinstance(item, dict) and "pull_request" not in item]
-        return cache[repository]
-
+    client = tangled_client()
+    records = client.list_repo_records("org.tangled.track.ticket")
+    existing = {}
+    for record in records:
+        value = record.get("value") if isinstance(record, dict) else None
+        if not isinstance(value, dict) or value.get("targetBranch"):
+            continue
+        marker = MARKER_RE.search(((value.get("body") or {}).get("text") or ""))
+        if marker and marker.group(1) not in existing:
+            existing[marker.group(1)] = record
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     for payload in payloads:
-        repository = payload.get("repository") or repository_name()
-        if not repository:
-            fail(f"no repository for {payload['key']}")
-        marker = f"<!-- {LABEL}:{payload['key']} -->"
-        existing = next((item for item in issues_for(repository)
-                         if marker in (item.get("body") or "")), None)
+        key = payload["key"]
+        record = existing.get(key)
+        value = (record or {}).get("value") or {}
+        uri = str((record or {}).get("uri") or "")
+        rkey = uri.rsplit("/", 1)[-1] if uri else ""
+        ticket = dict(value) if isinstance(value, dict) else {}
+        ticket.update({
+            "$type": "org.tangled.track.ticket",
+            "title": {"$type": "org.tangled.markup.markdown#inline",
+                      "text": payload["title"]},
+            "body": {"$type": "org.tangled.markup.markdown",
+                     "text": payload["body"]},
+            "state": payload["state"],
+            "createdAt": str(value.get("createdAt") or now),
+        })
         if payload["state"] == "open":
-            arguments = [
-                "--method", "PATCH", "-F", "state=open",
-                "-F", f"title={payload['title']}", "-F", f"body={payload['body']}",
-            ]
-            if existing:
-                endpoint = f"repos/{repository}/issues/{existing['number']}"
-                gh_api(endpoint, arguments, repository, token)
-                print(f"updated {payload['key']} in {repository}")
-                if existing.get("state") != "open":
-                    issues_for(repository).append(existing)
-                    existing["state"] = "open"
+            if record and rkey:
+                client.put_repo_record("org.tangled.track.ticket", rkey, ticket)
+                print(f"updated {key}")
             else:
-                created = gh_api(f"repos/{repository}/issues", [
-                    "-F", "state=open",
-                    "-F", f"title={payload['title']}",
-                    "-F", f"body={payload['body']}",
-                ], repository, token)
-                print(f"opened {payload['key']} in {repository}"
-                      + (f" as #{created['number']}" if created else ""))
+                created = client.create_repo_record(
+                    "org.tangled.track.ticket", ticket)
+                print(f"opened {key} as {created.get('uri', '')}")
+        elif record and rkey and value.get("state") == "open":
+            client.put_repo_record("org.tangled.track.ticket", rkey, ticket)
+            print(f"closed {key}")
         else:
-            if existing and existing.get("state") == "open":
-                endpoint = f"repos/{repository}/issues/{existing['number']}"
-                gh_api(endpoint, [
-                    "--method", "PATCH", "-F", "state=closed",
-                    "-F", f"body={payload['body']}",
-                ], repository, token)
-                existing["state"] = "closed"
-                print(f"closed {payload['key']} in {repository}")
-            else:
-                print(f"skip {payload['key']}: no open issue")
+            print(f"skip {key}: no open issue")
+    print(f"applied {len(payloads)} issue payload(s)")
     return 0
 
 
@@ -1972,10 +1996,12 @@ def parse_args(argv):
     report.add_argument("--issues-dir", required=True, help="issue payload directory")
     report.add_argument("--previous", help="directory of previous issue payloads")
     report.add_argument("--summary-md", required=True, help="summary Markdown path")
+    tickets = commands.add_parser("tickets", help="export open parity issues from the Tangled tracker")
+    tickets.add_argument("--out", required=True, help="payload directory")
     issues = commands.add_parser("issues", help="apply or review issue payloads")
     issues.add_argument("--payloads", required=True, help="issue payload directory")
     mode = issues.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--apply", action="store_true", help="apply with gh api")
+    mode.add_argument("--apply", action="store_true", help="apply to the Tangled tracker")
     mode.add_argument("--dry-run", action="store_true", help="validate and print only")
     return parser.parse_args(argv)
 
@@ -1988,6 +2014,8 @@ def main(argv=None):
         return command_stage(args)
     if args.command == "report":
         return command_report(args)
+    if args.command == "tickets":
+        return command_tickets(args)
     if args.command == "issues":
         return command_issues(args)
     return 2
