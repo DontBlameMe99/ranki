@@ -871,16 +871,18 @@ fn shape_choice(style: Style, spec: ShapeChoice) -> El {
 
 fn row_shades(style: Style, selected: bool) -> Shades {
     let colors = style.colors;
+    let fill = if selected {
+        theme::blend(colors.base, colors.mauve, 0.16)
+    } else {
+        theme::alpha(colors.text, 0.0)
+    };
+    let under = if fill.a > 0.0 { fill } else { colors.base };
     Shades {
         border: theme::alpha(colors.text, 0.0),
-        fill: if selected {
-            theme::alpha(colors.mauve, 0.16)
-        } else {
-            theme::alpha(colors.text, 0.0)
-        },
+        fill,
         ink: if selected { colors.mauve } else { colors.text },
-        hover: colors.surface0,
-        press: colors.surface1,
+        hover: theme::blend(under, colors.surface1, 0.5),
+        press: theme::blend(under, colors.surface1, 0.75),
         focus: colors.mauve,
     }
 }
