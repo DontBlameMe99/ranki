@@ -256,6 +256,54 @@ def create_issue(args):
     print(result.get("uri", ""))
 
 
+def report_issue(args):
+    access, owner_did = login()
+    if not REPO_DID or not KNOT:
+        fail("TANGLED_REPO_REPO_DID and TANGLED_REPO_KNOT are required")
+    body = read_body(args)
+    marker = "<!-- ranki-performance -->"
+    matches = []
+    for record in list_repo_records("org.tangled.track.ticket"):
+        value = record.get("value") or {}
+        if value.get("targetBranch"):
+            continue
+        text = ((value.get("body") or {}).get("text") or "")
+        if marker in text:
+            matches.append(record)
+    record = next(
+        (item for item in matches if (item.get("value") or {}).get("state") == "open"),
+        matches[0] if matches else None,
+    )
+    if record is not None:
+        value = record.get("value") or {}
+        uri = record.get("uri") or ""
+        rkey = uri.rsplit("/", 1)[-1] if uri else ""
+        if value.get("state") != "open" and rkey:
+            ticket = dict(value)
+            ticket["state"] = "open"
+            put_repo_record("org.tangled.track.ticket", rkey, ticket)
+            print(f"reopened {uri}")
+        if uri:
+            upsert_comment(uri, body, marker)
+            print(f"reported on {uri}")
+            return
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    record = {
+        "$type": "org.tangled.track.ticket",
+        "title": {"$type": "org.tangled.markup.markdown#inline", "text": args.title},
+        "body": {"$type": "org.tangled.markup.markdown", "text": body},
+        "createdAt": now,
+        "state": "open",
+    }
+    token = service_token(access, REPO_DID, "com.atproto.repo.createRecord")
+    result = curl("POST", f"{KNOT}/xrpc/com.atproto.repo.createRecord", {
+        "repo": REPO_DID,
+        "collection": "org.tangled.track.ticket",
+        "record": record,
+    }, token=token)
+    print(f"created issue {result.get('uri', '')}")
+
+
 def read_body(args):
     if getattr(args, "body_file", None):
         with open(args.body_file, encoding="utf-8") as stream:
@@ -373,6 +421,10 @@ def main():
     i.add_argument("--title", required=True)
     i.add_argument("--body", default="")
     i.add_argument("--body-file")
+    r = sub.add_parser("issue-report")
+    r.add_argument("--title", required=True)
+    r.add_argument("--body", default="")
+    r.add_argument("--body-file")
     t = sub.add_parser("trigger")
     t.add_argument("--revision", default=None)
     t.add_argument("--ref", default="")
@@ -406,6 +458,8 @@ def main():
                 stream.write((value.get("targetBranch") or "") + "\n")
     elif args.cmd == "issue-create":
         create_issue(args)
+    elif args.cmd == "issue-report":
+        report_issue(args)
     elif args.cmd == "trigger":
         trigger_pipeline(args)
     elif args.cmd == "wait-workflow":

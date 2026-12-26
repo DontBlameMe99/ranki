@@ -1,6 +1,7 @@
 when:
-  - event: pull_request
-    branch: ["**"]
+  - event: schedule
+    schedule:
+      - cron: "37 4 * * *"
   - event: manual
 
 engine: microvm
@@ -56,9 +57,6 @@ steps:
   - name: Plan
     command: |
       set -eo pipefail
-      stage="${TANGLED_INPUT_STAGE:-build}"
-      if [ "$stage" = "build" ] && [ -z "${TANGLED_APP_PASSWORD:-}" ]; then stage=all; fi
-      case "$stage" in build|all) ;; *) exit 0 ;; esac
       dry_run="$(printf '%s' "${TANGLED_INPUT_DRY_RUN:-false}" | tr '[:upper:]' '[:lower:]')"
       case "$dry_run" in true|1|yes|on) dry_run=true ;; false|0|no|off|"") dry_run=false ;; *) echo "invalid dry_run" >&2; exit 1 ;; esac
       mkdir -p .perf/ceilings performance/raw performance/aggregated/ceilings
@@ -97,27 +95,18 @@ steps:
   - name: Build benchmark
     command: |
       set -eo pipefail
-      stage="${TANGLED_INPUT_STAGE:-build}"
-      if [ "$stage" = "build" ] && [ -z "${TANGLED_APP_PASSWORD:-}" ]; then stage=all; fi
-      case "$stage" in build|all) ;; *) exit 0 ;; esac
       eval "$(.tangled/scripts/setup-rust.sh)"
       cargo build --release -p ranki-bench
       ls -lh target/release/ranki-bench
   - name: Build CLI
     command: |
       set -eo pipefail
-      stage="${TANGLED_INPUT_STAGE:-build}"
-      if [ "$stage" = "build" ] && [ -z "${TANGLED_APP_PASSWORD:-}" ]; then stage=all; fi
-      case "$stage" in build-cli|all) ;; *) exit 0 ;; esac
       eval "$(.tangled/scripts/setup-rust.sh)"
       cargo build --release -p ranki
       ls -lh target/release/ranki
   - name: Measure
     command: |
       set -eo pipefail
-      stage="${TANGLED_INPUT_STAGE:-build}"
-      if [ "$stage" = "build" ] && [ -z "${TANGLED_APP_PASSWORD:-}" ]; then stage=all; fi
-      case "$stage" in measure|all) ;; *) exit 0 ;; esac
       head="$(git rev-parse HEAD)"
       test -x target/release/ranki
       test -x target/release/ranki-bench
@@ -141,9 +130,6 @@ steps:
   - name: Record or compare
     command: |
       set -eo pipefail
-      stage="${TANGLED_INPUT_STAGE:-build}"
-      if [ "$stage" = "build" ] && [ -z "${TANGLED_APP_PASSWORD:-}" ]; then stage=all; fi
-      case "$stage" in record|all) ;; *) exit 0 ;; esac
       head="$(git rev-parse HEAD)"
       dry_run="$(cat .perf/dry_run)"
       kind="$(jq -r '.kind' performance/meta.json)"
@@ -213,6 +199,16 @@ steps:
       result="$(cat .perf/audit/result.txt 2>/dev/null || echo fail)"
       rc="$(cat .perf/audit/rc 2>/dev/null || echo 0)"
       if [ "$rc" -ne 0 ] || [ "$result" != "pass" ]; then
+        if [ "$dry_run" != "true" ] && [ -n "${TANGLED_APP_PASSWORD:-}" ]; then
+          {
+            cat .perf/audit/comment.md
+            printf '\n\nCommit: `%s`\n\n' "$head"
+            printf '%s\n' '<!-- ranki-performance -->'
+          } > .perf/audit/issue.md
+          python3 .tangled/scripts/tangled_api.py issue-report \
+            --title "Performance audit failed on ${ref_name:-main} (${head:0:8})" \
+            --body-file .perf/audit/issue.md
+        fi
         echo "Performance audit failed (result: $result)" >&2
         exit 1
       fi
