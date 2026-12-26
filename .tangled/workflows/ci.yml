@@ -249,10 +249,9 @@ workflows:
 
   coverage-core:
     when:
-      - event: pull_request
-        branch: ["**"]
-      - event: push
-        tag: ["v*"]
+      - event: schedule
+        schedule:
+          - cron: "43 3 * * *"
       - event: manual
     engine: microvm
     image: nixos
@@ -286,10 +285,9 @@ workflows:
 
   coverage-math:
     when:
-      - event: pull_request
-        branch: ["**"]
-      - event: push
-        tag: ["v*"]
+      - event: schedule
+        schedule:
+          - cron: "43 3 * * *"
       - event: manual
     engine: microvm
     image: nixos
@@ -323,10 +321,9 @@ workflows:
 
   coverage-rune:
     when:
-      - event: pull_request
-        branch: ["**"]
-      - event: push
-        tag: ["v*"]
+      - event: schedule
+        schedule:
+          - cron: "43 3 * * *"
       - event: manual
     engine: microvm
     image: nixos
@@ -360,10 +357,9 @@ workflows:
 
   coverage-ui:
     when:
-      - event: pull_request
-        branch: ["**"]
-      - event: push
-        tag: ["v*"]
+      - event: schedule
+        schedule:
+          - cron: "43 3 * * *"
       - event: manual
     engine: microvm
     image: nixos
@@ -397,10 +393,9 @@ workflows:
 
   coverage-cli:
     when:
-      - event: pull_request
-        branch: ["**"]
-      - event: push
-        tag: ["v*"]
+      - event: schedule
+        schedule:
+          - cron: "43 3 * * *"
       - event: manual
     engine: microvm
     image: nixos
