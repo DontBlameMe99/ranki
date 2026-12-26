@@ -3,6 +3,21 @@ workflows:
     when:
       - event: pull_request
         branch: ["**"]
+        paths:
+          - "crates/**"
+          - "Cargo.toml"
+          - "Cargo.lock"
+          - "scripts/**"
+          - ".cargo/**"
+          - ".config/**"
+          - ".tangled/scripts/setup-rust.sh"
+          - "flake.nix"
+          - "flake.lock"
+          - "nix/**"
+          - "proto/**"
+          - "deny.toml"
+          - ".rustfmt.toml"
+          - ".clippy.toml"
       - event: push
         tag: ["v*"]
       - event: manual
@@ -42,6 +57,21 @@ workflows:
     when:
       - event: pull_request
         branch: ["**"]
+        paths:
+          - "crates/**"
+          - "Cargo.toml"
+          - "Cargo.lock"
+          - "scripts/**"
+          - ".cargo/**"
+          - ".config/**"
+          - ".tangled/scripts/setup-rust.sh"
+          - "flake.nix"
+          - "flake.lock"
+          - "nix/**"
+          - "proto/**"
+          - "deny.toml"
+          - ".rustfmt.toml"
+          - ".clippy.toml"
       - event: push
         tag: ["v*"]
       - event: manual
@@ -79,6 +109,21 @@ workflows:
     when:
       - event: pull_request
         branch: ["**"]
+        paths:
+          - "crates/**"
+          - "Cargo.toml"
+          - "Cargo.lock"
+          - "scripts/**"
+          - ".cargo/**"
+          - ".config/**"
+          - ".tangled/scripts/setup-rust.sh"
+          - "flake.nix"
+          - "flake.lock"
+          - "nix/**"
+          - "proto/**"
+          - "deny.toml"
+          - ".rustfmt.toml"
+          - ".clippy.toml"
       - event: push
         tag: ["v*"]
       - event: manual
