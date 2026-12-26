@@ -128,7 +128,51 @@ pub const fn add_deck_stats(total: &mut DeckStats, counts: DeckStats) {
 
 pub fn record_forecast_count(counts: &mut [usize], offset: usize, count: i64) {
     if let Some(slot) = counts.get_mut(offset) {
-        *slot = usize::try_from(count).unwrap_or(usize::MAX);
+        *slot =
+            slot.saturating_add(usize::try_from(count).unwrap_or(usize::MAX));
+    }
+}
+
+pub fn add_forecast_new(counts: &mut [usize], additions: &[usize]) {
+    for (slot, added) in counts.iter_mut().zip(additions) {
+        *slot = slot.saturating_add(*added);
+    }
+}
+
+pub type ForecastSchedule = HashMap<Id, Vec<usize>>;
+
+pub struct ForecastDays {
+    counts: Vec<usize>,
+    by_deck: ForecastSchedule,
+    days: usize,
+}
+
+impl ForecastDays {
+    pub fn new(days: usize) -> Self {
+        Self {
+            counts: vec![0_usize; days],
+            by_deck: HashMap::new(),
+            days,
+        }
+    }
+
+    pub fn into_parts(self) -> (Vec<usize>, ForecastSchedule) {
+        (self.counts, self.by_deck)
+    }
+
+    pub fn record(&mut self, today: i64, row: (i64, Id, i64)) {
+        let (day, deck_id, count) = row;
+        let offset =
+            usize::try_from(day.saturating_sub(today)).unwrap_or(usize::MAX);
+        record_forecast_count(&mut self.counts, offset, count);
+        let deck_counts = self
+            .by_deck
+            .entry(deck_id)
+            .or_insert_with(|| vec![0_usize; self.days]);
+        if let Some(slot) = deck_counts.get_mut(offset) {
+            *slot = slot
+                .saturating_add(usize::try_from(count).unwrap_or(usize::MAX));
+        }
     }
 }
 

@@ -30,11 +30,11 @@ pub(super) fn estimate(ui: &State, colors: Palette, width: f32) -> El {
                     .grow(1.0)
                     .min_w(0.0)
                     .help(format!(
-                        "The reviews FSRS expects over the next {DAYS} days at this retention."
+                        "The cards due over the next {DAYS} days at this retention, including new cards at the daily limit."
                     )),
             )
             .child(
-                text(theme::counted(total, "review"))
+                text(theme::counted(total, "card"))
                     .font(theme::text_style(12.0, 700.0))
                     .color(if total == 0 {
                         colors.overlay
@@ -45,7 +45,7 @@ pub(super) fn estimate(ui: &State, colors: Palette, width: f32) -> El {
     );
     if total == 0 {
         return chart.child(
-            text("No reviews scheduled in this window.")
+            text("No cards due in this window.")
                 .font(theme::text_style(12.0, 400.0))
                 .color(colors.overlay),
         );
@@ -118,9 +118,9 @@ fn bar_help(index: usize, count: usize) -> String {
         _ => format!("In {index} days"),
     };
     match count {
-        0 => format!("{day}: 0 reviews predicted."),
-        1 => format!("{day}: 1 review predicted."),
-        _ => format!("{day}: {count} reviews predicted."),
+        0 => format!("{day}: 0 due predicted."),
+        1 => format!("{day}: 1 card due predicted."),
+        _ => format!("{day}: {count} cards due predicted."),
     }
 }
 

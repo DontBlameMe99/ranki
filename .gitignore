@@ -8,3 +8,4 @@ scripts/__pycache__/
 .tangled/scripts/__pycache__/
 result
 /.release
+/.cache

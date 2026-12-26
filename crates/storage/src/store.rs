@@ -13,13 +13,14 @@ use crate::ids::{
 };
 use crate::ops::decks::add_deck_stats;
 use crate::ops::notes::DuplicateCheck;
+use crate::ops::queue::queue_config;
 use crate::options;
 use crate::records;
 use crate::schema;
 use ranki_core::Store as _;
 use ranki_model::{
-    Card, DeckKind, DeckStats, Id, NewNote, Note, NoteModel, StockModelKind,
-    StoreError,
+    Card, Deck, DeckKind, DeckPreset, DeckStats, EffectiveDeck, Id, NewNote,
+    Note, NoteModel, StockModelKind, StoreError,
 };
 use rusqlite::{
     Connection, OpenFlags, Transaction, TransactionBehavior, params,
@@ -27,6 +28,7 @@ use rusqlite::{
 };
 use serde_json::{Value as Json, json};
 use std::cell::{Cell, OnceCell, RefCell};
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -111,6 +113,291 @@ fn deck_is_nested(name: &str, names: &HashSet<&str>) -> bool {
         name.get(..index)
             .is_some_and(|prefix| names.contains(&prefix))
     })
+}
+
+fn deck_parent(deck: &Deck, ids_by_name: &HashMap<&str, Id>) -> Option<Id> {
+    deck.name
+        .match_indices("::")
+        .filter_map(|(index, _)| ids_by_name.get(&deck.name[..index]).copied())
+        .last()
+}
+
+struct ForecastLimits<'a> {
+    configs: HashMap<Id, &'a EffectiveDeck>,
+    presets: HashMap<Id, &'a DeckPreset>,
+    default: DeckPreset,
+}
+
+impl<'a> ForecastLimits<'a> {
+    fn new(decks: &'a [EffectiveDeck], presets: &'a [DeckPreset]) -> Self {
+        Self {
+            configs: decks.iter().map(|deck| (deck.id, deck)).collect(),
+            presets: presets.iter().map(|preset| (preset.id, preset)).collect(),
+            default: DeckPreset::default(),
+        }
+    }
+
+    fn limits(&self, deck_id: Id) -> (usize, usize) {
+        let Some(config) = self.configs.get(&deck_id) else {
+            return (
+                usize::try_from(self.default.new_per_day).unwrap_or(usize::MAX),
+                usize::try_from(self.default.reviews_per_day)
+                    .unwrap_or(usize::MAX),
+            );
+        };
+        let preset = self
+            .presets
+            .get(&config.preset_id)
+            .copied()
+            .unwrap_or(&self.default);
+        let new_limit =
+            config.overrides.new_limit.unwrap_or(preset.new_per_day);
+        let review_limit = config
+            .overrides
+            .review_limit
+            .unwrap_or(preset.reviews_per_day);
+        (
+            usize::try_from(new_limit).unwrap_or(usize::MAX),
+            usize::try_from(review_limit).unwrap_or(usize::MAX),
+        )
+    }
+}
+
+struct ForecastNode {
+    id: Id,
+    parent: Option<usize>,
+    children: Vec<usize>,
+    depth: usize,
+    supply: usize,
+    new_limit: usize,
+    review_limit: usize,
+    scheduled: Vec<usize>,
+}
+
+struct ForecastTree {
+    nodes: Vec<ForecastNode>,
+    roots: Vec<usize>,
+    ignores_review: bool,
+    remaining_new: usize,
+}
+
+struct ForecastBuild<'a> {
+    decks: &'a [Deck],
+    ids_by_name: &'a HashMap<&'a str, Id>,
+    limits: &'a ForecastLimits<'a>,
+    own_new: HashMap<Id, usize>,
+    scheduled_by_deck: &'a HashMap<Id, Vec<usize>>,
+    days: usize,
+    ignores_review: bool,
+}
+
+#[derive(Clone, Copy)]
+struct TakeRequest {
+    day: usize,
+    room: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct ForecastContext<'a> {
+    pub days: usize,
+    pub scheduled_by_deck: &'a HashMap<Id, Vec<usize>>,
+}
+
+pub type ForecastNew = (usize, Vec<usize>);
+
+fn aggregate_scheduled(nodes: &mut [ForecastNode]) {
+    let mut order: Vec<usize> = (0..nodes.len()).collect();
+    order.sort_unstable_by_key(|index| {
+        Reverse(nodes.get(*index).map_or(0, |node| node.depth))
+    });
+    for index in order {
+        let Some(parent) = nodes.get(index).and_then(|node| node.parent) else {
+            continue;
+        };
+        let Some(scheduled) =
+            nodes.get(index).map(|node| node.scheduled.clone())
+        else {
+            continue;
+        };
+        let Some(parent_node) = nodes.get_mut(parent) else {
+            continue;
+        };
+        for (slot, count) in parent_node.scheduled.iter_mut().zip(scheduled) {
+            *slot = slot.saturating_add(count);
+        }
+    }
+}
+
+fn build_forecast_tree(build: &ForecastBuild<'_>) -> ForecastTree {
+    let by_id: HashMap<Id, usize> = build
+        .decks
+        .iter()
+        .enumerate()
+        .map(|(index, deck)| (deck.id, index))
+        .collect();
+    let mut nodes = Vec::with_capacity(build.decks.len());
+    for deck in build.decks {
+        let parent = deck_parent(deck, build.ids_by_name)
+            .and_then(|id| by_id.get(&id).copied());
+        let (new_limit, review_limit) = build.limits.limits(deck.id);
+        let scheduled = build
+            .scheduled_by_deck
+            .get(&deck.id)
+            .cloned()
+            .unwrap_or_else(|| vec![0_usize; build.days]);
+        let supply = build.own_new.get(&deck.id).copied().unwrap_or_default();
+        nodes.push(ForecastNode {
+            id: deck.id,
+            parent,
+            children: Vec::new(),
+            depth: deck.name.matches("::").count(),
+            supply,
+            new_limit,
+            review_limit,
+            scheduled,
+        });
+    }
+    let remaining_new = nodes
+        .iter()
+        .map(|node| node.supply)
+        .fold(0_usize, usize::saturating_add);
+    let parents: Vec<Option<usize>> =
+        nodes.iter().map(|node| node.parent).collect();
+    let mut roots = Vec::new();
+    for (index, parent_index) in parents.into_iter().enumerate() {
+        let Some(parent_slot) = parent_index else {
+            roots.push(index);
+            continue;
+        };
+        let Some(parent_node) = nodes.get_mut(parent_slot) else {
+            continue;
+        };
+        parent_node.children.push(index);
+    }
+    aggregate_scheduled(&mut nodes);
+    ForecastTree {
+        nodes,
+        roots,
+        ignores_review: build.ignores_review,
+        remaining_new,
+    }
+}
+
+fn take_supply(tree: &mut ForecastTree, node: usize, room: usize) -> usize {
+    if room == 0 {
+        return 0;
+    }
+    let Some(entry) = tree.nodes.get(node) else {
+        return 0;
+    };
+    let own = entry.supply.min(room);
+    let children = entry.children.clone();
+    if let Some(entry) = tree.nodes.get_mut(node) {
+        entry.supply = entry.supply.saturating_sub(own);
+    }
+    tree.remaining_new = tree.remaining_new.saturating_sub(own);
+    let mut taken = own;
+    for child in children {
+        let remaining = room.saturating_sub(taken);
+        if remaining == 0 {
+            break;
+        }
+        taken = taken.saturating_add(take_supply(tree, child, remaining));
+    }
+    taken
+}
+
+fn consume_today(tree: &mut ForecastTree, today_new: &HashMap<Id, usize>) {
+    let roots = tree.roots.clone();
+    for root in roots {
+        let Some(id) = tree.nodes.get(root).map(|node| node.id) else {
+            continue;
+        };
+        let amount = today_new.get(&id).copied().unwrap_or_default();
+        let taken = take_new(
+            tree,
+            root,
+            TakeRequest {
+                day: 0,
+                room: amount,
+            },
+        );
+        let _ = take_supply(tree, root, amount.saturating_sub(taken));
+    }
+}
+
+fn take_new(
+    tree: &mut ForecastTree,
+    node: usize,
+    request: TakeRequest,
+) -> usize {
+    let Some(entry) = tree.nodes.get(node) else {
+        return 0;
+    };
+    let mut cap = entry.new_limit.min(request.room);
+    if !tree.ignores_review {
+        let due = entry
+            .scheduled
+            .get(request.day)
+            .copied()
+            .unwrap_or_default();
+        cap = cap.min(entry.review_limit.saturating_sub(due));
+    }
+    if cap == 0 {
+        return 0;
+    }
+    let own = entry.supply.min(cap);
+    let children = entry.children.clone();
+    if let Some(entry) = tree.nodes.get_mut(node) {
+        entry.supply = entry.supply.saturating_sub(own);
+    }
+    tree.remaining_new = tree.remaining_new.saturating_sub(own);
+    let mut taken = own;
+    for child in children {
+        let room = cap.saturating_sub(taken);
+        if room == 0 {
+            break;
+        }
+        taken = taken.saturating_add(take_new(
+            tree,
+            child,
+            TakeRequest {
+                day: request.day,
+                room,
+            },
+        ));
+    }
+    taken
+}
+
+fn forecast_new_additions(
+    mut tree: ForecastTree,
+    today_new: &HashMap<Id, usize>,
+    days: usize,
+) -> Vec<usize> {
+    consume_today(&mut tree, today_new);
+    let mut additions = vec![0_usize; days];
+    let roots = tree.roots.clone();
+    for day in 1..days {
+        if tree.remaining_new == 0 {
+            break;
+        }
+        let mut added = 0_usize;
+        for &root in &roots {
+            added = added.saturating_add(take_new(
+                &mut tree,
+                root,
+                TakeRequest {
+                    day,
+                    room: usize::MAX,
+                },
+            ));
+        }
+        if let Some(slot) = additions.get_mut(day) {
+            *slot = added;
+        }
+    }
+    additions
 }
 
 pub fn deck_json_document(
@@ -419,6 +706,78 @@ impl Collection {
             );
         }
         Ok(sum)
+    }
+
+    pub(crate) fn forecast_due_and_new(
+        &self,
+        now_secs: i64,
+        context: ForecastContext<'_>,
+    ) -> Result<ForecastNew, StoreError> {
+        let totals: HashMap<Id, DeckStats> =
+            self.deck_stats(now_secs)?.into_iter().collect();
+        let decks = self.deck_list()?;
+        if decks.is_empty() {
+            let stats = self.stats(None, now_secs)?;
+            let due = stats
+                .new_cards
+                .saturating_add(stats.learning_cards)
+                .saturating_add(stats.review_cards);
+            return Ok((due, vec![0_usize; context.days]));
+        }
+        let ids_by_name: HashMap<&str, Id> = decks
+            .iter()
+            .map(|deck| (deck.name.as_str(), deck.id))
+            .collect();
+        let names: HashSet<&str> = ids_by_name.keys().copied().collect();
+        let own_new = self.new_cards_by_deck()?;
+        let (configs, presets) = self.queue_options()?;
+        let limits = ForecastLimits::new(&configs, &presets);
+        let mut total = DeckStats::default();
+        let today_new: HashMap<Id, usize> = decks
+            .iter()
+            .filter(|deck| !deck_is_nested(&deck.name, &names))
+            .map(|deck| {
+                let stats = totals.get(&deck.id).copied().unwrap_or_default();
+                add_deck_stats(&mut total, stats);
+                (deck.id, stats.new_cards)
+            })
+            .collect();
+        let tree = build_forecast_tree(&ForecastBuild {
+            decks: &decks,
+            ids_by_name: &ids_by_name,
+            limits: &limits,
+            own_new,
+            scheduled_by_deck: context.scheduled_by_deck,
+            days: context.days,
+            ignores_review: queue_config(&self.conn).new_ignores_review,
+        });
+        let additions = forecast_new_additions(tree, &today_new, context.days);
+        let due = total
+            .new_cards
+            .saturating_add(total.learning_cards)
+            .saturating_add(total.review_cards);
+        Ok((due, additions))
+    }
+
+    fn new_cards_by_deck(&self) -> Result<HashMap<Id, usize>, StoreError> {
+        let mut statement = self
+            .conn
+            .prepare_cached(
+                "SELECT did, COUNT(*) FROM cards WHERE queue = 0 GROUP BY did",
+            )
+            .map_err(backend)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, Id>(0)?, row.get::<_, i64>(1)?))
+            })
+            .map_err(backend)?;
+        let mut counts = HashMap::new();
+        for row in rows {
+            let (deck_id, raw_count) = row.map_err(backend)?;
+            let count = usize::try_from(raw_count).unwrap_or(usize::MAX);
+            let _ = counts.insert(deck_id, count);
+        }
+        Ok(counts)
     }
 }
 
@@ -791,7 +1150,7 @@ pub fn stats_sql(deck_and: &str, deck_where: &str) -> String {
 pub fn due_forecast_sql() -> String {
     String::from(
         "SELECT CASE WHEN c.queue IN (1, 4) OR c.due < ?1 THEN ?1 ELSE c.due END AS due_day, \
-         COUNT(*) FROM cards c WHERE (c.queue IN (1, 4) AND c.due <= ?2) \
-         OR (c.queue IN (2, 3) AND c.due <= ?3) GROUP BY due_day",
+         c.did, COUNT(*) FROM cards c WHERE (c.queue IN (1, 4) AND c.due <= ?2) \
+         OR (c.queue IN (2, 3) AND c.due <= ?3) GROUP BY due_day, c.did",
     )
 }

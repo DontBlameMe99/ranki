@@ -79,10 +79,10 @@ mod store;
 mod tests;
 
 pub use fsrs::{
-    ANKI_DEFAULT_PARAMS, CardMemory, CardStamp, FsrsParams, FsrsPreset,
-    FsrsScheduler, IntervalPolicy, RetrievabilityClock, RetrievabilityQuery,
-    ReviewEstimator, card_memories, card_relative_retrievability,
-    card_retrievability, clamp_desired_retention,
+    ANKI_DEFAULT_PARAMS, CardMemory, CardStamp, EstimateInput, FsrsParams,
+    FsrsPreset, FsrsScheduler, IntervalPolicy, RetrievabilityClock,
+    RetrievabilityQuery, ReviewEstimator, card_memories,
+    card_relative_retrievability, card_retrievability, clamp_desired_retention,
 };
 pub use optimizer::{
     AUTO_OPTIMIZE_MIN_REVIEWS, MIN_TRAINING_ITEMS, OptimizationInput,

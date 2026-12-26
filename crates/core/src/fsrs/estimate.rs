@@ -1,5 +1,6 @@
 use fsrs::MemoryState;
 use ranki_model::Card;
+use ranki_model::Rating;
 use ranki_model::Timing;
 
 use super::interval::IntervalPolicy;
@@ -16,6 +17,13 @@ pub struct CardMemory {
     pub stability: f32,
     pub difficulty: f32,
     pub elapsed_days: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct EstimateInput<'a> {
+    pub cards: &'a [CardMemory],
+    pub new_cards: usize,
+    pub new_per_day: usize,
 }
 
 #[must_use]
@@ -71,12 +79,49 @@ impl<'a> ReviewEstimator<'a> {
         }
         counts
     }
+
+    #[must_use]
+    pub fn estimated_due(
+        &self,
+        input: EstimateInput<'_>,
+        horizon: usize,
+    ) -> Vec<usize> {
+        let mut counts = self.estimated_reviews(input.cards, horizon);
+        if input.new_cards == 0 || input.new_per_day == 0 {
+            return counts;
+        }
+        add_new_due(self, input, &mut counts);
+        counts
+    }
+}
+
+fn add_new_due(
+    estimator: &ReviewEstimator<'_>,
+    input: EstimateInput<'_>,
+    counts: &mut [usize],
+) {
+    let initial = estimator.model.initial_memory(Rating::Good);
+    let mut remaining = input.new_cards;
+    for day in 0..counts.len() {
+        let introduced = remaining.min(input.new_per_day);
+        if introduced == 0 {
+            break;
+        }
+        remaining = remaining.saturating_sub(introduced);
+        let Some(slot) = counts.get_mut(day) else {
+            break;
+        };
+        *slot = slot.saturating_add(introduced);
+        let mut chain = ReviewChain::cohort(initial, day, introduced);
+        while record_review(&mut chain, estimator, counts) {}
+    }
 }
 
 struct ReviewChain {
     memory: MemoryState,
     elapsed: u32,
     day: usize,
+    count: usize,
 }
 
 impl ReviewChain {
@@ -88,6 +133,20 @@ impl ReviewChain {
             },
             elapsed: card.elapsed_days,
             day: 0,
+            count: 1,
+        }
+    }
+
+    const fn cohort(
+        memory: MemoryState,
+        start_day: usize,
+        count: usize,
+    ) -> Self {
+        Self {
+            memory,
+            elapsed: 0,
+            day: start_day,
+            count,
         }
     }
 
@@ -124,6 +183,28 @@ fn record_review(
     let Some(slot) = counts.get_mut(day) else {
         return false;
     };
-    *slot = slot.saturating_add(1);
+    *slot = slot.saturating_add(chain.count);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EstimateInput;
+    use super::ReviewEstimator;
+    use crate::fsrs::FsrsParams;
+
+    #[test]
+    fn due_estimate_includes_new_cards_and_their_reviews() {
+        let params = FsrsParams::default();
+        let estimator = ReviewEstimator::new(&params, 0.9, 36_500);
+        let input = EstimateInput {
+            cards: &[],
+            new_cards: 5,
+            new_per_day: 2,
+        };
+        let counts = estimator.estimated_due(input, 7);
+        assert!(counts[0] >= 2 && counts[1] >= 2);
+        assert_eq!(counts[2], 3, "one new card and the first two reviews");
+        assert_eq!(counts.iter().take(3).sum::<usize>(), 7);
+    }
 }

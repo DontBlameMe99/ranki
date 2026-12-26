@@ -1511,11 +1511,11 @@ fn forecast_counts_cards_done_today_once() {
 }
 
 #[test]
-fn forecast_counts_new_cards_due_today() {
+fn forecast_spreads_new_cards_over_future_days() {
     let (_directory, path) = fixture();
     let now = now_secs(&path);
     let mut store = Collection::open(&path).expect("open");
-    for index in 0..3 {
+    for index in 0..5 {
         store
             .add_note(&note(&[&format!("new {index}"), "answer"], &[]))
             .expect("add");
@@ -1524,15 +1524,7 @@ fn forecast_counts_new_cards_due_today() {
     preset.new_per_day = 2;
     store.write_preset(&preset).expect("write preset");
     let forecast = store.due_forecast(7, now).expect("forecast");
-    assert_eq!(
-        forecast.counts[0], 2,
-        "today counts the new cards left in today's allowance"
-    );
-    assert_eq!(
-        forecast.counts[1..].iter().sum::<usize>(),
-        0,
-        "new cards beyond today's allowance have no day in the forecast"
-    );
+    assert_eq!(forecast.counts, [2, 2, 1, 0, 0, 0, 0]);
 }
 
 #[test]
@@ -1557,12 +1549,212 @@ fn forecast_counts_new_cards_once_for_nested_decks() {
                 .expect("add");
         }
     }
+    let mut preset = store.presets().expect("presets")[0].clone();
+    preset.new_per_day = 2;
+    store.write_preset(&preset).expect("write preset");
     let forecast = store.due_forecast(7, now).expect("forecast");
     assert_eq!(
-        forecast.counts[0], 5,
-        "the parent capped total includes the child new cards once"
+        forecast.counts,
+        [2, 2, 1, 0, 0, 0, 0],
+        "the parent limit and new cards count once for nested decks"
     );
-    assert_eq!(forecast.counts[1..].iter().sum::<usize>(), 0);
+}
+
+#[test]
+fn forecast_respects_subdeck_new_limits() {
+    let (_directory, path) = fixture();
+    let now = now_secs(&path);
+    let mut store = Collection::open(&path).expect("open");
+    let _parent = store.create_deck("Parent").expect("parent");
+    let child = store.create_deck("Parent::Child").expect("child");
+    for index in 0..10 {
+        store
+            .add_note(&NewNote {
+                model_id: 1,
+                deck_id: child.id,
+                fields: vec![format!("nested {index}"), "answer".to_owned()],
+                tags: Vec::new(),
+            })
+            .expect("add");
+    }
+    let mut config = store
+        .effective_decks()
+        .expect("decks")
+        .into_iter()
+        .find(|deck| deck.id == child.id)
+        .expect("child config");
+    config.overrides.new_limit = Some(2);
+    store.write_deck(&config).expect("write child");
+    let forecast = store.due_forecast(7, now).expect("forecast");
+    assert_eq!(forecast.counts, [2, 2, 2, 2, 2, 0, 0]);
+}
+
+#[test]
+fn forecast_caps_new_cards_by_future_reviews() {
+    let (_directory, path) = fixture();
+    let now = now_secs(&path);
+    let mut store = Collection::open(&path).expect("open");
+    for index in 0..60 {
+        store
+            .add_note(&note(&[&format!("new {index}"), "answer"], &[]))
+            .expect("add");
+    }
+    let mut review_ids = Vec::new();
+    for index in 0..10 {
+        review_ids.push(
+            store
+                .add_note(&note(&[&format!("review {index}"), "answer"], &[]))
+                .expect("add")[0],
+        );
+    }
+    let timing = store.timing(now).expect("timing");
+    let tomorrow = i64::from(timing.days_elapsed).saturating_add(1);
+    {
+        let conn = Connection::open(&path).expect("connection");
+        for card_id in review_ids {
+            conn.execute(
+                "UPDATE cards SET type = 2, queue = 2, due = ?1, ivl = 1, reps = 1 \
+                 WHERE id = ?2",
+                rusqlite::params![tomorrow, card_id],
+            )
+            .expect("reschedule review");
+        }
+    }
+    let mut preset = store.presets().expect("presets")[0].clone();
+    preset.new_per_day = 20;
+    preset.reviews_per_day = 20;
+    store.write_preset(&preset).expect("write preset");
+    let forecast = store.due_forecast(7, now).expect("forecast");
+    assert_eq!(
+        forecast.counts,
+        [20, 20, 20, 10, 0, 0, 0],
+        "tomorrow's 10 reviews leave room for only 10 new cards"
+    );
+}
+
+#[test]
+fn forecast_consumes_today_under_subdeck_limits() {
+    let (_directory, path) = fixture();
+    let now = now_secs(&path);
+    let mut store = Collection::open(&path).expect("open");
+    let parent = store.create_deck("Parent").expect("parent");
+    let first = store.create_deck("Parent::First").expect("first");
+    let second = store.create_deck("Parent::Second").expect("second");
+    for deck_id in [first.id, second.id] {
+        for index in 0..10 {
+            store
+                .add_note(&NewNote {
+                    model_id: 1,
+                    deck_id,
+                    fields: vec![
+                        format!("nested {deck_id} {index}"),
+                        "answer".to_owned(),
+                    ],
+                    tags: Vec::new(),
+                })
+                .expect("add");
+        }
+    }
+    let mut configs = store.effective_decks().expect("decks");
+    for config in &mut configs {
+        if config.id == parent.id {
+            config.overrides.new_limit = Some(10);
+        } else if config.id == first.id {
+            config.overrides.new_limit = Some(1);
+        } else if config.id == second.id {
+            config.overrides.new_limit = Some(10);
+        }
+    }
+    for config in &configs {
+        if matches!(config.id, id if id == parent.id || id == first.id || id == second.id)
+        {
+            store.write_deck(config).expect("write deck");
+        }
+    }
+    let forecast = store.due_forecast(7, now).expect("forecast");
+    assert_eq!(forecast.counts, [10, 2, 1, 1, 1, 1, 1]);
+}
+
+#[test]
+fn forecast_counts_reviewed_new_cards_as_done_and_keeps_tomorrow() {
+    let (_directory, path) = fixture();
+    let now = now_secs(&path);
+    let mut store = Collection::open(&path).expect("open");
+    for index in 0..60 {
+        store
+            .add_note(&note(&[&format!("new {index}"), "answer"], &[]))
+            .expect("add");
+    }
+    let mut preset = store.presets().expect("presets")[0].clone();
+    preset.new_per_day = 20;
+    store.write_preset(&preset).expect("write preset");
+    let cards = store
+        .due_cards(DueCardsQuery::all(20), now)
+        .expect("due cards");
+    assert_eq!(cards.len(), 20);
+    let timing = Timing::v1(now, store.collection_created().expect("created"));
+    let scheduler = FsrsScheduler::default();
+    for card in &cards {
+        let decision = scheduler.schedule(
+            card,
+            ReviewAnswer::new(Rating::Good, ReviewTime::at(timing)),
+        );
+        store.apply_review(&decision).expect("apply");
+    }
+    let forecast = store.due_forecast(7, now).expect("forecast");
+    assert_eq!(forecast.done_today, 20);
+    assert_eq!(
+        forecast.counts[1..3],
+        [20, 20],
+        "the rest of the new cards keep the next daily allowances"
+    );
+    assert_eq!(forecast.counts[3], 0);
+}
+
+#[test]
+fn forecast_counts_reviewed_cards_today_as_done() {
+    let (_directory, path) = fixture();
+    let now = now_secs(&path);
+    let mut store = Collection::open(&path).expect("open");
+    for index in 0..10 {
+        store
+            .add_note(&note(&[&format!("review {index}"), "answer"], &[]))
+            .expect("add");
+    }
+    let timing = store.timing(now).expect("timing");
+    let today = i64::from(timing.days_elapsed);
+    {
+        let conn = Connection::open(&path).expect("connection");
+        conn.execute(
+            "UPDATE cards SET type = 2, queue = 2, due = ?1, ivl = 1, reps = 1",
+            rusqlite::params![today],
+        )
+        .expect("make reviews due today");
+    }
+    let before = store.due_forecast(7, now).expect("forecast");
+    assert_eq!(before.counts[0], 10);
+    let cards = store
+        .due_cards(DueCardsQuery::all(10), now)
+        .expect("due cards");
+    assert_eq!(cards.len(), 10);
+    let scheduler = FsrsScheduler::default();
+    let review_time = ReviewTime::at(Timing::v1(
+        now,
+        store.collection_created().expect("created"),
+    ));
+    for card in &cards {
+        let decision = scheduler
+            .schedule(card, ReviewAnswer::new(Rating::Good, review_time));
+        store.apply_review(&decision).expect("apply");
+    }
+    let forecast = store.due_forecast(7, now).expect("forecast");
+    assert_eq!(forecast.done_today, 10);
+    assert_eq!(forecast.counts[0], 0);
+    assert_eq!(
+        forecast.counts.iter().skip(1).sum::<usize>(),
+        10,
+        "the answered cards move to their new days"
+    );
 }
 
 #[test]

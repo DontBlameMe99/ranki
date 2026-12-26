@@ -4,10 +4,10 @@ mod view;
 
 use crate::app::now_secs;
 use ranki_core::{
-    CardMemory, FsrsParams, FsrsPreset, ReviewEstimator, card_memories,
-    clamp_desired_retention,
+    CardMemory, EstimateInput, FsrsParams, FsrsPreset, ReviewEstimator,
+    card_memories, clamp_desired_retention,
 };
-use ranki_model::{Id, Timing, format_steps};
+use ranki_model::{CardQueue, Id, Timing, format_steps};
 use rune::{Cx, El, TextEdit};
 
 use crate::{app::State as AppState, components, theme::Style};
@@ -23,6 +23,7 @@ pub struct State {
     pub desired_retention: TextEdit,
     pub error: Option<String>,
     pub memory: Vec<CardMemory>,
+    pub new_cards: usize,
     pub params: FsrsParams,
     pub preset: FsrsPreset,
 }
@@ -39,13 +40,28 @@ impl State {
             )
     }
 
+    pub fn new_limit(&self) -> usize {
+        self.new_per_day
+            .text
+            .trim()
+            .parse::<usize>()
+            .unwrap_or_default()
+    }
+
     pub fn estimate(&self, days: usize) -> Vec<usize> {
         ReviewEstimator::new(
             &self.params,
             self.retention(),
             self.preset.maximum_interval,
         )
-        .estimated_reviews(&self.memory, days)
+        .estimated_due(
+            EstimateInput {
+                cards: &self.memory,
+                new_cards: self.new_cards,
+                new_per_day: self.new_limit(),
+            },
+            days,
+        )
     }
 }
 
@@ -95,6 +111,10 @@ pub fn open(state: &mut AppState, deck: Id) {
         },
     );
     ui.memory = card_memories(&cards, &timing);
+    ui.new_cards = cards
+        .iter()
+        .filter(|card| card.queue == CardQueue::New)
+        .count();
 }
 
 pub fn dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
@@ -214,6 +234,20 @@ mod tests {
                 .iter()
                 .any(|toast| toast.options.text
                     == "No cards needed rescheduling")
+        );
+    }
+
+    #[test]
+    fn estimate_includes_new_cards_at_their_daily_limit() {
+        let (_dir, mut state, deck) = seeded();
+        open(&mut state, deck);
+        state.deck_options.new_per_day = rune::TextEdit::new("1");
+        let counts = state.deck_options.estimate(4);
+        assert_eq!(counts[0], 1, "today introduces the new card");
+        assert_eq!(
+            counts.iter().sum::<usize>(),
+            2,
+            "the card and its first review appear in the window"
         );
     }
 }

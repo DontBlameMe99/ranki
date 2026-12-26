@@ -14,6 +14,7 @@ use ranki_model::num::f32_from_u32;
 use ranki_model::num::wrapped_u32;
 
 pub use estimate::CardMemory;
+pub use estimate::EstimateInput;
 pub use estimate::ReviewEstimator;
 pub use estimate::card_memories;
 pub use interval::IntervalPolicy;

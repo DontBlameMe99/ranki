@@ -352,12 +352,11 @@ impl<'p, 'e> ProjectionRun<'p, 'e> {
             .max(state.due);
         let rows = self.build_rows(today, end);
         let coverage = self.coverage(plan.date);
-        let daily_ceiling = plan.review_cap.min(MAX_NEW_PER_DAY);
-        let learn_days = self.window.learning_days();
-        let reachable = u32::try_from(learn_days.max(0))
-            .unwrap_or(u32::MAX)
-            .saturating_mul(daily_ceiling)
-            .min(state.unseen);
+        let introduced = self
+            .cohorts
+            .iter()
+            .map(|cohort| cohort.size)
+            .fold(0_u32, u32::saturating_add);
         Projection {
             days_left: plan.date.saturating_sub(today),
             unseen: state.unseen,
@@ -371,7 +370,7 @@ impl<'p, 'e> ProjectionRun<'p, 'e> {
             coverage,
             rows,
             shortfall: Shortfall {
-                cards: state.unseen.saturating_sub(reachable),
+                cards: state.unseen.saturating_sub(introduced),
                 peak_over: peak.saturating_sub(plan.review_cap),
             },
         }
@@ -414,5 +413,30 @@ mod tests {
             projection.rows.iter().map(|row| row.reviews).sum::<u32>()
         };
         assert_ne!(reviews(&at_preset), reviews(&overridden));
+    }
+
+    #[test]
+    fn shortfall_counts_new_cards_the_manual_limit_leaves_out() {
+        let today = 20_000;
+        let plan = ExamPlan {
+            deck: 1,
+            date: today + 10,
+            buffer_days: 0,
+            review_cap: 200,
+            created_at: 0,
+        };
+        let state = ExamDeckState {
+            unseen: 100,
+            due: 0,
+            manual_new_limit: Some(2),
+            preset_new_limit: 20,
+            introduced_today: 0,
+        };
+        let preset = DeckPreset::default();
+        let projection =
+            ProjectionPolicy::new(&preset, preset.desired_retention)
+                .project(&ExamWindow::new(today, &plan, state));
+        assert_eq!(projection.applied, 2);
+        assert_eq!(projection.shortfall.cards, 80);
     }
 }

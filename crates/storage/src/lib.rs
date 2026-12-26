@@ -139,9 +139,9 @@ use crate::ops::answers::{
 };
 
 use crate::ops::decks::{
-    cards_in_decks, deck_card_counts, deck_creation_plan, deck_list_from,
-    decks_json_without, delete_cards, delete_from_deck_table,
-    record_forecast_count, rename_in_deck_table, rename_plan,
+    ForecastDays, add_forecast_new, cards_in_decks, deck_card_counts,
+    deck_creation_plan, deck_list_from, decks_json_without, delete_cards,
+    delete_from_deck_table, rename_in_deck_table, rename_plan,
     renamed_decks_json, sql_params, stats_from_counts,
 };
 
@@ -157,9 +157,9 @@ use crate::ops::scheduling::{
 
 use crate::ops::search::PlainMatch;
 use crate::store::{
-    DeckCreation, PreparedNote, card_with_note, create_deck_entries,
-    deck_json_document, decks_json_text, dedup_card_ids, due_forecast_sql,
-    fill_cards_chunk, fill_notes_chunk, prepare_new_note,
+    DeckCreation, ForecastContext, PreparedNote, card_with_note,
+    create_deck_entries, deck_json_document, decks_json_text, dedup_card_ids,
+    due_forecast_sql, fill_cards_chunk, fill_notes_chunk, prepare_new_note,
     random_insert_enabled, stats_sql, take_found_cards, valid_retention,
     valid_steps,
 };
@@ -1237,7 +1237,7 @@ impl Store for Collection {
         days: usize,
         now_secs: i64,
     ) -> Result<DueForecast, StoreError> {
-        let mut counts = vec![0_usize; days];
+        let counts = vec![0_usize; days];
         if days == 0 {
             return Ok(DueForecast {
                 counts,
@@ -1257,27 +1257,29 @@ impl Store for Collection {
         let mut statement = self.conn.prepare_cached(&sql).map_err(backend)?;
         let rows = statement
             .query_map(params![today, learn_cutoff, horizon], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, Id>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
             })
             .map_err(backend)?;
+        let mut scheduled = ForecastDays::new(days);
         for row in rows {
-            let (day, count) = row.map_err(backend)?;
-            let offset = usize::try_from(day.saturating_sub(today))
-                .unwrap_or(usize::MAX);
-            record_forecast_count(&mut counts, offset, count);
+            scheduled.record(today, row.map_err(backend)?);
         }
-        // Today shows what is left under today's daily limits, the same
-        // capped count the deck stats report as due. New cards have no
-        // scheduled day, so they only appear here. Later days keep their
-        // scheduled counts.
-        let capped = self.capped_stats(None, now_secs)?;
-        let due_today = capped
-            .new_cards
-            .saturating_add(capped.learning_cards)
-            .saturating_add(capped.review_cards);
+        let (mut counts, scheduled_by_deck) = scheduled.into_parts();
+        let (due_today, additions) = self.forecast_due_and_new(
+            now_secs,
+            ForecastContext {
+                days,
+                scheduled_by_deck: &scheduled_by_deck,
+            },
+        )?;
         if let Some(slot) = counts.first_mut() {
             *slot = due_today;
         }
+        add_forecast_new(&mut counts, &additions);
         let day_start_ms = timing
             .next_day_at
             .saturating_sub(86_400)
