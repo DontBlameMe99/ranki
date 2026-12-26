@@ -138,3 +138,38 @@ fn review_controls_keep_layout_and_clear_the_toast() {
         }
     }
 }
+
+#[test]
+fn long_unbroken_notification_wraps_inside_the_card() {
+    const MESSAGE: &str = "Imported 319 notes, 978 cards, 546 media from /home/alex/downloads/Ultimate_Geography_v5_Complete_Deck_With_Extra_Text_2026.apkg";
+    for size in [(390.0, 844.0), (1280.0, 800.0)] {
+        let mut fixture = seed(1, no_save()).unwrap();
+        fixture.rt.set_viewport(size, 1.0);
+        fixture.rt.update(|state, _| {
+            state.toast(ToastKind::Success, MESSAGE);
+        });
+        for at in [0.1, 0.5] {
+            fixture.rt.frame(at);
+        }
+        let toast = by_key(&fixture.rt, "toast-card-1");
+        let title = by_key(&fixture.rt, "title");
+        let [toast_x, toast_y, toast_w, toast_h] = toast.visible;
+        let [text_x, text_y, text_w, text_h] = title.visible;
+        let [laid_w, laid_h] = title.text_size.unwrap_or([0.0; 2]);
+        assert!(
+            laid_w <= text_w + 0.5 && laid_h <= text_h + 0.5,
+            "{size:?}: title text {laid_w}x{laid_h} is clipped by its \
+             {text_w}x{text_h} box"
+        );
+        assert!(
+            text_x >= toast_x - 0.5
+                && text_x + text_w <= toast_x + toast_w + 0.5,
+            "{size:?}: title {title:?} spills outside toast {toast:?}"
+        );
+        assert!(
+            text_y >= toast_y - 0.5
+                && text_y + text_h <= toast_y + toast_h + 0.5,
+            "{size:?}: title {title:?} spills outside toast {toast:?}"
+        );
+    }
+}

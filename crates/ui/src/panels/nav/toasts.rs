@@ -1,8 +1,11 @@
 use ranki_motion::animations as motion;
 use ranki_motion::land;
-use rune::text::measure;
-use rune::{Cursor, Cx, El, Icon, Spring, TextStyle, Tx, el};
+use rune::text::{RichLayoutOptions, measure_with};
+use rune::{
+    Color, Cursor, Cx, El, Icon, Spring, TextStyle, Tx, col, el, row, text,
+};
 use rune_kit as kit;
+use rune_kit::headless;
 
 use crate::{
     app::{State as AppState, TOAST_LIFETIME, Toast, ToastKind, View},
@@ -102,7 +105,6 @@ struct ToastCard<'a, 'b> {
 }
 
 fn toast_card(spec: &ToastCard<'_, '_>) -> El {
-    let state = spec.state;
     let k = spec.k;
     let colors = spec.colors;
     let entry = spec.entry;
@@ -126,14 +128,11 @@ fn toast_card(spec: &ToastCard<'_, '_>) -> El {
         } else {
             "status"
         };
-        kit::Toast::new(entry.key.clone(), entry.options.text.clone())
-            .wrap_title(true)
-            .lead(components::icon(glyph, 16.0, hue))
-            .width(width)
+        let surface = toast_surface(spec, hue, glyph);
+        headless::Toast::new(entry.key.clone())
             .role(role)
-            .progress_color(hue)
-            .countdown(entry.timer, TOAST_LIFETIME, state.clock)
-            .build(k)
+            .content(surface)
+            .build()
             .h(place.height)
             .motion(spring)
             .transition(motion().toast.effect_at(animations))
@@ -175,12 +174,93 @@ fn toast_card(spec: &ToastCard<'_, '_>) -> El {
     motion().toast.fade(settled, animations)
 }
 
+fn toast_surface(
+    spec: &ToastCard<'_, '_>,
+    hue: Color,
+    glyph: &'static Icon,
+) -> El {
+    let state = spec.state;
+    let k = spec.k;
+    let entry = spec.entry;
+    let width = spec.width;
+    let title = text(entry.options.text.clone())
+        .key("title")
+        .font(TextStyle {
+            line_height: k.text_size(20.0),
+            ..k.ty.ui_medium
+        })
+        .color(k.c.text_base)
+        .wrap_anywhere()
+        .w_full();
+    let top = row()
+        .key("top")
+        .w_full()
+        .gap(12.0)
+        .items_start()
+        .child(
+            el().key("icon")
+                .size(k.text_size(16.0), k.text_size(20.0))
+                .center()
+                .a11y_hidden()
+                .child(components::icon(glyph, 16.0, hue)),
+        )
+        .child(
+            col()
+                .key("content")
+                .grow(1.0)
+                .shrink()
+                .a11y_hidden()
+                .child(title),
+        );
+    let mut surface = k.elevate(
+        col()
+            .w(width)
+            .padding(12.0)
+            .gap(12.0)
+            .radius(Rounding::Chip.px())
+            .fill(k.c.layer_01)
+            .child(top),
+        &k.elevation.floating,
+    );
+    if let Some(fraction) =
+        kit::Toast::countdown_fraction(entry.timer, TOAST_LIFETIME, state.clock)
+    {
+        let track = row()
+            .key("progress")
+            .pin(Some(0.0), None, Some(0.0), Some(0.0))
+            .h(3.0)
+            .fill(k.c.surface_base)
+            .a11y_hidden()
+            .child(
+                el().key("progress-fill")
+                    .h_full()
+                    .w_frac(fraction)
+                    .fill(hue)
+                    .a11y_hidden(),
+            );
+        let clip = el()
+            .key("progress-clip")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .clip_rounded(Rounding::Chip.px())
+            .a11y_hidden()
+            .child(track);
+        surface = surface.child(clip);
+    }
+    surface
+}
+
 fn toast_height(text: &str, width: f32, k: &kit::Kit) -> f32 {
     let text_width = (width - 52.0).max(1.0);
     let style = TextStyle {
         line_height: k.text_size(20.0),
         ..k.ty.ui_medium
     };
-    let (_, text_height) = measure(text, &[], style, Some(text_width));
+    let (_, text_height) = measure_with(
+        text,
+        &[],
+        style,
+        Some(text_width),
+        RichLayoutOptions::new().wrap_anywhere(),
+    );
     text_height.max(k.text_size(20.0)) + 24.0
 }

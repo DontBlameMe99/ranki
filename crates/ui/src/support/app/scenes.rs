@@ -678,8 +678,8 @@ fn scene_toast(state: &mut State) {
 
 fn scene_toast_long(state: &mut State) {
     state.toast(
-        ToastKind::Error,
-        "Sync failed: server message: Syncing failed, because your email address needs to be (re)confirmed. Please visit ankiweb.net, and log in as 2f6b9c1e-7a30-4d8e-9f64-1c2d3e4f5a6b@example.com to proceed.",
+        ToastKind::Success,
+        "Imported 319 notes, 978 cards, 546 media from /home/alex/downloads/Ultimate_Geography_v5_Complete_Deck_With_Extra_Text_2026.apkg",
     );
 }
 
