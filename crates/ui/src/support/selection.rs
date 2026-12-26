@@ -30,6 +30,14 @@ impl<T: PartialEq + Clone> Selection<T> {
         self.items.contains(item)
     }
 
+    pub fn select_all(&mut self, items: &[T]) {
+        self.anchor = self
+            .anchor
+            .take()
+            .filter(|anchor| items.contains(anchor))
+            .or_else(|| items.first().cloned());
+        self.items = items.to_vec();
+    }
     pub fn select(&mut self, item: T) {
         self.items.clear();
         self.items.push(item.clone());

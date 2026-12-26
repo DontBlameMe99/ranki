@@ -1,6 +1,7 @@
 use ranki_model::{Id, Note, StockModelKind};
+use rune::{Key, Mods};
 
-use super::{Fixture, Rt, STEP, by_key, click_key, no_save, seed, text};
+use super::{Fixture, Rt, STEP, by_key, click_key, no_save, press, seed, text};
 use crate::app::{Confirmation, UiAction, dispatch};
 
 fn open_screen(rt: &mut Rt) {
@@ -209,5 +210,43 @@ fn delete_unused_removes_genanki_and_cloned_types_but_keeps_stock_types()
         );
         assert!(f.rt.state.confirmation.is_none());
     }
+    Ok(())
+}
+
+#[test]
+fn ctrl_a_selects_every_note_type() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    open_screen(&mut f.rt);
+    let expected =
+        f.rt.state
+            .models
+            .iter()
+            .map(|model| model.id)
+            .collect::<Vec<_>>();
+    assert!(
+        expected.len() > 1,
+        "there is more than one note type to select"
+    );
+    let anchor = expected[1];
+    click_key(&mut f.rt, &format!("note-types-row-{anchor}"))?;
+    press(
+        &mut f.rt,
+        Key::Command('a'),
+        Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::default()
+        },
+    );
+    assert_eq!(
+        f.rt.state.note_types.selection.items(),
+        expected.as_slice(),
+        "Ctrl+A selects every note type"
+    );
+    assert_eq!(
+        f.rt.state.note_types.selection.primary().copied(),
+        Some(anchor),
+        "Ctrl+A keeps the current note type primary"
+    );
     Ok(())
 }

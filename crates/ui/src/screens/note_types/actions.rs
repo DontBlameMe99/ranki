@@ -66,6 +66,17 @@ pub fn open_menu(state: &mut AppState, id: Id, at: PointerPress) {
     state.note_types.menu = Some(Menu { id, at });
 }
 
+pub fn select_all(state: &mut AppState) -> bool {
+    let ids = state
+        .models
+        .iter()
+        .map(|model| model.id)
+        .collect::<Vec<_>>();
+    state.note_types.selection.select_all(&ids);
+    follow(state);
+    true
+}
+
 fn follow(state: &mut AppState) {
     let anchor = state.note_types.selection.primary().copied();
     if anchor.is_some()

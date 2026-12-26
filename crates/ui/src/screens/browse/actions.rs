@@ -162,6 +162,24 @@ fn move_selection(state: &mut AppState, step: isize, tx: &mut Tx) {
     }
 }
 
+pub fn select_all(state: &mut AppState) -> bool {
+    if state.browse.prompt.is_some() {
+        return false;
+    }
+    let ids = state
+        .browse
+        .hits
+        .iter()
+        .map(|hit| hit.card_id)
+        .collect::<Vec<_>>();
+    state.browse.selection.select_all(&ids);
+    state.browse.set_selecting(!ids.is_empty());
+    if let Some(id) = state.browse.selection.primary() {
+        let _ = ensure_card_loaded(state, *id);
+    }
+    true
+}
+
 pub(super) fn visible_cards(state: &AppState) -> Vec<Id> {
     state
         .browse

@@ -37,6 +37,11 @@ pub fn click_tag(state: &mut AppState, tag: &str, tx: &Tx) {
     });
 }
 
+pub fn select_all(state: &mut AppState) -> bool {
+    state.tags.select_all();
+    true
+}
+
 pub fn open_menu(state: &mut AppState, tag: &str, at: PointerPress) {
     state.tags.open_menu_for(tag, at);
 }

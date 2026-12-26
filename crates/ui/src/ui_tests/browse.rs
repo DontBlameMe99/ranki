@@ -653,3 +653,67 @@ fn browse_edit_tags_opens_with_existing_tags_and_saves_the_edited_list()
     );
     Ok(())
 }
+
+#[test]
+fn ctrl_a_selects_every_matching_card() -> Result<(), String> {
+    let mut f = fields_seed(&[
+        ("Apple one?", "a"),
+        ("Banana?", "b"),
+        ("Apple two?", "c"),
+    ])?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let all =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+    press(
+        &mut f.rt,
+        Key::Command('a'),
+        Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::default()
+        },
+    );
+    assert_eq!(
+        f.rt.state.browse.selection.items(),
+        all.as_slice(),
+        "Ctrl+A selects every card"
+    );
+
+    click_key(&mut f.rt, "browse-search")?;
+    text(&mut f.rt, "Apple");
+    assert_eq!(settle_hits(&mut f.rt, "Apple"), 2);
+    press(&mut f.rt, Key::Escape, Mods::default());
+    let matched =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+    press(
+        &mut f.rt,
+        Key::Command('a'),
+        Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::default()
+        },
+    );
+    assert_eq!(
+        f.rt.state.browse.selection.items(),
+        matched.as_slice(),
+        "Ctrl+A selects only the matches"
+    );
+    assert!(
+        !f.rt.state.browse.selection.contains(&f.cards[1]),
+        "the filtered-out card stays unselected"
+    );
+    Ok(())
+}

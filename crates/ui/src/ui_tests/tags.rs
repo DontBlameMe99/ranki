@@ -1,7 +1,7 @@
 use ranki_model::{Id, Note, TagUsage};
-use rune::ElementInfo;
+use rune::{ElementInfo, Key, Mods};
 
-use super::{Fixture, Rt, STEP, click_key, no_save, seed};
+use super::{Fixture, Rt, STEP, click_key, no_save, press, seed, text};
 
 use crate::app::{Confirmation, UiAction, dispatch};
 
@@ -97,5 +97,52 @@ fn deleting_a_parent_tag_takes_the_tags_under_it() -> Result<(), String> {
             .any(|tag| tag.starts_with("language")),
         "the second note lost its nested tag"
     );
+    Ok(())
+}
+
+#[test]
+fn ctrl_a_selects_all_filtered_tags() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    tag_card(&mut f, 0, &["language", "language::verbs", "exam"])?;
+    tag_card(&mut f, 1, &["language::nouns", "math"])?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+    press(
+        &mut f.rt,
+        Key::Command('a'),
+        Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::default()
+        },
+    );
+    assert_eq!(
+        f.rt.state.tags.selection.items().len(),
+        5,
+        "Ctrl+A selects every tag"
+    );
+
+    click_key(&mut f.rt, "tags-search")?;
+    text(&mut f.rt, "language");
+    f.rt.frame(STEP);
+    press(&mut f.rt, Key::Escape, Mods::default());
+    press(
+        &mut f.rt,
+        Key::Command('a'),
+        Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::default()
+        },
+    );
+    let mut picked = f.rt.state.tags.selection.items().to_vec();
+    picked.sort();
+    let mut expected = vec![
+        String::from("language"),
+        String::from("language::nouns"),
+        String::from("language::verbs"),
+    ];
+    expected.sort();
+    assert_eq!(picked, expected, "Ctrl+A selects only filtered tags");
     Ok(())
 }

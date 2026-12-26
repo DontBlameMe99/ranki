@@ -222,6 +222,11 @@ impl State {
         self.changed();
     }
 
+    pub fn select_all(&mut self) {
+        let order = self.visible_names();
+        self.selection.select_all(&order);
+    }
+
     pub fn click_tag(&mut self, target: &TagClick<'_>) {
         let tag = target.tag;
         if target.shift {

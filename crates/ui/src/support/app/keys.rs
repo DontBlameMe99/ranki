@@ -1,7 +1,10 @@
 use rune::{Key, KeyEvent, Tx};
 
 use super::{State, UiAction, View, dispatch, keymap, keymap::Action};
-use crate::{browse, components, deck_options, decks, exam, nav::close_help};
+use crate::{
+    browse, components, deck_options, decks, exam, nav::close_help, note_types,
+    tags,
+};
 pub fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if state.sync.conflict.is_some() {
         return true;
@@ -11,6 +14,21 @@ pub fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if let Some(handled) = modal_key(state, event, tx) {
         return handled;
+    }
+    if event.is_command('a') && !event.mods.shift && !event.mods.alt {
+        let selected = match state.view {
+            View::Browse => browse::select_all(state),
+            View::Tags => tags::select_all(state),
+            View::NoteTypes => note_types::select_all(state),
+            View::Decks
+            | View::Review
+            | View::AddCard
+            | View::Settings
+            | View::Statistics => false,
+        };
+        if selected {
+            return true;
+        }
     }
     if state.view == View::AddCard && matches!(event.key, Key::Escape) {
         return dispatch_key(state, &UiAction::CancelAdd, tx);

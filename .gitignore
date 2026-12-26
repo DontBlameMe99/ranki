@@ -1,4 +1,5 @@
 /target
+/.cache
 .direnv
 .pre-commit-config.yaml
 /.tmp

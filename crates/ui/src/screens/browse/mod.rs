@@ -24,7 +24,7 @@ use self::{
 };
 
 pub use self::actions::{finish_write, refresh_writes};
-pub use self::actions::{handle, navigation_keys, remove_cards};
+pub use self::actions::{handle, navigation_keys, remove_cards, select_all};
 pub use self::view::{overlays, view};
 pub use crate::{
     AfterWrite, FailedGrade, Outcome, Queue, UndoBack, queue_write,
