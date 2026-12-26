@@ -103,17 +103,16 @@ steps:
       printf '%s\n' "$next" > .release/version
       printf '%s\n' "$dry_run" > .release/dry_run
       echo "prepared v$next (dry_run=$dry_run)"
-  - name: Commit, publish cache, and push tag
+  - name: Commit and push tag
     command: |
       set -eo pipefail
       version="$(cat .release/version)"
       dry_run="$(cat .release/dry_run)"
       if [ "$dry_run" = "true" ]; then
-        echo "dry run: skipping commit, cache publish, and tag push"
+        echo "dry run: skipping commit and tag push"
         exit 0
       fi
       : "${TANGLED_APP_PASSWORD:?TANGLED_APP_PASSWORD secret is missing}"
-      : "${CACHIX_AUTH_TOKEN:?CACHIX_AUTH_TOKEN secret is missing. Add it to the repository secrets}"
       git config user.name "DontBlameMe"
       git config user.email "contact@dontblameme.dev"
       git add Cargo.toml Cargo.lock
@@ -121,16 +120,6 @@ steps:
       prev="$(git tag --list 'v*' --sort=-v:refname | head -n1)"
       .tangled/scripts/release_helpers.sh notes dontblameme.dontblameme.dev/ranki "v$version" "$prev"
       git -c tag.gpgsign=false tag -a "v$version" -F .release/notes.md
-      nix_cmd=(nix --extra-experimental-features 'nix-command flakes'
-        --option extra-substituters https://ranki.cachix.org
-        --option extra-trusted-public-keys ranki.cachix.org-1:HdY7BA6Tc2OMjMlsT/G37gVMOcPPCdRNs5FDX+SRP5k=)
-      "${nix_cmd[@]}" build --print-build-logs -o result .#packages.x86_64-linux.default
-      deps="$("${nix_cmd[@]}" build --no-link --print-out-paths .#packages.x86_64-linux.deps)"
-      cachix authtoken "$CACHIX_AUTH_TOKEN"
-      cachix push ranki ./result
-      cachix push ranki "$deps"
-      cachix pin ranki "v$version" ./result --keep-revisions 1
-      cachix pin ranki deps "$deps" --keep-revisions 1
       goat account login -u bot.dontblameme.dev -p "$TANGLED_APP_PASSWORD" >/dev/null
       tok="$(goat account service-auth --aud "$TANGLED_REPO_REPO_DID" --lxm org.tangled.git.receivePack)"
       branch="${TANGLED_REPO_DEFAULT_BRANCH:-main}"

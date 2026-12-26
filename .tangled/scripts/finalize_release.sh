@@ -26,6 +26,20 @@ oid="$(git rev-parse "refs/tags/$tag^{commit}")"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
+nix_cmd=(nix --extra-experimental-features 'nix-command flakes'
+  --option extra-substituters https://ranki.cachix.org
+  --option extra-trusted-public-keys ranki.cachix.org-1:HdY7BA6Tc2OMjMlsT/G37gVMOcPPCdRNs5FDX+SRP5k=)
+flake_url="git+$repo_url"
+result="$work/result"
+"${nix_cmd[@]}" build --print-build-logs -o "$result" \
+  "$flake_url?rev=$oid#packages.x86_64-linux.default"
+deps="$("${nix_cmd[@]}" build --no-link --print-out-paths "$flake_url?rev=$oid#packages.x86_64-linux.deps")"
+cachix authtoken "$CACHIX_AUTH_TOKEN"
+cachix push ranki "$result"
+cachix push ranki "$deps"
+cachix pin ranki "$tag" "$result" --keep-revisions 1
+cachix pin ranki deps "$deps" --keep-revisions 1
+
 api="https://api.github.com/repos/$repo_slug"
 auth=(-H "Authorization: Bearer $GITHUB_RELEASE_TOKEN" -H "User-Agent: tangled-ci")
 binaries=(
@@ -139,18 +153,5 @@ for name in "${all_assets[@]}"; do
   fi
 done
 
-nix_cmd=(nix --extra-experimental-features 'nix-command flakes'
-  --option extra-substituters https://ranki.cachix.org
-  --option extra-trusted-public-keys ranki.cachix.org-1:HdY7BA6Tc2OMjMlsT/G37gVMOcPPCdRNs5FDX+SRP5k=)
-flake_url="git+$repo_url"
-result="$work/result"
-"${nix_cmd[@]}" build --print-build-logs -o "$result" \
-  "$flake_url?rev=$oid#packages.x86_64-linux.default"
-deps="$("${nix_cmd[@]}" build --no-link --print-out-paths "$flake_url?rev=$oid#packages.x86_64-linux.deps")"
-cachix authtoken "$CACHIX_AUTH_TOKEN"
-cachix push ranki "$result"
-cachix push ranki "$deps"
-cachix pin ranki "$tag" "$result" --keep-revisions 1
-cachix pin ranki deps "$deps" --keep-revisions 1
 
 echo "finalized $tag with the full artifact set"
