@@ -1,4 +1,4 @@
-# Run deslop-please on pull requests and pushes to main.
+# Run deslop-please on pull requests.
 # The deslop check itself needs no secrets. PR comment posting uses
 # TANGLED_APP_PASSWORD and is skipped when the secret is unavailable.
 
@@ -6,8 +6,6 @@ when:
   - event: pull_request
     branch: ["**"]
     types: [opened, reopened, synchronize]
-  - event: push
-    branch: ["main"]
   - event: manual
 
 engine: microvm
