@@ -23,7 +23,6 @@ while IFS= read -r -d '' bin; do
     patchelf --set-interpreter "$ld" --set-rpath "$rpath" "$bin" 2>/dev/null || true
   fi
 done < <(find "$tc/bin" -maxdepth 1 -type f -executable -print0)
-PATH="$tc/bin:$PATH" "$tc/bin/cargo" fetch --locked >&2
 printf 'export RUSTUP_HOME=%q\n' "$RUSTUP_HOME"
 printf 'export CARGO_HOME=%q\n' "$CARGO_HOME"
 printf 'export CARGO_NET_GIT_FETCH_WITH_CLI=true\n'
