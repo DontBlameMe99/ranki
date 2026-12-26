@@ -205,8 +205,18 @@ workflows:
     when:
       - event: pull_request
         branch: ["**"]
+        paths:
+          - "Cargo.toml"
+          - "Cargo.lock"
+          - "deny.toml"
+          - ".cargo/**"
+          - "flake.lock"
+          - "flake.nix"
       - event: push
         tag: ["v*"]
+      - event: schedule
+        schedule:
+          - cron: "17 4 * * *"
       - event: manual
     engine: microvm
     image: nixos
@@ -228,8 +238,18 @@ workflows:
     when:
       - event: pull_request
         branch: ["**"]
+        paths:
+          - "Cargo.toml"
+          - "Cargo.lock"
+          - "deny.toml"
+          - ".cargo/**"
+          - "flake.lock"
+          - "flake.nix"
       - event: push
         tag: ["v*"]
+      - event: schedule
+        schedule:
+          - cron: "17 4 * * *"
       - event: manual
     engine: microvm
     image: nixos
