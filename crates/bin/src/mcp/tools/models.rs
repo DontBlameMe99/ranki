@@ -10,7 +10,7 @@ impl RankiMcp {
     pub(super) fn list_models_data(
         &self,
     ) -> Result<Json<ModelList>, ToolError> {
-        let models = self.store().models()?;
+        let models = self.store()?.models()?;
         Ok(Json(ModelList {
             models: models.iter().map(model_view).collect(),
             stock_models: ranki_model::stock_models()

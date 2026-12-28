@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::mem;
@@ -70,7 +69,7 @@ fn read_notes(
     prefix: &str,
 ) -> Result<Vec<NoteRow>, FormatError> {
     let sql = format!(
-        "SELECT id, guid, mid, mod, tags, flds, sfld, csum, flags, data
+        "SELECT id, guid, mid, mod, tags, flds, flags, data
          FROM {prefix}.notes ORDER BY id"
     );
     connection.query_all(Query::new(&sql, "cannot read package notes"), |row| {
@@ -81,10 +80,10 @@ fn read_notes(
             modified: row.get(3)?,
             tags: row.get(4)?,
             fields: sql_text(row.get::<_, SqlValue>(5)?),
-            sort_field: sql_text(row.get::<_, SqlValue>(6)?),
-            checksum: row.get(7)?,
-            flags: row.get(8)?,
-            data: sql_text(row.get::<_, SqlValue>(9)?),
+            sort_field: String::new(),
+            checksum: 0,
+            flags: row.get(6)?,
+            data: sql_text(row.get::<_, SqlValue>(7)?),
         })
     })
 }
@@ -108,7 +107,7 @@ struct NoteImporter<'a, 'conn> {
     state: &'a mut MergeState,
     existing: HashMap<String, ExistingNote>,
     used: HashSet<i64>,
-    card_counts: BTreeMap<i64, usize>,
+    card_counts: HashMap<i64, usize>,
     tag_cache: HashMap<String, String>,
     identity_by_model: HashMap<i64, bool>,
     pending: Vec<NoteInsert>,
@@ -388,7 +387,7 @@ fn canonify_note_tags(
 
 fn read_card_counts(
     transaction: &Transaction<'_>,
-) -> Result<BTreeMap<i64, usize>, FormatError> {
+) -> Result<HashMap<i64, usize>, FormatError> {
     let rows = transaction.query_all(
         Query::new(
             "SELECT nid, COUNT(*) FROM incoming.cards GROUP BY nid",
@@ -396,7 +395,7 @@ fn read_card_counts(
         ),
         |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
     )?;
-    let mut counts = BTreeMap::new();
+    let mut counts = HashMap::new();
     for (nid, count) in rows {
         let _ =
             counts.insert(nid, usize::try_from(count).unwrap_or(usize::MAX));

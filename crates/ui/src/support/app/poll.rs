@@ -136,22 +136,32 @@ fn poll_collection_stamp(state: &mut State) -> bool {
 const TOAST_BAR_STEP: f64 = 1.0 / 30.0;
 
 fn poll_toast_expiry(state: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let before = state.toasts.entries().len();
-    state.toast_event(kit::ToastEvent::Tick { now }, tx);
-    tx.wake_at(state.collection_checked_at);
-    let expired = state.toasts.entries().len() != before;
-    let running =
-        state.toasts.entries().iter().any(|entry| {
+    let mut expired = false;
+    if !state.toasts.entries().is_empty() {
+        let before = state.toasts.entries().len();
+        state.toast_event(kit::ToastEvent::Tick { now }, tx);
+        expired = state.toasts.entries().len() != before;
+        let running = state.toasts.entries().iter().any(|entry| {
             matches!(entry.timer, kit::ToastTimer::Running { .. })
         });
-    if running {
-        tx.wake_at(now + TOAST_BAR_STEP);
+        if running {
+            tx.wake_at(now + TOAST_BAR_STEP);
+        }
+        let bar_due = running && now >= state.toast_bar_at;
+        if bar_due {
+            state.toast_bar_at = now + TOAST_BAR_STEP;
+        }
+        if expired || bar_due {
+            expired = true;
+        }
     }
-    let bar_due = running && now >= state.toast_bar_at;
-    if bar_due {
-        state.toast_bar_at = now + TOAST_BAR_STEP;
+    if state.collection_checked_at.to_bits()
+        != state.collection_wake_at.to_bits()
+    {
+        state.collection_wake_at = state.collection_checked_at;
+        tx.wake_at(state.collection_checked_at);
     }
-    expired || bar_due
+    expired
 }
 
 fn poll_subsystems(state: &mut State, now: f64, tx: &mut Tx) -> bool {

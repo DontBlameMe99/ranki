@@ -13,7 +13,7 @@ impl RankiMcp {
     pub(super) fn get_rollover_data(
         &self,
     ) -> Result<Json<RolloverView>, ToolError> {
-        let store = self.store();
+        let store = self.store()?;
         Ok(Json(RolloverView {
             hour: stored_rollover(&store)?,
         }))
@@ -24,7 +24,7 @@ impl RankiMcp {
         input: &SetRolloverInput,
     ) -> Result<Json<RolloverView>, ToolError> {
         require_confirm(input.confirm)?;
-        let mut store = self.store();
+        let mut store = self.store()?;
         store.set_rollover(validate_rollover(input.hour)?)?;
         Ok(Json(RolloverView {
             hour: stored_rollover(&store)?,

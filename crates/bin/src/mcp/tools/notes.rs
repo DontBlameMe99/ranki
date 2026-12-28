@@ -25,7 +25,7 @@ impl RankiMcp {
         &self,
         input: &GetNoteInput,
     ) -> Result<Json<NoteView>, ToolError> {
-        let note = self.store().note(input.id)?.ok_or_else(|| {
+        let note = self.store()?.note(input.id)?.ok_or_else(|| {
             ToolError::from(ranki_model::StoreError::NotFound(format!(
                 "note {}",
                 input.id
@@ -40,7 +40,7 @@ impl RankiMcp {
     ) -> Result<Json<NoteCards>, ToolError> {
         require_confirm(input.confirm)?;
         validate_fields(&input.fields)?;
-        let mut store = self.store();
+        let mut store = self.store()?;
         let fields =
             ranki_math::to_storage(self.math_syntax, &input.fields, &[])
                 .map_err(|errors| math_tool_error(&errors))?;
@@ -83,7 +83,7 @@ impl RankiMcp {
         if let Some(fields) = &input.fields {
             validate_fields(fields)?;
         }
-        let mut store = self.store();
+        let mut store = self.store()?;
         let mut note = store.note(input.id)?.ok_or_else(|| {
             ToolError::from(ranki_model::StoreError::NotFound(format!(
                 "note {}",

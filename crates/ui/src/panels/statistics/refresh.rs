@@ -150,6 +150,9 @@ pub fn refresh_now(state: &mut AppState) {
 }
 
 pub fn poll(state: &mut AppState) -> bool {
+    if !state.statistics.pending {
+        return false;
+    }
     let received = state
         .statistics
         .result

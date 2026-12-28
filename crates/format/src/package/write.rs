@@ -254,7 +254,8 @@ impl<W: Write + Seek> PackageArchive<W> {
         bytes: &[u8],
     ) -> Result<(), FormatError> {
         let options = SimpleFileOptions::default()
-            .compression_method(CompressionMethod::Deflated);
+            .compression_method(CompressionMethod::Deflated)
+            .compression_level(Some(1));
         self.writer
             .start_file(name, options)
             .map_err(zip_error(format!("cannot add package entry '{name}'")))?;

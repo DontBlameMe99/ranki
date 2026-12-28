@@ -518,6 +518,7 @@ pub struct State {
     pub models: Vec<NoteModel>,
     pub collection_modified: i64,
     pub collection_checked_at: f64,
+    pub collection_wake_at: f64,
     pub toasts: kit::ToastStack<Toast>,
     pub toast_seq: u64,
     pub toast_bar_at: f64,
@@ -628,6 +629,7 @@ impl State {
             models: Vec::new(),
             collection_modified: 0,
             collection_checked_at: 1.0,
+            collection_wake_at: 0.0,
             toasts: kit::ToastStack::default(),
             toast_seq: 0,
             toast_bar_at: 0.0,
@@ -933,6 +935,9 @@ fn read_now(state: &mut State) {
     adopt(state, result);
 }
 pub fn poll(state: &mut State) -> bool {
+    if !state.startup_load.pending() {
+        return false;
+    }
     let received = state
         .startup_load
         .slot

@@ -608,9 +608,10 @@ impl FsrsScheduler {
         card: &Card,
         answer: ReviewAnswer,
     ) -> ReviewDecision {
-        let ctx = self.context(card, answer);
-        self.schedule_timed(card, answer)
-            .unwrap_or_else(|| unchanged(&ctx))
+        self.schedule_timed(card, answer).unwrap_or_else(|| {
+            let ctx = self.context(card, answer);
+            unchanged(&ctx)
+        })
     }
 
     #[must_use]

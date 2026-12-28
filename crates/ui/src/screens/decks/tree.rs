@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::mem;
 
 use ranki_model::{Deck, DeckStats, Id};
 
@@ -39,8 +40,8 @@ pub(super) fn build_rows(
     expanded: &HashSet<String>,
 ) -> Vec<DeckRow> {
     let mut tree = collect_nodes(decks, stats);
-    roll_up_totals(&mut tree.nodes, &tree.positions);
-    flatten_rows(&tree, expanded)
+    roll_up_totals(&mut tree.nodes);
+    flatten_rows(tree, expanded)
 }
 
 fn collect_nodes<'a>(decks: &'a [Deck], stats: &[DeckStats]) -> DeckTree<'a> {
@@ -57,18 +58,13 @@ fn collect_nodes<'a>(decks: &'a [Deck], stats: &[DeckStats]) -> DeckTree<'a> {
     }
     let TreeBuilder { mut nodes, .. } = builder;
     nodes.sort_by(|left, right| left.path.cmp(&right.path));
-    let positions: HashMap<String, usize> = nodes
-        .iter()
-        .enumerate()
-        .map(|(position, node)| (node.path.clone(), position))
-        .collect();
     let mut children = vec![Vec::<usize>::new(); nodes.len()];
     let mut roots = Vec::new();
     for (position, node) in nodes.iter().enumerate() {
-        let parent = node
-            .path
-            .rsplit_once("::")
-            .and_then(|(parent, _)| positions.get(parent).copied());
+        let split = node.path.rsplit_once("::");
+        let parent = split
+            .map(|(parent_path, _)| parent_path)
+            .and_then(|parent_path| node_position(&nodes, parent_path));
         match parent.and_then(|index| children.get_mut(index)) {
             Some(list) => list.push(position),
             None => roots.push(position),
@@ -76,7 +72,6 @@ fn collect_nodes<'a>(decks: &'a [Deck], stats: &[DeckStats]) -> DeckTree<'a> {
     }
     DeckTree {
         nodes,
-        positions,
         children,
         roots,
     }
@@ -162,12 +157,11 @@ const fn node_total(node: &Node<'_>) -> DeckStats {
 
 struct DeckTree<'a> {
     nodes: Vec<Node<'a>>,
-    positions: HashMap<String, usize>,
     children: Vec<Vec<usize>>,
     roots: Vec<usize>,
 }
 
-fn roll_up_totals(nodes: &mut [Node<'_>], positions: &HashMap<String, usize>) {
+fn roll_up_totals(nodes: &mut [Node<'_>]) {
     for position in (0..nodes.len()).rev() {
         let total = nodes
             .get(position)
@@ -175,61 +169,68 @@ fn roll_up_totals(nodes: &mut [Node<'_>], positions: &HashMap<String, usize>) {
         if let Some(node) = nodes.get_mut(position) {
             node.total = total;
         }
-        let parent = nodes
+        let split = nodes
             .get(position)
-            .and_then(|node| node.path.rsplit_once("::"))
-            .and_then(|(parent, _)| positions.get(parent).copied());
+            .and_then(|node| node.path.rsplit_once("::"));
+        let parent = split
+            .map(|(parent_path, _)| parent_path)
+            .and_then(|parent_path| node_position(nodes, parent_path));
         if let Some(node) = parent.and_then(|index| nodes.get_mut(index)) {
             add_stats(&mut node.total, total);
         }
     }
 }
 
+fn node_position(nodes: &[Node<'_>], path: &str) -> Option<usize> {
+    nodes
+        .binary_search_by(|candidate| candidate.path.as_str().cmp(path))
+        .ok()
+}
+
 fn flatten_rows(
-    tree: &DeckTree<'_>,
+    tree: DeckTree<'_>,
     expanded: &HashSet<String>,
 ) -> Vec<DeckRow> {
+    let DeckTree {
+        mut nodes,
+        children,
+        roots,
+    } = tree;
     let mut rows = Vec::new();
-    let mut stack = tree
-        .roots
-        .iter()
+    let mut stack = roots
+        .into_iter()
         .rev()
-        .map(|position| (*position, 0usize))
+        .map(|position| (position, 0usize))
         .collect::<Vec<_>>();
     while let Some((position, depth)) = stack.pop() {
-        let Some(node) = tree.nodes.get(position) else {
+        let has_children =
+            children.get(position).is_some_and(|list| !list.is_empty());
+        let Some(node) = nodes.get_mut(position) else {
             continue;
         };
-        let has_children = tree
-            .children
-            .get(position)
-            .is_some_and(|list| !list.is_empty());
-        let name = node
-            .path
-            .rsplit("::")
-            .next()
-            .unwrap_or(&node.path)
-            .to_owned();
+        let path = mem::take(&mut node.path);
+        let expanded_here = expanded.contains(&path);
+        let name = path.rsplit("::").next().unwrap_or(&path).to_owned();
+        let id = node.deck.map(|deck| deck.id);
+        let stats = node.total;
+        if expanded_here && let Some(list) = children.get(position) {
+            push_children(&mut stack, list, depth);
+        }
         rows.push(DeckRow {
-            id: node.deck.map(|deck| deck.id),
-            path: node.path.clone(),
+            id,
+            path,
             name,
             depth,
-            stats: node.total,
+            stats,
             fold: if !has_children {
                 FoldState::Leaf
-            } else if expanded.contains(&node.path) {
+            } else if expanded_here {
                 FoldState::Expanded
             } else {
                 FoldState::Collapsed
             },
-            meta: theme::counted(node.total.total_cards, "card"),
+            meta: theme::counted(stats.total_cards, "card"),
         });
-        if expanded.contains(&node.path)
-            && let Some(list) = tree.children.get(position)
-        {
-            push_children(&mut stack, list, depth);
-        }
     }
     rows
 }

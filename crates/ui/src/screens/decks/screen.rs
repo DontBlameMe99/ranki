@@ -4,7 +4,7 @@ use crate::theme::Space;
 use crate::{
     app::{Confirmation, State as AppState, UiAction, dispatch, now_secs},
     components::{self, Tone},
-    deck_options, filtered_deck, icons, menu,
+    deck_options, filtered_deck, icons, menu, pointer,
     theme::{self, Bordered, Style},
 };
 use ranki_model::Id;
@@ -37,10 +37,44 @@ const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 pub fn view(ui: &State, state: &AppState, _cx: &mut Cx<AppState>) -> El {
     let page = ScreenLayout::new(state);
+    let header_version = (
+        &ui.search,
+        page.compact(),
+        page.mobile(),
+        page.style.theme,
+        state.width.to_bits(),
+        state.animations(),
+        pointer::primary(),
+        pointer::hovers(),
+    );
+    let header_el =
+        rune::memo("decks-header", header_version, || header(ui, &page));
+    let summary_fields = (
+        ui.totals.new_cards,
+        ui.totals.learning_cards,
+        ui.totals.review_cards,
+        ui.totals.total_cards,
+        ui.forecast.as_slice(),
+        ui.forecast_done_today,
+        ui.today,
+        ui.collection_start,
+        page.width.to_bits(),
+        page.compact(),
+        page.style.theme,
+        state.width.to_bits(),
+    );
+    let summary_version = (
+        summary_fields,
+        state.animations(),
+        pointer::primary(),
+        pointer::hovers(),
+    );
+    let summary_el =
+        rune::memo("decks-summary", summary_version, || summary(ui, &page));
     components::Page::new(page.style, "decks-scroll", page.compact())
         .on_layout(refresh_layout)
-        .child(header(ui, &page))
-        .child(summary(ui, &page))
+        .child(header_el)
+        .child(summary_el)
         .child(super::view::table(ui, &page))
         .build(&page.kit)
         .on_key_preview(navigation_keys)

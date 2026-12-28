@@ -136,6 +136,9 @@ fn write(
 }
 
 pub fn poll(state: &mut AppState) -> bool {
+    if !state.settings.export.is_running() {
+        return false;
+    }
     let Some(report) = state.settings.export.take_finished() else {
         return false;
     };

@@ -1363,3 +1363,42 @@ fn normalized_tag_rows_import_with_collapsed_and_usn() {
     );
     assert_eq!(row("unused-tag"), (6, 1));
 }
+
+#[test]
+fn fast_import_recomputes_stale_note_derivations() {
+    let fixture = Fixture::new();
+    let source = fixture.path("stale-source.anki2");
+    let mut store = ranki_storage::Collection::create(&source).unwrap();
+    ranki_core::Store::add_note(
+        &mut store,
+        &ranki_model::NewNote {
+            model_id: 1,
+            deck_id: 1,
+            fields: vec![String::from("front"), String::from("back")],
+            tags: Vec::new(),
+        },
+    )
+    .unwrap();
+    drop(store);
+    {
+        let connection = Connection::open(&source).unwrap();
+        connection
+            .execute("UPDATE notes SET csum = 987654, sfld = 'stale'", [])
+            .unwrap();
+    }
+    let package = fixture.dir.path().join("stale.apkg");
+    ranki_format::export_apkg(&source, &fixture.media, &package).unwrap();
+    let (collection, report) = fixture.import(&package, "stale-dest");
+    assert_eq!(report.notes, 1);
+    let connection = Connection::open(&collection).unwrap();
+    let (checksum, sort_field) =
+        ranki_storage::checksum_and_sort_field("front");
+    assert_eq!(
+        field(&connection, "SELECT sfld FROM notes LIMIT 1"),
+        sort_field
+    );
+    assert_eq!(
+        number(&connection, "SELECT csum FROM notes LIMIT 1"),
+        checksum
+    );
+}

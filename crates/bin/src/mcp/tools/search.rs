@@ -16,7 +16,7 @@ impl RankiMcp {
         validate_query(&input.query)?;
         let limit = validate_limit(input.limit)?;
         let offset = input.offset;
-        let store = self.store();
+        let store = self.store()?;
         let mut found = store.find_cards_page(
             &input.query,
             PageRequest::new(limit.saturating_add(1), offset),

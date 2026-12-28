@@ -1,6 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
     sync::{Arc, Mutex, PoisonError},
 };
@@ -150,7 +150,8 @@ pub struct State {
     pub create_open: bool,
     pub rename: Option<Id>,
     pub create_edit: TextEdit,
-    pub(super) job_result: Arc<Mutex<Option<ArchiveResult>>>,
+    pub(super) job_result: Arc<Mutex<VecDeque<ArchiveResult>>>,
+    pub(super) archive_jobs: usize,
     pub rename_edit: TextEdit,
     pub create_error: Option<String>,
     pub csv: Option<CsvImport>,
@@ -159,6 +160,7 @@ pub struct State {
     pub(super) rows: RefCell<Vec<DeckRow>>,
     pub(super) offsets: RefCell<Arc<[f32]>>,
     pub(super) revision: Cell<u64>,
+    pub(super) row_signature: Cell<Option<u64>>,
     pub(super) dirty: Cell<bool>,
     pub(super) replaced: Cell<bool>,
     import_running: bool,
@@ -181,7 +183,8 @@ impl Default for State {
             create_open: false,
             rename: None,
             create_edit: TextEdit::new(""),
-            job_result: Arc::new(Mutex::new(None)),
+            job_result: Arc::new(Mutex::new(VecDeque::new())),
+            archive_jobs: 0,
             rename_edit: TextEdit::new(""),
             create_error: None,
             csv: None,
@@ -192,6 +195,7 @@ impl Default for State {
                 Vec::<f32>::new().into_boxed_slice(),
             )),
             revision: Cell::new(0),
+            row_signature: Cell::new(None),
             dirty: Cell::new(true),
             replaced: Cell::new(false),
             import_running: false,
@@ -283,15 +287,29 @@ pub fn needs_refresh(state: &AppState) -> bool {
 }
 
 pub fn poll(state: &mut AppState) -> bool {
-    let pending = state
-        .decks_ui
-        .job_result
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take();
-    let Some(result) = pending else {
+    if state.decks_ui.archive_jobs == 0 {
         return false;
+    }
+    let results: Vec<ArchiveResult> = {
+        let mut guard = state
+            .decks_ui
+            .job_result
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.drain(..).collect()
     };
+    if results.is_empty() {
+        return false;
+    }
+    state.decks_ui.archive_jobs =
+        state.decks_ui.archive_jobs.saturating_sub(results.len());
+    for result in results {
+        handle_archive_result(state, result);
+    }
+    true
+}
+
+fn handle_archive_result(state: &mut AppState, result: ArchiveResult) {
     match result {
         ArchiveResult::Import { name, result } => {
             state.set_import_running(false);
@@ -331,7 +349,6 @@ pub fn poll(state: &mut AppState) -> bool {
             Err(message) => state.toast(ToastKind::Error, message),
         },
     }
-    true
 }
 
 impl State {

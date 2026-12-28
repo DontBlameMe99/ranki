@@ -134,6 +134,9 @@ pub fn poll(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     let mut changed = retry_media(state, tx);
     changed |= reached_foreground(state, now, tx);
     changed |= owed_sync(state, tx);
+    if !state.sync.busy() {
+        return changed;
+    }
     let writes_idle = !state.browse_writes_pending();
     let (activity, media, result, staged, parked) = {
         let mut guard = shared(&state.sync.shared);

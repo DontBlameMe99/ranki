@@ -13,7 +13,7 @@ impl RankiMcp {
         input: &StatsInput,
     ) -> Result<Json<StatsResult>, ToolError> {
         let now = now_or_default(input.now_secs)?;
-        let store = self.store();
+        let store = self.store()?;
         if let Some(id) = input.deck_id {
             validate_deck_id(&store, id)?;
         }

@@ -443,15 +443,49 @@ impl AppState {
             return;
         }
         let query = self.decks_ui.search.text.trim().to_lowercase();
+        let signature = self.decks_rows_signature(ui, &query);
+        if ui.row_signature.get() == Some(signature) {
+            ui.dirty.set(false);
+            return;
+        }
         let rows = self.ui_decks_view_visible_rows(ui, &query);
         *ui.offsets.borrow_mut() = Arc::from(fold::offsets(
             rows.iter().map(|row| (row.path.as_str(), true)),
             SUB_ROW_HEIGHT,
         ));
         *ui.rows.borrow_mut() = rows;
+        ui.row_signature.set(Some(signature));
         ui.dirty.set(false);
     }
 
+    fn decks_rows_signature(&self, ui: &State, query_lower: &str) -> u64 {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::Hash as _;
+        use std::hash::Hasher as _;
+        let mut hasher = DefaultHasher::new();
+        self.decks.len().hash(&mut hasher);
+        for deck in &self.decks {
+            deck.id.hash(&mut hasher);
+            deck.name.hash(&mut hasher);
+        }
+        ui.stats.len().hash(&mut hasher);
+        for stats in &ui.stats {
+            stats.new_cards.hash(&mut hasher);
+            stats.learning_cards.hash(&mut hasher);
+            stats.review_cards.hash(&mut hasher);
+            stats.total_cards.hash(&mut hasher);
+        }
+        query_lower.hash(&mut hasher);
+        self.expanded.len().hash(&mut hasher);
+        let mut expanded = 0_u64;
+        for path in &self.expanded {
+            let mut path_hash = DefaultHasher::new();
+            path.hash(&mut path_hash);
+            expanded ^= path_hash.finish();
+        }
+        expanded.hash(&mut hasher);
+        hasher.finish()
+    }
     fn ui_decks_view_visible_rows(
         &self,
         ui: &State,

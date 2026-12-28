@@ -108,13 +108,18 @@ pub(super) fn spawn_archive(state: &mut AppState, job: ArchiveJob) {
         ArchiveJob::Import { .. } | ArchiveJob::ImportCsv { .. }
     );
     let slot = Arc::clone(&state.decks_ui.job_result);
+    state.decks_ui.archive_jobs = state.decks_ui.archive_jobs.saturating_add(1);
     let spawned = thread::Builder::new()
         .name(String::from("ranki-apkg"))
         .spawn(move || {
             let result = run_archive(job);
-            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+            slot.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push_back(result);
         });
     if let Err(error) = spawned {
+        state.decks_ui.archive_jobs =
+            state.decks_ui.archive_jobs.saturating_sub(1);
         if is_import {
             state.set_import_running(false);
         }

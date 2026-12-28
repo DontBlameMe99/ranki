@@ -61,9 +61,13 @@ use self::inputs::validate_path;
 
 const MAX_BLOCKING_TOOLS: usize = 4;
 
+type StoreSlot = Arc<OnceLock<Result<Mutex<Collection>, String>>>;
+
+static TOOLS: OnceLock<Vec<Tool>> = OnceLock::new();
+
 #[derive(Clone)]
 struct RankiMcp {
-    collection: Arc<Mutex<Collection>>,
+    collection: StoreSlot,
     paths: Arc<DataPaths>,
     root: Arc<Path>,
     scheduler: Arc<FsrsScheduler>,
@@ -104,8 +108,23 @@ impl Drop for PackageGate {
 }
 
 impl RankiMcp {
+    #[cfg(test)]
     fn new(
         collection: Collection,
+        settings: &Settings,
+        scheduler: FsrsScheduler,
+    ) -> Self {
+        let slot = OnceLock::new();
+        let _ = slot.set(Ok(Mutex::new(collection)));
+        Self::with_slot(Arc::new(slot), settings, scheduler)
+    }
+
+    fn lazy(settings: &Settings, scheduler: FsrsScheduler) -> Self {
+        Self::with_slot(Arc::new(OnceLock::new()), settings, scheduler)
+    }
+
+    fn with_slot(
+        collection: StoreSlot,
         settings: &Settings,
         scheduler: FsrsScheduler,
     ) -> Self {
@@ -115,7 +134,7 @@ impl RankiMcp {
         let root =
             fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
         Self {
-            collection: Arc::new(Mutex::new(collection)),
+            collection,
             paths: Arc::new(paths),
             root: Arc::from(root),
             scheduler: Arc::new(scheduler),
@@ -126,10 +145,18 @@ impl RankiMcp {
         }
     }
 
-    fn store(&self) -> MutexGuard<'_, Collection> {
-        self.collection
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    fn store(&self) -> Result<MutexGuard<'_, Collection>, ToolError> {
+        let slot = self.collection.get_or_init(|| {
+            store::open_or_create(&self.paths.collection)
+                .map(Mutex::new)
+                .map_err(|error| error.to_string())
+        });
+        match slot {
+            Ok(collection) => {
+                Ok(collection.lock().unwrap_or_else(PoisonError::into_inner))
+            }
+            Err(error) => Err(ToolError::call(error.clone())),
+        }
     }
 
     fn file(&self, raw: &str) -> Result<PathBuf, ToolError> {
@@ -233,9 +260,12 @@ impl rmcp::ServerHandler for RankiMcp {
         let supports_cache_hints = context
             .protocol_version()
             .is_some_and(|version| version >= ProtocolVersion::V_2026_07_28);
+        let tools = TOOLS
+            .get_or_init(|| Self::shared_router().list_all())
+            .clone();
         ready(Ok(ListToolsResult {
             result_type: Some(ResultType::COMPLETE),
-            tools: Self::shared_router().list_all(),
+            tools,
             meta: None,
             next_cursor: None,
             ttl_ms: supports_cache_hints.then_some(0),
@@ -289,19 +319,6 @@ impl RankiMcp {
 }
 
 pub fn serve(settings: &Settings, scheduler: FsrsScheduler) -> CliResult<()> {
-    let collection = store::open_or_create(&settings.paths.collection)?;
-    let path =
-        fs::canonicalize(&settings.paths.collection).map_err(|error| {
-            CliError::Message(format!(
-                "collection not found: {}: {error}",
-                settings.paths.collection.display()
-            ))
-        })?;
-    let mut resolved_settings = settings.clone();
-    resolved_settings.paths = DataPaths {
-        collection: path,
-        ..settings.paths.clone()
-    };
     let runtime = Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -309,7 +326,7 @@ pub fn serve(settings: &Settings, scheduler: FsrsScheduler) -> CliResult<()> {
         .build()
         .map_err(|error| CliError::Message(error.to_string()))?;
     let result = runtime.block_on(async move {
-        let server = RankiMcp::new(collection, &resolved_settings, scheduler);
+        let server = RankiMcp::lazy(settings, scheduler);
         let service = server.serve(stdio()).await.map_err(|error| {
             CliError::Message(format!("mcp server: {error}"))
         })?;

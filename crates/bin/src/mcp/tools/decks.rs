@@ -23,7 +23,7 @@ use crate::store::update_deck_limits;
 
 impl RankiMcp {
     pub(super) fn list_decks_data(&self) -> Result<Json<DeckList>, ToolError> {
-        let decks = self.store().decks()?;
+        let decks = self.store()?.decks()?;
         Ok(Json(DeckList {
             decks: decks.iter().map(deck_view).collect(),
         }))
@@ -35,7 +35,7 @@ impl RankiMcp {
     ) -> Result<Json<DeckView>, ToolError> {
         require_confirm(input.confirm)?;
         let name = validate_deck_name(&input.name)?;
-        let deck = self.store().create_deck(name)?;
+        let deck = self.store()?.create_deck(name)?;
         Ok(Json(deck_view(&deck)))
     }
 
@@ -45,7 +45,7 @@ impl RankiMcp {
     ) -> Result<Json<DeckView>, ToolError> {
         require_confirm(input.confirm)?;
         let name = validate_deck_name(&input.name)?;
-        let deck = self.store().rename_deck(input.id, name)?;
+        let deck = self.store()?.rename_deck(input.id, name)?;
         Ok(Json(deck_view(&deck)))
     }
 
@@ -54,7 +54,7 @@ impl RankiMcp {
         input: &RemoveDeckInput,
     ) -> Result<Json<DeckView>, ToolError> {
         require_confirm(input.confirm)?;
-        let mut store = self.store();
+        let mut store = self.store()?;
         let deck = find_deck_by_id(&store.deck_list()?, input.id)
             .cloned()
             .ok_or_else(|| {
@@ -86,7 +86,7 @@ impl RankiMcp {
         &self,
         input: &GetDeckConfigInput,
     ) -> Result<Json<DeckConfigView>, ToolError> {
-        let store = self.store();
+        let store = self.store()?;
         let deck_id =
             resolve_deck_id(&store, input.deck_id, input.deck_name.as_deref())?
                 .ok_or_else(|| invalid("deck_id or deck_name is required"))?;
@@ -107,7 +107,7 @@ impl RankiMcp {
                 invalid("new_per_day or reviews_per_day is required").into()
             );
         }
-        let mut store = self.store();
+        let mut store = self.store()?;
         let deck_id =
             resolve_deck_id(&store, input.deck_id, input.deck_name.as_deref())?
                 .ok_or_else(|| invalid("deck_id or deck_name is required"))?;

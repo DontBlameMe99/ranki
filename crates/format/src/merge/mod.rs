@@ -1,5 +1,6 @@
 mod cards;
 mod decks;
+mod fast;
 mod models;
 mod notes;
 mod ords;
@@ -34,6 +35,7 @@ use self::cards::merge_cards;
 use self::cards::merge_revlog;
 use self::decks::merge_decks;
 use self::decks::merge_presets;
+use self::fast::try_fast_copy;
 use self::models::merge_models;
 use self::notes::FieldMap;
 use self::notes::merge_notes;
@@ -177,9 +179,9 @@ struct MergeState {
     accepted_mtimes: BTreeMap<i64, i64>,
     deck_map: BTreeMap<i64, i64>,
     preset_map: BTreeMap<i64, i64>,
-    note_map: BTreeMap<i64, Option<i64>>,
-    card_map: BTreeMap<i64, Option<i64>>,
-    note_model: BTreeMap<i64, i64>,
+    note_map: HashMap<i64, Option<i64>>,
+    card_map: HashMap<i64, Option<i64>>,
+    note_model: HashMap<i64, i64>,
     kind_blobs_new: BTreeMap<i64, Vec<u8>>,
     template_blob_overrides: TemplateBlobMap,
     used_revlog_ids: HashSet<i64>,
@@ -296,9 +298,14 @@ impl<'a> ImportRequest<'a> {
         }
         .run()?;
 
-        merge_notes(&transaction, &mut state)?;
-        merge_cards(&transaction, &mut state)?;
-        merge_revlog(&transaction, &mut state)?;
+        if self.renames.is_empty()
+            && try_fast_copy(&transaction, &mut state, &source_metadata)?
+        {
+        } else {
+            merge_notes(&transaction, &mut state)?;
+            merge_cards(&transaction, &mut state)?;
+            merge_revlog(&transaction, &mut state)?;
+        }
         write_metadata(&transaction, &target_metadata, &state)?;
         write_col_stamp(&transaction, &state)?;
         ensure_standard_indexes(&transaction)?;
@@ -319,14 +326,14 @@ fn prepare_import_indexes(
     if incoming_notes > 1_000 {
         transaction
             .execute_batch(
-                "DROP INDEX IF EXISTS ix_notes_csum; \
-                 DROP INDEX IF EXISTS ix_notes_usn; \
-                 DROP INDEX IF EXISTS ix_cards_sched; \
-                 DROP INDEX IF EXISTS ix_notes_guid; \
-                 DROP INDEX IF EXISTS ix_cards_nid; \
-                 DROP INDEX IF EXISTS ix_revlog_cid; \
-                 DROP INDEX IF EXISTS ix_cards_usn; \
-                 DROP INDEX IF EXISTS ix_revlog_usn;",
+                "DROP INDEX IF EXISTS main.ix_notes_csum; \
+                 DROP INDEX IF EXISTS main.ix_notes_usn; \
+                 DROP INDEX IF EXISTS main.ix_cards_sched; \
+                 DROP INDEX IF EXISTS main.ix_notes_guid; \
+                 DROP INDEX IF EXISTS main.ix_cards_nid; \
+                 DROP INDEX IF EXISTS main.ix_revlog_cid; \
+                 DROP INDEX IF EXISTS main.ix_cards_usn; \
+                 DROP INDEX IF EXISTS main.ix_revlog_usn;",
             )
             .map_err(db_error("cannot drop import indexes"))?;
     }
@@ -592,6 +599,46 @@ impl MergeState {
 
     fn mapped_model(&self, source_mid: i64) -> Option<i64> {
         self.model_map.get(&source_mid).copied()
+    }
+
+    fn allows_fast_copy(&self) -> bool {
+        self.options.with_scheduling
+            && self.source_day_delta == 0
+            && self.restricted_templates.is_empty()
+            && self
+                .deck_map
+                .iter()
+                .all(|(source_id, target_id)| source_id == target_id)
+    }
+
+    fn identity_model_mapping(&self, mid: i64, sort_field: usize) -> bool {
+        self.mapped_model(mid) == Some(mid)
+            && self.field_maps.get(&mid).is_some_and(map_is_identity)
+            && self.sort_fields.get(&mid).copied().unwrap_or_default()
+                == sort_field
+            && self.template_maps.get(&mid).is_some_and(|templates| {
+                templates
+                    .iter()
+                    .all(|(source_ord, target_ord)| source_ord == target_ord)
+            })
+    }
+
+    fn sort_field_entries(&self) -> impl Iterator<Item = (i64, usize)> + '_ {
+        self.sort_fields.iter().map(|(mid, index)| (*mid, *index))
+    }
+
+    const fn import_usn(&self) -> i32 {
+        self.usn
+    }
+
+    const fn record_fast_copy(&mut self, notes: usize, cards: usize) {
+        self.report.notes = notes;
+        self.report.cards = cards;
+        self.report.note_outcomes.new = notes;
+    }
+
+    const fn record_fast_empty(&mut self, empty: usize) {
+        self.report.note_outcomes.empty = empty;
     }
 
     fn record_model_maps(&mut self, mapping: ModelMapping) {

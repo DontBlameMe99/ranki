@@ -31,11 +31,14 @@ pub type DeckRenames = Vec<(Id, String)>;
 pub type CardsAndNotes = (Vec<Id>, Vec<Id>);
 
 pub fn deck_list_from(conn: &Connection) -> Result<Vec<Deck>, StoreError> {
-    let ver = records::read_col_ver(conn)?;
+    let (ver, decks): (i64, String) = conn
+        .query_row("SELECT ver, decks FROM col WHERE id = 1", [], |row| {
+            Ok((row.get(0)?, records::text(row.get::<_, SqlValue>(1)?)))
+        })
+        .map_err(crate::backend)?;
     if ver >= 18 && records::table_exists(conn, "decks")? {
         return records::decks_from_tables(conn);
     }
-    let decks = records::read_col_decks(conn)?;
     records::decks_from_json(&decks)
 }
 

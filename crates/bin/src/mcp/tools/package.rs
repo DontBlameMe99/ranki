@@ -29,7 +29,7 @@ impl RankiMcp {
                 input.path
             )));
         }
-        self.store().checkpoint()?;
+        self.store()?.checkpoint()?;
         let read = package_state(&path);
         let report = ranki_format::import_apkg(
             &path,
@@ -63,7 +63,7 @@ impl RankiMcp {
             )));
         }
         {
-            let store = self.store();
+            let store = self.store()?;
             store.checkpoint()?;
         }
         let source =

@@ -24,7 +24,7 @@ impl RankiMcp {
             invalid(format!("elapsed_ms must be at most {MAX_ELAPSED_MS}"))
         })?;
         let now = now_or_default(input.now_secs)?;
-        let mut store = self.store();
+        let mut store = self.store()?;
         if store.card(input.card_id)?.is_none() {
             return Err(ranki_model::StoreError::NotFound(format!(
                 "card {}",

@@ -11,7 +11,7 @@ ranki-model.workspace = true
 ranki-storage.workspace = true
 prost.workspace = true
 prost-reflect.workspace = true
-rusqlite = { workspace = true, features = ["backup"] }
+rusqlite = { workspace = true, features = ["backup", "functions"] }
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::collections::HashSet;
 
 use rusqlite::Connection;
@@ -73,7 +72,7 @@ pub(super) fn merge_cards(
 struct CardImporter<'a, 'conn> {
     transaction: &'a Transaction<'conn>,
     state: &'a mut MergeState,
-    existing_ords: BTreeSet<(i64, i64)>,
+    existing_ords: HashSet<(i64, i64)>,
     used: HashSet<i64>,
     pending: Vec<CardInsert>,
 }
@@ -96,7 +95,7 @@ impl<'a, 'conn> CardImporter<'a, 'conn> {
                 ))
             },
         )?;
-        let mut existing_ords = BTreeSet::new();
+        let mut existing_ords = HashSet::new();
         let mut used = HashSet::new();
         for (id, nid, ord) in rows {
             let _ = existing_ords.insert((nid, ord));

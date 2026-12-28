@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use rusqlite::Connection;
+use rusqlite::functions::FunctionFlags;
 use serde_json::Value;
 use serde_json::json;
 
@@ -152,7 +153,45 @@ pub fn open_or_create_for_import(
     path: &Path,
     crt: Option<i64>,
 ) -> Result<Connection, FormatError> {
-    open_or_create_inner(path, crt, false)
+    let connection = open_or_create_inner(path, crt, false)?;
+    register_import_functions(&connection)?;
+    Ok(connection)
+}
+
+fn register_import_functions(
+    connection: &Connection,
+) -> Result<(), FormatError> {
+    let flags =
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
+    connection
+        .create_scalar_function("ranki_import_sfld", 2, flags, |ctx| {
+            let fields: String = ctx.get(0)?;
+            let index: i64 = ctx.get(1)?;
+            Ok(import_sort_fields(&fields, index).0)
+        })
+        .map_err(db_error("cannot register imported sort field function"))?;
+    connection
+        .create_scalar_function("ranki_import_csum", 2, flags, |ctx| {
+            let fields: String = ctx.get(0)?;
+            let index: i64 = ctx.get(1)?;
+            Ok(import_sort_fields(&fields, index).1)
+        })
+        .map_err(db_error("cannot register imported checksum function"))?;
+    Ok(())
+}
+
+fn import_sort_fields(fields: &str, sort_index: i64) -> (String, i64) {
+    let mut parts = fields.split('\u{001f}');
+    let first = parts.next().unwrap_or_default();
+    if sort_index == 0 {
+        let (checksum, sort_field) =
+            ranki_storage::checksum_and_sort_field(first);
+        return (sort_field, checksum);
+    }
+    let checksum = ranki_storage::csum_value(ranki_storage::checksum(first));
+    let skip = usize::try_from(sort_index).unwrap_or(0).saturating_sub(1);
+    let sort_raw = parts.nth(skip).unwrap_or_default();
+    (ranki_storage::stripped_field(sort_raw, true), checksum)
 }
 
 fn open_or_create_inner(
