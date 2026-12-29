@@ -44,7 +44,6 @@ pub struct Settings {
     pub collection: PathBuf,
     pub media_dir: PathBuf,
     pub theme: ThemeChoice,
-    pub review_batch_size: usize,
     pub reduce_motion: Option<bool>,
     pub math_syntax: MathSyntax,
     pub amoled: bool,
@@ -68,7 +67,6 @@ impl Default for Settings {
             collection: PathBuf::new(),
             media_dir: PathBuf::new(),
             theme: ThemeChoice::System,
-            review_batch_size: 20,
             reduce_motion: None,
             math_syntax: MathSyntax::Latex,
             amoled: false,
@@ -94,7 +92,6 @@ impl Settings {
             collection: PathBuf::new(),
             media_dir: PathBuf::new(),
             theme: config.ui.theme,
-            review_batch_size: config.ui.review_batch_size,
             reduce_motion: config.ui.reduce_motion,
             math_syntax: config.ui.math_syntax,
             amoled: config.ui.amoled,
@@ -124,7 +121,6 @@ impl Settings {
 pub fn apply_ui_settings(config: &mut Config, settings: &Settings) -> bool {
     let ui = UiConfig {
         theme: settings.theme,
-        review_batch_size: settings.review_batch_size,
         reduce_motion: settings.reduce_motion,
         math_syntax: settings.math_syntax,
         amoled: settings.amoled,

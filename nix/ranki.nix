@@ -13,7 +13,6 @@ self: {
     ui = [
       "theme"
       "font_size"
-      "review_batch_size"
       "show_keyboard_hints"
       "reduce_motion"
       "math_syntax"
@@ -119,9 +118,6 @@ self: {
     ) (
       ui.font_size or null
     )
-    && validOrNull (value: builtins.isInt value && value >= 1 && value <= 500) (
-      ui.review_batch_size or null
-    )
     && validOrNull builtins.isBool (ui.show_keyboard_hints or null)
     && validOrNull (value: builtins.elem value ["latex" "typst"]) (
       ui.math_syntax or null
@@ -188,7 +184,6 @@ in {
       example = {
         ui.theme = "system";
         ui.font_size = 16.0;
-        ui.review_batch_size = 20;
         ui.show_keyboard_hints = true;
         ui.math_syntax = "latex";
         scheduler.desired_retention = 0.9;

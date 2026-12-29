@@ -45,13 +45,7 @@ pub struct Config {
     pub defaults: DefaultsConfig,
 }
 
-const UI_KEYS: &[&str] = &[
-    "theme",
-    "review_batch_size",
-    "reduce_motion",
-    "math_syntax",
-    "amoled",
-];
+const UI_KEYS: &[&str] = &["theme", "reduce_motion", "math_syntax", "amoled"];
 const SCHEDULER_KEYS: &[&str] = &[
     "desired_retention",
     "auto_optimize",

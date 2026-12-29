@@ -41,13 +41,8 @@ pub fn start(state: &mut AppState, deck: Option<Id>, tx: &mut Tx) {
     let now = now_secs();
     state.review.learn_ahead_secs = state.store.learn_ahead_secs().ok();
     let query = scope.map_or_else(
-        || ranki_model::DueCardsQuery::all(state.options.review_batch_size),
-        |id| {
-            ranki_model::DueCardsQuery::deck(
-                id,
-                state.options.review_batch_size,
-            )
-        },
+        || ranki_model::DueCardsQuery::all(usize::MAX),
+        |id| ranki_model::DueCardsQuery::deck(id, usize::MAX),
     );
     match state.store.due_cards(query, now) {
         Ok(cards) => seed_session(state, cards),

@@ -39,8 +39,6 @@ pub struct UiState {
 pub struct UiConfig {
     #[serde(deserialize_with = "theme_field")]
     pub theme: ThemeChoice,
-    #[serde(deserialize_with = "batch_size_field")]
-    pub review_batch_size: usize,
     #[serde(default, deserialize_with = "reduced_motion_field")]
     pub reduce_motion: Option<bool>,
     #[serde(deserialize_with = "math_syntax_field")]
@@ -53,7 +51,6 @@ impl Default for UiConfig {
     fn default() -> Self {
         Self {
             theme: ThemeChoice::System,
-            review_batch_size: 20,
             reduce_motion: None,
             math_syntax: MathSyntax::Latex,
             amoled: false,
@@ -77,13 +74,6 @@ checked_field!(
     MathSyntax::Latex,
     "latex" => MathSyntax::Latex,
     "typst" => MathSyntax::Typst
-);
-checked_field!(
-    batch_size_field,
-    usize,
-    "ui.review_batch_size",
-    20,
-    |value| (1..=500).contains(value)
 );
 checked_field!(amoled_field, bool, "ui.amoled", false, |_| true);
 checked_field!(
