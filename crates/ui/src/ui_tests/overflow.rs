@@ -9,30 +9,6 @@ const SLACK: f32 = 0.5;
 
 type Size = (&'static str, (f32, f32));
 
-const OUT_OF_SCOPE: [(&str, &str); 9] = [
-    ("settings", "its own scroll shell with centered cards"),
-    (
-        "settings-amoled",
-        "the settings shell, with the AMOLED switch on",
-    ),
-    ("statistics", "its own scroll shell with fixed chart widths"),
-    (
-        "statistics-all",
-        "the statistics shell, on its widest range",
-    ),
-    ("add", "the add-card page owns its own field column"),
-    ("add-long", "the add-card page owns its own field column"),
-    ("add-typst", "the add-card page owns its own field column"),
-    (
-        "add-typst-error",
-        "the add-card page owns its own field column",
-    ),
-    (
-        "add-occlusion",
-        "the add-card page owns its own field column",
-    ),
-];
-
 const SIZES: [Size; 3] = [
     ("narrow", (320.0, 568.0)),
     ("phone", (390.0, 844.0)),
@@ -119,18 +95,8 @@ fn overflows(elements: &[ElementInfo]) -> Vec<String> {
     reason = "the guard walks the scenes, the sizes, and each box inside them"
 )]
 fn no_screen_draws_a_child_outside_its_parent() {
-    let unknown: Vec<&str> = OUT_OF_SCOPE
-        .iter()
-        .map(|(name, _)| *name)
-        .filter(|name| SCENES.iter().all(|(scene, _)| scene != name))
-        .collect();
-    assert!(unknown.is_empty(), "no such scene: {unknown:?}");
-
     let mut failures = Vec::new();
-    for (name, scene) in SCENES
-        .iter()
-        .filter(|(name, _)| OUT_OF_SCOPE.iter().all(|(skip, _)| skip != name))
-    {
+    for (name, scene) in SCENES {
         for (label, size) in SIZES {
             let rt = runtime_for(*scene, size);
             let elements = rt.elements();

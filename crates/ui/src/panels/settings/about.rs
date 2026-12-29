@@ -73,6 +73,8 @@ fn link_text(copy: String, url: String, colors: Palette) -> El {
         .on_link(|_: &mut AppState, target: &str, tx: &mut Tx| {
             let _ = tx.open_url(target);
         })
+        .wrap_anywhere()
+        .shrink()
 }
 
 fn mono_link(copy: String, url: String, colors: Palette) -> El {

@@ -216,8 +216,9 @@ fn card(colors: Palette, spec: StatCard<'_>) -> El {
         subtitle,
         side,
     } = spec;
-    let mut heading = col().gap_by(Space::GROUP).child(
+    let mut heading = col().shrink().gap_by(Space::GROUP).child(
         text(title)
+            .wrap()
             .font(theme::text_style(18.0, 600.0))
             .color(colors.text),
     );

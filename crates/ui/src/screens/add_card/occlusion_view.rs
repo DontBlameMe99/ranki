@@ -2,7 +2,7 @@ use ranki_model::image_occlusion::ShapeKind;
 use ranki_model::occlusion::NormalizedRect;
 use ranki_model::occlusion::OcclusionMask;
 use rune::{
-    Color, Drag, El, LineCap, Phase, PointerButton, Shape, SurfaceFit,
+    Align, Color, Drag, El, LineCap, Phase, PointerButton, Shape, SurfaceFit,
     TextCase, TextStyle, Tx, canvas_with, col, el, row, text,
 };
 use rune_kit as kit;
@@ -129,6 +129,14 @@ impl CanvasGeometry {
                 + rect.top * self.fitted.height * self.ch,
             rect.width * self.fitted.width * self.cw,
             rect.height * self.fitted.height * self.ch,
+        )
+    }
+
+    fn clamp(self, point: (f32, f32), size: (f32, f32)) -> (f32, f32) {
+        let pad = 2.0 * s::CANVAS_PAD.px();
+        (
+            point.0.clamp(0.0, (self.cw + pad - size.0).max(0.0)),
+            point.1.clamp(0.0, (self.ch + pad - size.1).max(0.0)),
         )
     }
 }
@@ -304,6 +312,21 @@ impl<'a> OcclusionEditor<'a> {
         for number in 0..images.masks.len() {
             canvas = canvas.child(self.mask_element(number, geometry));
         }
+        let labelled = (0..images.masks.len()).filter(|&number| {
+            images
+                .masks
+                .get(number)
+                .is_some_and(|mask| mask.shape != ShapeKind::Text)
+        });
+        for number in labelled {
+            canvas = canvas.child(self.mask_label(number, geometry));
+        }
+        if let Some(number) = images
+            .selected
+            .filter(|&number| images.masks.get(number).is_some())
+        {
+            canvas = canvas.child(self.remove_handle(number, geometry));
+        }
         if let Some(rect) = images.drag_rect() {
             let (x, y, w, h) = geometry.position(rect);
             canvas = canvas.child(
@@ -355,7 +378,7 @@ impl<'a> OcclusionEditor<'a> {
             mask,
             outline,
         };
-        let mut element = match mask.shape {
+        match mask.shape {
             ShapeKind::Text => Self::text_mask(&mask_box, geometry),
             ShapeKind::Polygon if mask.points.len() >= 3 => {
                 self.polygon_mask(&mask_box)
@@ -363,21 +386,37 @@ impl<'a> OcclusionEditor<'a> {
             ShapeKind::Rect | ShapeKind::Ellipse | ShapeKind::Polygon => {
                 self.shape_mask(&mask_box)
             }
+        }
+    }
+
+    fn mask_label(&self, number: usize, geometry: CanvasGeometry) -> El {
+        const LABEL_WIDTH: f32 = 44.0;
+        const LABEL_HEIGHT: f32 = 22.0;
+        let Some(mask) = self.images().masks.get(number) else {
+            return el();
         };
-        if mask.shape == ShapeKind::Polygon && mask.points.len() >= 3 {
-            element = element.child(
+        let (x, y, w, h) = geometry.position(mask.rect);
+        let (left, top) = geometry.clamp(
+            (
+                x + w / 2.0 - LABEL_WIDTH / 2.0,
+                y + h / 2.0 - LABEL_HEIGHT / 2.0,
+            ),
+            (LABEL_WIDTH, LABEL_HEIGHT),
+        );
+        row()
+            .key(format!("io-mask-label-{number}"))
+            .absolute(left, top)
+            .size(LABEL_WIDTH, LABEL_HEIGHT)
+            .center()
+            .inert()
+            .child(
                 text(format!("c{}", mask.ordinal))
-                    .key(format!("io-mask-label-{number}"))
-                    .absolute(x + w / 2.0 - 8.0, y + h / 2.0 - 8.0)
+                    .w_full()
+                    .truncate()
+                    .align(Align::Center)
                     .font(s::font(14.0, 700.0))
-                    .color(colors.crust)
-                    .inert(),
-            );
-        }
-        if images.selected == Some(number) {
-            element = element.child(self.remove_handle(&mask_box));
-        }
-        element
+                    .color(self.colors.crust),
+            )
     }
 
     fn text_mask(mask_box: &MaskBox<'_>, geometry: CanvasGeometry) -> El {
@@ -455,12 +494,9 @@ impl<'a> OcclusionEditor<'a> {
     fn shape_mask(&self, mask_box: &MaskBox<'_>) -> El {
         let colors = self.colors;
         let mask = mask_box.mask;
-        col()
-            .key(mask_box.key.clone())
+        el().key(mask_box.key.clone())
             .absolute(mask_box.x, mask_box.y)
             .size(mask_box.w.max(1.0), mask_box.h.max(1.0))
-            .items_center()
-            .justify_center()
             .rounded(if mask.shape == ShapeKind::Ellipse {
                 theme::Rounding::Pill
             } else {
@@ -472,34 +508,30 @@ impl<'a> OcclusionEditor<'a> {
                 "Answer {} hides behind every mask marked c{}.",
                 mask.ordinal, mask.ordinal
             ))
-            .child(
-                text(format!("c{}", mask.ordinal))
-                    .font(s::font(14.0, 700.0))
-                    .color(colors.crust),
-            )
     }
 
-    fn remove_handle(&self, mask_box: &MaskBox<'_>) -> El {
+    fn remove_handle(&self, number: usize, geometry: CanvasGeometry) -> El {
         let colors = self.colors;
-        let mask = mask_box.mask;
-        let (handle_x, handle_y) = if mask.shape.is_label() {
+        let Some(mask) = self.images().masks.get(number) else {
+            return el();
+        };
+        let (x, y, w, _) = geometry.position(mask.rect);
+        let hit = s::MASK_HIT_SIZE;
+        let (x0, y0) = if mask.shape.is_label() {
             let pad = Space::GROUP.px();
-            (
-                mask_box.x + mask_box.w + pad - s::MASK_HANDLE_SIZE / 2.0,
-                mask_box.y - pad - s::MASK_HANDLE_SIZE / 2.0,
-            )
+            (x + w + pad - hit / 2.0, y - pad - hit / 2.0)
         } else {
+            let hit_pad = (hit - s::MASK_HANDLE_SIZE) / 2.0;
             (
-                mask_box.x + (mask_box.w - s::MASK_HANDLE_SIZE).max(0.0),
-                mask_box.y + Space::INLINE.px() * 0.5,
+                x + (w - s::MASK_HANDLE_SIZE).max(0.0) - hit_pad,
+                y + Space::INLINE.px() * 0.5 - hit_pad,
             )
         };
-        let hit_pad = (s::MASK_HIT_SIZE - s::MASK_HANDLE_SIZE) / 2.0;
-        let number = mask_box.number;
+        let (left, top) = geometry.clamp((x0, y0), (hit, hit));
         row()
             .key("io-mask-remove")
-            .absolute(handle_x - hit_pad, handle_y - hit_pad)
-            .size(s::MASK_HIT_SIZE, s::MASK_HIT_SIZE)
+            .absolute(left, top)
+            .size(hit, hit)
             .center()
             .role("button")
             .label("Remove mask")

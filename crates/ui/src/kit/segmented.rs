@@ -73,7 +73,8 @@ impl<S: 'static> Segmented<S> {
             .rim(control_border(colors))
             .border_layout()
             .gap_by(Space::NONE)
-            .equal_columns(count);
+            .equal_columns(count)
+            .shrink();
         if let Some(selected) = self.selected {
             track = track.child(indicator(selected, colors, spring));
         }

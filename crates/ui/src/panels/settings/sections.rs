@@ -3,7 +3,7 @@ use crate::components::Tip;
 use crate::theme::Pad;
 use crate::theme::Space;
 use ranki_model::LeechAction;
-use rune::{Color, Cursor, El, col, el, row, text};
+use rune::{Align, Color, Cursor, El, col, el, row, text};
 use rune_kit as kit;
 
 use crate::{
@@ -291,21 +291,16 @@ pub(super) fn easy_days_card(
         "Saturday",
         "Sunday",
     ];
-    let compact_table_width = (state.width - 92.0).max(0.0);
-    let compact_day_width = (compact_table_width - 96.0) / 7.0;
-    let day_widths = if compact {
-        [compact_day_width; 7]
-    } else {
-        [90.17, 75.31, 91.95, 79.31, 71.17, 71.17, 78.91]
-    };
-    let first = easy_labels(&labels, colors);
+    let day_widths = [90.17, 75.31, 91.95, 79.31, 71.17, 71.17, 78.91];
+    let first = easy_labels(&labels, colors, if compact { 72.0 } else { 96.0 });
     let columns = DAYS.iter().enumerate().map(|(day, label)| {
         EasyDayColumn {
             day,
             label,
             full_day: full_days.get(day).copied().unwrap_or(label),
             value: stored.get(day).copied().unwrap_or(1.0),
-            width: day_widths.get(day).copied().unwrap_or(60.0),
+            width: (!compact)
+                .then(|| day_widths.get(day).copied().unwrap_or(60.0)),
             colors,
             labels: &labels,
         }
@@ -334,13 +329,13 @@ pub(super) fn easy_days_card(
     )
 }
 
-fn easy_labels(labels: &[&'static str], colors: Palette) -> El {
+fn easy_labels(labels: &[&'static str], colors: Palette, width: f32) -> El {
     let rows = labels
         .iter()
         .enumerate()
         .map(|(index, label)| easy_label_row(index, label, colors));
     col()
-        .w(96.0)
+        .w(width)
         .shrink()
         .items_start()
         .child(el().h(28.5).role("columnheader").label("Load"))
@@ -359,6 +354,9 @@ fn easy_label_row(index: usize, label: &'static str, colors: Palette) -> El {
         .tip(easy_day_help(index))
         .child(
             text(label)
+                .w_full()
+                .truncate()
+                .help_when_truncated(label)
                 .font(text_style(14.0, 500.0))
                 .color(muted_ink(colors)),
         )
@@ -370,7 +368,7 @@ struct EasyDayColumn<'a> {
     label: &'a str,
     full_day: &'a str,
     value: f32,
-    width: f32,
+    width: Option<f32>,
     colors: Palette,
     labels: &'a [&'a str],
 }
@@ -382,22 +380,32 @@ impl<'a> EasyDayColumn<'a> {
             .iter()
             .enumerate()
             .map(|(choice, label)| self.cell(choice, label));
-        col()
+        let column = col()
             .key(format!("study-easy-{}", self.day))
             .role("radiogroup")
-            .label(self.label)
+            .label(self.full_day)
             .focus_group()
-            .w(self.width)
-            .shrink()
-            .items_center()
+            .items_center();
+        let sized = if let Some(width) = self.width {
+            column.w(width).shrink()
+        } else {
+            column.grow(1.0).min_w(20.0)
+        };
+        sized
             .child(
                 col()
                     .role("columnheader")
+                    .w_full()
+                    .min_w(0.0)
                     .h(28.5)
                     .items_center()
                     .justify_center()
                     .child(
                         text(self.label)
+                            .w_full()
+                            .truncate()
+                            .help_when_truncated(self.full_day)
+                            .align(Align::Center)
                             .font(text_style(13.0, 600.0))
                             .color(muted_ink(self.colors)),
                     ),
