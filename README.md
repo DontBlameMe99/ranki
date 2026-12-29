@@ -35,37 +35,6 @@ For Android, open [Add Ranki to Obtainium](https://apps.obtainium.imranr.dev/red
 
 ![Decks on a phone-sized screen](assets/readme-phone.png)
 
-## Binary cache
-
-The flake package for `x86_64-linux` is prebuilt on Cachix at
-<https://ranki.cachix.org>. Add the cache once and installs download the
-built package instead of compiling it. Only Nix settings at the top level
-are honored, so this step is yours to make, in your own configuration.
-
-On NixOS:
-
-```nix
-nix.settings.extra-substituters = ["https://ranki.cachix.org"];
-nix.settings.extra-trusted-public-keys = [
-  "ranki.cachix.org-1:HdY7BA6Tc2OMjMlsT/G37gVMOcPPCdRNs5FDX+SRP5k="
-];
-```
-
-Elsewhere, in `/etc/nix/nix.conf`:
-
-```ini
-extra-substituters = https://ranki.cachix.org
-extra-trusted-public-keys = ranki.cachix.org-1:HdY7BA6Tc2OMjMlsT/G37gVMOcPPCdRNs5FDX+SRP5k=
-```
-
-The release workflow builds and pushes each tagged release to the cache before
-publishing it. Flake inputs follow the default branch; pin a release by
-appending its tag to the input URL, for example `?ref=refs/tags/v0.3.37`.
-To update, run `nix flake update ranki` in your own flake and then rebuild
-however you normally do, for example with `nixos-rebuild switch` or
-`home-manager switch`. The cache holds `x86_64-linux` builds for now. Other
-systems build from source or use the release archives.
-
 ## Coming from Anki
 
 Ranki reads the Anki collection format, so an imported collection keeps its
@@ -157,9 +126,6 @@ Add Ranki as a flake input:
 
 Pin a release by appending `/<tag>` to the input URL.
 
-Do not add `inputs.ranki.inputs.nixpkgs.follows`, and do not follow crane or
-rust-overlay either. A followed input builds a different derivation than CI
-built, so the cache misses and Ranki compiles locally.
 Then import the module and set what you want:
 
 ```nix

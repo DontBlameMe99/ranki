@@ -14,8 +14,6 @@ clone:
 
 dependencies:
   - git
-  - nix
-  - cachix
   - cacert
   - curl
   - jq

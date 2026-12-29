@@ -2,7 +2,6 @@
 set -eo pipefail
 
 repo_slug="DontBlameMe99/ranki"
-repo_url="${TANGLED_REPO_URL:-https://knot.dontblameme.dev/did:plc:wytgvfd5w6moy5ewhzrnevu3}"
 
 git fetch --tags --force --quiet
 tag="${TANGLED_REF_NAME:-}"
@@ -15,7 +14,6 @@ version="${tag#v}"
 : "${GITHUB_RELEASE_TOKEN:?GITHUB_RELEASE_TOKEN secret is missing}"
 : "${TANGLED_REPO_REPO_DID:?TANGLED_REPO_REPO_DID is missing}"
 : "${TANGLED_REPO_KNOT:?TANGLED_REPO_KNOT is missing}"
-: "${CACHIX_AUTH_TOKEN:?CACHIX_AUTH_TOKEN secret is missing. Add it to the repository secrets}"
 
 if ! git rev-parse --quiet --verify "refs/tags/$tag^{commit}" >/dev/null; then
   echo "tag $tag does not exist" >&2
@@ -25,20 +23,6 @@ oid="$(git rev-parse "refs/tags/$tag^{commit}")"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-
-nix_cmd=(nix --extra-experimental-features 'nix-command flakes'
-  --option extra-substituters https://ranki.cachix.org
-  --option extra-trusted-public-keys ranki.cachix.org-1:HdY7BA6Tc2OMjMlsT/G37gVMOcPPCdRNs5FDX+SRP5k=)
-flake_url="git+$repo_url"
-result="$work/result"
-"${nix_cmd[@]}" build --print-build-logs -o "$result" \
-  "$flake_url?rev=$oid#packages.x86_64-linux.default"
-deps="$("${nix_cmd[@]}" build --no-link --print-out-paths "$flake_url?rev=$oid#packages.x86_64-linux.deps")"
-cachix authtoken "$CACHIX_AUTH_TOKEN"
-cachix push ranki "$result"
-cachix push ranki "$deps"
-cachix pin ranki "$tag" "$result" --keep-revisions 1
-cachix pin ranki deps "$deps" --keep-revisions 1
 
 api="https://api.github.com/repos/$repo_slug"
 auth=(-H "Authorization: Bearer $GITHUB_RELEASE_TOKEN" -H "User-Agent: tangled-ci")
