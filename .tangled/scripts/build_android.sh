@@ -8,6 +8,7 @@ case "$signed" in true|false) ;; *) echo "signed must be true or false" >&2; exi
 export NIXPKGS_ALLOW_UNFREE=1
 export NIXPKGS_ACCEPT_ANDROID_SDK_LICENSE=1
 export GRADLE_USER_HOME="$PWD/.cache/gradle"
+mkdir -p "$GRADLE_USER_HOME"
 export CARGO_BUILD_JOBS=4
 export CARGO_PROFILE_RELEASE_LTO=off
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16

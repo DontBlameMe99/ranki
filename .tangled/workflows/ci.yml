@@ -18,8 +18,6 @@ workflows:
           - "deny.toml"
           - ".rustfmt.toml"
           - ".clippy.toml"
-      - event: push
-        tag: ["v*"]
       - event: manual
     engine: microvm
     image: nixos
@@ -72,8 +70,6 @@ workflows:
           - "deny.toml"
           - ".rustfmt.toml"
           - ".clippy.toml"
-      - event: push
-        tag: ["v*"]
       - event: manual
     engine: microvm
     image: nixos
@@ -124,8 +120,6 @@ workflows:
           - "deny.toml"
           - ".rustfmt.toml"
           - ".clippy.toml"
-      - event: push
-        tag: ["v*"]
       - event: manual
     engine: microvm
     image: nixos
@@ -161,8 +155,6 @@ workflows:
     when:
       - event: pull_request
         branch: ["**"]
-      - event: push
-        tag: ["v*"]
       - event: manual
     engine: microvm
     image: nixos
@@ -178,8 +170,6 @@ workflows:
     when:
       - event: pull_request
         branch: ["**"]
-      - event: push
-        tag: ["v*"]
       - event: manual
     engine: microvm
     image: nixos
@@ -210,8 +200,6 @@ workflows:
     when:
       - event: pull_request
         branch: ["**"]
-      - event: push
-        tag: ["v*"]
       - event: manual
     engine: microvm
     image: nixos
@@ -224,8 +212,6 @@ workflows:
     when:
       - event: pull_request
         branch: ["**"]
-      - event: push
-        tag: ["v*"]
       - event: manual
     engine: microvm
     image: nixos
@@ -257,8 +243,6 @@ workflows:
           - ".cargo/**"
           - "flake.lock"
           - "flake.nix"
-      - event: push
-        tag: ["v*"]
       - event: schedule
         schedule:
           - cron: "17 4 * * *"
@@ -290,8 +274,6 @@ workflows:
           - ".cargo/**"
           - "flake.lock"
           - "flake.nix"
-      - event: push
-        tag: ["v*"]
       - event: schedule
         schedule:
           - cron: "17 4 * * *"

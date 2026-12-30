@@ -1,6 +1,8 @@
 when:
   - event: push
-    tag: ["v*"]
+    branch: ["main"]
+    paths: ["Cargo.toml"]
+  - event: manual
 
 engine: microvm
 image: nixos
@@ -12,10 +14,12 @@ clone:
 cache:
   - key: ranki-android-gradle
     # Release bumps only change the workspace version in Cargo.lock, so reuse
-    # the compiled dependency cache across releases.
+    # the compiled dependency cache across releases. The build trigger is main
+    # so this cache carries from one release to the next.
     hash: [flake.lock]
     fallback: true
     paths: [.cache/gradle, target]
+    compression-level: 1
     when: always
   - key: cargo-home
     hash: [flake.lock]
@@ -35,32 +39,67 @@ dependencies:
   - cacert
   - curl
   - jq
+  - python3
   - unstable#atproto-goat
 
 steps:
   - name: Resolve tag and build APK
     command: |
       set -eo pipefail
-      tag="${TANGLED_REF_NAME:-}"
-      if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-        echo "invalid release tag: $tag" >&2
-        exit 1
+      version="$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' Cargo.toml | head -n1)"
+      tag="v$version"
+      warm="${TANGLED_INPUT_WARM:-0}"
+      budget="${TANGLED_INPUT_BUILD_BUDGET:-480}"
+      mkdir -p .release
+      if [ "$warm" = "1" ]; then
+        : > .release/warm
       fi
       git fetch --tags --force --quiet
-      if ! git rev-parse --quiet --verify "refs/tags/$tag^{commit}" >/dev/null; then
-        echo "tag $tag does not exist" >&2
-        exit 1
+      if [ "$warm" != "1" ]; then
+        found=0
+        for _ in 1 2 3 4 5; do
+          if git tag --points-at HEAD --list "$tag" | grep -Fxq "$tag"; then
+            found=1
+            break
+          fi
+          sleep 3
+        done
+        if [ "$found" != "1" ]; then
+          echo "No release tag $tag points at this commit; skipping"
+          : > .release/skip
+          exit 0
+        fi
       fi
-      git checkout --detach "${tag}^{commit}"
-      oid="$(git rev-parse HEAD)"
-      version="${tag#v}"
       export RANKI_VERSION="$version"
       export RANKI_ABIS=arm64-v8a
+      if [ "$warm" = "1" ]; then
+        export RANKI_BUILD_ONLY=1
+      fi
       apk="dist/ranki-$version-android.apk"
-      .tangled/scripts/build_android.sh release "$apk" true
+      set +e
+      timeout --signal=TERM --kill-after=5s "${budget}s" \
+        .tangled/scripts/build_android.sh release "$apk" true
+      code=$?
+      set -e
+      if [ "$code" -ne 0 ]; then
+        case "$code" in
+          124|137)
+            if [ "$warm" = "1" ]; then
+              echo "Warm cache build incomplete; partial cache saved"
+              exit 0
+            fi
+            echo "Build hit the ${budget}s time budget; partial cache saved for retry" >&2
+            ;;
+        esac
+        exit "$code"
+      fi
+      if [ "$warm" = "1" ]; then
+        echo "Warm cache build complete"
+        exit 0
+      fi
       apk_name="$(basename "$apk")"
       (cd dist && sha256sum "$apk_name" > "$apk_name.sha256")
-      mkdir -p .release
+      oid="$(git rev-parse HEAD)"
       printf '%s\n' "$tag" > .release/tag
       printf '%s\n' "$version" > .release/version
       printf '%s\n' "$oid" > .release/commit
@@ -68,6 +107,10 @@ steps:
   - name: Publish Android release
     command: |
       set -eo pipefail
+      if [ -f .release/skip ] || [ -f .release/warm ]; then
+        echo "Skipping publish"
+        exit 0
+      fi
       tag="$(cat .release/tag)"
       version="$(cat .release/version)"
       apk="$(cat .release/apk)"
@@ -81,7 +124,4 @@ steps:
       .tangled/scripts/upload_artifact.sh "$apk" application/vnd.android.package-archive "$oid"
       .tangled/scripts/upload_artifact.sh "$sha" text/plain "$oid"
       .tangled/scripts/publish_github_release.sh DontBlameMe99/ranki "$tag" "Ranki $tag" - "$apk" "$sha"
-  - name: Prune old Tangled release artifacts
-    command: |
-      set -eo pipefail
-      .tangled/scripts/release_helpers.sh prune
+      .tangled/scripts/trigger_release_finalize.sh "$tag" "$version" "$oid"

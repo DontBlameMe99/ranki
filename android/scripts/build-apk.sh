@@ -101,6 +101,9 @@ for so in "${SO_FILES[@]}"; do
   [[ -f "$so" ]] || die "cargo-ndk did not produce $so"
   printf 'Rust -> %s\n' "$so"
 done
+if [[ "${RANKI_BUILD_ONLY:-0}" == "1" ]]; then
+  exit 0
+fi
 
 case "$MODE" in
   debug) GRADLE_TASK=assembleDebug ;;

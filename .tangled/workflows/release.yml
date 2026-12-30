@@ -2,8 +2,8 @@
 #   BUMP: major, minor, or patch (default patch).
 #   DRY_RUN: true prepares the bump without committing, tagging, or pushing
 #     (default false).
-# Pushing the tag triggers the platform builds and release-finalize, which
-# publishes once every expected release asset is attached to the tag.
+# Pushing main and the tag triggers the platform builds from the main
+# commit; release-finalize runs once every expected asset is attached.
 
 when:
   - event: manual

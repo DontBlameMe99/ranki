@@ -37,7 +37,7 @@ done
 required=("${binaries[@]}" "${checksums[@]}")
 all_assets=("${required[@]}" SHA256SUMS)
 
-timeout_seconds="${RELEASE_ASSET_TIMEOUT_SECONDS:-1500}"
+timeout_seconds="${RELEASE_ASSET_TIMEOUT_SECONDS:-300}"
 poll_seconds="${RELEASE_ASSET_POLL_SECONDS:-15}"
 deadline=$((SECONDS + timeout_seconds))
 release_json=""

@@ -1,6 +1,8 @@
 when:
   - event: push
-    tag: ["v*"]
+    branch: ["main"]
+    paths: ["Cargo.toml"]
+  - event: manual
 
 engine: microvm
 image: nixos
@@ -12,10 +14,12 @@ clone:
 cache:
   - key: ranki-release-linux
     # Release bumps only change the workspace version in Cargo.lock, so reuse
-    # the compiled dependency cache across releases.
+    # the compiled dependency cache across releases. The build trigger is main
+    # so this cache carries from one release to the next.
     hash: [flake.lock]
     fallback: true
     paths: [target]
+    compression-level: 1
     when: always
   - key: cargo-home
     hash: [flake.lock]
@@ -41,6 +45,7 @@ dependencies:
   - openssl
   - curl
   - jq
+  - python3
   - gnutar
   - gzip
   - unstable#atproto-goat
@@ -49,25 +54,57 @@ steps:
   - name: Resolve tag and build
     command: |
       set -eo pipefail
-      tag="${TANGLED_REF_NAME:-}"
-      if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-        echo "invalid release tag: $tag" >&2
-        exit 1
+      version="$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' Cargo.toml | head -n1)"
+      tag="v$version"
+      warm="${TANGLED_INPUT_WARM:-0}"
+      budget="${TANGLED_INPUT_BUILD_BUDGET:-480}"
+      mkdir -p .release
+      if [ "$warm" = "1" ]; then
+        : > .release/warm
       fi
       git fetch --tags --force --quiet
-      if ! git rev-parse --quiet --verify "refs/tags/$tag^{commit}" >/dev/null; then
-        echo "tag $tag does not exist" >&2
-        exit 1
+      if [ "$warm" != "1" ]; then
+        found=0
+        for _ in 1 2 3 4 5; do
+          if git tag --points-at HEAD --list "$tag" | grep -Fxq "$tag"; then
+            found=1
+            break
+          fi
+          sleep 3
+        done
+        if [ "$found" != "1" ]; then
+          echo "No release tag $tag points at this commit; skipping"
+          : > .release/skip
+          exit 0
+        fi
       fi
-      git checkout --detach "${tag}^{commit}"
-      oid="$(git rev-parse HEAD)"
-      version="${tag#v}"
       eval "$(.tangled/scripts/setup-rust.sh)"
       export CARGO_BUILD_JOBS=2
       export CARGO_PROFILE_RELEASE_LTO=off
       export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
       export CARGO_PROFILE_RELEASE_OPT_LEVEL=2
-      cargo build --release --package ranki
+      set +e
+      timeout --signal=TERM --kill-after=5s "${budget}s" \
+        cargo build --release --package ranki --bin ranki
+      code=$?
+      set -e
+      if [ "$code" -ne 0 ]; then
+        case "$code" in
+          124|137)
+            if [ "$warm" = "1" ]; then
+              echo "Warm cache build incomplete; partial cache saved"
+              exit 0
+            fi
+            echo "Build hit the ${budget}s time budget; partial cache saved for retry" >&2
+            ;;
+        esac
+        exit "$code"
+      fi
+      if [ "$warm" = "1" ]; then
+        echo "Warm cache build complete"
+        exit 0
+      fi
+      oid="$(git rev-parse HEAD)"
       name="ranki-$version-linux-x86_64"
       stage="$(mktemp -d)"
       trap 'rm -rf "$stage"' EXIT
@@ -75,7 +112,6 @@ steps:
       install -m 644 LICENSE README.md "$stage/"
       mkdir -p dist
       tar -czf "dist/$name.tar.gz" -C "$stage" .
-      mkdir -p .release
       printf '%s\n' "$tag" > .release/tag
       printf '%s\n' "$version" > .release/version
       printf '%s\n' "$oid" > .release/commit
@@ -86,6 +122,10 @@ steps:
   - name: Publish Linux release
     command: |
       set -eo pipefail
+      if [ -f .release/skip ] || [ -f .release/warm ]; then
+        echo "Skipping publish"
+        exit 0
+      fi
       tag="$(cat .release/tag)"
       version="$(cat .release/version)"
       mapfile -t assets < .release/assets
@@ -97,7 +137,4 @@ steps:
         esac
       done
       .tangled/scripts/publish_github_release.sh DontBlameMe99/ranki "$tag" "Ranki $tag" - "${assets[@]}"
-  - name: Prune old Tangled release artifacts
-    command: |
-      set -eo pipefail
-      .tangled/scripts/release_helpers.sh prune
+      .tangled/scripts/trigger_release_finalize.sh "$tag" "$version" "$oid"

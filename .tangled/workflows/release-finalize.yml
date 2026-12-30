@@ -1,9 +1,8 @@
 # Finalizes a release once the Linux and Android assets are published.
-# Runs automatically when a version tag is pushed.
+# Triggered by the Linux and Android release workflows after both assets exist.
 
 when:
-  - event: push
-    tag: ["v*"]
+  - event: manual
 
 engine: microvm
 image: nixos
