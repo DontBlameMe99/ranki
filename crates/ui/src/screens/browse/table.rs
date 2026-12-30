@@ -94,16 +94,14 @@ pub(super) struct HeaderStyle {
 
 const fn sort_tip(sort: BrowseSort) -> &'static str {
     match sort {
-        BrowseSort::Field => "Sort by name. Press again to reverse the order.",
-        BrowseSort::Due => {
-            "Sort by due date. Press again to reverse the order."
-        }
+        BrowseSort::Field => "Sort by name. Press again to reverse the order",
+        BrowseSort::Due => "Sort by due date. Press again to reverse the order",
         BrowseSort::Interval => {
-            "Sort by interval. Press again to reverse the order."
+            "Sort by interval. Press again to reverse the order"
         }
         BrowseSort::Reps => {
             "Sort by repetitions, meaning how many times a card was answered. \
-             Press again to reverse the order."
+             Press again to reverse the order"
         }
     }
 }
@@ -620,7 +618,7 @@ fn leech_badge(id: Id, colors: theme::Palette) -> El {
     components::keycap_tinted(colors.peach, LEECH_TAG)
         .key(format!("browse-leech-{id}"))
         .a11y_hidden()
-        .tip("A card you keep forgetting, tagged leech.")
+        .tip("A card you keep forgetting, tagged leech")
 }
 
 #[derive(Clone, Copy)]
@@ -742,7 +740,7 @@ fn question_element(
         .grow(1.0)
         .min_w(24.0);
     if row_data.occlusion {
-        element.tip("Image occlusion card. Part of the picture is hidden until the answer.")
+        element.tip("Image occlusion card. Part of the picture is hidden until the answer")
     } else {
         element
     }

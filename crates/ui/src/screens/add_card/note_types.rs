@@ -17,21 +17,21 @@ use ranki_model::num::f32_from_usize;
 use crate::theme::Space;
 const fn note_help(kind: StockModelKind) -> &'static str {
     match kind {
-        StockModelKind::Basic => "Shows a front, then its back.",
+        StockModelKind::Basic => "Shows a front, then its back",
         StockModelKind::BasicAndReversed => {
-            "Shows a front and its back, then the back and its front."
+            "Shows a front and its back, then the back and its front"
         }
         StockModelKind::BasicOptionalReversed => {
-            "Adds a back-to-front card when you fill Add Reverse."
+            "Adds a back-to-front card when you fill Add Reverse"
         }
         StockModelKind::BasicTyping => {
-            "You type the answer and see what you got right."
+            "You type the answer and see what you got right"
         }
         StockModelKind::Cloze => {
-            "You hide parts of a sentence and fill in the blanks."
+            "You hide parts of a sentence and fill in the blanks"
         }
         StockModelKind::ImageOcclusion => {
-            "You cover parts of an image and name the hidden parts."
+            "You cover parts of an image and name the hidden parts"
         }
     }
 }
@@ -47,7 +47,7 @@ fn tab_help(state: &AppState, index: usize) -> String {
 
 fn custom_help(model: &NoteModel) -> String {
     format!(
-        "{} and {}.",
+        "{} and {}",
         theme::counted(model.fields.len(), "field"),
         theme::counted(model.templates.len(), "card template")
     )

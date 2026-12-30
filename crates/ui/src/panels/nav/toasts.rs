@@ -141,7 +141,7 @@ fn toast_card(spec: &ToastCard<'_, '_>) -> El {
                 motion().toast.exit_at(animations),
             )
             .label(format!("Dismiss notification: {}", entry.options.text))
-            .tip("Press to dismiss. Hover to pause the countdown.")
+            .tip("Press to dismiss. Hover to pause the countdown")
             .on_press_tx(dismiss)
     } else {
         k.elevate(
@@ -153,7 +153,7 @@ fn toast_card(spec: &ToastCard<'_, '_>) -> El {
         )
         .role("button")
         .label(format!("Dismiss notification: {}", entry.options.text))
-        .tip("Press to dismiss. Hover to pause the countdown.")
+        .tip("Press to dismiss. Hover to pause the countdown")
         .on_press_tx(dismiss)
     };
     let wrapper = el()

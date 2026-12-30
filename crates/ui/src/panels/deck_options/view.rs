@@ -32,12 +32,12 @@ impl DeckOptionsView<'_> {
             .child(self.daily_fields())
             .child(self.section(
                 "Learning steps",
-                Some("How long a card waits between answers while you are still learning it."),
+                Some("How long a card waits between answers while you are still learning it"),
             ))
             .child(self.learning_fields())
             .child(self.section(
                 "FSRS",
-                Some("Free Spaced Repetition Scheduler, which picks each card's next interval."),
+                Some("Free Spaced Repetition Scheduler, which picks each card's next interval"),
             ))
             .child(self.fsrs_fields())
     }
@@ -55,7 +55,7 @@ impl DeckOptionsView<'_> {
                 )
                 .help(
                     "Cards this deck introduces each day. They become reviews \
-                     once you learn them.",
+                     once you learn them",
                 )
                 .placeholder("20")
                 .on_edit(|app: &mut AppState| &mut app.deck_options.new_per_day)
@@ -69,7 +69,7 @@ impl DeckOptionsView<'_> {
                 )
                 .help(
                     "The most review cards this deck shows in a day. The rest \
-                     wait for tomorrow.",
+                     wait for tomorrow",
                 )
                 .placeholder("200")
                 .on_edit(|app: &mut AppState| {
@@ -92,7 +92,7 @@ impl DeckOptionsView<'_> {
                 )
                 .help(
                     "Waits for a new card, as in 1m 10m. The last step \
-                     graduates the card.",
+                     graduates the card",
                 )
                 .placeholder("1m 10m")
                 .on_edit(|app: &mut AppState| {
@@ -106,7 +106,7 @@ impl DeckOptionsView<'_> {
                     "Relearning steps",
                     &ui.relearning_steps,
                 )
-                .help("Waits for a forgotten card. 10m brings it back ten minutes later.")
+                .help("Waits for a forgotten card. 10m brings it back ten minutes later")
                 .placeholder("10m")
                 .on_edit(|app: &mut AppState| {
                     &mut app.deck_options.relearning_steps
@@ -128,7 +128,7 @@ impl DeckOptionsView<'_> {
                 )
                 .help(
                     "The share of due cards you want to remember. Higher means \
-                     shorter intervals and more reviews.",
+                     shorter intervals and more reviews",
                 )
                 .placeholder("0.9")
                 .on_edit(|app: &mut AppState| {

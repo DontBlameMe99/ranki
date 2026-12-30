@@ -66,9 +66,9 @@ pub(super) fn retention(ui: &State, state: &AppState, slice: &Slice) -> El {
 
 const fn window_help(range: Range) -> &'static str {
     match range {
-        Range::Month => "Only the reviews of the last month count.",
-        Range::Quarter => "Only the reviews of the last three months count.",
-        Range::All => "Every review in the collection counts.",
+        Range::Month => "Only the reviews of the last month count",
+        Range::Quarter => "Only the reviews of the last three months count",
+        Range::All => "Every review in the collection counts",
     }
 }
 

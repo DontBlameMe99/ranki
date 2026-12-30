@@ -202,7 +202,7 @@ fn fields_body(form: &State, kit: &kit::Kit, style: Style) -> El {
                     )
                     .help(
                         "A second set of terms for cards the first search \
-                         leaves out.",
+                         leaves out",
                     )
                     .placeholder("Leave empty for one filter")
                     .on_edit(|state: &mut AppState| {
@@ -216,7 +216,7 @@ fn fields_body(form: &State, kit: &kit::Kit, style: Style) -> El {
                         "Second limit",
                         &form.second_limit,
                     )
-                    .help("The most cards the second search gathers.")
+                    .help("The most cards the second search gathers")
                     .placeholder("20")
                     .on_edit(|state: &mut AppState| {
                         &mut state.filtered_deck.second_limit
@@ -234,7 +234,7 @@ fn fields_body(form: &State, kit: &kit::Kit, style: Style) -> El {
                 .font(theme::text_style(14.0, 400.0))
                 .color(colors.text)
                 .wrap(),
-            help: "Whether your answers change the cards' real intervals. Off keeps their schedule.",
+            help: "Whether your answers change the cards' real intervals. Off keeps their schedule",
             on: form.reschedule,
             toggle: Box::new(|state: &mut AppState, _tx: &mut Tx| {
                 state.filtered_deck.reschedule =
@@ -257,14 +257,14 @@ fn primary_search_row(form: &State, kit: &kit::Kit) -> El {
         .gap_by(Space::BLOCK)
         .child(col().grow(1.0).min_w(0.0).child(
             components::LabelledField::new(kit, "Search", &form.search)
-                .help("Search terms that pick the cards, as in tag:exam is:due.")
+                .help("Search terms that pick the cards, as in tag:exam is:due")
                 .placeholder("tag:exam is:due")
                 .on_edit(|state: &mut AppState| &mut state.filtered_deck.search)
                 .build(),
         ))
         .child(col().w(96.0).child(
             components::LabelledField::new(kit, "Limit", &form.limit)
-                .help("The most cards this search gathers.")
+                .help("The most cards this search gathers")
                 .placeholder("100")
                 .on_edit(|state: &mut AppState| &mut state.filtered_deck.limit)
                 .build(),
@@ -292,13 +292,13 @@ impl PreviewDelay {
     const fn help(self) -> &'static str {
         match self {
             Self::Again => {
-                "Seconds until a card you failed comes back. Zero ends learning for the card."
+                "Seconds until a card you failed comes back. Zero ends learning for the card"
             }
             Self::Hard => {
-                "Seconds until a card you found hard comes back. Zero ends learning for the card."
+                "Seconds until a card you found hard comes back. Zero ends learning for the card"
             }
             Self::Good => {
-                "Seconds until a card you answer Good comes back. Zero ends learning for the card."
+                "Seconds until a card you answer Good comes back. Zero ends learning for the card"
             }
         }
     }

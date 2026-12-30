@@ -477,14 +477,14 @@ impl KpiMetric {
     const fn help(self) -> &'static str {
         match self {
             Self::Reviews => {
-                "Reviews on this day, today's unless you hover or tap a day."
+                "Reviews on this day, today's unless you hover or tap a day"
             }
-            Self::Streak => "Days in a row with at least one review.",
+            Self::Streak => "Days in a row with at least one review",
             Self::Accuracy => {
-                "The share of reviews you did not rate Again, today's unless you hover or tap a day."
+                "The share of reviews you did not rate Again, today's unless you hover or tap a day"
             }
             Self::Time => {
-                "Time spent answering cards, today's unless you hover or tap a day."
+                "Time spent answering cards, today's unless you hover or tap a day"
             }
         }
     }

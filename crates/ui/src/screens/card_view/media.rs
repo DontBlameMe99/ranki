@@ -129,9 +129,9 @@ impl<'a> MediaView<'a> {
     fn row(&self, name: &str, kind: MediaRow) -> El {
         let path = media_path(&self.state.options.paths.media_dir, name);
         let help = if path.is_some() {
-            format!("{}: {name}.", kind.help())
+            format!("{}: {name}", kind.help())
         } else {
-            format!("{}: {name}.", kind.unavailable())
+            format!("{}: {name}", kind.unavailable())
         };
         let on_press = path.as_deref().map(|resolved| self.press(resolved));
         let width = self.max_width.clamp(0.0, 360.0);

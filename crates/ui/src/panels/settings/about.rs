@@ -27,7 +27,7 @@ pub(super) fn about_card(colors: Palette, compact: bool) -> El {
         },
         |url| {
             mono_link(build_info::COMMIT.to_owned(), url, colors)
-                .tip("The commit this build was made from. Open its page.")
+                .tip("The commit this build was made from. Open its page")
         },
     );
     let issues = link_text(

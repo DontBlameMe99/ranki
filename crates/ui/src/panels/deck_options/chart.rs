@@ -30,7 +30,7 @@ pub(super) fn estimate(ui: &State, colors: Palette, width: f32) -> El {
                     .grow(1.0)
                     .min_w(0.0)
                     .help(format!(
-                        "The cards due over the next {DAYS} days at this retention, including new cards at the daily limit."
+                        "The cards due over the next {DAYS} days at this retention, including new cards at the daily limit"
                     )),
             )
             .child(
@@ -118,9 +118,9 @@ fn bar_help(index: usize, count: usize) -> String {
         _ => format!("In {index} days"),
     };
     match count {
-        0 => format!("{day}: 0 due predicted."),
-        1 => format!("{day}: 1 card due predicted."),
-        _ => format!("{day}: {count} cards due predicted."),
+        0 => format!("{day}: 0 due predicted"),
+        1 => format!("{day}: 1 card due predicted"),
+        _ => format!("{day}: {count} cards due predicted"),
     }
 }
 

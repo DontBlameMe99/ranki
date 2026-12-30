@@ -214,9 +214,9 @@ impl SignInField {
 
     const fn help(self) -> &'static str {
         match self {
-            Self::Username => "The email address for your AnkiWeb account.",
+            Self::Username => "The email address for your AnkiWeb account",
             Self::Password => {
-                "Your AnkiWeb password. It signs you in and is not saved."
+                "Your AnkiWeb password. It signs you in and is not saved"
             }
         }
     }

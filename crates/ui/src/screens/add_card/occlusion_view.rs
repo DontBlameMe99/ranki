@@ -239,7 +239,7 @@ impl<'a> OcclusionEditor<'a> {
         .on_press_tx(|s: &mut AppState, tx: &mut Tx| toggle_image(s, tx));
         if images.image.is_some() {
             image_button =
-                image_button.tip("Remove the image and every mask on it.");
+                image_button.tip("Remove the image and every mask on it");
         }
         row()
             .key("io-header")
@@ -436,7 +436,7 @@ impl<'a> OcclusionEditor<'a> {
             .fill(Color::WHITE)
             .border(theme::OVERLAY_BORDER_WIDTH, mask_box.outline)
             .tip(format!(
-                "Answer {} hides behind every mask marked c{}.",
+                "Answer {} hides behind every mask marked c{}",
                 mask_box.mask.ordinal, mask_box.mask.ordinal
             ))
             .child(
@@ -480,7 +480,7 @@ impl<'a> OcclusionEditor<'a> {
             .absolute(mask_box.x, mask_box.y)
             .size(mask_box.w.max(1.0), mask_box.h.max(1.0))
             .tip(format!(
-                "Answer {} hides behind every mask marked c{}.",
+                "Answer {} hides behind every mask marked c{}",
                 mask.ordinal, mask.ordinal
             ))
             .child(canvas_with(move |_, _| shape.clone()).pin(
@@ -505,7 +505,7 @@ impl<'a> OcclusionEditor<'a> {
             .fill(theme::alpha(colors.mauve, 0.88))
             .border(theme::OVERLAY_BORDER_WIDTH, mask_box.outline)
             .tip(format!(
-                "Answer {} hides behind every mask marked c{}.",
+                "Answer {} hides behind every mask marked c{}",
                 mask.ordinal, mask.ordinal
             ))
     }

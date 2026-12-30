@@ -18,28 +18,28 @@ impl State {
                 totals.new_cards,
                 colors.blue,
                 "stats-tile-new",
-                "Cards you have not answered yet.",
+                "Cards you have not answered yet",
             ),
             (
                 "Learning",
                 totals.learning_cards,
                 colors.red,
                 "stats-tile-learning",
-                "Cards still in their learning steps, back within minutes.",
+                "Cards still in their learning steps, back within minutes",
             ),
             (
                 "Review",
                 totals.review_cards,
                 colors.green,
                 "stats-tile-review",
-                "Cards that finished learning, due again in days or months.",
+                "Cards that finished learning, due again in days or months",
             ),
             (
                 "Total",
                 totals.total_cards,
                 colors.mauve,
                 "stats-tile-total",
-                "Every card in the collection.",
+                "Every card in the collection",
             ),
         ];
         let mut tiles = el()

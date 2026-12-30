@@ -199,7 +199,7 @@ pub(super) fn caught_up_view(
                 .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
                     dispatch(state, &UiAction::StudyAhead, tx);
                 })
-                .tip("Study cards before they are due, ahead of schedule."),
+                .tip("Study cards before they are due, ahead of schedule"),
         );
     }
     buttons = buttons.child(ui.button(SummaryButton {

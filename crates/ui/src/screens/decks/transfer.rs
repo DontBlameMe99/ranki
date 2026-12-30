@@ -154,7 +154,7 @@ pub(super) fn export_dialog(
                 .font(TEXT_LABEL)
                 .color(style.colors.text)
                 .wrap(),
-            help: "Keeps each card's due date and review history. Off starts the cards fresh in Anki.",
+            help: "Keeps each card's due date and review history. Off starts the cards fresh in Anki",
             on: export.options.scheduling(),
             toggle: Box::new(|state: &mut AppState, _tx: &mut Tx| {
                 if let Some(export) = state.decks_ui.export.as_mut() {
@@ -170,7 +170,7 @@ pub(super) fn export_dialog(
                 .font(TEXT_LABEL)
                 .color(style.colors.text)
                 .wrap(),
-            help: "Adds the images and sounds the cards use.",
+            help: "Adds the images and sounds the cards use",
             on: export.options.media(),
             toggle: Box::new(|state: &mut AppState, _tx: &mut Tx| {
                 if let Some(export) = state.decks_ui.export.as_mut() {
@@ -382,7 +382,7 @@ pub(super) fn import_dialog(
                 .font(TEXT_LABEL)
                 .color(style.colors.text)
                 .wrap(),
-            help: "Keeps each card's due date and review history from the package. Off starts the cards fresh.",
+            help: "Keeps each card's due date and review history from the package. Off starts the cards fresh",
             on: import.options.scheduling(),
             toggle: Box::new(|state: &mut AppState, _tx: &mut Tx| {
                 if let Some(import) = state.decks_ui.import.as_mut() {
@@ -398,7 +398,7 @@ pub(super) fn import_dialog(
                 .font(TEXT_LABEL)
                 .color(style.colors.text)
                 .wrap(),
-            help: "Copies the images and sounds the cards use.",
+            help: "Copies the images and sounds the cards use",
             on: import.options.media(),
             toggle: Box::new(|state: &mut AppState, _tx: &mut Tx| {
                 if let Some(import) = state.decks_ui.import.as_mut() {

@@ -345,7 +345,7 @@ impl DeckRowView<'_> {
         let depth = deck_row.depth;
         let base_line = self.base_row();
         let tip_line = if row_id.is_some() {
-            base_line.tip("Study this deck. Right-click for deck actions.")
+            base_line.tip("Study this deck. Right-click for deck actions")
         } else {
             base_line
         };
@@ -428,11 +428,13 @@ impl DeckRowView<'_> {
     fn count_cells(&self) -> [El; 3] {
         [
             self.count_cell(DeckCount::New)
-                .tip("New cards here and in its subdecks, not answered yet."),
-            self.count_cell(DeckCount::Learning)
-                .tip("Learning cards here and in its subdecks, back within minutes."),
-            self.count_cell(DeckCount::Review)
-                .tip("Review cards here and in its subdecks, back in days or months."),
+                .tip("New cards here and in its subdecks, not answered yet"),
+            self.count_cell(DeckCount::Learning).tip(
+                "Learning cards here and in its subdecks, back within minutes",
+            ),
+            self.count_cell(DeckCount::Review).tip(
+                "Review cards here and in its subdecks, back in days or months",
+            ),
         ]
     }
 
@@ -656,7 +658,7 @@ fn chip_pill(key: String, label: &str, colors: theme::Palette) -> El {
         .pad_y(Space::INLINE)
         .rounded(theme::Rounding::Chip)
         .fill(theme::alpha(colors.mauve, 0.18))
-        .tip("Exam plan for this deck.")
+        .tip("Exam plan for this deck")
         .child(
             text(label)
                 .font(theme::text_style(11.0, 600.0))

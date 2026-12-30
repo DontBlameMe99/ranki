@@ -347,7 +347,7 @@ impl<'a> TypingComparison<'a> {
         }
         if compared.typed.is_some() {
             block = block.tip(
-                "Your answer first, then the expected answer. Green matches. Red is wrong. Grey was missing.",
+                "Your answer first, then the expected answer. Green matches. Red is wrong. Grey was missing",
             );
         }
         block.child(self.tokens_line(&compared.expected, "typeans-expected"))

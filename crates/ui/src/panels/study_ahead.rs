@@ -404,7 +404,7 @@ fn fields(app: &AppState, kit: &kit::Kit) -> El {
                     "Card limit",
                     &app.study_ahead.limit,
                 )
-                .help("The most cards to pull into the session.")
+                .help("The most cards to pull into the session")
                 .placeholder("200")
                 .on_edit(|state: &mut AppState| &mut state.study_ahead.limit)
                 .on_change(|state: &mut AppState, _tx| reload_preview(state))
@@ -507,17 +507,14 @@ fn count_bar(spec: CountBar<'_>) -> El {
         peak,
     } = spec;
     let tip = if label == "Later" {
-        format!(
-            "{} due after the shown days.",
-            theme::counted(count, "card")
-        )
+        format!("{} due after the shown days", theme::counted(count, "card"))
     } else if label == "Now" {
-        format!("{} due now.", theme::counted(count, "card"))
+        format!("{} due now", theme::counted(count, "card"))
     } else {
         match label.trim_start_matches('+').trim_end_matches('d') {
-            "1" => format!("{} due in 1 day.", theme::counted(count, "card")),
+            "1" => format!("{} due in 1 day", theme::counted(count, "card")),
             day => {
-                format!("{} due in {day} days.", theme::counted(count, "card"))
+                format!("{} due in {day} days", theme::counted(count, "card"))
             }
         }
     };

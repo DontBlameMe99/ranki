@@ -82,13 +82,13 @@ fn tiles(colors: Palette, slice: &Slice) -> El {
             "stats-time-total",
             "Time studied",
             duration_label(slice.millis),
-            "Time spent answering cards in the window.",
+            "Time spent answering cards in the window",
         ),
         (
             "stats-time-per-card",
             "Seconds per card",
             per_card,
-            "How long one answer took on average.",
+            "How long one answer took on average",
         ),
     ] {
         grid = grid.child(
@@ -120,5 +120,5 @@ fn hour_axis(colors: Palette) -> El {
     for tick in HOUR_TICKS {
         ticks = ticks.child(label(tick, 11.0, colors.subtext).max_lines(1));
     }
-    ticks.tip("Hour of the day, from midnight.")
+    ticks.tip("Hour of the day, from midnight")
 }

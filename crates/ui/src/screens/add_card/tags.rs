@@ -161,7 +161,7 @@ pub(super) fn tag_popup(state: &AppState) -> Option<El> {
                 })
                 .role("button")
                 .label(label.clone())
-                .tip(format!("Adds the tag {tag} to this note."))
+                .tip(format!("Adds the tag {tag} to this note"))
                 .on_press_tx(move |s: &mut AppState, _| {
                     choose_tag(s, index);
                 })

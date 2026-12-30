@@ -14,10 +14,10 @@ use crate::theme::Space;
 
 const RATINGS: [&str; 4] = ["Again", "Hard", "Good", "Easy"];
 const RATING_HELP: [&str; 4] = [
-    "Forgot the card. It comes back in its relearning step.",
-    "Recalled it with effort. The next interval grows a little.",
-    "Recalled it. The next interval grows as scheduled.",
-    "Recalled it easily. The next interval grows the most.",
+    "Forgot the card. It comes back in its relearning step",
+    "Recalled it with effort. The next interval grows a little",
+    "Recalled it. The next interval grows as scheduled",
+    "Recalled it easily. The next interval grows the most",
 ];
 const ANSWER_BAR_HEIGHT: f32 = 22.0;
 const STATE_BAR_HEIGHT: f32 = 12.0;
@@ -208,7 +208,7 @@ impl AnswersUi<'_> {
                         grouped(count)
                     ))
                     .tip(format!(
-                        "{}: {} answers, {}%.",
+                        "{}: {} answers, {}%",
                         RATINGS.get(index).copied().unwrap_or("Rating"),
                         grouped(count),
                         percents.get(index).copied().unwrap_or_default()

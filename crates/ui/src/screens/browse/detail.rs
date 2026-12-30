@@ -181,13 +181,13 @@ impl<'a> DetailView<'a> {
                 label: "Deck",
                 value: &deck_label,
                 key: "browse-preview-deck",
-                tip: Some("Deck this card belongs to."),
+                tip: Some("Deck this card belongs to"),
             },
             PairSide {
                 label: "Note type",
                 value: &card.model,
                 key: "browse-preview-note-type",
-                tip: Some("Note type this card was made from."),
+                tip: Some("Note type this card was made from"),
             },
         ));
         let last_review = card
@@ -198,13 +198,13 @@ impl<'a> DetailView<'a> {
                 label: "Due",
                 value: &card.due,
                 key: "browse-preview-due",
-                tip: Some("When this card is next due."),
+                tip: Some("When this card is next due"),
             },
             PairSide {
                 label: "Last review",
                 value: &last_review,
                 key: "browse-preview-last-review",
-                tip: Some("When this card was last reviewed."),
+                tip: Some("When this card was last reviewed"),
             },
         ));
         let reps = card.reps.to_string();
@@ -214,13 +214,13 @@ impl<'a> DetailView<'a> {
                 label: "Reps",
                 value: &reps,
                 key: "browse-preview-reps",
-                tip: Some("Times this card was reviewed."),
+                tip: Some("Times this card was reviewed"),
             },
             PairSide {
                 label: "Lapses",
                 value: &lapses,
                 key: "browse-preview-lapses",
-                tip: Some("Times this card was forgotten."),
+                tip: Some("Times this card was forgotten"),
             },
         ));
         let ease = ease_label(card.factor);
@@ -230,13 +230,13 @@ impl<'a> DetailView<'a> {
                 label: "Ease factor",
                 value: &ease,
                 key: "browse-preview-ease",
-                tip: Some("Higher ease means longer gaps after a good answer."),
+                tip: Some("Higher ease means longer gaps after a good answer"),
             },
             PairSide {
                 label: "Interval",
                 value: &interval,
                 key: "browse-preview-interval",
-                tip: Some("Gap until the next review."),
+                tip: Some("Gap until the next review"),
             },
         ));
         if !card.tags.is_empty() {
@@ -383,7 +383,7 @@ impl<'a> DetailView<'a> {
 }
 
 fn tags_fact(tags: &[String], colors: theme::Palette) -> El {
-    fact("Tags", tag_row(tags, colors), colors).tip("Tags on this note.")
+    fact("Tags", tag_row(tags, colors), colors).tip("Tags on this note")
 }
 
 fn preview_panel(scrolled: El, wide: bool) -> El {

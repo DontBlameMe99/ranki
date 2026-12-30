@@ -51,7 +51,7 @@ impl AppearanceCard<'_> {
                 })
                 .build(colors),
             )
-            .tip("Light and Dark pin the appearance. System matches your operating system's light or dark setting.")
+            .tip("Light and Dark pin the appearance. System matches your operating system's light or dark setting")
     }
 
     fn amoled_row(&self) -> El {
@@ -94,7 +94,7 @@ impl AppearanceCard<'_> {
                 })
                 .build(colors),
             )
-            .tip("Off stops animation and On keeps it. System uses your operating system's reduced-motion setting.")
+            .tip("Off stops animation and On keeps it. System uses your operating system's reduced-motion setting")
     }
 
     fn math_row(&self, index: usize) -> El {
@@ -117,7 +117,7 @@ impl AppearanceCard<'_> {
                 })
                 .build(colors),
             )
-            .tip("LaTeX and Typst are two syntaxes for writing math in notes. Choose the one your notes use.")
+            .tip("LaTeX and Typst are two syntaxes for writing math in notes. Choose the one your notes use")
     }
 }
 
@@ -179,7 +179,7 @@ pub(super) fn study_card(
             threshold_control,
         )),
         view.row(SettingCopy::LeechAction, action_control)
-            .tip("Both add the leech tag. Suspend also stops the card from coming due until you unsuspend it."),
+            .tip("Both add the leech tag. Suspend also stops the card from coming due until you unsuspend it"),
         subsection(colors, "Schedule"),
         without_border(components::text_field(view.row(
             SettingCopy::NextDayStartsAt,
@@ -484,9 +484,9 @@ impl<'a> EasyDayColumn<'a> {
 
 const fn easy_day_help(choice: usize) -> &'static str {
     match choice {
-        0 => "Almost no cards will be due on these days.",
-        1 => "Fewer cards will be due on these days.",
-        _ => "The usual share of cards becomes due on these days.",
+        0 => "Almost no cards will be due on these days",
+        1 => "Fewer cards will be due on these days",
+        _ => "The usual share of cards becomes due on these days",
     }
 }
 

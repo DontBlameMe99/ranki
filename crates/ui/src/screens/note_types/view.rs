@@ -253,7 +253,7 @@ fn header(state: &AppState, style: Style) -> El {
     let unused = components::Button::new(style, Tone::Ghost, &icons::TRASH)
         .build::<AppState>("Delete unused")
         .key("note-types-delete-unused")
-        .tip("Delete unused note types. The stock types stay.")
+        .tip("Delete unused note types. The stock types stay")
         .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
             ask_remove_unused(state);
         });
@@ -431,7 +431,7 @@ fn delete_action(state: &AppState, draft: &Draft, style: Style) -> Option<El> {
             .build::<AppState>("Delete note type")
             .key("note-type-delete")
             .size(theme::MOBILE_TOUCH_TARGET, theme::MOBILE_TOUCH_TARGET)
-            .tip("Delete this note type and every note and card that uses it.")
+            .tip("Delete this note type and every note and card that uses it")
             .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
                 ask_remove(state, vec![id]);
             }),
@@ -493,7 +493,7 @@ impl Draft {
             .gap_by(Space::RELATED)
             .child(
                 section_title(colors, "Styling")
-                    .tip("CSS applied to every card of this note type."),
+                    .tip("CSS applied to every card of this note type"),
             )
             .child(
                 BlockInput::<S> {
@@ -863,7 +863,7 @@ fn shape_choice(style: Style, spec: ShapeChoice) -> El {
             ),
     );
     if shape == Shape::Cloze {
-        choice.tip(shape.caption())
+        choice.tip(shape.caption().trim_end_matches('.'))
     } else {
         choice
     }
@@ -936,7 +936,7 @@ impl<S: 'static> BlockInput<'_, S> {
                     .tip(
                         "A field shows its text as {{Field}}. Wrap a part in \
                          {{#Field}} and {{/Field}} to show it only when that field \
-                         is filled.",
+                         is filled",
                     )
             }))
             .child(

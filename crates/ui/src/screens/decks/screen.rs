@@ -138,7 +138,7 @@ fn filtered_menu(mut builder: kit::Menu, id: ranki_model::Id) -> kit::Menu {
         ))
         .item(
             menu::item("Rebuild cards", &icons::REFRESH_CW)
-                .help("Empty this deck and refill it from its search.")
+                .help("Empty this deck and refill it from its search")
                 .on_select_tx(move |s: &mut AppState, _tx: &mut Tx| {
                     s.decks_ui.menu = None;
                     filtered_deck::rebuild(s, id);
@@ -147,7 +147,7 @@ fn filtered_menu(mut builder: kit::Menu, id: ranki_model::Id) -> kit::Menu {
         .item(
             menu::item("Return cards", &icons::ERASER)
                 .help(
-                    "Empty this deck and return its cards to their home decks.",
+                    "Empty this deck and return its cards to their home decks",
                 )
                 .on_select_tx(move |s: &mut AppState, _tx: &mut Tx| {
                     s.decks_ui.menu = None;
@@ -258,7 +258,7 @@ fn header(ui: &State, page: &ScreenLayout<'_>) -> El {
         },
     );
     let filtered_button = filtered
-        .tip("A deck built from a search. Its cards are the ones that match.");
+        .tip("A deck built from a search. Its cards are the ones that match");
     let base_actions = row()
         .flex_wrap()
         .items_center()
@@ -467,13 +467,13 @@ impl ForecastBars<'_> {
         let (remaining_height, done_height) = forecast_segments(count, done);
         let tip = if done > 0 {
             format!(
-                "{}: {} due, {} done.",
+                "{}: {} due, {} done",
                 crate::exam_date_label(absolute),
                 count,
                 done
             )
         } else {
-            format!("{}: {} due.", crate::exam_date_label(absolute), count)
+            format!("{}: {} due", crate::exam_date_label(absolute), count)
         };
         col()
             .grow(1.0)

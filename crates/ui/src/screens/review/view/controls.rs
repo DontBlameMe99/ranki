@@ -152,11 +152,9 @@ pub(super) fn rating_row(
 
 fn next_interval_help(interval: i32) -> String {
     if interval == 0 {
-        String::from(
-            "Ends learning for this card. It leaves the session queue.",
-        )
+        String::from("Ends learning for this card. It leaves the session queue")
     } else {
-        format!("Comes back in {}.", theme::preview_label(interval))
+        format!("Comes back in {}", theme::preview_label(interval))
     }
 }
 

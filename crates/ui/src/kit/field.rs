@@ -142,7 +142,7 @@ impl<'a, S: 'static> SearchBar<'a, S> {
         }
         if self.layout.shows_shortcut() {
             input = input.trailing(
-                keycap(colors, false, "/").tip("Press / to focus search."),
+                keycap(colors, false, "/").tip("Press / to focus search"),
             );
         }
         let unkeyed = input.build(&kit).cursor(Cursor::Text).shrink();

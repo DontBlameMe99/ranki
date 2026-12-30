@@ -132,7 +132,7 @@ fn tool_tip(label: &str) -> &'static str {
         "Code" => "Code block",
         "Math" => "Inline math",
         "Media" => "Add media",
-        "Cloze" => "Wrap the selected text as cloze blank 1 ({{c1::text}}).",
+        "Cloze" => "Wrap the selected text as cloze blank 1 ({{c1::text}})",
         "Link" => "Add link",
         "Text color" => "Text color",
         "Background" => "Background color",
@@ -306,9 +306,9 @@ fn swatch_help(name: &str, hex: &str, target: ColorTarget) -> String {
         ColorTarget::Background => "the background color",
     };
     if hex == "inherit" {
-        return format!("Default: clears {what} on the selection.");
+        return format!("Default: clears {what} on the selection");
     }
-    format!("Use {name} ({hex}) as {what} on the selection.")
+    format!("Use {name} ({hex}) as {what} on the selection")
 }
 
 impl AppState {

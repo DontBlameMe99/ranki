@@ -540,9 +540,9 @@ const fn state_of(log: &RevLog) -> usize {
 
 pub(super) const fn state_help(state: usize) -> &'static str {
     match state {
-        0 => "Answers on cards you had not seen yet.",
-        1 => "Answers on cards with intervals of 20 days or less.",
-        _ => "Answers on cards with intervals over 20 days.",
+        0 => "Answers on cards you had not seen yet",
+        1 => "Answers on cards with intervals of 20 days or less",
+        _ => "Answers on cards with intervals over 20 days",
     }
 }
 

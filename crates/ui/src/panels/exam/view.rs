@@ -61,7 +61,7 @@ impl ExamView<'_> {
             .child(buffer_field(kit, ui));
         fields = fields.child(
             components::LabelledField::new(kit, "Review cap", &ui.review_cap)
-                .help("The maximum reviews this plan allows in one day. Extra reviews move to later days.")
+                .help("The maximum reviews this plan allows in one day. Extra reviews move to later days")
                 .placeholder("200")
                 .on_edit(|state: &mut AppState| &mut state.exam.review_cap)
                 .on_change(|state: &mut AppState, _tx: &mut Tx| {
@@ -143,7 +143,7 @@ impl ExamView<'_> {
             .w_full()
             .gap_by(gap)
             .child(self.stat_row(ExamStat::CardsLeft, projection).tip(format!(
-                "{} of {} cards are covered by the plan before exam day.",
+                "{} of {} cards are covered by the plan before exam day",
                 covered, projection.unseen
             )))
             .child(self.stat_row(ExamStat::Days, projection))
@@ -212,7 +212,7 @@ fn buffer_field(kit: &kit::Kit, ui: &State) -> El {
             .build(kit),
     )
     .key("exam-buffer")
-    .tip("Days before the exam when new cards stop and reviews continue.")
+    .tip("Days before the exam when new cards stop and reviews continue")
 }
 #[derive(Clone, Copy)]
 enum ExamStat {

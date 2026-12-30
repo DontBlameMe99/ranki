@@ -42,11 +42,11 @@ impl QueueKind {
     const fn help(self) -> Option<&'static str> {
         match self {
             Self::New => None,
-            Self::Learning => Some(
-                "Cards still in their learning steps, back within minutes.",
-            ),
+            Self::Learning => {
+                Some("Cards still in their learning steps, back within minutes")
+            }
             Self::Review => Some(
-                "Cards that finished learning, due again in days or months.",
+                "Cards that finished learning, due again in days or months",
             ),
         }
     }
@@ -154,7 +154,7 @@ fn progress_header(state: &AppState, progress_width: f32) -> El {
                 .rounded(Rounding::Pill)
                 .fill(colors.surface0)
                 .clipped(Rounding::Pill)
-                .tip("How much of this session's queue you have answered.")
+                .tip("How much of this session's queue you have answered")
                 .child(
                     el().key("review-progress-fill")
                         .w(progress_width * progress_fraction(state))
