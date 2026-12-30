@@ -40,6 +40,9 @@ export JAVA_HOME
 eval "$(.tangled/scripts/setup-rust.sh aarch64-linux-android x86_64-linux-android)"
 printf '\nandroid.aapt2FromMavenOverride=%s\n' "$ANDROID_HOME/build-tools/36.0.0/aapt2" >> android/gradle.properties
 android/scripts/build-apk.sh "$mode"
+if [[ "${RANKI_BUILD_ONLY:-0}" == "1" ]]; then
+  exit 0
+fi
 if [ "$mode" = "release" ]; then
   apk="android/app/build/outputs/apk/release/app-release-unsigned.apk"
   if [ ! -f "$apk" ]; then apk="android/app/build/outputs/apk/release/app-release.apk"; fi
