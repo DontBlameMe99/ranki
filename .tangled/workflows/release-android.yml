@@ -50,6 +50,9 @@ steps:
       tag="v$version"
       warm="${TANGLED_INPUT_WARM:-0}"
       budget="${TANGLED_INPUT_BUILD_BUDGET:-480}"
+      if [ "${TANGLED_INPUT_CLEAR_GRADLE_CACHE:-0}" = "1" ]; then
+        rm -rf .cache/gradle
+      fi
       mkdir -p .release
       if [ "$warm" = "1" ]; then
         : > .release/warm
@@ -89,6 +92,7 @@ steps:
               exit 0
             fi
             echo "Build hit the ${budget}s time budget; continuing after cache save" >&2
+            rm -rf .cache/gradle/caches .cache/gradle/daemon
             : > .release/retry
             .tangled/scripts/trigger_release_continue.sh release-android.yml \
               "$(git rev-parse HEAD)" "${TANGLED_INPUT_ATTEMPT:-1}"
