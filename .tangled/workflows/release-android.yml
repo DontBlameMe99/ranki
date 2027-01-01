@@ -60,13 +60,19 @@ steps:
       git fetch --tags --force --quiet
       if [ "$warm" != "1" ]; then
         found=0
-        for _ in 1 2 3 4 5; do
-          if git tag --points-at HEAD --list "$tag" | grep -Fxq "$tag"; then
+        if [ "${TANGLED_INPUT_REBUILD_TAG:-0}" = "1" ]; then
+          if git rev-parse --quiet --verify "refs/tags/$tag^{commit}" >/dev/null; then
             found=1
-            break
           fi
-          sleep 3
-        done
+        else
+          for _ in 1 2 3 4 5; do
+            if git tag --points-at HEAD --list "$tag" | grep -Fxq "$tag"; then
+              found=1
+              break
+            fi
+            sleep 3
+          done
+        fi
         if [ "$found" != "1" ]; then
           echo "No release tag $tag points at this commit; skipping"
           : > .release/skip
@@ -107,7 +113,7 @@ steps:
       fi
       apk_name="$(basename "$apk")"
       (cd dist && sha256sum "$apk_name" > "$apk_name.sha256")
-      oid="$(git rev-parse HEAD)"
+      oid="$(git rev-parse "refs/tags/$tag^{commit}")"
       printf '%s\n' "$tag" > .release/tag
       printf '%s\n' "$version" > .release/version
       printf '%s\n' "$oid" > .release/commit

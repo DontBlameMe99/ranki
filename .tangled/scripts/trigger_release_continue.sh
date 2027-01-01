@@ -23,16 +23,21 @@ fi
 
 ref="${TANGLED_REF:-refs/heads/${TANGLED_REPO_DEFAULT_BRANCH:-main}}"
 pipeline=""
+args=(
+  --revision "$commit"
+  --ref "$ref"
+  --workflow release-continue.yml
+  --input "PIPELINE=${TANGLED_PIPELINE_ID:?}"
+  --input "WORKFLOW=$workflow"
+  --input "COMMIT=$commit"
+  --input "REF=$ref"
+  --input "ATTEMPT=$next"
+)
+if [ "${TANGLED_INPUT_REBUILD_TAG:-0}" = "1" ]; then
+  args+=(--input "REBUILD_TAG=1")
+fi
 for _ in 1 2 3; do
-  if pipeline="$(python3 .tangled/scripts/tangled_api.py trigger \
-    --revision "$commit" \
-    --ref "$ref" \
-    --workflow release-continue.yml \
-    --input "PIPELINE=${TANGLED_PIPELINE_ID:?}" \
-    --input "WORKFLOW=$workflow" \
-    --input "COMMIT=$commit" \
-    --input "REF=$ref" \
-    --input "ATTEMPT=$next")"; then
+  if pipeline="$(python3 .tangled/scripts/tangled_api.py trigger "${args[@]}")"; then
     break
   fi
   sleep 5

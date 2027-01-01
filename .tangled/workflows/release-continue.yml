@@ -25,8 +25,13 @@ steps:
         --pipeline "$pipeline" --workflow "$workflow" --timeout 600; then
         echo "Continuing $workflow after pipeline $pipeline ended" >&2
       fi
-      python3 .tangled/scripts/tangled_api.py trigger \
-        --revision "$revision" \
-        --ref "$ref" \
-        --workflow "$workflow" \
+      args=(
+        --revision "$revision"
+        --ref "$ref"
+        --workflow "$workflow"
         --input "ATTEMPT=$attempt"
+      )
+      if [ "${TANGLED_INPUT_REBUILD_TAG:-0}" = "1" ]; then
+        args+=(--input "REBUILD_TAG=1")
+      fi
+      python3 .tangled/scripts/tangled_api.py trigger "${args[@]}"
