@@ -88,7 +88,11 @@ steps:
               echo "Warm cache build incomplete; partial cache saved"
               exit 0
             fi
-            echo "Build hit the ${budget}s time budget; partial cache saved for retry" >&2
+            echo "Build hit the ${budget}s time budget; continuing after cache save" >&2
+            : > .release/retry
+            .tangled/scripts/trigger_release_continue.sh release-android.yml \
+              "$(git rev-parse HEAD)" "${TANGLED_INPUT_ATTEMPT:-1}"
+            exit 0
             ;;
         esac
         exit "$code"
@@ -107,7 +111,7 @@ steps:
   - name: Publish Android release
     command: |
       set -eo pipefail
-      if [ -f .release/skip ] || [ -f .release/warm ]; then
+      if [ -f .release/skip ] || [ -f .release/warm ] || [ -f .release/retry ]; then
         echo "Skipping publish"
         exit 0
       fi

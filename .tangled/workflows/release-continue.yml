@@ -1,0 +1,32 @@
+when:
+  - event: manual
+
+engine: microvm
+image: nixos
+
+clone:
+  depth: 1
+
+dependencies:
+  - git
+  - python3
+  - curl
+
+steps:
+  - name: Continue release build after cache save
+    command: |
+      set -eo pipefail
+      pipeline="${TANGLED_INPUT_PIPELINE:?pipeline input is required}"
+      workflow="${TANGLED_INPUT_WORKFLOW:?workflow input is required}"
+      revision="${TANGLED_INPUT_COMMIT:?commit input is required}"
+      ref="${TANGLED_INPUT_REF:?ref input is required}"
+      attempt="${TANGLED_INPUT_ATTEMPT:?attempt input is required}"
+      if ! python3 .tangled/scripts/tangled_api.py wait-workflow \
+        --pipeline "$pipeline" --workflow "$workflow" --timeout 600; then
+        echo "Continuing $workflow after pipeline $pipeline ended" >&2
+      fi
+      python3 .tangled/scripts/tangled_api.py trigger \
+        --revision "$revision" \
+        --ref "$ref" \
+        --workflow "$workflow" \
+        --input "ATTEMPT=$attempt"
