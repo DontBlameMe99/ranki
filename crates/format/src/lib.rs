@@ -85,6 +85,7 @@ pub use error::FormatError;
 pub use package::PackageKind;
 pub use package::detect_package_kind;
 use std::fs;
+use std::io;
 use std::io::ErrorKind;
 use std::path::Path;
 use std::path::PathBuf;
@@ -100,6 +101,8 @@ use rusqlite::OptionalExtension;
 use rusqlite::params;
 use rusqlite::params_from_iter;
 use serde_json::Value;
+use tempfile::Builder;
+use tempfile::TempPath;
 
 pub use crate::media::MediaCheck;
 use crate::media::MediaCopy;
@@ -356,14 +359,19 @@ pub fn import_apkg_with_options(
         )));
     }
     let source_crt = package_creation_time(contents.path())?;
-    let (copied, media_count) = if options.with_media {
+    let (media_copy, media_count) = if options.with_media {
         let contents_path = contents.path().to_path_buf();
         stage_import_media(&mut contents.media, &contents_path, target)?
     } else {
         (None, 0)
     };
-    let mut connection =
-        schema::open_or_create_for_import(collection, Some(source_crt))?;
+    let staged_collection = stage_import_collection(collection)?;
+    let connection_path = staged_collection.as_deref().unwrap_or(collection);
+    let mut connection = schema::open_or_create_for_import(
+        connection_path,
+        Some(source_crt),
+        staged_collection.is_some(),
+    )?;
     let incoming = contents.path().to_string_lossy().into_owned();
     connection
         .execute("ATTACH DATABASE ? AS incoming", params![incoming])
@@ -375,10 +383,16 @@ pub fn import_apkg_with_options(
         .execute_batch("DETACH DATABASE incoming")
         .map_err(error::db_error("cannot close package collection"));
     let report = result?;
-    if let Some(staged) = copied {
-        staged.keep();
-    }
+    let Some(staged) = staged_collection else {
+        if let Some(copy) = media_copy {
+            copy.keep();
+        }
+        detach?;
+        return Ok(report);
+    };
     detach?;
+    drop(connection);
+    persist_import_collection(collection, staged, media_copy)?;
     Ok(report)
 }
 
@@ -393,6 +407,89 @@ pub fn import_apkg(
         imported_package,
         &target,
     )
+}
+
+fn stage_import_collection(
+    collection: &Path,
+) -> Result<Option<TempPath>, FormatError> {
+    if collection.exists() {
+        return Ok(None);
+    }
+    let parent = collection
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let file = Builder::new()
+        .prefix(".ranki-import-")
+        .suffix(".anki2")
+        .tempfile_in(parent)
+        .map_err(error::io_error(format!(
+            "cannot create temporary collection in {}",
+            parent.display()
+        )))?;
+    Ok(Some(file.into_temp_path()))
+}
+
+fn persist_import_collection(
+    collection: &Path,
+    staged: TempPath,
+    media_copy: Option<MediaCopy>,
+) -> Result<(), FormatError> {
+    let file = fs::OpenOptions::new().write(true).open(&staged).map_err(
+        error::io_error(format!(
+            "cannot sync imported collection {}",
+            collection.display()
+        )),
+    )?;
+    file.sync_all().map_err(error::io_error(format!(
+        "cannot sync imported collection {}",
+        collection.display()
+    )))?;
+    drop(file);
+    staged
+        .persist_noclobber(collection)
+        .map_err(|error| error.error)
+        .map_err(error::io_error(format!(
+            "cannot persist imported collection {}",
+            collection.display()
+        )))?;
+    if let Some(copy) = media_copy {
+        copy.keep();
+    }
+    let parent = collection
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if let Err(error) = sync_directory(parent) {
+        eprintln!(
+            "ranki: imported collection directory {} could not be synced: {error}; the import continues",
+            parent.display()
+        );
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn sync_directory(path: &Path) -> io::Result<()> {
+    fs::File::open(path)?.sync_all()
+}
+
+#[cfg(windows)]
+fn sync_directory(path: &Path) -> io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let directory = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    directory.sync_all()
+}
+
+#[cfg(not(any(unix, windows)))]
+fn sync_directory(_path: &Path) -> io::Result<()> {
+    Err(io::Error::from(ErrorKind::Unsupported))
 }
 
 fn package_creation_time(path: &Path) -> Result<i64, FormatError> {

@@ -119,13 +119,20 @@ pub fn open_snapshot_collection(
     path: &Path,
 ) -> Result<Connection, FormatError> {
     let connection = open_collection(path)?;
+    configure_snapshot_connection(&connection)?;
+    Ok(connection)
+}
+
+pub fn configure_snapshot_connection(
+    connection: &Connection,
+) -> Result<(), FormatError> {
     connection
         .pragma_update(None, "journal_mode", "MEMORY")
         .map_err(db_error("cannot configure collection snapshot"))?;
     connection
         .pragma_update(None, "synchronous", "OFF")
         .map_err(db_error("cannot configure collection snapshot"))?;
-    Ok(connection)
+    Ok(())
 }
 
 fn open_with_collations(
@@ -146,14 +153,17 @@ pub fn open_or_create(
     path: &Path,
     crt: Option<i64>,
 ) -> Result<Connection, FormatError> {
-    open_or_create_inner(path, crt, true)
+    let connection = open_or_create_inner(path, crt, false)?;
+    ensure_standard_indexes(&connection)?;
+    Ok(connection)
 }
 
 pub fn open_or_create_for_import(
     path: &Path,
     crt: Option<i64>,
+    fresh: bool,
 ) -> Result<Connection, FormatError> {
-    let connection = open_or_create_inner(path, crt, false)?;
+    let connection = open_or_create_inner(path, crt, fresh)?;
     register_import_functions(&connection)?;
     Ok(connection)
 }
@@ -197,15 +207,24 @@ fn import_sort_fields(fields: &str, sort_index: i64) -> (String, i64) {
 fn open_or_create_inner(
     path: &Path,
     crt: Option<i64>,
-    standard_indexes: bool,
+    fresh: bool,
 ) -> Result<Connection, FormatError> {
     let mut connection = open_collection(path)?;
-    connection
-        .pragma_update(None, "journal_mode", "WAL")
-        .map_err(db_error("cannot configure collection journal"))?;
-    connection
-        .pragma_update(None, "synchronous", "NORMAL")
-        .map_err(db_error("cannot configure collection synchronization"))?;
+    if fresh {
+        connection
+            .pragma_update(None, "journal_mode", "MEMORY")
+            .map_err(db_error("cannot configure collection journal"))?;
+        connection
+            .pragma_update(None, "synchronous", "OFF")
+            .map_err(db_error("cannot configure collection synchronization"))?;
+    } else {
+        connection
+            .pragma_update(None, "journal_mode", "WAL")
+            .map_err(db_error("cannot configure collection journal"))?;
+        connection
+            .pragma_update(None, "synchronous", "NORMAL")
+            .map_err(db_error("cannot configure collection synchronization"))?;
+    }
     let transaction = connection
         .transaction()
         .map_err(db_error("cannot initialize collection schema"))?;
@@ -221,9 +240,6 @@ fn open_or_create_inner(
     transaction
         .commit()
         .map_err(db_error("cannot commit collection schema"))?;
-    if standard_indexes {
-        ensure_standard_indexes(&connection)?;
-    }
     Ok(connection)
 }
 

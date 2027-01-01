@@ -689,7 +689,7 @@ mod tests {
         let media_dir = directory.path().join("collection.media");
         fs::create_dir_all(&media_dir).unwrap();
         drop(
-            open_or_create_for_import(&collection, Some(1_700_000_000))
+            open_or_create_for_import(&collection, Some(1_700_000_000), false)
                 .unwrap(),
         );
         fs::write(media_dir.join("stray.png"), b"stray").unwrap();
@@ -753,9 +753,12 @@ mod tests {
             let collection = directory.path().join("collection.anki2");
             let media_dir = directory.path().join("collection.media");
             fs::create_dir_all(&media_dir).unwrap();
-            let connection =
-                open_or_create_for_import(&collection, Some(1_700_000_000))
-                    .unwrap();
+            let connection = open_or_create_for_import(
+                &collection,
+                Some(1_700_000_000),
+                false,
+            )
+            .unwrap();
             connection
                 .execute(
                     &format!(

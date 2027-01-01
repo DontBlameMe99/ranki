@@ -120,6 +120,8 @@ pub fn snapshot_collection(
             return Err(FormatError::new("collection snapshot is busy"));
         }
     }
+    // Backup copies the source's WAL header, so reset the snapshot to a rollback-journal database.
+    schema::configure_snapshot_connection(&snapshot_db)?;
     drop(source);
     {
         let transaction = snapshot_db
